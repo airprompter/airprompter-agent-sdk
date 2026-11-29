@@ -1,11 +1,11 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.6.8",
   "packages": {
-    "@langchain/core": "1.3.4",
-    "@langchain/langgraph": "1.6.1",
-    "@langchain/openai": "1.8.0"
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.5"
   },
   "kind": "interrupted",
   "note": "The same pause, resumed after the idle sweep ended the run: the sweep writes the parked run as interrupted, and the resume's hooks, each passing the old reference, open one new run with the same run id on the same arm, not one per hook.",

@@ -18,7 +18,6 @@
     "noEmit": true,
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
-    "baseUrl": ".",
     "paths": {
       "@airprompter/agent-sdk": [
         "../sdk-typescript/packages/sdk/src/index.ts"

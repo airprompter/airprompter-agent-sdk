@@ -45,7 +45,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
+import ts from "typescript-api";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = resolve(here, "..");

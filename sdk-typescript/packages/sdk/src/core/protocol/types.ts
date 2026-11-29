@@ -83,6 +83,20 @@ export interface ManifestSlot {
   steps?: SlotStep[];
   /** Capabilities a reader needs to serve this slot (`capabilities.md`); a reader missing one treats the slot as absent. In the digest input when present. */
   requires?: string[];
+  /**
+   * 4.4.0 (`variant_rules`): rules evaluated in order on a run's first place of this slot, first match wins, no match
+   * serves this slot's own pin (`resolveVariant`, audiences.md › Variant rules). Top-level slots only: never on an arm
+   * override, never inside a variant's pin. In the digest input when present.
+   */
+  variants?: SlotVariant[];
+}
+
+/** 4.4.0: one variant rule. `pin` is a slot entry of this slot's tag and kind, with no `variants` of its own. */
+export interface SlotVariant {
+  /** `^[a-z0-9-]{1,32}$`, unique within the slot; `"default"` is reserved for "no variant". */
+  variantId: string;
+  when: import("./assignment.js").AudienceCondition;
+  pin: ManifestSlot;
 }
 
 /** T34: what the pin carries — the cases themselves are the payload under `contentHash`. */

@@ -29,7 +29,7 @@
  * ```
  */
 
-import { parseRolloutHolds, referencedPayloads, servableExperiments, servableSlots, verifyManifest, verifyRootMetadata } from "../../core/index.js";
+import { parseRolloutHolds, referencedPayloads, servablePins, verifyManifest, verifyRootMetadata } from "../../core/index.js";
 import type { HoldObservation, Manifest, RefusalCode, RolloutHold, RootMetadata, Target, Verdict } from "../../core/index.js";
 import type { LoadedSlot, SlotStore } from "../store/slotStore.js";
 import type { SyncClient } from "../../core/index.js";
@@ -119,13 +119,12 @@ export interface SyncPassOutput extends SyncPassResult {
   strandedTried: number | null;
 }
 
-/** The required models of a payload (its servable slots and their arm overrides) that the declared catalog lacks; empty when nothing was declared. */
+/** The required models of a payload (its servable slots, their variant pins and arm overrides) that the declared catalog lacks; empty when nothing was declared. */
 export function requiredModelsMissing(payload: Manifest["payload"], catalog: readonly string[] | null): string[] {
   if (catalog === null) return [];
   const declared = new Set(catalog);
   const missing = new Set<string>();
-  const slots = [...servableSlots(payload), ...servableExperiments(payload).flatMap((experiment) => experiment.arms.flatMap((arm) => arm.overrides))];
-  for (const slot of slots) if (slot.modelRequired === true && !declared.has(slot.model)) missing.add(slot.model);
+  for (const { pin: slot } of servablePins(payload)) if (slot.modelRequired === true && !declared.has(slot.model)) missing.add(slot.model);
   return [...missing].sort();
 }
 

@@ -1,5 +1,17 @@
 # Protocol changelog
 
+## 4.4.0 · Signed per-slot variant rules by segment tags (AIR-2223)
+
+Additive, gated by a capability. A slot may carry ordered rules that serve another approved version of the same slot to runs whose tags match, sealed into the signed release and evaluated in the customer's process (`audiences.md` › Variant rules). Tag values never reach AirPrompter.
+
+- `slot.variants` (`manifest.schema.json` › `$defs/slotVariant`): 1 to 16 rules `{ variantId, when, pin }` on top-level `slots` only. `variantId` matches `^[a-z0-9-]{1,32}$`, is unique within the slot and is never `default` (which names the slot's own pin). `when` is the existing condition tree (`$defs/audienceCondition`, same limits). `pin` is a slot entry of the slot's own `tag` and `kind`, shaped like an arm override, with no `variants` of its own (`$defs/pinnedSlot`, which arm overrides now use too); it may carry `requires`. A reader refuses a malformed rule set (`protocol_unsupported`); a `when` it cannot read is not malformed.
+- `resolveVariant(slot, tags)`: first match wins, in order; a rule whose `when` the reader cannot read stops the walk on the slot's own pin; a matching rule whose pin `requires` a capability the reader lacks serves the slot's own pin; no match serves the slot's own pin (`variantId` `"default"`). A run reads its merged tags (process tags, then `RunInput.tags`, then the run's `setTags`) at each slot's first place and keeps the result for the run. A chosen variant takes no experiment arm for that slot in that run.
+- Capability `variant_rules` (`capabilities.md`): a manifest lists it in `requiredCapabilities` when any slot carries `variants` (the schema checks it), so a reader that cannot read rules refuses the release rather than serving every segment the slot's own pin.
+- Release digest (`canonical-json.md`): `variants` enters a slot's digest input only when present, in rule order, each pin projected as a slot is. A slot without variants keeps its digest.
+- Payload walkers: a servable variant pin is a referenced payload (M9), and a variant pin carrying `requires` is a position whose payload a store or a carrier may go without, like a slot or an arm override (`trust-chain.md` › M9).
+- Vectors: NEW `vectors/variants.json` (40 cases, `tools/gen_variant_vectors.mjs`, answers written by hand) and the conformance operation `resolveVariant` (`conformance/ADAPTER.md`); `vectors/manifest-verify.json` gains a digest case for a slot with variant rules and two carrier cases for variant pins. Four refused examples: variants without `variant_rules`, a `default` variantId, a variant pin with variants, an arm override with variants.
+- Vectors and examples carry `4.4.0`.
+
 ## 4.3.0 · A refused root document is reported on its own, not as a refused release (AIR-2565)
 
 Additive. A heartbeat gains one optional member, so a 4.2 reader that strips unknown members reads the heartbeat as before.

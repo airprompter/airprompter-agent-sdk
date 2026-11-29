@@ -94,9 +94,10 @@ Placements come from the run's `run_placed` logs (a decline folded in) and
 never carry text: the approved text and model are checked in `calls`.
 
 **Coverage.** `run.mjs`'s `REQUIRED_KINDS` and `FRAMEWORK_TRAITS` say which
-kinds each framework owes. Every framework adapter the SDKs ship (a module in
-either SDK's `frameworks/` but the contract) owes them, with or without a
-fixture folder, and so does every folder; the `frameworks` section fails,
+kinds each framework owes. Every framework adapter the SDKs ship owes them,
+with or without a fixture folder, and so does every folder. That is a module
+in either SDK's `frameworks/` but the contract, a folder there with an index
+(the TypeScript Steps core), and every package under `integrations/`; the `frameworks` section fails,
 naming the framework and the kind, for each one missing in the adapter's
 language. A kind a framework is excused from is in `EXEMPTIONS` in `run.mjs`,
 code reviewed like code, with the ticket that lifts it; an exemption that
@@ -117,12 +118,34 @@ runRefSecret, runRefPreviousSecrets })` (Python `host.start_agent(...)`)
 starts another agent on its own store and the same clock, for the kinds about
 another pod (`two-store`, `split-invocation`); its rows are collected too.
 The direct-client drivers share one program shape (`drivers/program.mjs`,
-`drivers/program.py`), described in `fixtures/openai/README.md`. A driver imports only what a developer's code
+`drivers/program.py`), described in `fixtures/openai/README.md`. The no-code
+step drivers (`steps`, `zapier`, `n8n`) share another (`drivers/step-program.mjs`),
+described in [`fixtures/steps/README.md`](fixtures/steps/README.md), and get
+`host.airprompter()`: the AirPrompter the step pulls the release from and
+reports to (`{ baseUrl, fetch, updateKey, scope, rootPublicJwk, requests }`).
+It serves the harness's sealed release over the network, and the rows the
+steps upload are collected with the agents' own. A driver imports only what a developer's code
 imports: the SDK's root, the framework's subpath, the framework (TypeScript
 through `load`, which resolves from `sdk-typescript/node_modules` and refuses
 anything else of the SDK at run time). If a driver needs an SDK internal, the
 adapter is missing something; `../test/frameworks.test.mjs` also scans every
 driver (Python by its syntax tree) and fails on one.
+
+## No-code steps (AIR-2559)
+
+A step framework (`step: true` in `FRAMEWORK_TRAITS`) owes `passthrough`,
+`report-run`, `feedback` and `root-pin`, not the code-first kinds. The model
+runs in the platform's own AI step, so Get prompt renders outside any run and
+Report run is the run's only count. An integration is a package of this
+repository with its own install (`FRAMEWORK_HOMES`). Its driver loads it as
+its platform does, compiled (`npx tsc -p tsconfig.json` in its folder), and
+everything resolves from the integration's own `node_modules`, the SDK
+included. So it runs on the SDK version the integration pins, never this
+repository's build. Its fixtures name that SDK in `packages`, and
+`frameworkVersion` is the platform package its lockfile installs.
+`../test/frameworks.test.mjs` holds both to its package files. Its pins come
+from its own lockfile, so neither `pins.mjs` nor the weekly latest run reads
+them.
 
 ## Adding a framework
 

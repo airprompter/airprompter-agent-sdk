@@ -50,7 +50,10 @@
         "client-refuses-setting",
         "two-store",
         "split-invocation",
-        "shadow"
+        "shadow",
+        "report-run",
+        "feedback",
+        "root-pin"
       ]
     },
     "note": {
@@ -300,6 +303,29 @@
           "expect": {
             "required": [
               "stateExcludes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "report-run",
+              "feedback",
+              "root-pin"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "expect": {
+            "required": [
+              "runRef",
+              "results"
             ]
           }
         }

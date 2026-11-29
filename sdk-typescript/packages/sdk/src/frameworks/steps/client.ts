@@ -283,8 +283,14 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
         let rendered;
         try {
           // Outside any `ap.run`: a render writes no run row; Report run is the run's one count.
-          rendered = s.ap.prompt(input.slot, subject ? { subject } : {}).render(values);
+          const handle = s.ap.prompt(input.slot, subject ? { subject } : {});
+          // A required variable left empty fails the step before the render: the SDK counts a failed render as an
+          // error run, and a Get prompt never counts one (AIR-2559, the conformance `passthrough` case).
+          const lacking = handle.needs(values);
+          if (lacking.length > 0) throw new AutomationError("invalid_input", `Slot ${input.slot} needs the required variable${lacking.length > 1 ? "s" : ""} ${lacking.join(", ")}.`, false);
+          rendered = handle.render(values);
         } catch (error) {
+          if (isAutomationError(error)) throw error;
           const code = (error as { code?: unknown }).code;
           const name = (error as Error).name;
           if (code === "render_missing_variable" || code === "render_unknown_variable") throw new AutomationError("invalid_input", (error as Error).message, false);

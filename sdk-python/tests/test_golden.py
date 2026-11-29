@@ -10,9 +10,10 @@ import tempfile
 
 import pytest
 
-from airprompter_agent import GoldenOptions, JUDGE_RUBRICS, GoldenSetError, JudgeRubric, judge_prompt, parse_golden_set, parse_judge_reply, pass_bps_of, rubric_from_prompt, run_golden_set
-from airprompter_agent_core.protocol.canonical_json import canonical_bytes, sha256_prefixed
-from airprompter_agent_core.protocol.trust import release_digest
+from airprompter_agent import GoldenOptions
+from airprompter_agent.core import JUDGE_RUBRICS, GoldenSetError, JudgeRubric, judge_prompt, parse_golden_set, parse_judge_reply, pass_bps_of, rubric_from_prompt, run_golden_set
+from airprompter_agent.core.protocol.canonical_json import canonical_bytes, sha256_prefixed
+from airprompter_agent.core.protocol.trust import release_digest
 
 from .control_plane import FakeControlPlane
 from .test_agent import SCOPE, start
@@ -124,7 +125,7 @@ def test_stage_runs_the_set_before_deciding(state_dir):
     ap.stop()
     windows = [r for r in ap.drain_memory_sink() if r["type"] == "window"]
     by_version = {w["versionId"]: w.get("outcomes", {}).get("goldenPass") for w in windows}
-    assert by_version == {"ver_1": {"n": 3, "sum": 2}, "ver_3": {"n": 6, "sum": 6}}
+    assert by_version == {"ver_1": {"n": 3, "sum": 2, "sumSq": 2}, "ver_3": {"n": 6, "sum": 6, "sumSq": 6}}
     assert all(w["count"] == 0 for w in windows)
     assert "guarantee" not in json.dumps(windows)
 
@@ -154,7 +155,7 @@ def test_judge_files_only_the_score(state_dir):
     ap.stop()
     windows = [r for r in ap.drain_memory_sink() if r["type"] == "window"]
     assert len(windows) == 1
-    assert windows[0]["outcomes"] == {"judgeScore": {"n": 3, "sum": 2.0}, "flagged": {"n": 4, "sum": 1}}
+    assert windows[0]["outcomes"] == {"judgeScore": {"n": 3, "sum": 2, "sumSq": 1.5}, "flagged": {"n": 4, "sum": 1, "sumSq": 1}}
     assert "shipping" not in json.dumps(windows)
 
 

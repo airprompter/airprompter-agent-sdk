@@ -1,7 +1,7 @@
 /**
  * `airprompter dev ./dir` (S12): a directory of prompts served as a registry
  * over the protocol's own routes — the manifest, the payloads, the heartbeat,
- * the catalogue, the edge pointer and the root — signed with a dev key under
+ * the edge pointer and the root — signed with a dev key under
  * a dev root, so an SDK or the CLI syncs from it exactly as from
  * the hosted service. Git customers get live sync while they edit; Hangar (a
  * self-hosted registry) gets a runnable conformance target; the conformance
@@ -12,19 +12,22 @@
  * (`support/Triage.md` → `support.triage`). Front matter may name `model:`,
  * `variables:` (comma-separated; `name!` is required, `name?` is end-user
  * text, `name=some default` gives an optional operator variable its default
- * (0.3.4; a default holds no comma), `name~` marks it as filled by the
+ * (a default holds no comma), `name~` marks it as filled by the
  * application's own source (`source: runtime`) — the markers go in that
  * order, `name!~` and `name~=default`; without the line every
  * `{{placeholder}}` is an optional operator variable), `version:`. An optional `release.json` beside them carries the
- * manifest's `applyPolicy`, `leaseSeconds`, `onLeaseExpiry`, `unlockWindow`,
- * `experiment` and `directives`.
+ * manifest's `applyPolicy`, `leaseSeconds`, `unlockWindow`, `experiments` and
+ * `directives`.
  *
  * The rules:
  * - **Every save is a generation.** The directory is watched; a change that
  *   alters the release (a slot's bytes, model, variables, or release.json) is
  *   promoted as generation + 1, signed; an unchanged re-read is not. A file
  *   that does not parse is reported and the last good generation keeps
- *   serving.
+ *   serving. `fs.watch` can miss an event (a busy macOS fseventsd, network
+ *   and container mounts; AIR-2268), so the directory is also re-read every
+ *   500 ms: a read that differs from the last one is handled as a watch event
+ *   would be, and an unchanged fingerprint never promotes.
  * - **The keys persist.** `<dir>/.airprompter-dev/keys.json` (mode 0600) holds
  *   the dev root and signing keys; `root.pub.json` beside it is what a client
  *   pins (`--root`). A root pinned yesterday verifies today's generations.
@@ -49,15 +52,15 @@
  * ```
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-import type { ManifestPayload, ManifestSlot, P256PrivateJwk, SlotVariable, Target } from "../../../sdk-typescript/packages/core/src/protocol/types.js";
-import { sha256Prefixed } from "../../../sdk-typescript/packages/core/src/protocol/canonicalJson.js";
-import { publicJwkOf } from "../../../sdk-typescript/packages/core/src/protocol/trust.js";
-import { FakeControlPlane, serveOverHttp } from "../../../sdk-typescript/packages/core/src/testing/controlPlane.js";
+import type { ManifestPayload, ManifestSlot, P256PrivateJwk, SlotVariable, Target } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
+import { sha256Prefixed } from "../../../sdk-typescript/packages/sdk/src/core/protocol/canonicalJson.js";
+import { publicJwkOf } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { FakeControlPlane, serveOverHttp } from "../../../sdk-typescript/packages/sdk/src/core/testing/controlPlane.js";
 
-import { COMMON_OPTIONS, flag, helpFor, parse, str, type OptionSpec } from "../args.js";
+import { COMMON_OPTIONS, TARGET, TARGET_USAGE, flag, helpFor, parse, str, type OptionSpec } from "../args.js";
 import { EXIT, Output, usage, type Context } from "../io.js";
 import { CLI_VERSION, PROTOCOL_VERSION } from "../version.js";
 
@@ -67,7 +70,7 @@ export const DEV_DIR = ".airprompter-dev";
 export const DEV_OPTIONS: OptionSpec = {
   org: { type: "string", default: "org_dev", help: "Organization id the manifests carry" },
   agent: { type: "string", default: "agt_dev", help: "Agent id the manifests carry" },
-  environment: { type: "string", default: "dev", help: "Target: dev, staging or prod (the dev root is scoped to it)" },
+  environment: { type: "string", default: "dev", help: "Target: a lowercase slug such as dev, qa or prod" },
   host: { type: "string", default: "127.0.0.1", help: "Listen address (loopback unless you say otherwise)" },
   port: { type: "string", default: "4180", help: "Listen port (0 picks a free one)" },
   "apply-policy": { type: "string", help: "The manifest's apply policy: auto (default) or unlock_required (every generation waits for airprompter unlock on each host)" },
@@ -90,7 +93,7 @@ export interface DevSlotSpec {
 
 export interface DevRelease {
   slots: DevSlotSpec[];
-  options: Partial<Pick<ManifestPayload, "applyPolicy" | "leaseSeconds" | "experiment" | "directives" | "onLeaseExpiry" | "unlockWindow">>;
+  options: Partial<Pick<ManifestPayload, "applyPolicy" | "leaseSeconds" | "experiments" | "directives" | "unlockWindow">>;
   requireCountersign: boolean;
   /** What the release amounts to: a change here is a generation, nothing else is. */
   fingerprint: string;
@@ -106,7 +109,7 @@ const VARIABLE_NAME = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 /**
  * `name!` required operator text, `name?` end-user text (fenced), `name` optional operator text; `name=default` an
- * optional operator variable with its default (0.3.4), `name~` one the application fills from its own source
+ * optional operator variable with its default, `name~` one the application fills from its own source
  * (`source: runtime`), `name~=default` both. The markers go in one order — `name!~`, `name?~`, then `=default` —
  * and the name is checked against the protocol's grammar, so `name~!` is an error rather than a variable called
  * `name~`. A default on a required or end-user variable is refused here, as the control plane refuses it; so is an
@@ -157,11 +160,38 @@ export function parsePromptFile(relativePath: string, raw: string): DevSlotSpec 
   return { tag, text: content, model: meta.model ?? "claude-sonnet-5", variables, versionId: meta.version ?? `dev_${sha256Prefixed(Buffer.from(content, "utf8")).slice(7, 19)}` };
 }
 
-function walk(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir).sort()) {
+function isDanglingLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function walk(dir: string, out: string[] = [], root = true): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).sort();
+  } catch (error) {
+    // A subfolder removed while it is read (a rename, a checkout) is simply not there; the served folder itself is.
+    if (!root && (error as NodeJS.ErrnoException).code === "ENOENT") return out;
+    throw error;
+  }
+  for (const entry of entries) {
     if (entry.startsWith(".")) continue;
     const path = join(dir, entry);
-    if (statSync(path).isDirectory()) walk(path, out);
+    let isDirectory: boolean;
+    try {
+      isDirectory = statSync(path).isDirectory();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // A prompt file that is a symlink to nothing is still there: read, it is reported as a problem.
+      if (PROMPT_FILE.test(entry) && isDanglingLink(path)) out.push(path);
+      // Anything else that vanished between the listing and the stat (an editor's temp file) is skipped, as the next
+      // read will.
+      continue;
+    }
+    if (isDirectory) walk(path, out, false);
     else if (PROMPT_FILE.test(entry)) out.push(path);
   }
   return out;
@@ -246,6 +276,175 @@ export function promoteRelease(plane: FakeControlPlane, release: DevRelease, ove
   return plane.generation;
 }
 
+/** How often the directory is re-read as a fallback to `fs.watch` (AIR-2268). */
+export const DEV_RESCAN_MS = 500;
+/** How long the directory must be quiet after an event before it is read, and how far apart the two reads that must
+ * agree before a promotion are. */
+export const DEV_DEBOUNCE_MS = 200;
+
+/** A recursive watch on `dir`: `listener` for each change, `onError` if the watcher fails later (Windows reports EPERM
+ * when the watched folder is deleted). */
+export type WatchFn = (dir: string, listener: (name: string | null) => void, onError: (error: Error) => void) => { close(): void };
+
+const nodeWatch: WatchFn = (dir, listener, onError) => {
+  const watcher = watch(dir, { recursive: true }, (_kind, name) => listener(name === null ? null : String(name)));
+  watcher.on("error", onError);
+  return watcher;
+};
+
+export interface DevWatchOptions {
+  dir: string;
+  /** The release as read when serving began. */
+  initial: DevRelease;
+  /** The fingerprint being served now: a read with this fingerprint is never promoted. */
+  served: () => string;
+  /** A settled read whose release differs from the one served: promote it. A throw is logged, never fatal. */
+  promote: (next: DevRelease) => void;
+  log: (event: Record<string, unknown>) => void;
+  /** Injected by tests; `fs.watch(dir, { recursive: true })` otherwise. */
+  watch?: WatchFn;
+  rescanMs?: number;
+  debounceMs?: number;
+}
+
+export interface DevWatcher {
+  close(): void;
+  /** Counters a test can wait on: completed rescans, and settled reloads (two agreeing reads, handled). */
+  readonly stats: { rescans: number; reloads: number };
+}
+
+/**
+ * The directory's hot reload.
+ *
+ * - **Settled reads only.** A watch event starts a debounce. When the directory has been quiet for `debounceMs` it is
+ *   read, and read again `debounceMs` later; only when the two reads agree (the same fingerprint and the same problems)
+ *   are the problems logged and a release whose fingerprint differs from the served one promoted. Reads that disagree
+ *   (a save still being written) start the pair again. So an in-place save written in bursts is promoted once, whole;
+ *   only a writer that pauses for longer than `debounceMs` in the middle of a file can still be read half-written.
+ * - **A fallback for missed events.** `fs.watch` can drop them (AIR-2268), so every `rescanMs` the directory is also
+ *   read. A rescan that finds a different fingerprint or a different set of problems from the last settled read starts
+ *   the same debounce, its read the first of the pair; one that finds the same does nothing and logs nothing. A missed
+ *   event costs at most `rescanMs + debounceMs` (about 700 ms) more than a delivered one.
+ * - **An unchanged fingerprint is never promoted**, on either path.
+ * - **Nothing here stops the server:** a folder that cannot be read is logged once (`read_failed`), a watcher that
+ *   cannot start or fails later is logged (`watch_unavailable`, `watch_failed`) and the rescans carry on alone, and a
+ *   promotion that throws is logged (`promote_failed`). The last generation keeps serving throughout.
+ *
+ * The idle cost is one read of the directory per tick: a readdir per folder, a stat per entry, a read of every prompt
+ * file and release.json, and the release's SHA-256s (one per slot without a `version:`, one for the whole).
+ */
+export function watchDevRelease(options: DevWatchOptions): DevWatcher {
+  const { dir, log } = options;
+  const rescanMs = options.rescanMs ?? DEV_RESCAN_MS;
+  const debounceMs = options.debounceMs ?? DEV_DEBOUNCE_MS;
+  const stats = { rescans: 0, reloads: 0 };
+  const keyOf = (release: DevRelease) => `${release.fingerprint} ${JSON.stringify(release.problems)}`;
+  let lastKey = keyOf(options.initial);
+  let lastReadError: string | null = null;
+  // The read the next one must agree with before anything is acted on; null: none yet.
+  let candidate: string | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  let closed = false;
+
+  const read = (): DevRelease | null => {
+    try {
+      const release = readDevRelease(dir);
+      lastReadError = null;
+      return release;
+    } catch (error) {
+      // The folder itself is gone or unreadable: keep serving the last generation, say so once.
+      const reason = (error as Error).message;
+      if (reason !== lastReadError) log({ event: "read_failed", reason });
+      lastReadError = reason;
+      return null;
+    }
+  };
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(reload, debounceMs);
+  };
+  const reload = () => {
+    timer = null;
+    if (closed) return;
+    const next = read();
+    if (!next) {
+      candidate = null;
+      return;
+    }
+    const key = keyOf(next);
+    if (key !== candidate) {
+      // Not settled yet (or the first read of the pair): read again once the folder has been quiet as long again.
+      candidate = key;
+      schedule();
+      return;
+    }
+    candidate = null;
+    stats.reloads += 1;
+    lastKey = key;
+    for (const problem of next.problems) log({ event: "problem", problem });
+    if (next.slots.length === 0) {
+      log({ event: "kept", reason: "no prompt files; the last generation keeps serving" });
+      return;
+    }
+    if (next.fingerprint === options.served()) return;
+    try {
+      options.promote(next);
+    } catch (error) {
+      log({ event: "promote_failed", reason: (error as Error).message });
+    }
+  };
+  /** Something may have changed: start the pair of reads again (`first`: a read already taken, the first of the pair). */
+  const changed = (first: DevRelease | null = null) => {
+    if (closed) return;
+    candidate = first ? keyOf(first) : null;
+    schedule();
+  };
+
+  let watcher: { close(): void } | null = null;
+  try {
+    watcher = (options.watch ?? nodeWatch)(
+      dir,
+      (name) => {
+        if (name && name.startsWith(DEV_DIR)) return;
+        changed();
+      },
+      (error) => {
+        if (!watcher) return;
+        log({ event: "watch_failed", reason: error.message, rescanMs });
+        const failed = watcher;
+        watcher = null;
+        try {
+          failed.close();
+        } catch {
+          // already closed
+        }
+      },
+    );
+  } catch (error) {
+    log({ event: "watch_unavailable", reason: (error as Error).message, rescanMs });
+  }
+  const rescan = setInterval(() => {
+    // A debounce already running reads the directory itself when it ends.
+    if (closed || timer) return;
+    const now = read();
+    stats.rescans += 1;
+    if (now && keyOf(now) !== lastKey) changed(now);
+  }, rescanMs);
+  rescan.unref();
+
+  return {
+    stats,
+    close() {
+      closed = true;
+      clearInterval(rescan);
+      if (timer) clearTimeout(timer);
+      timer = null;
+      watcher?.close();
+      watcher = null;
+    },
+  };
+}
+
 export async function dev(argv: string[], ctx: Context): Promise<number> {
   const parsed = parse(argv, DEV_OPTIONS);
   if (flag(parsed, "help")) {
@@ -257,7 +456,7 @@ export async function dev(argv: string[], ctx: Context): Promise<number> {
   if (!dir) throw usage("dev takes the directory to serve: airprompter dev ./prompts");
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw usage(`${dir} is not a directory`);
   const target = str(parsed, "environment") ?? "dev";
-  if (target !== "dev" && target !== "staging" && target !== "prod") throw usage("--environment must be dev, staging or prod");
+  if (!TARGET.test(target)) throw usage(TARGET_USAGE);
   const applyPolicy = str(parsed, "apply-policy");
   if (applyPolicy !== undefined && applyPolicy !== "auto" && applyPolicy !== "unlock_required") throw usage("--apply-policy must be auto or unlock_required");
   const leaseSeconds = str(parsed, "lease-seconds") !== undefined ? Number(str(parsed, "lease-seconds")) : undefined;
@@ -294,31 +493,19 @@ export async function dev(argv: string[], ctx: Context): Promise<number> {
   out.line(`Try: AIRPROMPTER_AGENT_KEY=${DEV_API_KEY} airprompter pull --org ${scope.organizationId} --agent ${scope.agentId} --environment ${scope.target} --root ${rootPubPath} --hosted-environment ${scope.target} --base-url ${server.baseUrl} --out ./release.apbundle --plaintext`);
 
   // Hot reload: a change that alters the release is a generation; anything else is not.
-  let timer: NodeJS.Timeout | null = null;
-  let watcher: FSWatcher | null = null;
-  const reload = () => {
-    timer = null;
-    const next = readDevRelease(dir);
-    for (const problem of next.problems) log({ event: "problem", problem });
-    if (next.slots.length === 0) {
-      log({ event: "kept", reason: "no prompt files; the last generation keeps serving" });
-      return;
-    }
-    if (next.fingerprint === release.fingerprint) return;
-    release = next;
-    const generation = promoteRelease(plane, release, overrides);
-    writeFileSync(counterPath, `${generation}\n`);
-    log({ event: "generation", generation, slots: release.slots.map((s) => s.tag), applyPolicy: overrides.applyPolicy ?? release.options.applyPolicy ?? "auto" });
-  };
-  try {
-    watcher = watch(dir, { recursive: true }, (_kind, name) => {
-      if (name && String(name).startsWith(DEV_DIR)) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(reload, 200);
-    });
-  } catch (error) {
-    log({ event: "watch_unavailable", reason: (error as Error).message });
-  }
+  const watcher = watchDevRelease({
+    dir,
+    initial: release,
+    served: () => release.fingerprint,
+    promote: (next) => {
+      // Served only once promoted: a promotion that throws leaves the last release served (and is logged).
+      const generation = promoteRelease(plane, next, overrides);
+      release = next;
+      writeFileSync(counterPath, `${generation}\n`);
+      log({ event: "generation", generation, slots: release.slots.map((s) => s.tag), applyPolicy: overrides.applyPolicy ?? release.options.applyPolicy ?? "auto" });
+    },
+    log,
+  });
 
   out.flush();
   log({ event: "serving", baseUrl: server.baseUrl, generation: plane.generation });
@@ -330,8 +517,7 @@ export async function dev(argv: string[], ctx: Context): Promise<number> {
     process.once("SIGTERM", stop);
     if (exitAfter) setTimeout(stop, Number(exitAfter) * 1000).unref();
   });
-  if (timer) clearTimeout(timer);
-  watcher?.close();
+  watcher.close();
   await server.close();
   log({ event: "stopped", generation: plane.generation });
   return EXIT.ok;

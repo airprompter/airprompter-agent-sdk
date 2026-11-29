@@ -1,0 +1,81 @@
+{
+  "framework": "n8n",
+  "language": "ts",
+  "frameworkVersion": "2.47.2",
+  "packages": {
+    "@airprompter/agent-sdk": "1.0.0-rc.5"
+  },
+  "kind": "root-pin",
+  "note": "With no root passed in, the client verifies against the Production root this build pins, reading the root document from its root URL (<baseUrl>/roots/prod/root.json): the harness's own root does not chain to it, so nothing is served or stored. With the harness's root passed in, the same URL is read and the step serves. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "connection": "hosted"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        }
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 1,
+      "entries": 1
+    },
+    "rows": [],
+    "results": {
+      "steps": [
+        {
+          "error": "NodeOperationError (retryable): AirPrompter could not be reached (refused: root_refused (root_signature_invalid)) and no verified copy is stored for this connection."
+        },
+        {
+          "prompt": "You answer the billing queue for Acme.",
+          "model": "gpt-5",
+          "versionId": "ver_a",
+          "arm": "none",
+          "servedFrom": "network",
+          "inference": {}
+        }
+      ],
+      "rootReads": [
+        "https://api.airprompter.com/roots/prod/root.json"
+      ],
+      "pinnedRoot": "044af6e83353a2ea3758cc3feb3b1b7031c82bda5d6cd9287ba7730363e11793"
+    }
+  }
+}

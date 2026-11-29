@@ -1,0 +1,277 @@
+/**
+ * LangChain middleware: one line in `createAgent`, and the agent runs on the
+ * approved prompt, model and sealed settings, with one request counted as one
+ * run however many model and tool calls it makes. This file translates hooks
+ * to run calls on the contract. It renders nothing, assigns nothing, and reads
+ * no release.
+ *
+ * Middleware has no scope that spans its hooks, so each hook finds its run by
+ * the reference kept in graph state (`airprompter_run_ref`, the one key it
+ * writes, never prompt text). `slots` is one slot, or a map from an agent's
+ * `name` to its slot; the name is the step, and an unmapped name passes
+ * through unmeasured. A nested agent run in a tool joins the run.
+ *
+ * Put `airprompter(...)` last in `middleware`. The list runs outermost first,
+ * so anything listed after it would see the approved text and could send it
+ * to a model the release did not pin. A thrown provider error reaches the
+ * caller as LangChain's `MiddlewareError`, the original in `e.cause`. A resume
+ * after the idle sweep, or on another host, is a new run on the same subject.
+ *
+ * @example
+ * ```ts
+ * import { airprompter } from "@airprompter/agent-sdk/frameworks/langchain";
+ *
+ * const agent = createAgent({ model: "openai:gpt-5", tools, middleware: [airprompter(ap, { slots: "support-reply" })] });
+ * await agent.invoke({ messages }, { context: { airprompter: { subject: userId } } }); // the subject decides the arm
+ * ```
+ */
+
+import { ToolInvocationError, SystemMessage, createMiddleware, initChatModel } from "langchain";
+import { MODEL_PROVIDER_CONFIG, _inferModelProvider } from "langchain/chat_models/universal";
+import type { AgentMiddleware } from "langchain";
+import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
+import { z } from "zod";
+import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, settingsFor } from "./contract.js";
+import type { AgentRuntime, Placement, RunInput, RunSession, SlotInference } from "./contract.js";
+
+export interface AirPrompterMiddlewareOptions {
+  /** The slot every agent runs on, or a map from an agent's `name` to its slot (`default` for the rest). */
+  slots: string | Readonly<Record<string, string>>;
+  /** Builds the run's input from the agent's context and state, by default from `context.airprompter`. Read again before each model call, so tags a classifier step wrote to state reach a later slot. */
+  input?: (context: unknown, state: Record<string, unknown>) => RunInput;
+  /** LangChain hands a middleware only the context keys it declares, so `input` sees only the keys listed here. */
+  contextSchema?: { shape: z.ZodRawShape };
+  /** Likewise for state: the keys `input` reads from it. */
+  stateSchema?: { shape: z.ZodRawShape };
+  /** Maps the release's model id onto a chat model, or an id for `initChatModel`; undefined declines. */
+  modelFor?: (releaseModelId: string, callerModel: unknown) => unknown;
+  /** The agent's clock, for latencies. */
+  now?: () => number;
+}
+
+type Approved = Extract<Placement, { kind: "approved" }>;
+type RuntimeLike = { context?: unknown; configurable?: { thread_id?: unknown } };
+type StateLike = { airprompter_run_ref?: string } & Record<string, unknown>;
+type ModelLike = { model?: string; modelName?: string; lc_kwargs?: Record<string, unknown>; _defaultConfig?: Record<string, unknown>; _llmType?: () => string; constructor: new (fields: Record<string, unknown>) => unknown };
+
+/** Sealed settings a chat model reads only from its constructor (passed as `modelSettings` they never reach the wire), and those it takes per call. */
+const FIELD_KEYS = { temperatureMilli: "temperature", topPBps: "topP", maxOutputTokens: "maxTokens" } as const;
+const CALL_KEYS = { stopSequences: "stop", reasoningEffort: "reasoningEffort" } as const;
+const fieldsOf = (settings: SlotInference) => settingsFor(settings, FIELD_KEYS).values;
+
+function withoutModel(config: Record<string, unknown>): Record<string, unknown> {
+  const { model: _model, ...defaults } = config;
+  return defaults;
+}
+
+/** A release id may name its provider, as `initChatModel` reads it. Worked out without building a model, which needs a key. */
+function parseModelId(id: string): { provider: string | undefined; id: string } {
+  const separator = id.indexOf(":");
+  const prefix = id.slice(0, Math.max(separator, 0));
+  if (prefix in MODEL_PROVIDER_CONFIG) return { provider: prefix, id: id.slice(separator + 1) };
+  return { provider: _inferModelProvider(id), id };
+}
+
+function providerOf(model: ModelLike): string | undefined {
+  const configured = model._defaultConfig;
+  if (!configured) return model._llmType?.();
+  return (configured.modelProvider as string | undefined) ?? _inferModelProvider(configured.model as string);
+}
+
+/** Whether the caller set its own endpoint, as a gateway does. An id no provider claims can only run there. */
+function hasOwnEndpoint(model: ModelLike): boolean {
+  const fields = (model._defaultConfig ?? model.lc_kwargs ?? {}) as { baseURL?: unknown; baseUrl?: unknown; anthropicApiUrl?: unknown; configuration?: { baseURL?: unknown }; clientOptions?: { baseURL?: unknown } };
+  return Boolean(fields.baseURL ?? fields.baseUrl ?? fields.anthropicApiUrl ?? fields.configuration?.baseURL ?? fields.clientOptions?.baseURL);
+}
+
+/** The model that runs this placement. The release's model wins, and approved text never runs on another. */
+async function buildModel(model: ModelLike, placed: Approved): Promise<unknown> {
+  const fields = fieldsOf(placed.settings);
+  const released = parseModelId(placed.model);
+  const configured = model._defaultConfig;
+  const caller = providerOf(model);
+  const sameId = (model.model ?? model.modelName ?? configured?.model) === released.id;
+  if (sameId && Object.keys(fields).length === 0) return model;
+  const keepRoute = () => {
+    // A string-built model keeps its fields in `_defaultConfig`, so rebuilding from `lc_kwargs` would silently drop them.
+    if (configured) return initChatModel(released.id, { ...withoutModel(configured), ...(caller ? { modelProvider: caller } : {}), ...fields } as never);
+    return new model.constructor({ ...model.lc_kwargs, model: released.id, ...fields });
+  };
+  if (sameId) return keepRoute();
+  // An Azure deployment is a private route, and it serves only its own model. Moving off it would send the customer's messages to the public endpoint.
+  if (caller === "azure_openai") throw new Error("model_unresolved");
+  // The caller's key and base URL stay on its own provider, so a gateway is not bypassed.
+  if (released.provider === caller) return keepRoute();
+  if (released.provider === undefined) {
+    if (hasOwnEndpoint(model)) return keepRoute();
+    throw new Error("model_unresolved");
+  }
+  // Another provider takes nothing of the caller's: `_defaultConfig` holds `modelProvider`, and keeping it sent a Claude id down the OpenAI path.
+  return initChatModel(released.id, { modelProvider: released.provider, ...fields } as never);
+}
+
+/** An interrupt or a parent command is control flow on its way up, not a failure. */
+const isBubbleUp = (error: unknown) => (error as { is_bubble_up?: unknown } | null)?.is_bubble_up === true;
+
+/** The `name` given to `createAgent`, which LangChain carries in the run's config: the slot map's key and the step. */
+function agentName(): string | undefined {
+  const name = (AsyncLocalStorageProviderSingleton.getRunnableConfig() as { metadata?: { lc_agent_name?: unknown } } | undefined)?.metadata?.lc_agent_name;
+  return typeof name === "string" ? name : undefined;
+}
+
+type MessageLike = { usage_metadata?: Record<string, unknown> & { input_token_details?: { cache_read?: unknown } }; response_metadata?: { finish_reason?: unknown; stop_reason?: unknown }; tool_calls?: unknown[]; text?: unknown };
+
+/** What one answered call adds to the run: usage (LangChain counts cached tokens inside input_tokens, as OpenAI does), a finish that is an error, the text for checks. */
+function measured(message: MessageLike) {
+  const usage = message.usage_metadata;
+  const errorClass = classifyResult({ stop_reason: message.response_metadata?.finish_reason ?? message.response_metadata?.stop_reason });
+  return {
+    usage: normalizeUsage(usage ? { usage: { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, input_tokens_details: { cached_tokens: usage.input_token_details?.cache_read } } } : undefined),
+    ...(errorClass ? { errorClass } : {}),
+    ...(!message.tool_calls?.length && typeof message.text === "string" ? { outputText: message.text } : {}),
+  };
+}
+
+// The field is unknown, because a schema here would reject the caller's request over a bad subject. `softInput` reads it.
+const contextSchema = z.object({ airprompter: z.unknown().optional() });
+
+/** What is usable from `context.airprompter`. A bad field is dropped, and bad tags end at the session's own check. */
+function softInput(value: unknown): RunInput {
+  const input = (typeof value === "object" && value !== null ? value : {}) as { subject?: unknown; tags?: unknown; variables?: unknown };
+  const isRecord = (field: unknown): field is Record<string, never> => typeof field === "object" && field !== null;
+  const isValue = ([, field]: [string, unknown]) => field === null || ["string", "number", "boolean"].includes(typeof field);
+  return {
+    ...(typeof input.subject === "string" ? { subject: input.subject } : {}),
+    ...(isRecord(input.tags) ? { tags: input.tags } : {}),
+    ...(isRecord(input.variables) ? { variables: Object.fromEntries(Object.entries(input.variables).filter(isValue)) } : {}),
+  };
+}
+
+// Ids only: the run reference names versions and the run, never prompt text (rule 6).
+const stateSchema = z.object({ airprompter_run_ref: z.string().optional() });
+
+export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOptions): AgentMiddleware {
+  const { slots } = options;
+  const now = options.now ?? Date.now;
+  const built = new WeakMap<object, Map<string, Promise<unknown>>>();
+  const unresolved = new Set<string>();
+
+  const inputOf = (runtime: RuntimeLike | undefined, state: StateLike): RunInput => {
+    const threadId = runtime?.configurable?.thread_id;
+    const conversation = typeof threadId === "string" ? { conversationId: threadId } : {};
+    if (options.input) return { ...conversation, ...options.input(runtime?.context, state) };
+    return { ...conversation, ...softInput((runtime?.context as { airprompter?: unknown } | undefined)?.airprompter) };
+  };
+
+  // Rule 3: the run this hook is inside, else get-or-create on the reference in state, with the input, so a run
+  // reopened after a sweep keeps its subject and arm. The middleware is shared across requests and holds no session.
+  const findRun = (state: StateLike, runtime: RuntimeLike | undefined): RunSession => {
+    const current = ap.currentRun();
+    if (current) return current;
+    const { airprompter_run_ref: resume } = state;
+    return ap.openRun({ ...inputOf(runtime, state), ...(resume ? { resume } : {}) });
+  };
+
+  const modelFor = async (model: ModelLike, placed: Approved, run: RunSession, slot: string): Promise<unknown> => {
+    let perPlacement = built.get(model);
+    if (!perPlacement) built.set(model, (perPlacement = new Map()));
+    const key = JSON.stringify([placed.model, placed.settings]);
+    let building = perPlacement.get(key);
+    if (!building) {
+      const viaModelFor = async () => {
+        const chosen = options.modelFor!(placed.model, model);
+        if (chosen === undefined || chosen === null) throw new Error("model_unresolved");
+        return typeof chosen === "string" ? initChatModel(chosen, fieldsOf(placed.settings) as never) : chosen;
+      };
+      perPlacement.set(key, (building = options.modelFor ? viaModelFor() : buildModel(model, placed)));
+    }
+    try {
+      return await building;
+    } catch (error) {
+      perPlacement.delete(key);
+      if (!unresolved.has(`${slot}\0${placed.model}`)) {
+        unresolved.add(`${slot}\0${placed.model}`);
+        ap.log({ event: ADAPTER_EVENTS.modelUnresolved, adapter: "langchain", slot, method: "wrapModelCall", model: placed.model, error: (error as Error).name });
+      }
+      // The slot passes through for the rest of this run, with one error row against the version it could not serve.
+      run.decline(slot, "model_unresolved");
+      return null;
+    }
+  };
+
+  return createMiddleware({
+    name: "AirPrompter",
+    contextSchema: options.contextSchema ? contextSchema.extend(options.contextSchema.shape) : contextSchema,
+    stateSchema: options.stateSchema ? stateSchema.extend(options.stateSchema.shape) : stateSchema,
+    beforeAgent: (state: StateLike, runtime: unknown) => {
+      // Always a new run, or the enclosing one: a resume re-enters at the interrupted node and this hook does not fire.
+      const run = ap.currentRun() ?? ap.openRun(inputOf(runtime as RuntimeLike, state));
+      return { airprompter_run_ref: run.runRef };
+    },
+    wrapModelCall: async (request: never, handler: (request: never) => Promise<never>) => {
+      const { state, runtime, model, modelSettings } = request as unknown as { state: StateLike; runtime?: RuntimeLike; model: ModelLike; modelSettings?: Record<string, unknown> };
+      const run = findRun(state, runtime);
+      const step = agentName();
+      const slot = run.slotFor(slots, step);
+      // An unmapped agent passes through unmeasured.
+      if (slot === undefined) return handler(request);
+      // A custom `input` reads graph state: tags a classifier step set reach a slot not yet placed. Pinned slots stay.
+      if (options.input) {
+        try {
+          const { tags } = options.input(runtime?.context, state);
+          if (tags) run.setTags(tags);
+        } catch {
+          // The caller's function never fails the call.
+        }
+      }
+      const placed = await run.place(slot);
+      if (placed.kind !== "approved") return ap.withRun(run, () => handler(request));
+      const approvedModel = await modelFor(model, placed, run, slot);
+      if (!approvedModel) return ap.withRun(run, () => handler(request));
+      const override = { ...(request as object), model: approvedModel, systemMessage: new SystemMessage(placed.instructions), modelSettings: { ...modelSettings, ...settingsFor(placed.settings, CALL_KEYS).values } };
+      const started = now();
+      const base = { model: placed.model, toolsObserved: true, ...(step ? { step } : {}) };
+      try {
+        const result = await ap.withRun(run, () => handler(override as never));
+        // With `responseFormat` the handler answers { structuredResponse, messages }.
+        const message = ((result as { messages?: unknown[] }).messages?.[0] ?? result) as MessageLike;
+        run.recordModelCall(slot, { ...base, latencyMs: Math.max(0, now() - started), ...measured(message) });
+        return result;
+      } catch (error) {
+        // No `end` here: an outer retry middleware calls this hook again. A failed run reaches the console through the sweep.
+        if (!isBubbleUp(error)) run.recordModelCall(slot, { ...base, latencyMs: Math.max(0, now() - started), errorClass: classifyError(error) });
+        throw error;
+      }
+    },
+    // The reference grows as slots pin, and wrapModelCall cannot write state: saved here, before an approval interrupt.
+    afterModel: (state: StateLike, runtime: unknown) => ({ airprompter_run_ref: findRun(state, runtime as RuntimeLike).runRef }),
+    wrapToolCall: async (request: never, handler: (request: never) => Promise<never>) => {
+      const { state, runtime, toolCall } = request as unknown as { state: StateLike; runtime?: RuntimeLike; toolCall: ConstructorParameters<typeof ToolInvocationError>[1] };
+      const run = findRun(state, runtime);
+      const step = agentName();
+      const slot = run.slotFor(slots, step);
+      const count = (ok: boolean) => slot !== undefined && run.recordToolCall(slot, { ok, ...(step ? { step } : {}) });
+      try {
+        // Inside the run's scope, so a nested agent in this tool joins it.
+        const result = await ap.withRun(run, () => handler(request));
+        count((result as { status?: unknown }).status !== "error");
+        return result;
+      } catch (error) {
+        // A GraphInterrupt tool re-runs on resume, so it is not counted.
+        if (isBubbleUp(error)) throw error;
+        count(false);
+        if (ToolInvocationError.isInstance(error)) throw error;
+        // A plain rethrow here would turn a recoverable tool error fatal. The model sees LangChain's own text.
+        const wrapped = new ToolInvocationError(error, toolCall);
+        wrapped.message = `${error}\n Please fix your mistakes.`;
+        throw wrapped;
+      }
+    },
+    afterAgent: (state: StateLike, runtime: unknown) => {
+      const run = findRun(state, runtime as RuntimeLike);
+      // Inside a scope this agent is nested, and the run belongs to its parent, or to `ap.run`.
+      if (!ap.currentRun()) run.end();
+      return { airprompter_run_ref: run.runRef };
+    },
+  } as never) as unknown as AgentMiddleware;
+}

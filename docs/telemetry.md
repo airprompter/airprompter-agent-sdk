@@ -2,8 +2,9 @@
 
 The runtime never sends a prompt, an answer or an end-user identifier
 anywhere. What leaves the host is one row per minute per dimension set —
-counts, token totals, a 16-bucket latency histogram, error classes, output
-check counts and declared feedback outcomes — written to a local spool and
+run counts, model and tool call counts, token totals and their second
+moments, a 23-bucket latency histogram, error classes, output check counts
+and declared feedback outcomes — written to a local spool and
 uploaded under a short-lived grant to your organization's own prefix.
 The spool is a **public contract** (design D66): any process, in any
 language, can write to it and be picked up by the telemetry daemon
@@ -34,20 +35,131 @@ release: every process loads its own.
 |---|---|---|
 | Location | `<state-dir>/<agentId>/<target>/spool/telemetry/`, 0700; segments 0600 | [`protocol/spool-format.md` › Location and permissions](../protocol/spool-format.md#location-and-permissions) |
 | Segments | `seg-<instanceId>-<epochMinute>-<n>.ndjson`, `.open` until fsync + rename; rotate at the minute, at 1 MiB, or on an oversize line | [Segment files](../protocol/spool-format.md#segment-files); `vectors/spool.json` rotation cases |
-| Rows | `window` (one minute of one dimension set), `refusal` (a control-plane refusal), `dropped` (segments evicted by the disk budget) — each validated against `spool-rows.schema.json` | [Row types](../protocol/spool-format.md#row-types) |
-| Latency | 16 fixed bucket edges every writer uses | `schemas/latency-buckets.json`; `vectors/spool.json` 32 values |
-| Feedback | `outcomes[signal] = {n, sum}` from the declared catalogue only; `goldenPass` is the runtime's own | `schemas/feedback-signals.schema.json`; `vectors/feedback.json` |
-| Never in the spool | prompt text, model output, end-user identifiers, stack traces, application error messages — no field exists for them; unknown fields are dropped and unknown rows quarantined at ingest | [What must never be in the spool](../protocol/spool-format.md#what-must-never-be-in-the-spool) |
+| Rows | `window` (one minute of one dimension set; `count` means runs), `step` (one step of a run, a row of its own), `refusal` (a control-plane refusal), `dropped` (segments evicted by the disk budget) — each validated against `spool-rows.schema.json` | [Row types](../protocol/spool-format.md#row-types) |
+| Latency | 23 fixed bucket edges every writer uses, up to one hour | `schemas/latency-buckets.json`; `vectors/spool.json` |
+| Runs | v5 window rows: `count` is runs, `modelCalls` the calls across them, `agentRun` the runs this slot opened, `tools` the tool counts with no names and `toolsReported` whether they were seen, `callsReportedRuns` how many runs had every model call measured (4.1.0), `tokensSq` the second moments of each run's token totals | [Row types](../protocol/spool-format.md#row-types); `vectors/spool.json` |
+| Feedback | `outcomes[signal] = {n, sum, sumSq}` from the declared catalogue only; `goldenPass` is the runtime's own | `schemas/feedback-signals.schema.json`; `vectors/feedback.json` |
+| Never in the spool | prompt text, model output, end-user identifiers, stack traces, application error messages — no field exists for them; unknown fields are stripped, unknown rows are skipped and counted, and only corruption quarantines a segment at ingest | [What must never be in the spool](../protocol/spool-format.md#what-must-never-be-in-the-spool) |
 | Upload | heartbeat → presigned S3 POST grant (≤ 15 min, ≤ 1 MiB, the instance's own prefix); backoff with full jitter; acknowledged segments deleted (S6); a refused grant is the throttle | [Upload](../protocol/spool-format.md#upload-for-reference-implemented-by-the-telemetry-daemon); `sdk-typescript/test/uploader.test.ts` |
 | Offline | `airprompter export-telemetry` / `import-telemetry` carry the spool as one file, idempotent by key | [The spool over a file](../protocol/spool-format.md#the-spool-over-a-file-t16) |
 | Third-party writers | `examples/spool-writer/` (TypeScript and Python, dependency-free) pass the same vectors | [Writing to the spool without our SDK](../protocol/spool-format.md#writing-to-the-spool-without-our-sdk) |
+
+## Custom outcome names: keep the set small and fixed
+
+`feedback()` takes at most eight names per call under `custom`, each
+matching `^[a-z][a-zA-Z0-9]{0,31}$` and none a catalogue name. Nothing
+bounds how many distinct names a fleet uses over time, and every distinct
+name becomes a key on the window row.
+
+The registry keeps at most **256 outcome names per stored row**: each
+window as it lands, and each 5-minute, hourly and daily rollup. Catalogue
+names (`thumbs`, `accepted`, `rating`, …) always rank first. Custom names
+share what is left, in code-unit order. The names past 256 are dropped from
+that row and counted; the row's runs, tokens, latency and checks still land.
+
+So name what you measure, never which item it was measured on:
+
+```ts
+ap.feedback(runRef, { custom: { upsold: true } });       // one name, forever
+ap.feedback(runRef, { custom: { [`ticket${id}`]: true } }); // a new name per ticket: fills the cap
+```
+
+A flood of names like `ticket1234` fills a busy row's 256 slots, and a
+custom name that sorts after them, such as one a prompt uses as its
+quality signal or a guardrail, loses its numbers for that row. Put the id
+in your own record beside the `runRef` instead.
+
+## Runs and steps from a run session
+
+A run session (`ap.run`, `ap.openRun`, and every framework adapter) adds
+to counters while the run is open and writes nothing until it ends. Then,
+for every slot the run pinned to a version, it writes:
+
+- **one run row** (a `window` row with `count` 1): `modelCalls` the calls
+  on that slot, `tools` its tool calls and failures, its summed tokens, and
+  `latencyMs` the run's wall clock from open to end. `agentRun` is 1 on the
+  first row the run writes and 0 on the rest, so a two-slot run adds 1 to
+  the agent's run total and 1 to each slot's `count`;
+- **one `step` row per named step** (a call or tool recorded with `step`),
+  per status and error class. A call with no step adds to the run row only.
+  Past `STEP_BOUNDS` (64 characters, 32 names a run) a name is `other`.
+
+Every row of one run lands in the minute it ended. `status` is
+`interrupted` when the idle sweep ends a run no record failed, `error`
+with the class `end` carries (or the last model call's), else `ok`. A
+model call that failed and was recovered stays in its step row. A slot
+pinned but never called still writes a run row with `modelCalls: 0`. A
+slot the adapter declined (`model_unresolved`) or whose variables could
+not be filled (`render_missing_variable`) writes one error row against the
+version it could not serve, however many calls tried it. `usageSource` is
+`reported` only when every model call reported its usage and none was still
+open when the run ended.
+
+From protocol 4.1.0 a run row also carries `callsReportedRuns`: 1 when every
+model call of the slot was measured, a slot that made none included, and 0
+when a call reported no usage, was begun (`beginMeasure`, LiteLLM's
+pre-call hook) and had not settled when the run ended, or the slot wrote an
+error row because it declined or could not render. A record that arrives
+after the end is dropped with a log, never a second row, so the call it
+began is what the row can say. A reader therefore tells a run that made no
+model call (`modelCalls: 0`, counted) from one whose call was not measured.
+
+`ap.report` and `ap.observe` outside a run stay one-call runs. Inside a
+run, `ap.observe` on a slot the run pinned folds into that run.
+
+From protocol 3.1.0 the window key carries `usageSource` and
+`toolsReported`, so a `reported` run and an `unavailable` run in one minute
+land in two rows. `toolsReported` is true when the slot's tool calls were
+seen (a tool record, a model call with `toolsObserved: true`, or an
+observation with `toolCalls`), so `tools.calls: 0` then means none ran.
+
+## A run reported by a later step (`reportRun`)
+
+Some hosts render the prompt in one invocation and run the model in
+another: a Zapier or n8n "Get prompt" step returns the text and its
+`runRef`, the platform's own AI step calls the model, and a "Report run"
+step, a separate invocation and maybe another process, gets back the
+`runRef` and what the model step returned. A `render()` outside a run
+writes no row, so that later step is where the run is counted:
+
+```ts
+// "Report run": a fresh on_invoke agent with the same Agent key (or runRefSecret) as "Get prompt".
+await ap.invoke(async () => ap.reportRun(runRef, { inputTokens: 812, outputTokens: 164, latencyMs: 2300 }));
+ap.feedback(runRef, { thumbs: "up" }); // a quality signal, when the step has one
+```
+
+```python
+# Python: the same call and the same rules, as keywords.
+ap.invoke(lambda: ap.report_run(run_ref, input_tokens=812, output_tokens=164, latency_ms=2300))
+```
+
+It writes one ordinary one-call run row (`count` 1, `agentRun` 1,
+`modelCalls` 1) on the slot, version, arm and audience the reference
+carries, never on the release the reporting process holds by then, so
+the rollout gates read its tokens, latency and error on the arm that
+served it. Usage is `reported` when both `inputTokens` and
+`outputTokens` are given (`inputTokens` counts cached tokens too;
+`cachedInputTokens` says how many), else `unavailable`. `error` is an
+error class name, or anything a thrown error could be (an object with a
+`status` or `code`, a message); only the class is written. With no
+`latencyMs` the row takes the time since the minute the prompt rendered,
+an upper bound that includes the platform's queueing.
+
+It is the run's only count: call it once per reference, with or without
+usage. A run whose report never comes is not counted, which keeps a
+failed step from reading as a cheap, healthy run on the arm that failed
+it. A reference from `ap.run` or `openRun` is counted by its session and
+must not be reported here. `reportRun` returns false and writes nothing
+for a reference that does not verify under this agent's keys, a `slot` it
+does not name, a reference with several entries and no `slot`, or a
+count, latency or model out of range.
 
 ## Field → OpenTelemetry GenAI
 
 Window fields follow the OpenTelemetry GenAI semantic conventions where one
 exists, so an OTLP exporter is a renaming, not a redesign. This is the
 mapping the protocol pins (`protocol/vectors/otel-mapping.json`, S13) and
-the bridge ships; it is repeated here so a platform team can read it
+the exporter ships; it is repeated here so a platform team can read it
 without the format:
 
 | Window field | OTel metric / attribute | Note |
@@ -57,10 +169,12 @@ without the format:
 | `tokens.input` / `.cachedInput` / `.output` | sum `airprompter.tokens` by `gen_ai.token.type` = `input` / `cached_input` / `output` | `input` is uncached; OpenAI's `cached_tokens` are split out |
 | `errorClass` | attribute `error.type` | one of the fixed error classes; absent on `ok` |
 | `status`, `usageSource` | attributes `airprompter.status`, `airprompter.usage.source` | `reported` / `estimated` / `unavailable` |
+| `toolsReported` | attribute `airprompter.tools.reported` (boolean) | part of the window key, so two rows of one minute that differ only here export two series |
 | `checks.passed` / `checks.failed` | sum `airprompter.checks` by `airprompter.check.outcome` | declared output checks (`checks.md`) |
-| `outcomes.<signal>.{n,sum}` | sums `airprompter.feedback.count` (monotonic) and `airprompter.feedback.sum` (not) by `airprompter.feedback.signal` | the declared catalogue; a rate is sum / count; `goldenPass` from a golden-set run |
+| `outcomes.<signal>.{n,sum}` (`sumSq` is not exported) | sums `airprompter.feedback.count` (monotonic) and `airprompter.feedback.sum` (not) by `airprompter.feedback.signal` | the declared catalogue; a rate is sum / count; `goldenPass` from a golden-set run |
 | `tag`, `versionId`, `arm` | attributes `airprompter.prompt.tag`, `.version`, `.arm` | the arm is `none` outside a rollout |
 | `sdk` | resource `telemetry.sdk.name` / `telemetry.sdk.version` | a **dimension at ingest**, so a misreporting writer is isolated |
+| a `step` row | none | skipped on purpose: `duration`, `tokens`, `checks` and `feedback` take nothing from a step row, so a segment gives the same metrics with or without them |
 | `instanceId`, `instanceClass` | resource `service.instance.id`; `airprompter.instance.class` | random, persisted; `resident` or `ephemeral` |
 | `refusal` row | sum `airprompter.refusals` by `airprompter.refusal.reason`, `airprompter.generation` (+ `.prompt.tag`) | a render refused |
 | `dropped` row | sums `airprompter.spool.dropped_segments`, `airprompter.spool.dropped_bytes` | the budget's loss, reported |
@@ -79,9 +193,9 @@ every validated segment becomes one OTLP/HTTP JSON
 collector, **never to AirPrompter**. No grant is requested, no key is
 needed; a host with a vendored bundle and no network to AirPrompter still
 exports. The uploader keeps owning the spool (the sweep, the budget, the
-quarantine, delete on ack); the bridge only maps and sends. It is its own
-package, `@airprompter/otel-bridge` (`airprompter_agent_telemetry.otel` in
-Python), depending on core alone; the facade never pulls it in.
+quarantine, delete on ack); the exporter only maps and sends. It is its own
+package, `@airprompter/agent-otel` (`airprompter-agent-otel` in Python), which
+takes the SDK as a peer; the SDK never pulls it in.
 
 Three ways to run it:
 
@@ -94,12 +208,12 @@ airprompterd --org … --agent … --environment prod \
 
 ```ts
 // In-process, the facade:
-import { otlpUploadSink } from "@airprompter/otel-bridge";
+import { otlpUploadSink } from "@airprompter/agent-otel/exporter";
 const ap = await AirPrompterAgent.start({ ..., telemetry: { uploadSink: otlpUploadSink({ endpoint: "http://localhost:4318/v1/metrics", resource: { "service.name": "support-bot" } }) } });
 ```
 
 ```python
-from airprompter_agent_telemetry.otel import OtlpUploadSink
+from airprompter_agent_otel.exporter import OtlpUploadSink
 ap = AirPrompterAgent.start(..., telemetry=TelemetryOptions(upload_sink=OtlpUploadSink(endpoint="http://localhost:4318/v1/metrics", resource={"service.name": "support-bot"})))
 ```
 
@@ -125,16 +239,16 @@ The rules, each a vector:
   sink takes any `exporter` — `@opentelemetry/exporter-metrics-otlp-proto`
   or `-grpc` wrapped in a few lines, or your own — so the protobuf and gRPC
   paths need no code in the SDK.
-- **A sink is a port.** `UploadSink` (`@airprompter/agent-core`) is what
+- **A sink is a port.** `UploadSink` (`@airprompter/agent-sdk/core`) is what
   `SpoolUploader` ships to: `ship(segment) → ok | hold | failed | dropped |
-  too_large`. AirPrompter's sink and the bridge are the two that ship;
+  too_large`. AirPrompter's sink and the exporter are the two that ship;
   yours takes the same validated segments (`sink:` on the uploader,
   `telemetry.uploadSink` on the facade).
 
 Vectors: `protocol/vectors/otel-mapping.json` (generated by
 `protocol/tools/gen_otel_vectors.py` from this prose; both SDKs reproduce it
 byte for byte and `conformance/run.mjs` checks the attribute set),
-`sdk-typescript/test/otelBridge.test.ts`, `sdk-python/tests/test_otel_bridge.py`,
+`sdk-typescript/test/otelExporter.test.ts`, `sdk-python/tests/test_otel_exporter.py`,
 `cli/test/otelDaemon.test.ts` (the daemon against a collector with no key).
 
 ## What the writer does when the disk says no
@@ -145,7 +259,7 @@ counted on the writer (`faults.byCode`, by the filesystem's own code) and
 the rows that could not be kept are said in one `dropped` row the moment
 a write works again — never thrown into your request. Every SDK reaches the
 filesystem through a port, so the same writer runs in your CI over
-`MemoryFs` from `@airprompter/agent-core/testing` (also `@airprompter/agent-sdk/testing`; `airprompter_agent_core.testing` in
+`MemoryFs` from `@airprompter/agent-sdk/testing` (`airprompter_agent.testing` in
 Python): a filesystem you can fill, fail and take files from, with a clock
 you can advance or skew. Our own vectors are those cases — two writers over
 budget, a crash mid-open, no daemon, no grant — and they are the same

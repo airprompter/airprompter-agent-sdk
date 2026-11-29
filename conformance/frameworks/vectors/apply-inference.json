@@ -1,0 +1,103 @@
+{
+  "description": "The sealed inference settings on a direct client's request: `apply_inference(kind, params, inference, accepted)` (Python, `airprompter_agent.runtime.inference`) and `applyInference(kind, params, inference, { accepted })` (TypeScript, `runtime/wrap/inference.ts`) must answer each vector's `expect` exactly: the params sent, the call-site parameters the release replaced (`overridden`), and the settings left off with why (`unsupported`), each list in the settings' order (temperatureMilli, topPBps, maxOutputTokens, stopSequences, reasoningEffort). `accepted`, when present, is every keyword the client's method takes; a vector without it is a client that takes anything (every TypeScript adapter, and a Python method with `**kwargs` or an unreadable signature), so no `client` reason can appear. Hand-written. Today `sdk-python/tests/test_inference.py` and `sdk-typescript/test/inference.test.ts` read this file.",
+  "vectors": [
+    {
+      "name": "chat: settings land as floats over the call site's values, and the older cap goes",
+      "kind": "chat",
+      "params": { "model": "gpt-5", "temperature": 1, "max_tokens": 900 },
+      "inference": { "temperatureMilli": 200, "maxOutputTokens": 400 },
+      "expect": { "params": { "model": "gpt-5", "temperature": 0.2, "max_completion_tokens": 400 }, "overridden": ["temperature", "max_tokens"], "unsupported": [] }
+    },
+    {
+      "name": "chat: a JSON null is unset, not zero",
+      "kind": "chat",
+      "params": {},
+      "inference": { "temperatureMilli": null, "topPBps": 9000 },
+      "expect": { "params": { "top_p": 0.9 }, "overridden": [], "unsupported": [] }
+    },
+    {
+      "name": "chat: an equal value is not a disagreement",
+      "kind": "chat",
+      "params": { "temperature": 0.2, "stop": ["END"] },
+      "inference": { "temperatureMilli": 200, "stopSequences": ["END"] },
+      "expect": { "params": { "temperature": 0.2, "stop": ["END"] }, "overridden": [], "unsupported": [] }
+    },
+    {
+      "name": "responses: no stop parameter; the reasoning effort merges into the call site's object",
+      "kind": "responses",
+      "params": { "reasoning": { "effort": "high", "summary": "auto" } },
+      "inference": { "maxOutputTokens": 800, "stopSequences": ["END"], "reasoningEffort": "low" },
+      "expect": { "params": { "reasoning": { "effort": "low", "summary": "auto" }, "max_output_tokens": 800 }, "overridden": ["reasoning.effort"], "unsupported": [{ "setting": "stopSequences", "reason": "shape" }] }
+    },
+    {
+      "name": "messages: one sampling parameter (temperature goes) and no reasoning effort",
+      "kind": "messages",
+      "params": { "max_tokens": 10 },
+      "inference": { "temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800, "stopSequences": ["\n\nHuman:"], "reasoningEffort": "low" },
+      "expect": { "params": { "max_tokens": 800, "temperature": 0.2, "stop_sequences": ["\n\nHuman:"] }, "overridden": ["max_tokens"], "unsupported": [{ "setting": "topPBps", "reason": "one_sampling_parameter" }, { "setting": "reasoningEffort", "reason": "shape" }] }
+    },
+    {
+      "name": "messages: no sampling parameter beside the call site's thinking block",
+      "kind": "messages",
+      "params": { "thinking": { "type": "enabled", "budget_tokens": 1024 } },
+      "inference": { "temperatureMilli": 200, "maxOutputTokens": 800 },
+      "expect": { "params": { "thinking": { "type": "enabled", "budget_tokens": 1024 }, "max_tokens": 800 }, "overridden": [], "unsupported": [{ "setting": "temperatureMilli", "reason": "thinking" }] }
+    },
+    {
+      "name": "client: a client that refuses temperature gets the call without it, the call site's value too",
+      "kind": "messages",
+      "params": { "model": "claude-haiku-4-5", "max_tokens": 100, "temperature": 0.7, "messages": [] },
+      "inference": { "temperatureMilli": 200, "maxOutputTokens": 800 },
+      "accepted": ["model", "max_tokens", "messages", "system", "stop_sequences", "thinking", "stream"],
+      "expect": { "params": { "model": "claude-haiku-4-5", "max_tokens": 800, "messages": [] }, "overridden": ["max_tokens"], "unsupported": [{ "setting": "temperatureMilli", "reason": "client" }] }
+    },
+    {
+      "name": "client: an empty accepted set refuses every setting the shape has",
+      "kind": "chat",
+      "params": { "model": "gpt-5" },
+      "inference": { "temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800, "stopSequences": ["END"], "reasoningEffort": "low" },
+      "accepted": [],
+      "expect": { "params": { "model": "gpt-5" }, "overridden": [], "unsupported": [{ "setting": "temperatureMilli", "reason": "client" }, { "setting": "topPBps", "reason": "client" }, { "setting": "maxOutputTokens", "reason": "client" }, { "setting": "stopSequences", "reason": "client" }, { "setting": "reasoningEffort", "reason": "client" }] }
+    },
+    {
+      "name": "client: the shape, thinking and one-sampling reasons come first; a setting skipped for them is not also refused",
+      "kind": "messages",
+      "params": { "thinking": { "type": "enabled", "budget_tokens": 1024 } },
+      "inference": { "temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800, "reasoningEffort": "low" },
+      "accepted": ["max_tokens", "thinking"],
+      "expect": { "params": { "thinking": { "type": "enabled", "budget_tokens": 1024 }, "max_tokens": 800 }, "overridden": [], "unsupported": [{ "setting": "temperatureMilli", "reason": "thinking" }, { "setting": "topPBps", "reason": "thinking" }, { "setting": "reasoningEffort", "reason": "shape" }] }
+    },
+    {
+      "name": "client: a keyword no setting covers is the call site's, refused or not",
+      "kind": "messages",
+      "params": { "max_tokens": 10, "temperature": 0.5 },
+      "inference": { "maxOutputTokens": 50 },
+      "accepted": ["max_tokens"],
+      "expect": { "params": { "max_tokens": 50, "temperature": 0.5 }, "overridden": ["max_tokens"], "unsupported": [] }
+    },
+    {
+      "name": "client: an older openai release without max_completion_tokens takes the cap as max_tokens",
+      "kind": "chat",
+      "params": { "model": "gpt-4o", "max_tokens": 900, "messages": [] },
+      "inference": { "maxOutputTokens": 300, "temperatureMilli": 200 },
+      "accepted": ["model", "messages", "max_tokens", "temperature", "stream"],
+      "expect": { "params": { "model": "gpt-4o", "max_tokens": 300, "messages": [], "temperature": 0.2 }, "overridden": ["max_tokens"], "unsupported": [] }
+    },
+    {
+      "name": "client: a Responses client that refuses reasoning leaves the call site's reasoning object off too",
+      "kind": "responses",
+      "params": { "reasoning": { "summary": "auto" } },
+      "inference": { "reasoningEffort": "low", "temperatureMilli": 200 },
+      "accepted": ["temperature", "input"],
+      "expect": { "params": { "temperature": 0.2 }, "overridden": [], "unsupported": [{ "setting": "reasoningEffort", "reason": "client" }] }
+    },
+    {
+      "name": "client: every parameter accepted changes nothing",
+      "kind": "chat",
+      "params": { "temperature": 1 },
+      "inference": { "temperatureMilli": 200, "maxOutputTokens": 800 },
+      "accepted": ["temperature", "max_completion_tokens", "max_tokens"],
+      "expect": { "params": { "temperature": 0.2, "max_completion_tokens": 800 }, "overridden": ["temperature"], "unsupported": [] }
+    }
+  ]
+}

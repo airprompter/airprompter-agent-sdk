@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://airprompter.com/protocol/0.2/heartbeat.schema.json",
+  "$id": "https://airprompter.com/protocol/4/heartbeat.schema.json",
   "title": "AirPrompter heartbeat",
   "description": "One route, one Lambda (D41): an instance reports its state and receives the presigned S3 upload grant for its spool (§9.1). Telemetry bytes never pass through this route. Everything here is content-free by schema: no prompt text, no outputs, no end-user identifiers.",
   "$defs": {
@@ -10,6 +10,8 @@
       "required": [
         "protocol",
         "instanceId",
+        "instanceClass",
+        "heartbeatIntervalSeconds",
         "sdk",
         "syncMode",
         "generation",
@@ -17,7 +19,10 @@
         "storageProtection",
         "catalog",
         "lease",
-        "spool"
+        "spool",
+        "unlockRequestsSeen",
+        "disabled",
+        "applyPolicy"
       ],
       "properties": {
         "protocol": {
@@ -29,7 +34,7 @@
           "pattern": "^[A-Za-z0-9_-]{16,64}$"
         },
         "instanceClass": {
-          "description": "resident: a long-lived process; ephemeral: a serverless invocation or a CI job. Defaults to resident (D57).",
+          "description": "resident: a long-lived process; ephemeral: a serverless invocation or a CI job (D57).",
           "type": "string",
           "enum": [
             "resident",
@@ -52,12 +57,8 @@
           "properties": {
             "name": {
               "type": "string",
-              "enum": [
-                "agent-sdk-typescript",
-                "agent-sdk-python",
-                "airprompter-cli",
-                "airprompterd"
-              ]
+              "pattern": "^[a-z][a-z0-9-]{0,63}$",
+              "description": "The reporting software, as a slug. The SDKs send agent-sdk-typescript, agent-sdk-python, airprompter-cli or airprompterd."
             },
             "version": {
               "type": "string",
@@ -136,7 +137,7 @@
           ]
         },
         "refusal": {
-          "description": "Why the latest manifest (or root document) was refused, when applyState is `refused`. The vocabulary and order are trust-chain.md.",
+          "description": "Why the latest release was refused, when applyState is `refused`: a manifest or bundle that failed the trust chain (M1–M15), or `model_unavailable`. The vocabulary and order are trust-chain.md. The root codes here are the trusted root expiring under a manifest (M1); a root document this instance turned down is `rootRefusal`, never this field (4.3.0).",
           "type": "string",
           "enum": [
             "root_scope_mismatch",
@@ -161,6 +162,30 @@
             "experiment_conflict",
             "model_unavailable"
           ]
+        },
+        "rootRefusal": {
+          "description": "4.3.0: a root document this instance turned down (trust-chain.md › Root metadata, R1–R5) since it last accepted one or started. Root documents only: it never sets applyState or refusal, which speak about releases, so an instance that refused a stale root.json keeps serving and reports the release it serves. `reason` is the latest refusal; `at` is when this instance first refused a root document for that reason, kept while the same reason repeats. Absent when no root document has been refused since the last one accepted (an identical copy of the trusted one counts as accepted).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason",
+            "at"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "enum": [
+                "root_scope_mismatch",
+                "key_id_mismatch",
+                "root_rollback",
+                "root_signature_invalid",
+                "root_expired"
+              ]
+            },
+            "at": {
+              "$ref": "manifest.schema.json#/$defs/timestamp"
+            }
+          }
         },
         "applyPolicy": {
           "description": "S4: the apply policy this host runs under and where it comes from. The policy is the customer's: the first verified manifest pins it (trust-on-first-use), a later manifest may tighten it and never loosen it, and only an operator's act on the host loosens it. `source` is `local` (the process's own setting), `pinned` (store.json, from a manifest), `operator` (set by hand on the host) or `manifest` (nothing pinned yet). When `effective` differs from the console's setting, the fleet view says the setting is advisory on that host.",
@@ -217,7 +242,8 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "models"
+            "models",
+            "variables"
           ],
           "properties": {
             "models": {
@@ -229,7 +255,7 @@
               }
             },
             "variables": {
-              "description": "0.3.4: the variable names this instance can fill from the application's own sources (docs/variables.md) — names only, never values. The seal warns when a pin declares a `source: runtime` variable no live instance can fill.",
+              "description": "the variable names this instance can fill from the application's own sources (docs/variables.md) — names only, never values. The seal warns when a pin declares a `source: runtime` variable no live instance can fill.",
               "type": "array",
               "maxItems": 256,
               "uniqueItems": true,
@@ -349,16 +375,12 @@
           }
         },
         "capabilities": {
+          "description": "The values of SUPPORTED_CAPABILITIES this SDK implements (capabilities.md). A service warns at promote when a fleet cannot read a release. 3.0.0 SDKs send an empty list.",
           "type": "array",
-          "minItems": 1,
-          "maxItems": 16,
+          "maxItems": 32,
           "uniqueItems": true,
           "items": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}$"
-          },
-          "contains": {
-            "const": "audience"
+            "$ref": "manifest.schema.json#/$defs/capability"
           }
         },
         "registration": {
@@ -406,90 +428,33 @@
               }
             }
           }
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "protocol": {
-                "const": "2.0.0"
-              }
-            },
-            "required": [
-              "protocol"
-            ],
-            "type": "object"
-          },
-          "then": {
-            "required": [
-              "capabilities"
-            ],
-            "type": "object"
-          }
         },
-        {
-          "if": {
-            "required": [
-              "capabilities"
-            ],
-            "type": "object"
-          },
-          "then": {
-            "properties": {
-              "protocol": {
-                "const": "2.0.0"
-              },
-              "capabilities": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 16,
-                "uniqueItems": true,
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
-                },
-                "contains": {
-                  "const": "audience"
+        "runCounters": {
+          "description": "Cumulative since the process started, so a retried heartbeat cannot double count. `passthrough` counts runs that wrote no row, by reason (spool-format.md › Run counters). A later minor may add a counter; a value is a count or a map of counts, never free text.",
+          "type": "object",
+          "allOf": [
+            {
+              "$ref": "#/$defs/counterMap"
+            }
+          ],
+          "required": [
+            "passthrough"
+          ],
+          "properties": {
+            "passthrough": {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 64,
+              "patternProperties": {
+                "^[a-z][a-z0-9_]{0,63}$": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
-            },
-            "type": "object"
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "registration"
-            ],
-            "type": "object"
-          },
-          "then": {
-            "required": [
-              "capabilities"
-            ],
-            "properties": {
-              "protocol": {
-                "const": "2.0.0"
-              },
-              "capabilities": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 16,
-                "uniqueItems": true,
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
-                },
-                "contains": {
-                  "const": "audience"
-                }
-              }
-            },
-            "type": "object"
+            }
           }
         }
-      ]
+      }
     },
     "uploadGrant": {
       "description": "A presigned S3 POST policy minted by the grant issuer (§9.1). The policy pins the key prefix, the content-length range, the content type, server-side encryption and the grant id; it expires within 15 minutes.",
@@ -587,69 +552,27 @@
           "description": "The environment's current generation as the origin knows it (S3). A runtime whose edge pointer says less skips the pointer on its next pass and fetches the signed manifest directly: the pointer can be stale or pinned, and it never extends trust.",
           "type": "integer",
           "minimum": 0
-        },
-        "protocol": {
-          "$ref": "manifest.schema.json#/$defs/protocolVersion"
-        },
-        "capabilities": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 16,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}$"
-          },
-          "contains": {
-            "const": "audience"
-          }
         }
+      }
+    },
+    "counterMap": {
+      "description": "Counters by name: a non-negative integer, or a map of the same. A name is an identifier, as the manifest mints it.",
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
-      "allOf": [
-        {
-          "if": {
-            "anyOf": [
-              {
-                "required": [
-                  "capabilities"
-                ],
-                "type": "object"
-              },
-              {
-                "required": [
-                  "protocol"
-                ],
-                "type": "object"
-              }
-            ]
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0
           },
-          "then": {
-            "required": [
-              "protocol",
-              "capabilities"
-            ],
-            "properties": {
-              "protocol": {
-                "const": "2.0.0"
-              },
-              "capabilities": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 16,
-                "uniqueItems": true,
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
-                },
-                "contains": {
-                  "const": "audience"
-                }
-              }
-            },
-            "type": "object"
+          {
+            "$ref": "#/$defs/counterMap"
           }
-        }
-      ]
+        ]
+      }
     }
   }
 }

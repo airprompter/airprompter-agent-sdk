@@ -39,7 +39,7 @@ const root = process.cwd();
 const scope = { organizationId: "org_1", agentId: "agt_split", target: "prod" as const };
 const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"] as const;
 const PACKAGES = ["sdk", ...SATELLITES] as const;
-const SUBPATHS = [".", "./core", "./sync", "./runtime", "./telemetry", "./testing", "./frameworks/contract", "./frameworks/openai", "./frameworks/anthropic", "./frameworks/ai-sdk", "./frameworks/langchain", "./frameworks/steps"];
+const SUBPATHS = [".", "./core", "./sync", "./runtime", "./telemetry", "./testing", "./frameworks/contract", "./frameworks/openai", "./frameworks/anthropic", "./frameworks/ai-sdk", "./frameworks/langchain", "./frameworks/mastra", "./frameworks/steps"];
 /** Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this number on purpose. */
 const AGENT_TS_LINES = 2551;
 type Manifest = { name: string; version: string; private?: boolean; dependencies?: Record<string, string>; peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, { optional?: boolean }>; devDependencies?: Record<string, string>; exports: Record<string, { import: { types: string; default: string }; require: { types: string; default: string } }>; typesVersions: Record<string, Record<string, string[]>>; airprompter: { sizeBudgetBytes: number | Record<string, number> } };
@@ -326,7 +326,7 @@ test("every package carries one version and SDK_VERSION is it; satellites peer o
   assert.equal(cli.private, true, "the CLI ships as signed executables, never on npm");
   assert.deepEqual(manifests.sdk!.dependencies ?? {}, {}, "the SDK has no runtime dependency");
   const peers = manifests.sdk!.peerDependencies ?? {};
-  assert.deepEqual(Object.keys(peers).sort(), ["@anthropic-ai/sdk", "@langchain/core", "ai", "langchain", "openai", "zod"]);
+  assert.deepEqual(Object.keys(peers).sort(), ["@anthropic-ai/sdk", "@langchain/core", "@mastra/core", "ai", "langchain", "openai", "zod"]);
   for (const peer of Object.keys(peers)) assert.equal(manifests.sdk!.peerDependenciesMeta?.[peer]?.optional, true, `${peer} is an optional peer`);
   for (const name of SATELLITES) {
     const manifest = manifests[name]!;
@@ -338,7 +338,7 @@ test("every package carries one version and SDK_VERSION is it; satellites peer o
   }
   ensureBuilt();
   const sizes = JSON.parse(execFileSync(process.execPath, [join(root, "scripts", "size-budget.mjs"), "--json"], { encoding: "utf8" })) as Record<string, { bytes: number; budget: number }>;
-  assert.deepEqual(Object.keys(sizes).sort(), ["agent-otel", "datastore-postgres", "datastore-redis", "datastore-s3", "sdk", "sdk/core", "sdk/frameworks/ai-sdk", "sdk/frameworks/anthropic", "sdk/frameworks/contract", "sdk/frameworks/langchain", "sdk/frameworks/openai", "sdk/frameworks/steps", "sdk/runtime", "sdk/sync", "sdk/telemetry", "sdk/testing"]);
+  assert.deepEqual(Object.keys(sizes).sort(), ["agent-otel", "datastore-postgres", "datastore-redis", "datastore-s3", "sdk", "sdk/core", "sdk/frameworks/ai-sdk", "sdk/frameworks/anthropic", "sdk/frameworks/contract", "sdk/frameworks/langchain", "sdk/frameworks/mastra", "sdk/frameworks/openai", "sdk/frameworks/steps", "sdk/runtime", "sdk/sync", "sdk/telemetry", "sdk/testing"]);
   for (const [name, { bytes, budget }] of Object.entries(sizes)) {
     assert.ok(bytes > 0, `${name} built`);
     assert.ok(bytes <= budget, `${name}: ${bytes} bytes over its ${budget}-byte budget`);

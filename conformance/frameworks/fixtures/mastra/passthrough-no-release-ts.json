@@ -1,0 +1,58 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.82.0",
+  "packages": {
+    "@mastra/core": "1.82.0",
+    "zod": "4.6.7"
+  },
+  "kind": "passthrough",
+  "note": "With nothing verified the agent runs untouched as no_verified_release, on its own instructions and model, and writes no window row.",
+  "release": null,
+  "agent": {
+    "slots": "support.reply",
+    "agents": [
+      {
+        "id": "support",
+        "model": "gpt-4.1"
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "passthrough",
+        "reason": "no_verified_release"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      }
+    ],
+    "rows": [],
+    "runCounters": {
+      "passthrough": {
+        "no_verified_release": 1
+      }
+    }
+  }
+}

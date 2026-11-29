@@ -32,6 +32,7 @@ TypeScript, one package and four beside it, each on the same version:
 | `@airprompter/agent-sdk/frameworks/anthropic` | The Anthropic client adapter. |
 | `@airprompter/agent-sdk/frameworks/ai-sdk` | The AI SDK middleware. |
 | `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware. |
+| `@airprompter/agent-sdk/frameworks/mastra` | The Mastra processor. |
 | `@airprompter/agent-otel/exporter` | The spool as OTLP metrics, to any collector. |
 | `@airprompter/datastore-s3` | A `KvStore` over S3. |
 | `@airprompter/datastore-postgres` | A `KvStore` over Postgres. |

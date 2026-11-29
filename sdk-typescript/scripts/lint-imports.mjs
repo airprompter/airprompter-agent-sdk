@@ -62,6 +62,7 @@ const ADAPTERS = {
   anthropic: ["@anthropic-ai/sdk"],
   "ai-sdk": ["ai", "@ai-sdk/*"],
   langchain: ["langchain", "langchain/*", "@langchain/*", "zod"],
+  mastra: ["@mastra/*"],
 };
 /** Not on the contract yet (AIR-2234): may still reach the runtime and core barrels. */
 const CONTRACT_EXEMPT = new Set(["langchain"]);

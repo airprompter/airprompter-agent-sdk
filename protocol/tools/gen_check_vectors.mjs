@@ -39,6 +39,9 @@ const evaluations = [
   { name: "json_schema: pattern and nullable type", checks: [checks[0]], input: { text: JSON.stringify({ category: "account", confidence: 0.1, ticket: "AB-12" }), outputTokens: 30 } },
   { name: "json_schema: pattern mismatch fails", checks: [checks[0]], input: { text: JSON.stringify({ category: "account", confidence: 0.1, ticket: "ab-12" }), outputTokens: 30 } },
   { name: "json_schema: an integer satisfies number", checks: [checks[0]], input: { text: JSON.stringify({ category: "other", confidence: 1 }), outputTokens: 30 } },
+  // Written as text, never through JSON.stringify, which cannot spell 1.0: every reader parses it as JavaScript does (AIR-2611).
+  { name: "json_schema: a number with a zero fraction is that integer, for type, const and enum (1.0 is 1)", checks: [{ kind: "json_schema", name: "zero-fraction", enabled: true, schema: { type: "object", required: ["n", "m"], properties: { n: { type: "integer", const: 1 }, m: { enum: [2] } } } }], input: { text: '{"n":1.0,"m":2.0}', outputTokens: null } },
+  { name: "json_schema: NaN is not JSON, so the output fails as not_json", checks: [{ kind: "json_schema", name: "number", enabled: true, schema: { type: "object", properties: { n: { type: "number" } } } }], input: { text: '{"n":NaN}', outputTokens: null } },
   { name: "enum: a value outside the set", checks: [checks[1]], input: { text: JSON.stringify({ category: "refund" }), outputTokens: 3 } },
   { name: "enum: the path is missing", checks: [checks[1]], input: { text: JSON.stringify({ kind: "billing" }), outputTokens: 3 } },
   { name: "enum: a nested path and an array index", checks: [{ kind: "enum", name: "first-kind", enabled: true, path: "items.0.kind", values: ["a", "b"] }], input: { text: JSON.stringify({ items: [{ kind: "b" }] }), outputTokens: null } },

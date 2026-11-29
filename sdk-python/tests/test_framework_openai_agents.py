@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import gc
+import importlib
 import inspect
 import json
 import shutil
@@ -522,7 +523,8 @@ def test_approvals_an_interrupted_run_stays_open_and_the_resume_from_a_saved_run
 
 
 def test_a_local_mcp_tool_is_a_function_tool_at_run_time_its_call_is_counted(fx):
-    mcp_types = load("mcp.types")
+    load("mcp")  # skips with the package absent; __import__ of a dotted name answers the top package, so import the submodule itself
+    mcp_types = importlib.import_module("mcp.types")
     ap = fx.start([fx.slot("support", "Approved.", "gpt-a")])
     script = Scripted([{"tools": ["mcp_lookup"]}, {"text": "ok"}])
 

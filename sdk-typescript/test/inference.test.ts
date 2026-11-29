@@ -1,34 +1,48 @@
 /**
  * Protocol 0.3.1 / 0.3.2: the slot's (and a workflow step's) inference
- * settings, applied by `applyInference` and the AI SDK middleware, and
+ * settings, applied by `applyInference` (the AI SDK's in `frameworks/aiSdk.test.ts`), and
  * carried by golden-set invocations.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
-import { publicJwkOf } from "../packages/core/src/protocol/trust.js";
-import { applyInference } from "../packages/runtime/src/wrap/inference.js";
-import { applyAiSdkInference } from "../packages/runtime/src/wrap/aiSdk.js";
-import { inferenceDigestInput, releaseDigest } from "../packages/core/src/protocol/trust.js";
-import { GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, runGoldenSet, type GoldenSet } from "../packages/core/src/golden/index.js";
+import { publicJwkOf } from "../packages/sdk/src/core/protocol/trust.js";
+import { acceptedWithout, applyInference, refusedAtApiVersion, type RequestKind } from "../packages/sdk/src/runtime/wrap/inference.js";
+import { instrument } from "../packages/sdk/src/frameworks/openai.js";
+import { inferenceDigestInput, releaseDigest } from "../packages/sdk/src/core/protocol/trust.js";
+import { GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, runGoldenSet, type GoldenSet } from "../packages/sdk/src/core/golden/index.js";
 import { FakeControlPlane } from "./helpers/controlPlane.js";
-import type { SlotInference } from "../packages/core/src/protocol/types.js";
+import type { SlotInference } from "../packages/sdk/src/core/protocol/types.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
 const tempDir = () => mkdtempSync(join(tmpdir(), "ap-inference-"));
 const full: SlotInference = { temperatureMilli: 200, topPBps: 9000, maxOutputTokens: 800, stopSequences: ["\n\nHuman:"], reasoningEffort: "low" };
 
-test("applyInference: a call to another model is skipped whole; a JSON null is unset; a value the wrapper cannot compare is replaced without a report; the order of reports is the settings' order", () => {
-  const skipped = applyInference("chat", { model: "gpt-5-mini", temperature: 1 }, full, { model: "gpt-5" });
-  assert.equal(skipped.skipped, "model_mismatch");
-  assert.deepEqual(skipped.params, { model: "gpt-5-mini", temperature: 1 });
-  assert.equal(applyInference("chat", { model: "gpt-5" }, full, { model: "gpt-5" }).skipped, undefined);
-  assert.equal(applyInference("chat", {}, full, { model: "gpt-5" }).skipped, undefined, "a call that names no model gets the settings");
+/** The shared vectors (conformance/frameworks/vectors/apply-inference.json): the Python SDK answers the same. */
+const applyVectors = JSON.parse(readFileSync(new URL("../../conformance/frameworks/vectors/apply-inference.json", import.meta.url), "utf8")) as {
+  vectors: Array<{ name: string; kind: RequestKind; params: Record<string, unknown>; inference: SlotInference; accepted?: string[]; expect: { params: Record<string, unknown>; overridden: string[]; unsupported: Array<{ setting: string; reason: string }> } }>;
+};
 
+for (const vector of applyVectors.vectors) {
+  test(`applyInference vector: ${vector.name}`, () => {
+    const frozen = structuredClone(vector.params);
+    const applied = applyInference(vector.kind, vector.params, vector.inference, vector.accepted === undefined ? {} : { accepted: vector.accepted });
+    assert.deepEqual(applied, vector.expect);
+    assert.deepEqual(vector.params, frozen, "params are never mutated");
+  });
+}
+
+test("applyInference: no accepted set never reports a client refusal; accepted takes any iterable", () => {
+  const refused = applyInference("messages", {}, { temperatureMilli: 200 }, { accepted: new Set(["max_tokens"]) });
+  assert.deepEqual(refused.unsupported, [{ setting: "temperatureMilli", reason: "client" }]);
+  assert.deepEqual(applyInference("messages", {}, { temperatureMilli: 200 }).unsupported, []);
+});
+
+test("applyInference: a JSON null is unset; a value the wrapper cannot compare is replaced without a report; the order of reports is the settings' order", () => {
   const nulls = applyInference("chat", {}, { temperatureMilli: null, topPBps: 9000 } as unknown as SlotInference);
   assert.deepEqual(nulls.params, { top_p: 0.9 }, "a null key is absent, not temperature 0");
 
@@ -60,23 +74,7 @@ test("applyInference: Messages takes one sampling parameter and none beside thin
   assert.deepEqual(applyInference("responses", {}, { reasoningEffort: "medium" }).params, { reasoning: { effort: "medium" } });
 });
 
-test("the AI SDK middleware applies the settings through transformParams under the same rules", () => {
-  const applied = applyAiSdkInference({ temperature: 1, maxOutputTokens: 5 }, full, { model: "gpt-5", modelId: "gpt-5" });
-  assert.deepEqual(applied.params, { temperature: 0.2, topP: 0.9, maxOutputTokens: 800, stopSequences: ["\n\nHuman:"] });
-  assert.deepEqual(applied.overridden, ["temperature", "maxOutputTokens"]);
-  assert.deepEqual(applied.unsupported, [{ setting: "reasoningEffort", reason: "shape" }]);
-  assert.equal(applyAiSdkInference({ temperature: 1 }, full, { model: "gpt-5", modelId: "gpt-5-mini" }).skipped, "model_mismatch");
-  // AI SDK 4 (middleware v1) names the cap maxTokens; the release's cap lands there and the call site's is reported.
-  const v1 = applyAiSdkInference({ maxTokens: 5 }, { maxOutputTokens: 800 }, { model: "gpt-5", modelId: "gpt-5", version: "v1" });
-  assert.deepEqual(v1.params, { maxTokens: 800 });
-  assert.deepEqual(v1.overridden, ["maxTokens"]);
-  // Unnamed version: AI SDK 4's call options carry `mode` / `inputFormat`, and say so.
-  const detected = applyAiSdkInference({ mode: { type: "regular" }, inputFormat: "messages", prompt: [] }, { maxOutputTokens: 800 }, { model: "gpt-5", modelId: "gpt-5" });
-  assert.deepEqual(detected.params, { mode: { type: "regular" }, inputFormat: "messages", prompt: [], maxTokens: 800 });
-  assert.deepEqual(applyAiSdkInference({ prompt: [] }, { maxOutputTokens: 800 }, { model: "gpt-5", modelId: "gpt-5" }).params, { prompt: [], maxOutputTokens: 800 }, "AI SDK 5+ call options");
-});
-
-test("0.3.2: a workflow step carries its own settings — in the release digest, on the rendered step, on a wrapped call for that step; a golden invocation carries the slot's", async () => {
+test("0.3.2: a workflow step carries its own settings — in the release digest, on the rendered step, on an instrumented call for that step; a golden invocation carries the slot's", async () => {
   const events: Record<string, unknown>[] = [];
   const stateDir = tempDir();
   const plane = new FakeControlPlane(scope);
@@ -96,14 +94,13 @@ test("0.3.2: a workflow step carries its own settings — in the release digest,
 
   const calls: Record<string, unknown>[] = [];
   const client = { chat: { completions: { create: async (params: Record<string, unknown>) => { calls.push(params); return { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }; } } } };
-  await ap.wrap(client).chat.completions.create({ model: "gpt-5", temperature: 1, messages: [{ role: "system", content: flow.steps[0]!.text }] });
-  assert.equal(calls[0]!.temperature, 0, "the step's own temperature");
+  const openai = instrument(client, ap);
+  await ap.attribute(flow.steps[0]!, () => openai.chat.completions.create({ model: "gpt-5", temperature: 1, messages: [{ role: "system", content: flow.steps[0]!.text }] }));
+  assert.equal(calls[0]!.temperature, 0, "attribute() on a workflow step carries the step's own temperature");
   assert.equal(calls[0]!.max_completion_tokens, 1200);
-  await ap.wrap(client).chat.completions.create({ model: "gpt-5", temperature: 1, messages: [{ role: "system", content: flow.steps[1]!.text }] });
+  await ap.attribute(flow.steps[1]!, () => openai.chat.completions.create({ model: "gpt-5", temperature: 1, messages: [{ role: "system", content: flow.steps[1]!.text }] }));
   assert.equal(calls[1]!.temperature, 1, "a step without settings leaves the call alone");
-  await ap.attribute(flow.steps[0]!, () => ap.wrap(client).chat.completions.create({ model: "gpt-5", temperature: 1, messages: [{ role: "user", content: "unseen" }] }));
-  assert.equal(calls[2]!.temperature, 0, "attribute() on a workflow step carries the step's settings");
-  assert.equal(events.filter((e) => e.event === "wrap_unattributed").length, 0);
+  assert.equal(events.filter((e) => e.event === "adapter_unattributed").length, 0);
 
   // A golden-set invocation is made as production makes the call: the slot's settings ride it.
   const seen: unknown[] = [];
@@ -112,4 +109,16 @@ test("0.3.2: a workflow step carries its own settings — in the release digest,
   assert.deepEqual(seen, [full]);
   await ap.stop();
   rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("an API version from 2026-10-21 refuses every sampling parameter and narrows what the client takes (AIR-2567)", () => {
+  assert.deepEqual(refusedAtApiVersion("2026-10-21"), ["temperature", "top_p", "top_k"]);
+  assert.deepEqual(refusedAtApiVersion(" 2027-01-01 "), ["temperature", "top_p", "top_k"]);
+  for (const version of ["2026-10-20", "2023-06-01", "bedrock-2023-05-31", "", undefined, 20261021]) assert.deepEqual(refusedAtApiVersion(version), [], String(version));
+  assert.equal(acceptedWithout(undefined, [], "messages", { model: "m" }), undefined, "nothing refused: a client that takes anything still does");
+  assert.deepEqual(acceptedWithout(["model", "temperature"], ["temperature"], "messages", {}), ["model"]);
+  const narrowed = acceptedWithout(undefined, refusedAtApiVersion("2026-10-21"), "messages", { model: "m", metadata: {} })!;
+  assert.ok(["model", "metadata", "max_tokens", "stop_sequences"].every((p) => narrowed.includes(p)) && !narrowed.includes("temperature") && !narrowed.includes("top_p"));
+  const applied = applyInference("messages", { model: "m", max_tokens: 10 }, { topPBps: 9000, maxOutputTokens: 50 }, { accepted: narrowed });
+  assert.deepEqual([applied.params, applied.unsupported], [{ model: "m", max_tokens: 50 }, [{ setting: "topPBps", reason: "client" }]]);
 });

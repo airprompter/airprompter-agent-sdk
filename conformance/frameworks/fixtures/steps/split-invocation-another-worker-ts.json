@@ -1,0 +1,225 @@
+{
+  "framework": "steps",
+  "language": "ts",
+  "frameworkVersion": "1.0.0-rc.5",
+  "kind": "split-invocation",
+  "note": "Get prompt and Report run are always two invocations, each a fresh agent. A report on another worker that has stored nothing yet, after AirPrompter published a new version, still lands on the version and arm Get prompt served. A report AirPrompter cannot take is refused as unreachable and recorded nowhere, and its retry lands once.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ],
+        "versionOrdinal": 1,
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 400
+        }
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_1",
+        "tag": "support.reply",
+        "salt": "_____________________w",
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 9000
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 1000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "You answer the {{team}} queue for Acme, kindly.",
+                "versionId": "ver_b",
+                "model": "gpt-5",
+                "variables": [
+                  {
+                    "name": "team",
+                    "required": true,
+                    "trust": "operator"
+                  }
+                ],
+                "versionOrdinal": 2,
+                "inference": {
+                  "temperatureMilli": 200,
+                  "maxOutputTokens": 400
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "releases": {
+    "next": {
+      "slots": [
+        {
+          "tag": "support.reply",
+          "text": "You answer the {{team}} queue for Acme, briefly.",
+          "versionId": "ver_c",
+          "model": "gpt-5",
+          "variables": [
+            {
+              "name": "team",
+              "required": true,
+              "trust": "operator"
+            }
+          ],
+          "versionOrdinal": 3,
+          "inference": {
+            "temperatureMilli": 200,
+            "maxOutputTokens": 400
+          }
+        }
+      ]
+    }
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "publish",
+        "release": "next"
+      },
+      {
+        "op": "reportRun",
+        "run": "a",
+        "storage": "b",
+        "inputTokens": 812,
+        "outputTokens": 96,
+        "latencyMs": 1200
+      },
+      {
+        "op": "getPrompt",
+        "as": "b",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "offline"
+      },
+      {
+        "op": "reportRun",
+        "run": "b",
+        "inputTokens": 50,
+        "outputTokens": 5
+      },
+      {
+        "op": "online"
+      },
+      {
+        "op": "reportRun",
+        "run": "b",
+        "inputTokens": 50,
+        "outputTokens": 5
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 2,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          },
+          "servedFrom": "network"
+        },
+        {},
+        {
+          "reported": true
+        },
+        {
+          "prompt": "You answer the billing queue for Acme, briefly.",
+          "versionId": "ver_c",
+          "arm": "none",
+          "servedFrom": "network"
+        },
+        {},
+        {
+          "error": "unreachable"
+        },
+        {},
+        {
+          "reported": true
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "model": "gpt-5",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "status": "ok",
+        "usageSource": "reported",
+        "tokens": {
+          "input": 812,
+          "output": 96
+        },
+        "latencyMs": {
+          "sum": 1200
+        }
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_c",
+        "arm": "none",
+        "model": "gpt-5",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "status": "ok",
+        "usageSource": "reported",
+        "tokens": {
+          "input": 50,
+          "output": 5
+        }
+      }
+    ]
+  }
+}

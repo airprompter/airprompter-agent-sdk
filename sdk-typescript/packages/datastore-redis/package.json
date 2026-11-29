@@ -1,6 +1,6 @@
 {
   "name": "@airprompter/datastore-redis",
-  "version": "0.3.0",
+  "version": "1.0.0-rc.5",
   "description": "The AirPrompter release datastore over Redis or Valkey: a KvStore with atomic Lua conditional writes and a sorted-set index, for kvReleaseDatastore. Bring your own client (redis, ioredis).",
   "keywords": [
     "airprompter",
@@ -30,9 +30,14 @@
   "types": "./dist/esm/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/esm/index.d.ts",
-      "import": "./dist/esm/index.js",
-      "require": "./dist/cjs/index.js"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     }
   },
   "files": [
@@ -47,11 +52,14 @@
   "airprompter": {
     "sizeBudgetBytes": 30000
   },
-  "dependencies": {
-    "@airprompter/agent-sync": "0.3.0"
-  },
   "publishConfig": {
     "access": "public",
     "provenance": true
+  },
+  "peerDependencies": {
+    "@airprompter/agent-sdk": "1.0.0-rc.5"
+  },
+  "devDependencies": {
+    "@airprompter/agent-sdk": "1.0.0-rc.5"
   }
 }

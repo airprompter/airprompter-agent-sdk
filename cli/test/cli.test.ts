@@ -12,8 +12,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { AirPrompterAgent } from "../../sdk-typescript/packages/sdk/src/agent.js";
-import { publicJwkOf } from "../../sdk-typescript/packages/core/src/protocol/trust.js";
-import type { Bundle } from "../../sdk-typescript/packages/core/src/protocol/types.js";
+import { publicJwkOf } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import type { Bundle } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane, newKey, rootDocument } from "../../sdk-typescript/test/helpers/controlPlane.js";
 import { run } from "../src/cli.js";
 import { EXIT, type Context } from "../src/io.js";
@@ -158,6 +158,50 @@ test("keygen → pull (encrypted) → verify → apply on a clean host → statu
 
   assert.equal(h.all().includes("triage assistant"), false, "no command output carries prompt text");
   rmSync(work, { recursive: true, force: true });
+});
+
+test("pull carries a slot this CLI cannot serve, in the bundle and in the count, and diff still names an open slot", async () => {
+  const { work, plane, rootDocPath, stateDir } = setup();
+  try {
+    const base = plane.slot({ tag: "support.reply", text: "Reply" });
+    const future = { ...plane.slot({ tag: "support.future", text: "From the future" }), requires: ["future_slots"] };
+    const { variables: _variables, ...open } = future;
+    plane.promote([base, open as never]);
+    const h = harness(plane, work);
+    await run(["keygen", "--purpose", "distribution", "--out", join(work, "keys", "prod")], h.ctx);
+    const bundle = join(work, "carried.apbundle");
+    assert.equal(await run(["pull", ...scopeArgs, "--root", rootDocPath, "--distribution-key", join(work, "keys", "prod.pub.json"), "--out", bundle, "--json"], h.ctx), EXIT.ok, h.all());
+    assert.equal(h.json().payloads, 2, "2 of 2 payloads");
+    h.reset();
+    assert.equal(await run(["diff", bundle, ...scopeArgs, "--distribution-key", join(work, "keys", "prod.key.json"), "--state-dir", stateDir, "--json"], h.ctx), EXIT.ok, h.all());
+    assert.ok(h.all().includes("support.future"), "the diff shows the slot");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("pull verifies what it carries: a release it cannot read goes through, bytes it cannot serve are still checked, and a forged manifest costs no payload read", async () => {
+  const { work, plane, rootDocPath } = setup();
+  try {
+    const base = plane.slot({ tag: "support.reply", text: "Reply" });
+    const future = { ...plane.slot({ tag: "support.future", text: "From the future" }), requires: ["future_slots"] };
+    plane.promote([base, future as never], { requiredCapabilities: ["future_slots"] });
+    const h = harness(plane, work);
+    await run(["keygen", "--purpose", "distribution", "--out", join(work, "keys", "prod")], h.ctx);
+    const args = (out: string) => ["pull", ...scopeArgs, "--root", rootDocPath, "--distribution-key", join(work, "keys", "prod.pub.json"), "--out", join(work, out), "--json"];
+    assert.equal(await run(args("capability.apbundle"), h.ctx), EXIT.ok, h.all());
+    plane.payloads.set(future.contentHash, Buffer.alloc(future.byteLength, 1));
+    h.reset();
+    assert.equal(await run(args("tampered.apbundle"), h.ctx), EXIT.refused, "the second check carries too");
+    assert.ok(h.all().includes("payload_hash_mismatch"), h.all());
+    plane.promote([base], { signWith: newKey() });
+    plane.requests.length = 0;
+    h.reset();
+    assert.equal(await run(args("forged.apbundle"), h.ctx), EXIT.refused);
+    assert.equal(plane.requests.some((url) => url.includes("/payloads/")), false, "the envelope comes before the walk");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test("diff names what changes, apply moves the store forward, pull --check reports how far behind a build is with the exit contract", async () => {
@@ -375,37 +419,14 @@ test("usage errors exit 2 with the option named; --json carries the error; the A
   h.reset();
   assert.equal(await run(["pull", "--org", "o", "--agent", "agt_1", "--environment", "prod", "--api-key", "apa_live_x", "--out", "x"], h.ctx), EXIT.usage, "there is no --api-key option");
   h.reset();
-  assert.equal(await run(["verify", "--org", "o", "--agent", "a", "--environment", "qa", "--root", "r", join(work, "nope")], h.ctx), EXIT.usage);
-  assert.ok(h.stderr[0]!.includes("dev, staging or prod"));
+  assert.equal(await run(["verify", "--org", "o", "--agent", "a", "--environment", "Not_A_Slug", "--root", "r", join(work, "nope")], h.ctx), EXIT.usage);
+  assert.ok(h.stderr[0]!.includes("lowercase slug"), "the CLI checks the shape of a stage, not its name");
   h.reset();
   assert.equal(await run(["keygen", "--purpose", "signing", "--out", join(work, "k")], h.ctx), EXIT.usage);
   h.reset();
   assert.equal(await run(["status", "--agent", "agt_1", "--environment", "prod", "--state-dir", join(work, "s"), "--help"], h.ctx), EXIT.ok);
   assert.ok(h.stdout[0]!.startsWith("Usage: airprompter status"));
   rmSync(work, { recursive: true, force: true });
-});
-
-test("pull --tags-only writes the hosted catalogue with a run key: tags, variables, step ids, arms — no payload bytes, no root needed; refusals keep their exit codes", async () => {
-  const { work, plane } = setup();
-  const h = harness(plane, work);
-  const out = join(work, "airprompter.slots.json");
-  assert.equal(await run(["pull", ...scopeArgs, "--tags-only", "--base-url", "https://run.test", "--out", out, "--json"], h.ctx), EXIT.refused, "nothing promoted yet");
-  assert.equal(h.json().reason, "nothing_promoted");
-  h.reset();
-  plane.promote([plane.slot({ tag: "support.triage", text: PROMPT_TEXT, variables: [{ name: "team", required: true, trust: "operator" }, { name: "ticket", required: true, trust: "end_user" }] })]);
-  assert.equal(await run(["pull", ...scopeArgs, "--tags-only", "--base-url", "https://run.test", "--out", out, "--json"], h.ctx), EXIT.ok, h.all());
-  const printed = h.json();
-  assert.equal(printed.generation, 1);
-  assert.deepEqual(printed.slots, ["support.triage (prompt, 2 vars)"]);
-  const written = JSON.parse(readFileSync(out, "utf8")) as { kind: string; slots: Array<{ tag: string; variables: unknown[] }>; experiment: unknown };
-  assert.equal(written.kind, "airprompter-hosted-catalogue");
-  assert.deepEqual(written.slots.map((s) => s.tag), ["support.triage"]);
-  assert.equal(readFileSync(out, "utf8").includes("triage assistant"), false, "no payload text in the catalogue");
-  assert.ok(plane.requests.every((u) => u.includes("/slots")), "only the catalogue was asked for");
-  h.reset();
-  const bad = harness(plane, work, { AIRPROMPTER_AGENT_KEY: "apr_wrong" });
-  assert.equal(await run(["pull", ...scopeArgs, "--tags-only", "--base-url", "https://run.test", "--out", out, "--json"], bad.ctx), EXIT.refused);
-  assert.equal(bad.json().reason, "unauthorized");
 });
 
 test("S4: the apply policy is the host's — apply pins on first use, a later update file may tighten and never loosen, `policy set` is the operator's act, status says which", async () => {

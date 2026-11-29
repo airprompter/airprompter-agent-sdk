@@ -7,38 +7,72 @@ content-free telemetry to a local spool. Nothing AirPrompter runs is on
 your request path; with the network gone, the last verified release keeps
 serving.
 
-Python 3.10+, `cryptography` and `httpx`. The same protocol, the same
+Python 3.10+, `cryptography` and `httpx` (behind the SDK's own `Transport`: `transport=` takes any
+callable from `HttpRequest` to `HttpResponse`). The same protocol, the same
 conformance vectors and the same on-disk store as the TypeScript SDK — a
 store one SDK wrote is a store the other (and the `airprompter` CLI) opens.
 
 ```bash
-pip install airprompter-agent            # + [openai] [anthropic] [litellm] [kms] [vault] [keyring]
+pip install "airprompter-agent==1.0.0rc5"   # extras: [openai] [anthropic] [litellm] [kms] [vault] [keyring]
 ```
 
 ## Packages
 
-Install what you use. The SDK is five distributions released in lockstep
-(one version; the facade exact-pins its siblings), mirroring the
-TypeScript packages one for one:
+One install. Everything below is in the one distribution; you import the part
+you use. The tree mirrors the TypeScript SDK's subpaths.
 
-| Distribution | Import package | Install it alone when | Depends on |
-| --- | --- | --- | --- |
-| `airprompter-agent-core` | `airprompter_agent_core` | You need the protocol without any I/O: verify a manifest or a key set, canonical JSON, arm assignment and the ramp walk, render a template, run output checks or a golden set, open a bundle, the telemetry row schemas, the control-plane client, the port protocols. Nothing here opens a file, a socket or a thread at import. The CI kit is `airprompter_agent_core.testing`. | — |
-| `airprompter-agent-sync` | `airprompter_agent_sync` | Your CI pulls and verifies releases (`sync_once`), or a host holds them in the encrypted slot store and decides when they apply (`SlotStore`, the apply policy and its windows, the customer's datastore). Key providers are its extras: `[kms]`, `[vault]`, `[keyring]`. | core |
-| `airprompter-agent-runtime` | `airprompter_agent_runtime` | Your application renders and assigns over a release **it already holds** — a bundle you loaded, a release from the store or a datastore row — with no store or network of its own (`BundleRelease` + `ReleaseResolver`); the provider wrappers (`wrap_client`, `observe_call`); the hosted-execution client (`ManagedAgent`). | core |
-| `airprompter-agent-telemetry` | `airprompter_agent_telemetry` | Your own instrumentation writes the content-free spool (`SpoolWriter`, `DirectorySink` / `MemorySink`) and ships it under a grant (`SpoolUploader`, or to any `UploadSink`); `airprompter_agent_telemetry.otel` sends the windows to your OpenTelemetry collector instead (`OtlpUploadSink`, `spool_rows_to_otlp`) — no grant, no Agent key. | core |
-| `airprompter-agent` | `airprompter_agent` | One install with today's `AirPrompterAgent`: the facade over the four, every public name re-exported, `airprompter_agent.integrations.*` for the openai / anthropic / LiteLLM clients. | all four |
+```bash
+# With a satellite, pin each one to the same version:
+pip install "airprompter-agent==1.0.0rc5" "airprompter-datastore-s3==1.0.0rc5" "airprompter-agent-otel==1.0.0rc5"
+```
 
-The direction is fixed and linted (`tools/lint_imports.py`): core imports
-nothing of ours; the three clients import core and never each other; the
-facade imports the clients. `tests/test_package_split.py` pins the edge
-set and proves the runtime alone renders over a bundle — the same vectors
-as the TypeScript `packageSplit.test.ts`.
+<!-- release-candidate -->
+This is a release candidate for 1.0.0: pin every distribution exactly.
+Unpinned, `airprompter-agent` installs 0.5.0, which cannot read a 3.0.0
+manifest, and an unpinned datastore installs 0.5.0, which brings the old split
+packages in beside this one. An exact pin takes the candidate without opening
+prereleases on every dependency, which `--pre` does, and `uv pip install`
+resolves the same pins with no flag.
+<!-- /release-candidate -->
+
+| Import | Use it when |
+| --- | --- |
+| `airprompter_agent` | `AirPrompterAgent`, its options and results, and the run's types (`RunSession`, `Placement`, `AgentRuntime`, `RunInput`). Everything else is reached through a layer, and `import airprompter_agent.core` loads no agent. |
+| `airprompter_agent.frameworks.openai`, `.anthropic`, `.litellm` | The openai and anthropic clients (sync and async) and LiteLLM as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). The frameworks are extras, imported by nothing else. |
+| `airprompter_agent.frameworks.langgraph` | A chat model for a LangGraph graph wired by hand ([LangGraph](#langgraph)). Outside the 1.0 promise for now. |
+| `airprompter_agent.frameworks.contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
+| `airprompter_agent.core` | You need the protocol without any I/O: verify a manifest or a key set, canonical JSON, arm assignment and the ramp walk, render a template, run output checks or a golden set, open a bundle, the telemetry row schemas, the control-plane client, the port protocols. |
+| `airprompter_agent.sync` | Your CI pulls and verifies releases (`sync_once`), or a host holds them in the encrypted slot store and decides when they apply (`SlotStore`, the apply policy and its windows, the customer's datastore). Key providers are extras: `[kms]`, `[vault]`, `[keyring]`. |
+| `airprompter_agent.runtime` | Your application renders and assigns over a release **it already holds**: a bundle you loaded, a release from the store or a datastore row, with no store or network of its own (`BundleRelease` from `.core` + `ReleaseResolver`); the run session, `observe_call` and the `ap.attribute` scope. |
+| `airprompter_agent.telemetry` | Your own instrumentation writes the content-free spool (`SpoolWriter`, `DirectorySink` / `MemorySink`) and ships it under a grant (`SpoolUploader`, or to any `UploadSink`). |
+| `airprompter_agent.testing` | The kit a customer's CI imports: `MemoryFs`, `FakeClock`. Never loaded by the runtime. |
+
+Each layer's `__all__` is what 1.0 promises: [docs/stability.md](../docs/stability.md)
+says what is inside the promise and what is not, and
+`tests/test_package_shape.py` pins every name.
+
+Everything runs on your systems.
+
+Beside it, separate distributions only where a dependency footprint earns one.
+Each pins `airprompter-agent` to the same version, so an environment holds one
+copy:
+
+| Distribution | Use it when |
+| --- | --- |
+| `airprompter-agent-otel` | Your OpenTelemetry collector takes the windows instead of AirPrompter: `airprompter_agent_otel.exporter` (`OtlpUploadSink`, `spool_rows_to_otlp`), no grant, no Agent key. |
+| `airprompter-datastore-s3`, `-postgres`, `-redis` | Your own datastore carries releases to your runtimes. |
+
+The direction is fixed and linted (`tools/lint_imports.py`): `core` imports
+nothing of ours; `sync`, `runtime` and `telemetry` import `core` and never each
+other; the agent imports those; a layer is reached only through its package,
+never one of its modules. `tests/test_package_shape.py` pins the edge set and
+proves the runtime renders over a bundle with no agent: the same vectors as the
+TypeScript `packageShape.test.ts`.
 
 ```python
-# The runtime alone, over a bundle committed beside the code: no store, no daemon, no network.
-from airprompter_agent_core import BundleRelease, trusted_root_from_pinned_key
-from airprompter_agent_runtime import ReleaseResolver
+# The runtime over a bundle committed beside the code: no store, no daemon, no network.
+from airprompter_agent.core import BundleRelease, trusted_root_from_pinned_key
+from airprompter_agent.runtime import ReleaseResolver
 
 root = trusted_root_from_pinned_key(purpose="platform", environment="prod", pinned_root=PINNED_ROOT_JWK)
 loaded = BundleRelease.load(bundle=json.load(open("release.apbundle")), root=root, scope=scope, now=now_iso())  # raises BundleReleaseRefused
@@ -48,25 +82,28 @@ if outcome.ok:
     r = runtime.render(outcome.slot, {"team": "Billing", "ticket": ticket_text})  # Rendered(text, model, version_id, arm, generation, run_ref, tag)
 ```
 
-Development: `python tools/install_dev.py` installs the five editable in
-dependency order; `python tools/build_all.py` builds every sdist and wheel
-into one `dist/`; `python tools/version_lockstep.py --set X.Y.Z` bumps them
-together.
+Development: `python tools/install_dev.py` installs the five distributions
+editable; `python tools/build_all.py` builds every sdist and wheel into one
+`dist/`; `python tools/version_lockstep.py --set X.Y.Z` bumps them together.
 
 ## Quick start
 
 ```python
 import os
+from openai import OpenAI
 from airprompter_agent import AirPrompterAgent
-from airprompter_agent.integrations.openai import chat_completion
+from airprompter_agent.frameworks.openai import instrument
 
+openai = OpenAI()
 ap = AirPrompterAgent.start(
     organization_id="org_…",
     agent_id="agt_…",
     target="prod",
     api_key=os.environ["AIRPROMPTER_AGENT_KEY"],   # an Agent key (distribution kind); omit to run fully offline
-    root={"pinned": {"kty": "EC", "crv": "P-256", "x": "…", "y": "…"}},  # the environment's root key, from your Agent's Settings tab
-    sync={"mode": "resident", "poll_seconds": 30, "edge_pointer_url": "https://…/g/<token>/generation.json"},
+    # AirPrompter's production root key. The signing keys under it are read from
+    # https://api.airprompter.com/roots/prod/root.json, and used only if they verify against this key.
+    root={"pinned": {"kty": "EC", "crv": "P-256", "x": "hYhEFO-xyNoWyt5x0BgshEmNXPN1_mzDLISlT4nTDzE", "y": "OTbj5sdj8qKiIPzCsrdD297_vlNqahPTZWGgoa9cOtE"}},
+    sync={"mode": "resident", "poll_seconds": 30},
     models={"gpt-5": {"provider": "openai"}},   # what this process can call: reported on every heartbeat, never verified
 )
 
@@ -74,15 +111,40 @@ r = ap.prompt("support.triage").render(team="Billing", ticket=user_message)
 # observe() times the call, reads `usage` off the provider's response (OpenAI, Anthropic, Bedrock — dicts or SDK
 # objects), classifies a failure into the closed error set, and returns the result unchanged.
 reply = ap.observe(r, lambda: openai.chat.completions.create(model=r.model, messages=[{"role": "system", "content": r.text}, {"role": "user", "content": user_message}]))
-# …or wrap the client once and change nothing at the call site: the call is attributed to the render whose text it carries.
-openai = ap.wrap(OpenAI())
-reply = openai.chat.completions.create(model=r.model, messages=[{"role": "system", "content": r.text}, {"role": "user", "content": user_message}])
-# …or the explicit helper, which places the rendered text for you:
-reply = chat_completion(ap, r, openai, messages=[{"role": "user", "content": user_message}])
+# …or let an adapter place the approved text, model and settings for you (see "Use with your framework"):
+client = instrument(OpenAI(), ap, slot="support.triage")
+with ap.run(subject=user_id, variables={"team": "Billing", "ticket": user_message}):
+    reply = client.chat.completions.create(model="gpt-5", messages=[{"role": "user", "content": user_message}])
 # …or report by hand:
-ap.report(tag=r.tag, version_id=r.version_id, arm=r.arm, model=r.model, status="ok", latency_ms=812, tokens={"input": 400, "output": 90})
+ap.report(tag=r.tag, artifact_id=r.artifact_id, version_id=r.version_id, arm=r.arm, model=r.model, status="ok", latency_ms=812, tokens={"input": 400, "output": 90}, tool_calls={"calls": 2, "errors": 0})
 ap.feedback(r.run_ref, thumbs="up")
 ```
+
+`tests/test_readme_quick_start.py` runs this block as written against the
+fake control plane, so it is the code that works.
+
+**The root.** `root["pinned"]` is the trust anchor: a release is served
+only if it verifies under that key. The key alone does not name the signing
+keys under it, so the agent reads the root document too, and for
+AirPrompter's own roots it knows where: production (above, key id
+`044af6e83353a2ea3758cc3feb3b1b7031c82bda5d6cd9287ba7730363e11793`) at
+`https://api.airprompter.com/roots/prod/root.json`, and AirPrompter's dev
+deployment (key id
+`86267aa3dc49005a0c1474d5c9c06bd7e1d0e835da715a864c1eca706545df91`, with
+`"hosted_environment": "dev"`) at
+`https://api.airprompter.dev/roots/dev/root.json`. Copy the key into your
+source, as above; `HOSTED_ROOTS` in `airprompter_agent.core` holds the same
+keys, for comparison. `hosted_environment` names AirPrompter's deployment,
+never your app's `target`. Any other root (the local registry
+`airprompter dev` prints, or your own service) has no default: add
+`sync={"root_url": "https://<your service>/roots/<env>/root.json"}`. A
+start that would sync without one raises `AgentStartError`
+(`invalid_options`) saying so, rather than start and never verify a
+release; with a vendored bundle or a datastore it starts and logs
+`root_url_missing`, since only the keys they carry verify. An explicit
+`root_url` always wins. A runtime that never syncs (no `api_key`, or
+`sync.mode` `"offline"`) needs no root URL. The document is read with its
+ETag, so an unchanged root costs one 304.
 
 `render()` never touches AirPrompter's network. A variable declared `end_user` is
 fenced (`<ticket>…</ticket>`) so the model sees where untrusted input
@@ -101,10 +163,38 @@ coroutine functions need `await ….render_async()`. `ap.prompt(tag).needs()`
 and `ap.status().variables` name what no source fills. See
 [docs/variables.md](../docs/variables.md).
 
-Async applications use `await ap.observe_async(r, lambda: client.messages.create(...))`
-(and `chat_completion_async` / `messages_create_async`). Everything else
+Async applications use `await ap.observe_async(r, lambda: client.messages.create(...))`,
+and an instrumented `AsyncOpenAI` / `AsyncAnthropic` places with `place_async`. Everything else
 is synchronous and thread-safe; resident mode runs its sync, heartbeat and
 update-window timers on daemon threads.
+
+### One request, one run
+
+An agent that calls several prompts, tools and steps for one request runs them
+inside one run, so the request counts once and each slot stays on one version:
+
+```python
+with ap.run(subject=user_id) as run:                # or `async with`; an exception ends the run with its class
+    placed = run.place("support.reply")             # `await run.place_async(...)` awaits coroutine sources too
+    if placed.kind != "approved":                   # never raises: your own prompt and model run unchanged
+        reply = call_model(own_prompt, own_model)
+    else:
+        reply = call_model(placed.instructions, placed.model)
+        run.record_model_call("support.reply", step="agent", model=placed.model, latency_ms=812, usage=normalize_usage(reply))
+    run.record_tool_call("support.reply", step="tools", ok=True)   # safe from a worker thread
+    ref = run.run_ref                               # one reference, one entry per slot the run used
+ap.feedback(ref, thumbs="up")                       # files on every entry; `slot=` names one
+ap.explain(ref)                                     # the entries, or None for a reference that does not verify
+```
+
+At the end, each slot the run pinned writes one run row and a row per named
+step. `ap.prompt`, `ap.workflow` and `ap.observe` inside the block join the
+run. The current run lives in a context variable: a thread does not inherit it,
+so hand `run` to the worker or run it in `contextvars.copy_context()`.
+`run.end(interrupted=True)` parks a run until `ap.open_run(resume=ref)` picks it
+up. A run with no activity for `run_idle_timeout_ms` (default 15 minutes) ends
+on its own; a run resumed after that, or on another host, counts as a second
+run on the same arm.
 
 ## What happens at start
 
@@ -123,8 +213,11 @@ update-window timers on daemon threads.
    process that reads a bundle from a database column holds the
    distribution key, so keep that column as private as the key.
 3. With still nothing, one synchronous sync runs — the only time the SDK
-   waits on the network. If that fails too, `start()` raises
-   `AgentStartError("no_verified_release")` — or `"store_newer"` when
+   waits on the network. If that fails too, the agent starts at generation
+   0 and logs `started_without_release` with the control plane's answer:
+   every `run.place` passes through to your own prompt, and `prompt()`
+   raises `AgentStartError("no_verified_release")` at its first render.
+   `start()` raises `"store_newer"` when
    `store.json` was written by a newer package than this one (S8,
    `protocol/store-format.md`: N and N-1 are read, N is written, an older
    file migrates on first write, a newer one is refused naming its
@@ -164,7 +257,7 @@ update-window timers on daemon threads.
    `unlock_required`** and nothing active — a first production release,
    or a restart whose active slot is unusable beside a staged one. The
    host starts with nothing to serve (`generation` 0, `apply_state`
-   `awaiting_unlock`, `healthz()` failing, logged `awaiting_first_unlock`),
+   `awaiting_unlock`, `healthz()` degraded, logged `awaiting_first_unlock`),
    heartbeats `{"active": 0, "staged": N}`, keeps syncing, and answers
    `unlock()`, the window, or the `on_staged` hook; `prompt()` refuses with
    the staged generation named until then. The unlock is yours to give,
@@ -175,9 +268,7 @@ instances never wake a Lambda), `on_invoke` (serverless: `ap.invoke(fn)`
 syncs before and after the handler; telemetry goes to a memory sink you
 drain with `ap.drain_memory_sink()` at invocation end), `offline` (no
 `api_key`: serve the store, the datastore or the bundle, never call home).
-`daemon` was removed in 0.3.0 and is refused with
-`AgentStartError("invalid_options")`: the host's `airprompterd` ships
-telemetry only and never serves a release.
+The host's `airprompterd` ships telemetry only and never serves a release.
 
 Telemetry and the host's daemon (`protocol/daemon.md`): the spool goes to
 `TelemetryOptions(spool_dir=…)`, else `AIRPROMPTER_SPOOL_DIR`, else the
@@ -204,8 +295,13 @@ another process already running on the same store keeps what it loaded.
 
 Every process is its own instance (S6): `ap.instance_id` is minted at
 start, never the store's; N workers are N instances in the fleet view and
-N writers into one spool. `run_ref`s parse across workers because their key
-is the store's.
+N writers into one spool. `run_ref`s parse across workers and across hosts
+because their key derives from what instances of one agent and target share:
+`run_ref_secret`, else `api_key`, so a fleet needs no new setting.
+`run_ref_previous_secrets` keeps refs minted before a rotation working. A host
+with neither (offline, or a datastore runtime holding only a distribution key)
+falls back to the store's id, which works on that one store only, and logs
+`run_ref_key_store_scoped` once. Set `run_ref_secret` to fix it.
 
 The policy is the host's, not the manifest's (S4). The first manifest a
 host verifies pins `applyPolicy` in `store.json`; a later manifest may
@@ -250,6 +346,12 @@ unlocks it. ``ap.golden()`` runs the active release's sets on demand.
 ``JudgeRubric``) on your model and files only ``judgeScore`` / ``flagged``
 — ``protocol/golden-sets.md``.
 
+Judging comes from your side. Keep `run_ref` beside your own record and later
+call `ap.feedback(run_ref, thumbs="up")` or `rating=4` (1 to 5) from any process
+holding the same run reference secret or Agent key: the signals join the run's
+window. A middleware option that gives a client the thumbs or the 5-star rating
+to send is planned, and has no API yet.
+
 `models` is the catalogue the console shows under Settings › Models and the
 gate a release must pass at seal. A release may mark a slot's model
 **required**; a process whose `models` lacks it refuses that release
@@ -260,9 +362,10 @@ refused over a model.
 A `disable` directive (a Freeze from the console) is honoured from any
 manifest whose signature verifies — even one left staged — and
 `render()` raises `RenderRefusedError("disabled")` until the next
-verified manifest lifts it. A lapsed lease degrades (keeps serving,
-reports it) or halts (`RenderRefusedError("lease_expired")`) per the
-manifest's `onLeaseExpiry`.
+verified manifest lifts it. A lapsed lease means the agent is stale: it
+keeps serving the last verified release, reports it (`healthz` degrades with
+`lease_expired`, the spool carries one `lease_expired` refusal row), and never
+stops a render.
 
 ## Key providers
 
@@ -273,7 +376,7 @@ host as a finding instead of hiding it.
 | Provider | `storageProtection` | Extra |
 |---|---|---|
 | `file_key(path)` (default: `store.key` beside the store, 0600) | `file_key` | — |
-| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install airprompter-agent[kms]` |
+| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install "airprompter-agent[kms]==1.0.0rc5"` |
 | `vault(transit_key)` — HashiCorp Vault transit | `vault` | `[vault]` |
 | `os_keystore()` — Keychain / Credential Locker / Secret Service | `os_keystore` | `[keyring]` |
 | `custom_key_provider(wrap=…, unwrap=…)` | `custom` | — |
@@ -281,91 +384,215 @@ host as a finding instead of hiding it.
 `SlotStore.rotate_key(provider)` re-wraps the DEK under a new provider
 without re-encrypting a payload.
 
-## Managed mode
+## Automatic dial-up
 
-Or no SDK of ours at all: the `openai` / `anthropic` clients pointed at
-`https://<run>/v1/agents/{agentId}/openai` (or `…/anthropic`) with a run key
-and `model="slot:support.triage"` — the mapping in
-[`protocol/compatible-endpoints.md`](../protocol/compatible-endpoints.md).
+A rollout in AirPrompter waits at each step until it is cleared: by a
+person's click on the Rollout page, or by AirPrompter's evidence check
+when the agent opted in to automatic dial-up. The signed plan rides the
+manifest once; what clears a step is a small unsigned **hold** per
+experiment, the highest plan step a host may serve. It reaches this
+process three ways: the edge pointer, the manifest answer's
+`x-agent-holds` header, and the datastore edge record the puller writes.
+The SDK keeps the newest read from any of them, and moves to step k+1
+only on a read made after step k+1's start whose hold allows it. A
+silent, late or unreachable registry keeps the host on its current step,
+serving; nothing a hold says moves a host past its signed plan, and a
+run already in progress keeps its version until it ends. The rule is
+[`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-420).
 
-Feedback works the same way hosted: keep `result.run_ref` beside your own
-record and later call `agent.feedback(run_ref, accepted=True, rating=4)` from
-any process holding the run key.
+Automatic walking is on by default. To keep a host from walking any plan
+further on its own, switch it off in your code, at start or while running:
 
-No store, no models, no keys of your own: `ManagedAgent.start(agent_id=…, target=…, api_key=<run key>, base_url=<run route>)`,
-then `agent.run("support.triage", {"team": "Billing", "ticket": text}, subject="user-42")`
-or `for delta in agent.stream(...)`. The subject is hashed with the
-experiment's salt here and never sent.
+```python
+ap = AirPrompterAgent.start(**options, auto_advance="off")
+ap.set_auto_advance("on")  # or flip it later
+```
 
-## Provider wrappers
+Off, each experiment stays on the step this process was serving and never
+walks further; switching off never drops a host to a lower step. An
+experiment it never served serves the arm weights its signed manifest
+states (the step AirPrompter sealed). A retreat (`disable`) still lands. `ap.status().ramps[i]` shows the
+step served (`-1`: the arms' own weights) and `holdGated`.
 
-**`ap.wrap(client)` (D65)** returns the same `openai` / `anthropic` client
-(sync or async) with its public model-call methods observed — a proxy,
-never a patched internal, and no import of the provider package (they are
-optional extras). Each call is timed, its usage and finish reason read off
-the response or the stream as it goes by, the slot's declared checks run
-on the text here, and one content-free observation filed. Nothing the
-wrapper does can fail the call: an unattributed call passes straight
-through (logged `wrap_unattributed`) and a stream a consumer abandons
-reports what was seen.
+## Use with your framework
 
-| Client | Observed methods | Streams |
+Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every adapter does the same job: it asks the
+run for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost.
+The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`): nothing else imports it.
+
+| Framework | Import | One line |
 | --- | --- | --- |
-| `openai` (`OpenAI` / `AsyncOpenAI`) | `chat.completions.create` / `.parse` / `.stream()`, `responses.create` / `.parse` / `.stream()`, `beta.chat.completions.parse` | `stream=True` (usage from the last chunk — pass `stream_options={"include_usage": True}`); the `.stream()` context managers through `get_final_completion()` / `get_final_response()`, else the helper's `current_completion_snapshot` when the block closes |
-| `anthropic` (`Anthropic` / `AsyncAnthropic`) | `messages.create`, `messages.stream()`, `beta.messages.*` | `stream=True` (usage from `message_start` + `message_delta`); `messages.stream()` through `get_final_message()`, else `current_message_snapshot` when the block closes |
-| LiteLLM | `AirPrompterLiteLLMCallback(ap)` on `litellm.callbacks` | attributed by `metadata=litellm_metadata(rendered)` or by the messages' text |
+| `openai` (`OpenAI` / `AsyncOpenAI`) | `airprompter_agent.frameworks.openai` | `openai = instrument(OpenAI(), ap, slot="support.reply")` |
+| `anthropic` (`Anthropic` / `AsyncAnthropic`) | `airprompter_agent.frameworks.anthropic` | `anthropic = instrument(Anthropic(), ap, slot="support.reply")` |
+| LangChain (`create_agent`) | `airprompter_agent.frameworks.langchain` | `create_agent(model, tools, middleware=[airprompter(ap, slots="support.reply")])`, listed last |
+| LangGraph, a hand-built graph | `airprompter_agent.frameworks.langgraph` | `model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots="support.reply")` ([below](#langgraph)) |
+| LiteLLM | `airprompter_agent.frameworks.litellm` | inside `ap.run`: `measure_call(run, slot, lambda: litellm.completion(**litellm_params(placed), ...))`; outside: `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]` with `metadata=litellm_metadata(rendered)` |
 
-`with_raw_response` / `with_streaming_response` surfaces and any method
-not in the table are the client's own and are not observed.
+```python
+from openai import OpenAI
+from airprompter_agent.frameworks.openai import instrument
 
-**The release's inference settings (protocol 0.3.1 / 0.3.2).** A prompt
-version declares how its model is called — temperature, top-p, the output
-cap, stop sequences, reasoning effort — and the release seals those with
-the text (`rendered.inference`, integers on the wire: `temperatureMilli`
-200 is 0.2, `topPBps` 9000 is 0.9; a workflow step carries its own). A
-wrapped call attributed to that render goes out with the release's values:
-`temperature`, `top_p`, `max_completion_tokens` / `max_output_tokens` /
-`max_tokens`, `stop` / `stop_sequences`, `reasoning_effort` /
-`reasoning.effort` (the Responses `reasoning` object is merged, its other
-members kept). A call site that wrote a different value is told once —
-`wrap_inference_overridden` names the parameters — never failed. The
-settings go only on a call to the release's model: a call that names
-another model keeps its own parameters (`wrap_inference_model_mismatch`),
-since settings sealed for one model are refused by another. A setting the
-call cannot carry is reported, not sent (`wrap_inference_unsupported`, with
-a reason): a stop sequence on Responses or a reasoning effort on Messages
-(`shape`); on Anthropic Messages, which takes one sampling parameter,
-temperature goes and top-p does not (`one_sampling_parameter`), and neither
-goes beside a `thinking` block the call site set (`thinking`). A LiteLLM
-callback sees a call after the fact, so pass
-`**litellm_inference(rendered)` to `litellm.completion` (OpenAI chat
-names). Instrumentation that calls a provider itself uses
-`apply_inference(kind, params, inference, model=…)` (exported from
-`airprompter_agent_runtime` and `airprompter_agent`); a golden-set `invoke`
-receives `inference` so the activation gate samples as production does.
+openai = instrument(OpenAI(), ap, slot="support.reply")
+with ap.run(subject=user_id):
+    reply = openai.chat.completions.create(model="gpt-5", messages=[{"role": "user", "content": question}])
+# the system message is the approved text, on the release's model and settings: one run row
+```
 
-**Which render a call belongs to.** In order: an enclosing
-`with ap.attribute(rendered):` block (a `contextvars` variable, so it
-follows `await`s and threads started with a copied context); else a
-request text — `system`, `instructions`, then each message's string or
-`text` parts — that is exactly one of the last 256 renders (matched by
-SHA-256; the registry keeps hashes and dimension names, never a prompt);
-else the call is unattributed and passed through. The request's `model`
-names the window.
+What every adapter does, the same as in TypeScript:
 
-The explicit helpers remain: `airprompter_agent.integrations.openai`
-(`chat_completion`, `responses_create`, async twins) and
-`airprompter_agent.integrations.anthropic` (`messages_create`, async twin)
-place the rendered text for you and call `ap.observe` by name. Each imports
-its library lazily; none is required to install the SDK. The wrapper suites
-run against clients shaped like the real ones in CI and against the latest
-`openai`, `anthropic` and `litellm` releases weekly
-(`.github/workflows/wrap-latest.yml`; `WRAP_LIVE=1 python -m pytest
-tests/test_wrap_live.py` locally).
+- **The approved text goes in the system position.** Chat Completions: a leading `system` or `developer` message is
+  replaced, or one is prepended. Responses: `instructions`. Messages: `system` (your own `system` blocks, with any
+  `cache_control`, are replaced whole). The caller's arguments are never mutated.
+- **The release's model wins, or the slot declines.** A call that names the release's model, or none, runs on it. A
+  call that names another model needs `model_for(release_model_id, caller_model)` (an Azure deployment, a Bedrock id, a
+  gateway alias); without it the slot declines for the run (`model_unresolved`, logged once, one error row against that
+  version) and the call goes out exactly as you wrote it.
+- **The sealed settings go on the call** under the provider's own names (`temperature`, `top_p`, the output cap, `stop`
+  / `stop_sequences`, the reasoning effort); a value the call site set differently is replaced and logged
+  (`adapter_inference_overridden`), a setting the call cannot carry is reported, not sent
+  (`adapter_inference_unsupported`). On the `openai` and `anthropic` clients that includes a keyword the installed
+  release no longer takes (`anthropic` 2.14 dropped `temperature` and `top_p`), and on `anthropic`, every sampling
+  setting when the client sends API version `2026-10-21` or later (2.14's default, or an `anthropic-version` you set in
+  `default_headers` or a call's `extra_headers`): it is left off with reason `client` and the call goes out. Every
+  setting left off is logged once per slot, method and model, with its reason and the client's version
+  (`clientVersion`). `litellm_params` sends a Claude model one sampling parameter (the temperature, never `top_p`
+  beside it), logged once per slot and model through `logger=ap.log` or the registered `AirPrompterLiteLLMCallback`.
+  Whether a model takes a value is the provider's answer.
+- **Troubleshooting: a sealed setting the model refuses.** AirPrompter refuses a release whose sealed settings its
+  model is known to refuse, at seal and at promote (AIR-2564). A model its table does not know yet can still refuse
+  one, and the call fails with the provider's own error, which the SDK cannot prevent: `anthropic.BadRequestError`,
+  `openai.BadRequestError`, or LiteLLM's `UnsupportedParamsError`. Seal the version without that setting.
+- **When nothing can be served,** your own prompt and model run, untouched, and nothing is measured.
+- **One request is one run.** Inside `ap.run(...)` every call joins that run; with none open, each call is a one-call
+  run that ends when the response or the stream settles. Consume a stream inside the `with` block.
+- **Nothing the adapter does fails your call.**
+
+The direct clients: with a slot, stream with `create(stream=True)`; a `.stream()` helper passes through unmeasured (one
+`adapter_stream_helper_unmeasured` log), as in TypeScript. Without a slot the client only measures, inside
+`with ap.attribute(rendered):` where you placed the text yourself: a call to the release's model (or naming none) gets
+that model and the sealed settings and is observed; a call to another model with no `model_for` goes out unchanged and
+is not observed. A call with neither a slot nor a scope passes through unobserved (`adapter_unattributed`, once per
+method). Nothing guesses which prompt a call belongs to from its text. Every adapter logs the same events
+(`ADAPTER_EVENTS`), each with `adapter`, `slot` and `method`; pass the agent's clock as `now` when you replay recorded
+runs.
+
+### LangChain
+
+```python
+from langchain.agents import create_agent
+from airprompter_agent.frameworks.langchain import airprompter
+
+agent = create_agent(ChatOpenAI(model="gpt-5"), tools=tools, middleware=[airprompter(ap, slots="support.reply")])
+result = agent.invoke({"messages": messages}, context={"airprompter": {"subject": user_id}})
+ap.feedback(result["airprompter_run_ref"], {"thumbs": "up"})
+```
+
+One user request is one run however many model and tool calls it makes, and the whole run stays on one version. The
+run reference is in the result and in checkpoints under `airprompter_run_ref`, the one key the middleware writes
+(never prompt text). `slots` is one slot, or a map from each agent's `name` to its slot (`"default"` for the rest): an
+agent the map does not name passes through unmeasured, and the name is the run's step. A nested agent invoked in a
+tool, with the same middleware, joins the run; it never ends it.
+
+- **List it last in `middleware`.** The first entry is outermost: listed before `ModelFallbackMiddleware`, a fallback
+  model would receive the approved text, which the release never pinned to it. Listed last, it re-places on every
+  attempt, so a retry or a fallback runs the release's model.
+- **The run's input** comes from `context["airprompter"]` (`subject`, `tags`, `variables`; LangChain's `thread_id`
+  stands in for the subject's conversation). `input=lambda context, state: RunInput(...)` replaces it; it is read again
+  before each model call, so a tag a classifier step wrote to graph state reaches a later slot's variant rule.
+- **The model:** the release's model wins, built from yours where it can keep your key and endpoint (the same
+  provider, or your own gateway); another provider's model is built with `init_chat_model`, keyed from that provider's
+  environment. `model_for=lambda release_model_id, caller_model: ...` answers a chat model or an id; None declines. A
+  model that cannot be built leaves the request untouched (`model_unresolved`, one error row per run, logged once).
+- **The sealed settings** go on as `model_settings` (`temperature`, `top_p`, `max_tokens`, `stop`, `reasoning_effort`),
+  over your constructor's values.
+- **Use `ainvoke` with an async variable source.** Sync `invoke` runs sync sources only and starts no event loop: an
+  async one makes that slot pass through as `variables_unfilled`.
+- **Errors:** a provider error is raised as is (LangChain does not wrap it in Python) and reaches the row with its class
+  when the idle sweep ends the run; a retry that succeeds does not fail the run. A tool error ends exactly as it does
+  without AirPrompter and counts as a failed tool call.
+- **Interrupts:** a pause and a resume in the same process are one run. A resume after the idle sweep, or on another
+  host, is a new run on the same subject: it keeps its arm and counts again.
+
+**LiteLLM: the callback cannot measure a call made inside `ap.run`.** LiteLLM logs a call after it returns (on a
+thread pool, or a logging worker for async calls), usually after the run has ended, and an ended run takes no more
+records. Inside a run, measure the call where you make it:
+
+```python
+from airprompter_agent.frameworks.contract import measure_call
+from airprompter_agent.frameworks.litellm import litellm_params
+
+with ap.run(subject=user_id) as run:
+    placed = run.place("support.reply")
+    if placed.kind == "approved":
+        messages = [{"role": "system", "content": placed.instructions}, *history]
+        reply = measure_call(run, "support.reply", lambda: litellm.completion(messages=messages, **litellm_params(placed)), model=placed.model)
+    else:
+        reply = litellm.completion(model=own_model, messages=history)  # nothing to serve: your own prompt and model
+```
+
+(`litellm_params(placed)` is the release's model and sealed settings; `measure_call` is from the adapter contract,
+outside the 1.0 promise.) `measure_call` settles when the call returns, so for `stream=True` it would miss the stream's
+usage: for a stream, pass `metadata=litellm_metadata((run, slot))` and consume it inside the run (below). The callback, `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]`, is for calls made
+outside any run, with `metadata=litellm_metadata(rendered)`: each is a one-call row. It reads only
+`metadata["airprompter"]`: the slot's tag and a signed run reference, which is the authority (a reference that does
+not verify, or names no entry for that tag, files nothing; a call sent under another model is not counted). If you do
+pass `metadata=litellm_metadata((run, slot))` inside a run, a record that reaches the live run is recorded into it and
+one that arrives after the run ended is dropped with one `adapter_late_record` log: the run is counted once, and that
+call's tokens and latency are not measured. The row says so: the callback's pre-call hook opens the call on the run,
+so a run that ends before its log is written as not measured (`callsReportedRuns` 0, protocol 4.1.0), never as a run
+that made no call. Use `measure_call` or the run's metadata for a call, never both. A prompt
+rendered inside `ap.run` carries that run's reference, so `litellm_metadata(rendered)` there behaves
+as `(run, slot)` does. A call you send under another id for the release's model (a deployment, a Bedrock id, a Router
+model group) names it: `litellm_metadata((run, slot), model=sent_id)`; LiteLLM's stripped provider prefix still matches.
+
+**Coming from an earlier candidate?** The wrapped clients, the explicit helpers, the old integrations package and the
+match on rendered text are gone; the [CHANGELOG](../CHANGELOG.md) entry for this release maps each one to its adapter.
+To keep placing the text yourself, leave out `slot` and call inside `with ap.attribute(rendered):`. An Azure deployment
+or a gateway alias whose id is not the release's needs `model_for`, or nothing is measured.
+
+Tested against clients shaped like the real ones in CI, and held to the recorded conformance fixtures
+(`conformance/frameworks`) with the real `openai`, `anthropic`, `litellm` and `langchain` at their pinned versions in CI and at
+their newest releases weekly (`.github/workflows/wrap-latest.yml`; `WRAP_LIVE=1 python -m pytest
+tests/test_frameworks_live.py` locally). **Writing an adapter:** `airprompter_agent.frameworks.contract` is the contract (`acquire_run`,
+`choose_model`, `settings_for`, `measure_call` / `begin_measure`, `ADAPTER_EVENTS`, the run types); it is outside the
+1.0 promise. See [CONTRIBUTING.md › Adding a framework adapter](../CONTRIBUTING.md#adding-a-framework-adapter).
+
+### LangGraph
+
+A graph you wired by hand has no middleware list, so AirPrompter is its chat model. Wrap the model you already use, use
+the wrapper wherever the graph used the model, and put `ap.run` around the invocation. Nothing else in the graph changes.
+
+```python
+from langchain_openai import ChatOpenAI
+from airprompter_agent.frameworks.langgraph import airprompter_chat_model
+
+model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots={"research": "support.research", "draft": "support.draft"})
+researcher = model.bind_tools(tools)  # your nodes call researcher and model; edges and ToolNode stay as they are
+with ap.run(subject=user_id):
+    out = graph.invoke({"messages": messages})  # one run, a step row per node
+```
+
+- **Slots by node.** `slots` is one slot for every node, or a map from node name to slot (`"default"` for the rest). The
+  node name is the step. An unmapped node passes through unmeasured, on your own prompt.
+- **What changes on the call.** The approved text replaces the first system message, or goes first. The release's
+  model runs: yours when the ids match, the same provider's on your client's key and endpoint when they do not, or what
+  `model_for(release_model_id, your_model)` answers (None declines). Sealed settings go on the call over your model's
+  own. `bind_tools` and `with_structured_output` bind on the release's model at call time.
+- **Sync and async.** `invoke` and `stream` place with `place`, so a coroutine variable source cannot run there and the
+  slot passes through as `variables_unfilled`; use `ainvoke` or `astream` with one.
+- **One run.** Inside `ap.run`, every model call in the graph is one run; with none open, each call is its own run,
+  logged once as `run_scope_missing`. Consume `graph.stream` inside `ap.run`; in `messages` mode the tokens are the
+  bare model's.
+- **Tools** are counted from the tool results after the last AI message each model call receives, once per
+  `tool_call_id`. A tool batch no model call follows is not counted.
+- **Interrupts.** A graph that pauses owns its run: `run = ap.open_run(input)`, `with ap.with_run(run):
+  graph.invoke(...)`, then `run.end()`, or on `__interrupt__` `run.end(interrupted=True)`; resume under
+  `ap.open_run(RunInput(..., resume=run.run_ref))` and end that. After the idle sweep or on another host the resume is
+  a new run on the same subject. AirPrompter writes nothing into graph state.
 
 ## Parity with the TypeScript SDK
 
-Same protocol version (`0.3.4`), same vectors, same store layout. The
+Same protocol (4.x, `protocol/VERSION`), same vectors, same store layout. The
 conformance suite (`tests/test_protocol_vectors.py`, `tests/test_spool.py`)
 runs every vector the TypeScript SDK runs, and `tests/test_interop.py`
 opens a store the TypeScript SDK wrote (encrypted A slot, spool segment,
@@ -384,8 +611,7 @@ a `run_ref` minted there).
 | Telemetry daemon (`daemon.md`): `daemon.json` discovery, segment manifests, the hand-over both ways | ✓ | ✓ (same vectors) |
 | Apply control: update window (DST-safe), `on_staged` hook, Freeze precedence, heartbeat | ✓ | ✓ (`zoneinfo`) |
 | `observe()`: OpenAI / Anthropic / Bedrock usage, error classes | ✓ | ✓ + SDK objects, async variant |
-| Managed mode (catalogue, run, stream, typed refusals, 429 retry) | ✓ | ✓ |
-| Variable sources (`variables`, `needs()`, `status().variables`, fenced by the stricter trust, workflow steps, managed fill) | ✓ (`renderAsync`) | ✓ (`render()` runs plain callables on threads; `render_async()` awaits coroutine functions) |
-| Provider wrappers | `ap.wrap()` for openai / Anthropic, AI SDK middleware | `ap.wrap()` for openai / anthropic (sync + async), explicit helpers, LiteLLM callback |
-| Spool upload on hosts | `airprompterd` uploads every writer's segments under that writer's own report (T26, 0.3.0); with no live daemon the runtime uploads its own (S5) | ✓ (`SpoolUploader`, `upload_now()`, `TelemetryOptions(upload=False)`) |
+| Variable sources (`variables`, `needs()`, `status().variables`, fenced by the stricter trust, workflow steps) | ✓ (`renderAsync`) | ✓ (`render()` runs plain callables on threads; `render_async()` awaits coroutine functions) |
+| Framework adapters on one contract (`frameworks/contract`) | openai, Anthropic, Vercel AI SDK, LangChain | openai, anthropic (sync + async), LiteLLM callback, LangChain (sync + async) |
+| Spool upload on hosts | `airprompterd` uploads every writer's segments under that writer's own report (T26); with no live daemon the runtime uploads its own (S5) | ✓ (`SpoolUploader`, `upload_now()`, `TelemetryOptions(upload=False)`) |
 | Serverless flush under the runtime's own grant (`flushTelemetry`, `requestUploadGrant`) | ✓, awaited before `invoke()` returns (S5) | ✓ (`flush_telemetry()`, `request_upload_grant()`, `TelemetryOptions(flush="background")` opt-out) |

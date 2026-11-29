@@ -1,35 +1,40 @@
 # AirPrompter Agent SDK
 
-Client-side software for **AirPrompter Team Agents**: the SDKs, CLI, telemetry
-daemon and wire protocol that let an application owned by you (or by a company you
-work with) run prompts and workflows that were approved in AirPrompter —
-behind your own firewall, on your own model keys, with a local copy that
-survives restarts and works offline.
+**Progressive delivery for agents.** Add AirPrompter to the agent you already
+built, in the framework you already use, and it runs the prompt, model and
+settings your team approved in AirPrompter, keeps each run on one version
+while a new one ramps up, and reports tokens, latency, errors and feedback per
+run. This repository is the client side of **AirPrompter Team Agents**: the
+SDKs, framework adapters, CLI, telemetry daemon and wire protocol that let an
+application owned by you (or by a company you work with) run approved prompts
+and workflows behind your own firewall, on your own model keys, with a local
+copy that survives restarts and works offline.
 
-AirPrompter is the control plane: it holds approved versions, seals them
-into signed releases, and decides what a target *may* run. Your runtime is
-the data plane: it pulls, verifies, stores encrypted, decides *when* a
-release goes live, calls the model, and reports content-free measurements.
+AirPrompter holds approved versions, seals them into signed releases, and
+decides what a target *may* run. Your runtime pulls, verifies, stores
+encrypted, decides *when* a release goes live, calls the model, and reports
+content-free measurements.
 Nothing in AirPrompter can open a connection to you, read your end-user
 content, or make bytes live on a locked runtime.
 
-> Status: **protocol 0.3.4** (`protocol/v0.3.4`); `sdk-typescript/` builds
-> its five packages and passes every vector but is not yet published to
-> npm. Follow the repository for the first SDK release.
+> Status: **protocol 4.2.0** (`protocol/v4.2.0`) and **SDK 1.0.0-rc.5**<!-- release-candidate -->, a release candidate for 1.0.0<!-- /release-candidate -->.
+> One SDK release publishes five lockstep npm packages and five lockstep
+> PyPI distributions through the repository release workflow.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
 | [`protocol/`](protocol/) | The wire contract: JSON Schemas for manifests, bundles, key-sets, directives and telemetry windows; the **spool format** any instrumentation can write; the assignment-hash specification; conformance vectors; OpenAPI for the customer routes. Versioned independently of the SDKs. |
-| [`sdk-typescript/`](sdk-typescript/) | Five packages for Node 20+, one version, released in lockstep: `@airprompter/agent-core` (the protocol, pure), `-sync` (pull, the encrypted A/B slot store, the apply policy, the daemon client), `-runtime` (render and assign over a release you hold, the provider wrappers, hosted mode), `-telemetry` (the spool and its uploader), and `@airprompter/agent-sdk` (the facade, `AirPrompterAgent`). Optional beside them: `@airprompter/otel-bridge`, and `@airprompter/datastore-s3`, `-postgres`, `-redis` — your own datastore carrying releases to your runtimes ([docs/datastore.md](docs/datastore.md)). Install what you use. |
-| [`sdk-python/`](sdk-python/) | The same five for Python 3.10+: `airprompter-agent-core`, `-sync`, `-runtime`, `-telemetry` and `airprompter-agent`, plus the optional `airprompter-datastore-s3`, `-postgres` and `-redis` (the same tables, keys and objects as the TypeScript adapters). Same protocol, same conformance vectors; wrappers for the `openai`, `anthropic` and LiteLLM clients. |
-| [`protocol/compatible-endpoints.md`](protocol/compatible-endpoints.md) | Hosted mode without any SDK of ours: the OpenAI and Anthropic SDKs pointed at `…/v1/agents/{agentId}/{openai\|anthropic}` with `model: "slot:<tag>"` — the mapping, what is refused, the answer shapes. |
+| [`sdk-typescript/`](sdk-typescript/) | One package for Node 20+, `@airprompter/agent-sdk`: the agent (`AirPrompterAgent`) at the root and its parts behind subpaths, `/core` (the protocol, pure), `/sync` (pull, the encrypted A/B slot store, the apply policy, the daemon client), `/runtime` (render and assign over a release you hold, the provider wrappers), `/telemetry` (the spool and its uploader), `/testing` (the CI kit) and `/frameworks/langchain`. Optional beside it, one version, each taking the SDK as a peer: `@airprompter/agent-otel`, and `@airprompter/datastore-s3`, `-postgres`, `-redis` — your own datastore carrying releases to your runtimes ([docs/datastore.md](docs/datastore.md)). |
+| [`sdk-python/`](sdk-python/) | The same for Python 3.10+: one distribution, `airprompter-agent`, with `airprompter_agent.core`, `.sync`, `.runtime` and `.telemetry`, plus the optional `airprompter-agent-otel` and `airprompter-datastore-s3`, `-postgres` and `-redis` (the same tables, keys and objects as the TypeScript adapters). Same protocol, same conformance vectors; wrappers for the `openai`, `anthropic` and LiteLLM clients. |
 | [`cli/`](cli/) | `airprompter` — `pull`, `verify`, `apply`, `status`, `diff`, `unlock`, `rollback`, `keygen`, `export-telemetry`, `import-telemetry`, `login` + `import` (your prompts become reviewable versions), `dev` (a directory served as a registry: live sync while you edit, and the conformance target), and `airprompter daemon` (`airprompterd`). Shipped as signed single-file executables for macOS, Linux and Windows. |
 | [`conformance/`](conformance/) | Runner that executes `protocol/vectors` against every SDK, and `live.mjs` — the same schemas and trust chain over HTTP against a running registry (`airprompter dev`, Hangar, or the hosted service). The hosted service runs the same vectors. |
 | [`docs/`](docs/) | Customer documentation over the contract: the [threat model as written](docs/threat-model.md) with every claim mapped to a row and a vector, [key handling](docs/key-handling.md), [change-control recipes](docs/change-control.md), the [spool contract and OpenTelemetry mapping](docs/telemetry.md), [ingest — your prompts become approved versions](docs/ingest.md), [operator tooling — doctor, healthz, validate, the verify action, the conformance harness](docs/operator-tooling.md), [change notification — the pointer-first pull and the proposed nudge](docs/change-notification.md), [variables from your system](docs/variables.md), and the conformance suite read as narrative. Link-checked in CI. |
 | [`deploy/`](deploy/) | systemd unit, launchd plist, Windows service wrapper, Docker sidecar and Kubernetes DaemonSet manifests for the telemetry daemon (`airprompterd` ships the spool SDK processes write; it serves no release — [`protocol/daemon.md`](protocol/daemon.md)). |
-| [`examples/`](examples/) | A Python worker, and [`spool-writer/`](examples/spool-writer/) — telemetry windows written to the spool **without** the SDK, in TypeScript and Python, for teams instrumenting the provider SDKs themselves (checked by the conformance runner). |
+| [`integrations/zapier/`](integrations/zapier/) | A Zapier app over the SDK: **Get Prompt** serves one approved slot per Zap step (A/B and dial-up as approved in AirPrompter, sticky by Subject), **Report Run** files tokens and quality, **Rollout Changed** triggers on a new version, dial-up step, A/B start/end or rollback. The signed copy is kept in Zapier's `z.cache` and served while AirPrompter is unreachable, until the lease runs out. Not yet in the Zapier directory. |
+| [`integrations/n8n/`](integrations/n8n/) | n8n community nodes over the SDK (`n8n-nodes-airprompter`): **AirPrompter** › Get Prompt serves one approved slot per step (A/B and dial-up as approved in AirPrompter, sticky by Subject) for n8n's own model nodes, › Report Run files tokens (read from the model node's output) and quality; **AirPrompter Trigger** fires on a new version, dial-up step, A/B start/end or rollback. The signed copy is kept in the n8n user folder (or workflow static data) and served while AirPrompter is unreachable, until the lease runs out. Self-hosted n8n; not yet published. |
+| [`examples/`](examples/) | One runnable agent per framework, starting with [LangChain](examples/langchain-typescript/), each run in CI against a local registry and a fake provider; a Python worker; and [`spool-writer/`](examples/spool-writer/) — telemetry windows written to the spool **without** the SDK, in TypeScript and Python, for teams instrumenting the provider SDKs themselves (checked by the conformance runner). |
 
 ## How the pieces fit
 
@@ -48,28 +53,12 @@ your application ──(render / wrap)──▶ SDK ──▶ encrypted slot sto
 - **You decide when it goes live.** `unlock_required` targets stage a release and activate only on your operator's command, in your update window, or through your change-control hook. The policy itself is yours too: a host pins it on first use, the console can tighten it and never loosen it, and only an operator on the host can loosen it (`airprompter policy set`).
 - **Content-free telemetry.** Minute windows of counts, latency histograms and token sums. No prompt text, no outputs, no end-user identifiers — by schema, not by policy.
 
-## Protocol compatibility
+## Protocol
 
-The hosted service vendors `protocol/v0.3.3` today (0.3.4 lands with its next release) (manifest, payload and key
-routes shipped). The `airprompter` CLI on `main` — pull, verify, apply,
+This SDK speaks protocol 4.x. The hosted service vendors the same tag
+(manifest, payload and key routes shipped). The `airprompter` CLI on `main` — pull, verify, apply,
 status, diff, keygen, daemon — is built and smoke-tested on three
-platforms in CI (release tag pending signing identities). The packages:
-
-<!-- compat-table:start -->
-| Package | Version | Protocol | Vectors and examples exercised | Conformance |
-|---|---|---|---|---|
-| `@airprompter/agent-core` | 0.3.0 | 0.3.4 | `canonical-json.json`, `manifest-verify.json`, `assignment.json`, `ramp.json`, `workflow-steps.json`, `checks.json` | green |
-| `@airprompter/agent-sync` | 0.3.0 | 0.3.4 | `examples/store.v1.json`, `examples/store.v2.json`, `examples/refused/*`, `datastore.json` | green |
-| `@airprompter/agent-runtime` | 0.3.0 | 0.3.4 | `ramp.json (walked by `ReleaseResolver` over a bundle release)` | green |
-| `@airprompter/agent-telemetry` | 0.3.0 | 0.3.4 | `spool.json`, `feedback.json` | green |
-| `@airprompter/otel-bridge` | 0.3.0 | 0.3.4 | `otel-mapping.json` | green |
-| `@airprompter/datastore-s3` | 0.3.0 | 0.3.4 | `datastore.json (through `checkKvStore` and the shared records)` | green |
-| `@airprompter/datastore-postgres` | 0.3.0 | 0.3.4 | `datastore.json (through `checkKvStore` and the shared records)` | green |
-| `@airprompter/datastore-redis` | 0.3.0 | 0.3.4 | `datastore.json (through `checkKvStore` and the shared records)` | green |
-| `@airprompter/agent-sdk` | 0.3.0 | 0.3.4 | `examples/heartbeat.*.json`, `examples/edge-pointer.json` | green |
-
-Generated by `sdk-typescript/scripts/compat-table.mjs` from the conformance run on protocol `0.3.4` (Node 22). One version across the nine packages; `@airprompter/agent-sdk` exact-pins its siblings; `@airprompter/otel-bridge` is optional and pins core; the three `@airprompter/datastore-*` adapters are optional and pin sync (their live-backend suites run in the adapters CI job; here they run where a backend is configured).
-<!-- compat-table:end -->
+platforms in CI (release tag pending signing identities).
 
 ## Supply chain
 

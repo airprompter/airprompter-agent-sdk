@@ -1,0 +1,188 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.82.0",
+  "packages": {
+    "@mastra/core": "1.82.0",
+    "zod": "4.6.7"
+  },
+  "kind": "passthrough",
+  "note": "A mapped slot absent from the release, a disabled slot and a workflow slot, one per agent of a delegation: each agent runs on its own prompt and model and no window row is written. The absent slot never reaches a placement (slotFor answers it as slot_not_in_release and logs once); the other two place as passthroughs. runCounters move for all three.",
+  "release": {
+    "slots": [
+      {
+        "tag": "off.slot",
+        "text": "Off",
+        "versionId": "ver_off",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "a.flow",
+        "text": "flow",
+        "versionId": "ver_flow",
+        "model": "gpt-5",
+        "steps": [
+          {
+            "text": "Step one"
+          }
+        ]
+      },
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ],
+    "directives": [
+      {
+        "kind": "disable",
+        "scope": "slot",
+        "tag": "off.slot"
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "first": "absent.slot",
+      "second": "off.slot",
+      "third": "a.flow"
+    },
+    "agents": [
+      {
+        "id": "first",
+        "model": "gpt-4.1",
+        "agents": [
+          "second",
+          "third"
+        ]
+      },
+      {
+        "id": "second",
+        "model": "gpt-4.1"
+      },
+      {
+        "id": "third",
+        "model": "gpt-4.1"
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          {
+            "name": "agent-second",
+            "arguments": {
+              "prompt": "Go."
+            }
+          }
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Second.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "toolCalls": [
+          {
+            "name": "agent-third",
+            "arguments": {
+              "prompt": "Go."
+            }
+          }
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Third.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Done.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "off.slot",
+        "kind": "passthrough",
+        "reason": "slot_disabled"
+      },
+      {
+        "slot": "a.flow",
+        "kind": "passthrough",
+        "reason": "slot_kind_unsupported"
+      }
+    ],
+    "events": {
+      "run_slot_not_in_release": {
+        "count": 1,
+        "fields": {
+          "slot": "absent.slot"
+        }
+      }
+    },
+    "calls": [
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      },
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      },
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      },
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      },
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      }
+    ],
+    "rows": [],
+    "runCounters": {
+      "passthrough": {
+        "slot_not_in_release": 1,
+        "slot_disabled": 1,
+        "slot_kind_unsupported": 1
+      }
+    }
+  }
+}

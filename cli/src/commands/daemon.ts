@@ -23,13 +23,13 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { SyncClient } from "../../../sdk-typescript/packages/core/src/control/client.js";
-import { SlotStore } from "../../../sdk-typescript/packages/sync/src/store/slotStore.js";
-import { DAEMON_DISCOVERY_REFRESH_MS, removeDaemonDiscovery, writeDaemonDiscovery, type DaemonDiscovery } from "../../../sdk-typescript/packages/telemetry/src/spool/manifest.js";
-import { SpoolUploader, type GrantDecision, type UploadGrant } from "../../../sdk-typescript/packages/telemetry/src/uploader.js";
-import { otlpUploadSink } from "../../../sdk-typescript/packages/otel-bridge/src/sink.js";
-import { nodeFs } from "../../../sdk-typescript/packages/core/src/ports/node.js";
-import type { UploadSink } from "../../../sdk-typescript/packages/core/src/telemetry/uploadSink.js";
+import { SyncClient } from "../../../sdk-typescript/packages/sdk/src/core/control/client.js";
+import { SlotStore } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
+import { DAEMON_DISCOVERY_REFRESH_MS, removeDaemonDiscovery, writeDaemonDiscovery, type DaemonDiscovery } from "../../../sdk-typescript/packages/sdk/src/telemetry/spool/manifest.js";
+import { SpoolUploader, type GrantDecision, type UploadGrant } from "../../../sdk-typescript/packages/sdk/src/telemetry/uploader.js";
+import { otlpUploadSink } from "../../../sdk-typescript/packages/agent-otel/src/exporter/sink.js";
+import { nodeFs } from "../../../sdk-typescript/packages/sdk/src/core/ports/node.js";
+import type { UploadSink } from "../../../sdk-typescript/packages/sdk/src/core/telemetry/uploadSink.js";
 import { COMMON_OPTIONS, SCOPE_OPTIONS, STORE_OPTIONS, defaultStateDir, flag, helpFor, parse, scopeOf, str, type OptionSpec } from "../args.js";
 import { EXIT, refused, usage, type Context } from "../io.js";
 import { CLI_VERSION, PROTOCOL_VERSION } from "../version.js";
@@ -93,14 +93,18 @@ export function minimalReport(instanceId: string, nowMs: number): Record<string,
     protocol: PROTOCOL_VERSION,
     instanceId,
     instanceClass: "resident",
+    heartbeatIntervalSeconds: 300,
     sdk: { name: "airprompterd", version: CLI_VERSION.slice(0, 64) },
     host: { os: HOST_OS, arch: process.arch.slice(0, 16), runtime: `node ${process.versions.node}`.slice(0, 64) },
     syncMode: "offline",
     generation: { active: 0 },
     applyState: "active",
     storageProtection: "custom",
-    catalog: { models: [], reportedAt: new Date(nowMs).toISOString() },
+    catalog: { models: [], variables: [], reportedAt: new Date(nowMs).toISOString() },
     lease: { expired: false },
+    unlockRequestsSeen: [],
+    disabled: { agent: false, slots: [] },
+    applyPolicy: { effective: "auto", source: "local" },
   };
 }
 

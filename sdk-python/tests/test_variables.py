@@ -3,8 +3,7 @@
 The registry's rules; the plan (a source is consulted only for a declared variable the render needs, never one the
 version dropped); the fills (call site wins, literals sync, plain callables on worker threads, coroutine functions
 awaited, every failure named and bounded); the agent path (fenced by the stricter trust, said once, one error row
-under the slot's tag, status across arm overrides, a release activating mid-lookup); workflow steps; the managed
-client (filled before the POST, an unfenceable source refused before any lookup).
+under the slot's tag, status across arm overrides, a release activating mid-lookup); workflow steps.
 """
 
 from __future__ import annotations
@@ -16,16 +15,14 @@ import tempfile
 import threading
 import time
 
-import httpx
 import pytest
 
 from airprompter_agent import AirPrompterAgent
 from airprompter_agent.agent import SyncOptions
-from airprompter_agent_core._util import instant
-from airprompter_agent_core.protocol.trust import public_jwk_of, release_digest
-from airprompter_agent_core.render.template import MissingVariableError, UnknownVariableError, placeholders_of, render_template
-from airprompter_agent_runtime.managed import ManagedAgent
-from airprompter_agent_runtime.variables import (
+from airprompter_agent.core._util import instant
+from airprompter_agent.core.protocol.trust import public_jwk_of, release_digest
+from airprompter_agent.core.render.template import MissingVariableError, UnknownVariableError, placeholders_of, render_template
+from airprompter_agent.runtime.variables import (
     VariableSource,
     VariableSourceContext,
     VariableSourceError,
@@ -36,7 +33,6 @@ from airprompter_agent_runtime.variables import (
     is_variable_source_error,
     is_variable_source_required_error,
     plan_fill,
-    stricter_sources,
     unsourced,
 )
 
@@ -129,12 +125,9 @@ def test_plan_unsourced_and_stricter():
     assert (supplied.literal, supplied.async_) == ([], []), "the call site wins: nothing to fill"
     required_absent = plan_fill(tag="t", variables=VARIABLES, text="{{ticket}}", values={"ticket": "hi"}, registry=VariableSourceRegistry())
     assert required_absent.missing == ["team"], "required, unsupplied, unsourced: the render will refuse"
-    managed = plan_fill(tag="t", variables=VARIABLES, text=None, values={"ticket": "hi"}, registry=registry)
-    assert (managed.literal, managed.async_) == (["team"], []), "without the text only the required ones count"
 
     assert unsourced(variables=VARIABLES, values={"ticket": "x"}, registry=VariableSourceRegistry()) == ["team"], "declarations only: a required name nobody fills"
     assert unsourced(variables=VARIABLES, values={"ticket": "x"}, registry=registry) == []
-    assert stricter_sources(VARIABLES, registry) == ["last_ticket"], "decidable before any lookup"
 
 
 # ----------------------------------------------------------------------------- the fills
@@ -377,24 +370,17 @@ def test_agent_renders_from_sources_fenced_by_the_stricter_trust(state_dir):
         sourced = ap.prompt("support.triage", subject="cust-6").render()
         assert "<ticket>sourced &lt;/ticket> ticket</ticket>" in sourced.text
         ap.variables.revoke("ticket")
-        # 0.3.4: the heartbeat names what this application can fill — names only — once the release it serves was
-        # sealed at 0.3.4; a service still at 0.3.3 would refuse the whole heartbeat over the key, so it is withheld.
+        # The heartbeat names what this application can fill: names only.
         ap.heartbeat_now()
         assert plane.heartbeats[-1]["catalog"]["variables"] == ["customer_tier", "team"]
         assert "gold" not in json.dumps(plane.heartbeats[-1]), "never a value"
-        plane.promote(slots(plane, tier_in_text=True, version_id="ver_3"), protocol="0.3.3")
-        ap.sync_now()
-        ap.heartbeat_now()
-        assert "variables" not in plane.heartbeats[-1]["catalog"], "withheld from a 0.3.3 service"
-        # Past the gate the key is always there: an application with no sources reports an empty list, not silence.
+        # The key is always there: an application with no sources reports an empty list, not silence.
         plane.promote(slots(plane, tier_in_text=True, version_id="ver_4"))
         ap.sync_now()
         for name in ap.variables.names():
             ap.variables.revoke(name)
         ap.heartbeat_now()
         assert plane.heartbeats[-1]["catalog"]["variables"] == [], "an empty list is a report"
-        # The registry is the agent's: a wrapped client finds the render by its text.
-        assert ap.attribution_for({"messages": [{"role": "user", "content": caller.text}]}) is not None
     finally:
         ap.stop()
 
@@ -423,7 +409,7 @@ def test_failing_source_is_one_error_row_under_the_slot_and_status_names_the_arm
             asyncio.run(ap.prompt("support.triage").render_async(ticket="x"))
         assert len([e for e in events if e.get("event") == "variable_source_failed"]) == 2
         clock["ms"] += 60_000
-        ap.report(tag="support.triage", version_id="ver_1", arm="none", model="gpt-5", status="ok", latency_ms=1)
+        ap.report(tag="support.triage", artifact_id="art_1", version_id="ver_1", arm="none", model="gpt-5", status="ok", latency_ms=1)
         rows = error_rows(ap)
         assert [(r["tag"], r["versionId"], r["arm"], r["errorClass"]) for r in rows] == [("support.triage", "ver_1", "none", "render_missing_variable")]
         assert not any("customer_tier" in json.dumps(r) for r in rows), "a row never names a variable"
@@ -436,7 +422,7 @@ def test_failing_source_is_one_error_row_under_the_slot_and_status_names_the_arm
         # lands on the candidate writes its error row with the candidate's version and arm.
         control = slots(plane, tier_in_text=True, tier_required=True)[0]
         candidate = plane.slot(tag="support.triage", text="Candidate for {{team}} in {{region}}: {{ticket}}", model="gpt-5", variables=[*control["variables"], {"name": "region", "required": True, "trust": "operator"}], version_id="ver_c")
-        plane.promote([control], experiment={"experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 0, "releaseDigest": release_digest([control]), "overrides": []}, {"arm": "candidate", "weightBps": 10000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]})
+        plane.promote([control], experiments=[{"tag": control["tag"], "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 0, "releaseDigest": release_digest([control]), "overrides": []}, {"arm": "candidate", "weightBps": 10000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}])
         ap.sync_now()
         assert ap.status().variables["unsourced"] == [
             {"tag": "support.triage", "arm": "candidate", "names": ["ticket", "customer_tier", "region"]},
@@ -446,7 +432,7 @@ def test_failing_source_is_one_error_row_under_the_slot_and_status_names_the_arm
         with pytest.raises(MissingVariableError, match="missing required variable region"):
             ap.prompt("support.triage", subject="anyone").render(ticket="x")
         clock["ms"] += 60_000
-        ap.report(tag="support.triage", version_id="ver_1", arm="none", model="gpt-5", status="ok", latency_ms=1)
+        ap.report(tag="support.triage", artifact_id="art_1", version_id="ver_1", arm="none", model="gpt-5", status="ok", latency_ms=1)
         assert [(r["versionId"], r["arm"], r["errorClass"]) for r in error_rows(ap)] == [("ver_c", "candidate", "render_missing_variable")], "the override's version and arm"
     finally:
         ap.stop()
@@ -502,7 +488,7 @@ def test_workflow_steps_fill_per_step_and_the_row_names_the_slot(state_dir):
         ap.stop()
 
 
-def test_a_source_answering_nothing_yields_to_the_default_and_managed_plans_source_runtime():
+def test_a_source_answering_nothing_yields_to_the_default():
     variables = [{"name": "ticket", "required": True, "trust": "end_user"}, {"name": "tone", "required": False, "trust": "operator", "default": "warm", "source": "runtime"}]
     registry = VariableSourceRegistry({"tone": {"resolve": lambda ctx: None, "trust": "operator"}})
     plan = plan_fill(tag="t", variables=variables, text="{{ticket}} {{tone}}", values={"ticket": "x"}, registry=registry)
@@ -510,72 +496,3 @@ def test_a_source_answering_nothing_yields_to_the_default_and_managed_plans_sour
     filled = fill_sync(plan, CTX, registry)
     assert "tone" not in filled.values
     assert render_template(tag="t", text="[{{tone}}]", variables=variables, values=filled.values) == "[warm]", "the default is the last resort"
-    managed = plan_fill(tag="t", variables=[*variables, {"name": "note", "required": False, "trust": "operator"}], text=None, values={"ticket": "x"}, registry=registry)
-    assert (managed.literal, managed.async_) == ([], ["tone"]), "no text: a source: runtime variable is planned as a required one would be"
-
-
-# ----------------------------------------------------------------------------- managed mode
-
-CATALOGUE = {
-    "agentId": "agent-1",
-    "target": "prod",
-    "generation": 3,
-    "releaseDigest": "sha256:" + "a" * 64,
-    "slots": [{"tag": "support.triage", "kind": "prompt", "model": "gpt-5", "variables": VARIABLES, "steps": None}],
-}
-DONE = {"runId": "run_1", "runRef": "x", "output": "ok", "model": "gpt-5", "versionId": "rev-5", "arm": "none", "generation": 3, "usage": {"inputTokens": 1, "cachedInputTokens": 0, "outputTokens": 1}, "latencyMs": 1, "priceMicros": 1, "priceBookRevision": "apb", "stopReason": "end_turn", "source": "executed"}
-RUN_SSE = f"event: delta\ndata: {json.dumps({'delta': 'ok'})}\n\nevent: done\ndata: {json.dumps(DONE)}\n\n"
-
-
-def managed(variables):
-    posted: list[dict] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/slots"):
-            return httpx.Response(200, headers={"x-agent-generation": "3"}, content=json.dumps(CATALOGUE).encode("utf-8"))
-        posted.append(json.loads(request.content))
-        return httpx.Response(200, stream=httpx.ByteStream(RUN_SSE.encode("utf-8")))
-
-    agent = ManagedAgent.start(agent_id="agent-1", target="prod", api_key="apr_run_key", base_url="https://run.example/", transport=httpx.MockTransport(handler), sleep=lambda _s: None, variables=variables)
-    return agent, posted
-
-
-def test_managed_fills_before_the_post_and_refuses_an_unfenceable_source_before_any_lookup():
-    looked: list[str] = []
-    agent, posted = managed({"team": "Billing", "customer_tier": {"resolve": lambda ctx: looked.append(ctx.tag) or "gold", "trust": "operator"}})
-    assert agent.needs("support.triage") == ["ticket"] and agent.needs("support.triage", {"ticket": "x"}) == []
-    with pytest.raises(KeyError):
-        agent.needs("nope")
-    agent.run("support.triage", {"ticket": "x"})
-    assert posted[-1]["variables"] == {"ticket": "x", "team": "Billing"}, "required and unfilled: the literal; optional customer_tier is not posted"
-    assert looked == [], "an optional variable no run posts is never looked up"
-    # A stricter source for a planned variable is refused before any lookup, as a named error.
-    agent.variables.provide("team", {"resolve": lambda ctx: looked.append("team") or "Sales", "trust": "end_user"})
-    with pytest.raises(VariableSourceError) as refused:
-        agent.run("support.triage", {"ticket": "x"})
-    assert (refused.value.variable, refused.value.reason) == ("team", "unfenceable") and looked == [], "the customer's system is not called for a value that cannot be sent"
-    # An optional variable's stricter source is not refused: no run posts it.
-    agent.variables.provide("team", "Billing")
-    agent.variables.provide("customer_tier", {"resolve": lambda ctx: "gold", "trust": "end_user"})
-    agent.run("support.triage", {"ticket": "x"})
-    assert posted[-1]["variables"] == {"ticket": "x", "team": "Billing"}
-    # A call-site value for that variable makes the source irrelevant, so the run goes with it.
-    agent.run("support.triage", {"ticket": "x", "team": "Sales"})
-    assert posted[-1]["variables"] == {"ticket": "x", "team": "Sales"}
-    # A source that runs: filled before the POST, subject passed, version and arm unknown in managed mode.
-    seen: list[VariableSourceContext] = []
-    agent.variables.provide("team", {"resolve": lambda ctx: seen.append(ctx) or "Ops", "trust": "operator"})
-    agent.run("support.triage", {"ticket": "x"}, subject="cust-9")
-    assert posted[-1]["variables"] == {"ticket": "x", "team": "Ops"}
-    assert (seen[0].tag, seen[0].subject, seen[0].version_id, seen[0].arm) == ("support.triage", "cust-9", None, None)
-    # The managed client is synchronous throughout: a coroutine-function source is refused, and the message says why.
-    async def team_async(ctx):
-        return "Ops"
-
-    agent.variables.provide("team", {"resolve": team_async, "trust": "operator"})
-    with pytest.raises(VariableSourceRequiredError, match="managed runs are synchronous"):
-        agent.run("support.triage", {"ticket": "x"})
-    agent.variables.provide("team", {"resolve": lambda ctx: team_async(ctx), "trust": "operator"})
-    with pytest.raises(VariableSourceRequiredError, match="managed runs are synchronous"):
-        agent.run("support.triage", {"ticket": "x"})
-    agent.close()

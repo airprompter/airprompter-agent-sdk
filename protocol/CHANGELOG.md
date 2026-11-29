@@ -16,6 +16,11 @@ Also in 4.3.0, the OpenTelemetry mapping exports `toolsReported` (AIR-2616; addi
 - Every window point carries `airprompter.tools.reported` (boolean, from the row's `toolsReported`), after `airprompter.usage.source`. `toolsReported` has been in the window key since 3.1.0, so two rows of one minute that differ only there exported the same attributes and a collector merged or rejected them as one series.
 - `vectors/otel-mapping.json`: every window point gains the attribute, and a new case, two windows that differ only in `toolsReported`, pins two distinct series. The conformance runner's closed attribute set gains the key.
 
+Also in 4.3.0, numbers (AIR-2611; a clarification, no schema or capability change):
+
+- `README.md` › Numbers: a reader holds a number as JavaScript's `JSON.parse` does. A number with no fractional part is that integer (JSON Schema 2020-12 agrees), so a reader never refuses `5000.0` where an integer belongs and compares `1.0` equal to `1`. `NaN` and `Infinity` are not JSON. An integer past 2^53 − 1 is not portable. `audiences.md` and `checks.md` say so where selectors and `const`/`enum` are compared.
+- Vectors, written as text since `JSON.stringify` cannot spell `1.0`: `vectors/audiences.json` gains a manifest with `manifestText` (the same signed manifest with `18.0`, `0.0`, `10000.0` and `1.0` in it); `vectors/checks.json` gains `json_schema` cases on the outputs `{"n":1.0,"m":2.0}` (passes) and `{"n":NaN}` (`not_json`); the `tolerance` list in `vectors/spool.json` gains a line with `"count":1.0` (read as 1) and one with `NaN` (`not_json`).
+
 ## 4.2.0 · A rollout waits at each step until AirPrompter clears it (AIR-2251)
 
 Additive, gated by a capability. It includes 4.1.0 (`callsReportedRuns` on window rows, below): a consumer that skipped 4.1.0 takes both changes with this one.

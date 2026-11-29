@@ -43,7 +43,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, TypeVar, Union
 
 from airprompter_agent.core import ERROR_CLASSES, instant
-from airprompter_agent.core._util import iso_ms, now_ms, random_id
+from airprompter_agent.core._util import iso_ms, now_ms, parse_json, random_id
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_slots
@@ -1706,7 +1706,7 @@ class AirPrompterAgent:
             response = send_once(self._o.get("transport"), HttpRequest("GET", url, headers, timeout=30.0))
             if response.status != 200:
                 return None
-            root = json.loads(response.text)
+            root = parse_json(response.text)
             self._root_fetched = (root, response.header("etag"))
             return root
         except Exception:  # noqa: BLE001

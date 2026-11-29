@@ -558,6 +558,83 @@
       }
     },
     {
+      "name": "json_schema: a number with a zero fraction is that integer, for type, const and enum (1.0 is 1)",
+      "checks": [
+        {
+          "kind": "json_schema",
+          "name": "zero-fraction",
+          "enabled": true,
+          "schema": {
+            "type": "object",
+            "required": [
+              "n",
+              "m"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "const": 1
+              },
+              "m": {
+                "enum": [
+                  2
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "input": {
+        "text": "{\"n\":1.0,\"m\":2.0}",
+        "outputTokens": null
+      },
+      "expected": {
+        "passed": 1,
+        "failed": 0,
+        "results": [
+          {
+            "name": "zero-fraction",
+            "kind": "json_schema",
+            "verdict": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "name": "json_schema: NaN is not JSON, so the output fails as not_json",
+      "checks": [
+        {
+          "kind": "json_schema",
+          "name": "number",
+          "enabled": true,
+          "schema": {
+            "type": "object",
+            "properties": {
+              "n": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      ],
+      "input": {
+        "text": "{\"n\":NaN}",
+        "outputTokens": null
+      },
+      "expected": {
+        "passed": 0,
+        "failed": 1,
+        "results": [
+          {
+            "name": "number",
+            "kind": "json_schema",
+            "verdict": "fail",
+            "reason": "not_json"
+          }
+        ]
+      }
+    },
+    {
       "name": "enum: a value outside the set",
       "checks": [
         {

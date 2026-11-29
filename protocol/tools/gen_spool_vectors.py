@@ -672,6 +672,11 @@ def tolerance_cases():
     with_fields = {**run, "laterField": "gone", "tokens": {**run["tokens"], "laterToken": 3}, "tools": {**run["tools"], "names": ["never"]}}
     at = "2026-09-12T14:03:10Z"
     dropped = lambda *lines: {"type": "dropped", "v": 1, "at": at, "instanceId": INSTANCE, "segments": 0, "lines": len(lines), "bytes": sum(len(line.encode("utf-8")) + 1 for line in lines)}
+    def zero_fractions(line):
+        for before, after in (('"count":1,', '"count":1.0,'), ('"modelCalls":1,', '"modelCalls":1.0,'), ('"sum":10}', '"sum":10.0}')):
+            assert before in line, before
+            line = line.replace(before, after, 1)
+        return line
     case = lambda name, lines, rows, invalid=(), skipped=(), stripped=(): {"name": name, "instanceId": INSTANCE, "nowMs": T0, "lines": lines, "expected": {"rows": rows, "invalid": list(invalid), "skipped": list(skipped), "stripped": list(stripped)}}
     return [
         case("a clean row passes", [text(run)], [run]),
@@ -684,6 +689,9 @@ def tolerance_cases():
         case("callsReportedRuns above count is corruption", [text({**run, "callsReportedRuns": 2})], [], invalid=[{"line": 1, "reason": "callsReportedRuns"}]),
         case("a step member on a window row is a crossed row", [text({**run, "step": "a"})], [], invalid=[{"line": 1, "reason": "unknown_field:step"}]),
         case("a line that is not JSON is corruption", [text(run), "{not json"], [run], invalid=[{"line": 2, "reason": "not_json"}]),
+        # AIR-2611: written as text, as a writer in another language might; read as JavaScript reads it, 1.0 is 1.
+        case("a number with a zero fraction is that integer: count 1.0, modelCalls 1.0 and a latency sum 10.0 pass as 1, 1 and 10", [zero_fractions(text(run))], [run]),
+        case("NaN is not JSON: corruption, not a number", [text(run).replace('"sum":10', '"sum":NaN', 1)], [], invalid=[{"line": 1, "reason": "not_json"}]),
         case("a row from another instance is corruption", [text({**run, "instanceId": "i-someone-else"})], [], invalid=[{"line": 1, "reason": "instance_mismatch"}]),
     ]
 

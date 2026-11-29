@@ -16,13 +16,12 @@ Example::
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from .._util import b64url_decode, b64url_encode
+from .._util import b64url_decode, b64url_encode, js_numbers, parse_json
 from ..protocol.canonical_json import canonical_json
 from .hpke import AEAD_AES_256_GCM, open_from, seal_to
 
@@ -78,7 +77,8 @@ def open_bundle(bundle: Mapping[str, Any], expected: Mapping[str, str], distribu
         raise BundleError("malformed", "not an apbundle v1")
     encryption = bundle.get("encryption") or {}
     if encryption.get("scheme") == "none":
-        contents = encryption["contents"]
+        # Numbers as JavaScript reads them, whoever parsed the bundle: 5.0 is 5 (AIR-2611).
+        contents = js_numbers(encryption["contents"])
         payload = contents["manifest"]["payload"]
         if payload["agentId"] != expected["agentId"] or payload["target"] != expected["target"]:
             raise BundleError("relabelled", "bundle is for another agent or target")
@@ -98,7 +98,7 @@ def open_bundle(bundle: Mapping[str, Any], expected: Mapping[str, str], distribu
         )
     except Exception as error:  # noqa: BLE001 — a wrong AAD and a tampered ciphertext are indistinguishable by design
         raise BundleError("decrypt_failed", "bundle does not open for this agent and target") from error
-    contents = json.loads(plaintext.decode("utf-8"))
+    contents = parse_json(plaintext.decode("utf-8"))
     payload = contents["manifest"]["payload"]
     if payload["agentId"] != expected["agentId"] or payload["target"] != expected["target"]:
         raise BundleError("relabelled", "bundle is for another agent or target")

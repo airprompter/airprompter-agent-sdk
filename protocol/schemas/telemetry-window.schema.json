@@ -1,70 +1,412 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://airprompter.com/protocol/telemetry-window/1",
-  "title": "Telemetry window row (draft 1)",
-  "description": "One minute of one dimension set. Content-free by schema: additionalProperties is false everywhere, and no field can carry prompt text, model output or end-user identifiers.",
+  "title": "Telemetry window row",
+  "description": "One minute of one dimension set. Content-free by schema: additionalProperties is false everywhere, and no field can carry prompt text, model output or end-user identifiers. `count` means runs. Two forms: a run row (`count` above 0) carries the run totals, and a feedback-only row (`count: 0` with `outcomeRunMinute`) carries outcomes and every measure zero. A window row is never a step (spool-format.md).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["type", "v", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "usageSource", "count", "latencyMs", "tokens"],
+  "required": [
+    "type",
+    "v",
+    "artifactId",
+    "minute",
+    "instanceId",
+    "instanceClass",
+    "tag",
+    "versionId",
+    "arm",
+    "model",
+    "status",
+    "usageSource",
+    "toolsReported",
+    "count",
+    "modelCalls",
+    "agentRun",
+    "callsReportedRuns",
+    "tools",
+    "latencyMs",
+    "tokens"
+  ],
   "properties": {
-    "type": { "const": "window" },
-    "v": { "const": 1 },
-    "minute": { "type": "string", "format": "date-time", "description": "UTC minute boundary" },
-    "instanceId": { "type": "string", "pattern": "^[A-Za-z0-9._~-]{8,64}$" },
-    "instanceClass": { "enum": ["resident", "ephemeral"] },
-    "tag": { "type": "string", "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$", "maxLength": 128 },
-    "versionId": { "type": "string", "maxLength": 128 },
-    "arm": { "type": "string", "pattern": "^[a-z0-9_-]{1,32}$", "description": "control, candidate, or a named arm; 'none' when no experiment" },
-    "model": { "type": "string", "maxLength": 128 },
-    "status": { "enum": ["ok", "error", "refused"] },
-    "errorClass": {
-      "anyOf": [
-        { "type": "null" },
-        { "enum": ["render_missing_variable", "context_length_exceeded", "output_schema_invalid", "truncated", "content_filter", "provider_error", "provider_timeout", "provider_rate_limited"] }
+    "type": {
+      "const": "window"
+    },
+    "v": {
+      "enum": [
+        5
       ]
     },
-    "usageSource": { "enum": ["reported", "measured", "estimated", "unavailable"] },
-    "count": { "type": "integer", "minimum": 0, "description": "Runs observed in this minute. 0 when the window carries only feedback filed against runs from an earlier minute." },
+    "artifactId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+      "description": "Stable prompt artifact identity, so version ordinals cannot merge across prompts that occupied the same slot."
+    },
+    "minute": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00(?:\\.000)?Z$",
+      "description": "UTC minute boundary: the minute the run ended."
+    },
+    "instanceId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._~-]{8,64}$"
+    },
+    "instanceClass": {
+      "enum": [
+        "resident",
+        "ephemeral"
+      ]
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+      "maxLength": 128,
+      "description": "Always the slot tag."
+    },
+    "versionId": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "arm": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+      "description": "control, candidate, or a named arm; 'none' when no experiment"
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "error",
+        "refused",
+        "interrupted"
+      ],
+      "description": "`interrupted` counts as a run, not as an error."
+    },
+    "errorClass": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "enum": [
+            "render_missing_variable",
+            "context_length_exceeded",
+            "output_schema_invalid",
+            "truncated",
+            "content_filter",
+            "provider_error",
+            "provider_timeout",
+            "provider_rate_limited",
+            "model_unresolved"
+          ]
+        }
+      ]
+    },
+    "usageSource": {
+      "enum": [
+        "reported",
+        "measured",
+        "estimated",
+        "unavailable"
+      ]
+    },
+    "toolsReported": {
+      "type": "boolean",
+      "description": "True when the writer saw this row's tool calls, so `tools.calls: 0` means none ran rather than not reported. A dimension of the window key. Always false on a feedback-only row."
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Runs that ended in this minute. 0 when the window carries only feedback filed against runs from an earlier minute."
+    },
+    "modelCalls": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Model calls across this row's runs."
+    },
+    "agentRun": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many of this row's runs are the first slot of their run, so an agent-wide total counts a two-slot run once."
+    },
+    "callsReportedRuns": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Added in 4.1.0. How many of this row's runs had every model call measured: none recorded without usage, none begun and unsettled when the run's row was written, and the slot served (an error row for a declined or unrendered slot does not count). A run that made no model call counts. At most `count`; equal to `count` when `usageSource` is not `unavailable`. A measure, never a dimension of the window key. 0 on a feedback-only row. A reader takes a row without it as written before 4.1.0, saying nothing about its calls."
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "calls",
+        "errors"
+      ],
+      "description": "Tool calls and how many failed. Counts only: no tool name ever travels.",
+      "properties": {
+        "calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "errors": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "latencyMs": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["buckets", "sum"],
+      "required": [
+        "buckets",
+        "sum"
+      ],
       "properties": {
-        "buckets": { "type": "array", "minItems": 16, "maxItems": 16, "items": { "type": "integer", "minimum": 0 }, "description": "Counts against the fixed edges in latency-buckets.json" },
-        "sum": { "type": "integer", "minimum": 0 }
+        "buckets": {
+          "type": "array",
+          "minItems": 23,
+          "maxItems": 23,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Counts against the fixed edges in latency-buckets.json"
+        },
+        "sum": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "tokens": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["input", "output"],
+      "required": [
+        "input",
+        "output"
+      ],
       "properties": {
-        "input": { "type": "integer", "minimum": 0 },
-        "cachedInput": { "type": "integer", "minimum": 0 },
-        "output": { "type": "integer", "minimum": 0 }
+        "input": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cachedInput": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "tokensSq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "cachedInput",
+        "output",
+        "inputOutput",
+        "inputCached",
+        "cachedOutput"
+      ],
+      "description": "The second moments of each run's token totals, summed over runs: three squares and three pairwise products. They give the variance of any weighted token total. Present exactly on run rows.",
+      "properties": {
+        "input": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cachedInput": {
+          "type": "number",
+          "minimum": 0
+        },
+        "output": {
+          "type": "number",
+          "minimum": 0
+        },
+        "inputOutput": {
+          "type": "number",
+          "minimum": 0
+        },
+        "inputCached": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cachedOutput": {
+          "type": "number",
+          "minimum": 0
+        }
       }
     },
     "checks": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "passed": { "type": "integer", "minimum": 0 },
-        "failed": { "type": "integer", "minimum": 0 }
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "outcomes": {
       "type": "object",
-      "description": "Declared feedback signals only (see feedback-signals.schema.json), plus `goldenPass` written by the runtime's golden-set run (golden-sets.md); each as {n, sum}. Booleans count 1/0.",
+      "description": "Declared feedback signals only (see feedback-signals.schema.json), plus `goldenPass` written by the runtime's golden-set run (golden-sets.md); each as {n, sum, sumSq}. Booleans count 1/0.",
       "additionalProperties": false,
       "patternProperties": {
         "^[a-z][a-zA-Z0-9]{0,31}$": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["n", "sum"],
-          "properties": { "n": { "type": "integer", "minimum": 0 }, "sum": { "type": "number" } }
+          "required": [
+            "n",
+            "sum",
+            "sumSq"
+          ],
+          "properties": {
+            "n": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sum": {
+              "type": "number"
+            },
+            "sumSq": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
         }
       }
     },
-    "sdk": { "type": "string", "maxLength": 64, "description": "writer name/version, e.g. agent-sdk-ts/0.1.0 or a third-party writer" }
-  }
+    "sdk": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "writer name/version, e.g. agent-sdk-ts/1.0.0 or a third-party writer"
+    },
+    "audienceIds": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^aud_[A-Za-z0-9_-]{22}$"
+      }
+    },
+    "outcomeRunMinute": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00(?:\\.000)?Z$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "count": {
+            "const": 0
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "then": {
+        "required": [
+          "outcomes",
+          "outcomeRunMinute"
+        ],
+        "not": {
+          "required": [
+            "tokensSq"
+          ],
+          "type": "object"
+        },
+        "properties": {
+          "outcomes": {
+            "type": "object",
+            "minProperties": 1
+          },
+          "modelCalls": {
+            "const": 0
+          },
+          "agentRun": {
+            "const": 0
+          },
+          "callsReportedRuns": {
+            "const": 0
+          },
+          "tools": {
+            "properties": {
+              "calls": {
+                "const": 0
+              },
+              "errors": {
+                "const": 0
+              }
+            },
+            "type": "object"
+          },
+          "latencyMs": {
+            "properties": {
+              "sum": {
+                "const": 0
+              },
+              "buckets": {
+                "type": "array",
+                "items": {
+                  "const": 0
+                }
+              }
+            },
+            "type": "object"
+          },
+          "tokens": {
+            "properties": {
+              "input": {
+                "const": 0
+              },
+              "cachedInput": {
+                "const": 0
+              },
+              "output": {
+                "const": 0
+              }
+            },
+            "type": "object"
+          },
+          "checks": {
+            "properties": {
+              "passed": {
+                "const": 0
+              },
+              "failed": {
+                "const": 0
+              }
+            },
+            "type": "object"
+          },
+          "toolsReported": {
+            "const": false
+          }
+        },
+        "type": "object"
+      },
+      "else": {
+        "required": [
+          "tokensSq"
+        ],
+        "type": "object"
+      }
+    }
+  ]
 }

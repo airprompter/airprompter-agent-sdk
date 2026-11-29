@@ -14,7 +14,9 @@ npx airprompter-conformance --adapter-command "./my-sdk-adapter" --only trust-ma
 Exit `0` only when every section that ran passed and none was skipped;
 `--allow-skips` accepts a partial adapter (a section skipped is reported,
 never counted as passed); `1` on any failure; `2` on a usage error.
-`--json` prints the report as one document. The vectors are bundled with
+`--json` prints the report as one document; `--compare <report.json>` holds the
+run-session rows to another adapter's report; `--framework <name>` runs one
+framework's fixtures. The vectors are bundled with
 the package; `--vectors <dir>` points at another `protocol/` checkout.
 
 ## Two transports
@@ -64,19 +66,44 @@ bytes travel base64url. `→` is the arguments object, `←` the result object;
 | ramp | `validateRamp` | `{ ramp, armCount }` | `{ ok: true }`; refuses `ramp_invalid` |
 | ramp | `rampWeightsAt` | `{ arms, ramp, nowMs }` | `{ weightBps: [n…] }` |
 | ramp | `effectiveArms` | `{ arms, ramp, disabledArms: [name…], nowMs }` | `{ arms: [{ arm, weightBps }] }` — the arms in force now, a disabled arm's share back on the control |
+| rollout-holds | `liveRampStep` | `{ plan: [{ notBefore, weightBps }], at, atStepIndex }` | `{ index, weightBps }` — min(the plan's step at `at`, `atStepIndex`); `atStepIndex` null is the clock alone (4.2.0) |
+| rollout-holds | `heldRampStep` | `{ experiment, nowMs, observation: { holds, readAtMs } \| null, autoAdvance: "on" \| "off", lastIndex }` | `{ step, weightBps }` — the step served (-1: the arms' own weights) from the newest hold read the harness merged (4.2.0) |
 | trust-root | `verifyRootMetadata` | `{ candidate, now, trusted? , pinned?: { purpose, environment, pinnedRoot } }` — one of `trusted` (a root document) or `pinned` (derive the trusted root from the pinned key) | `{ ok, reason? }` |
-| trust-manifest | `verifyManifest` | `{ manifest, root, now, scope, storedGeneration, payloads: [{ contentHash, bytes }] \| null, countersignRoot \| null, requireCountersign }` | `{ ok, signingKeyId?, generation?, reason? }` |
+| trust-carry | `carriedPayloads` | `{ payload }` | `{ carried: [[contentHash, byteLength]…], optional: [contentHash…] }`, sorted by hash: every pair anywhere under the payload, and those named only under `requires` |
+| trust-manifest | `verifyManifest` | `{ manifest, root, now, scope, storedGeneration, payloads: [{ contentHash, bytes }] \| null, countersignRoot \| null, requireCountersign, carrying, absentRequires }` | `{ ok, signingKeyId?, generation?, reason? }` |
 | spool-basics | `latencyBucketIndex` | `{ latencyMs }` | `{ bucket }` |
 | spool-basics | `minuteOf` | `{ epochMs }` | `{ minute, epochMinute }` |
 | spool-basics | `segmentName` | `{ instanceId, epochMs, n }` | `{ name }` |
 | spool-rotation | `planSegments` | `{ instanceId, appends: [{ epochMs, lineBytes }] }` | `{ plan: [{ segment, rotated }] }` — one entry per append, in order, from one planner |
-| spool-windows | `aggregateWindows` | `{ instanceId, instanceClass, sdk, events: [{ kind: observe \| feedback \| close, at, observation? \| feedback? }] }` | `{ windows: [row…] }` — the window rows the spool writer emitted, any order |
+| spool-windows | `aggregateWindows` | `{ instanceId, instanceClass, sdk, events: [{ kind: observe \| recordRun \| recordStep \| feedback \| close, at, observation? \| run? \| step? \| feedback? }] }` | `{ windows: [row…], steps: [row…] }` — the window rows the spool writer emitted, any order |
 | feedback | `normalizeFeedback` | `{ signals }` | `{ normalized: { accepted, outcomes, rejected } }` |
+| slot-requires, frozen-runs | `servableSlots` | `{ payload, tags? }` | `{ frozen: [tag…], tags: [tag…], overrides: { experimentId: { arm: [tag…] } } }`: the slots this SDK can serve, in manifest order, and the overrides it keeps |
+| spool-tolerance | `inspectSegment` | `{ instanceId, lines: [text…], nowMs }` | `{ rows, invalid, skipped, stripped }`: lines a later 4.x wrote are skipped and counted, unknown fields stripped, only corruption refused |
+| run-ref | `runRefKeyFrom` | `{ secret, agentId, target }` | `{ keyHex }` |
+| run-ref | `mintRunRef` | `{ facts, keyHex }` | `{ token }`, or the refusal `run_ref_facts_invalid` |
+| run-ref | `parseRunRef` | `{ token, keysHex: [hex…] }` | `{ facts }`, null for a token no key verifies |
 | checks | `evaluateChecks` | `{ checks, input: { text, outputTokens } }` | `{ evaluation: { passed, failed, results } }` |
 | checks | `patternRefusal` | `{ pattern }` | `{ refusal }` — a reason or `null` |
 | checks | `checksRefusals` | `{ checks }` | `{ refusals: [{ name, reason }] }` |
 | checks | `projectChecks` | `{ checks }` | `{ projected: [check…] }` |
 | otel | `spoolRowsToOtlp` | `{ rows, resource, sdkVersion }` | `{ request }` — one OTLP/HTTP JSON `ExportMetricsServiceRequest` |
+
+## The framework operations (this repository)
+
+The `frameworks` and `run-session` sections ([`frameworks/README.md`](frameworks/README.md))
+hold an SDK's run session and its framework adapters to one recorded suite.
+They load from `frameworks/run.mjs` when it is present, and are not in the
+published package: there, `OPERATIONS` and `SECTIONS` hold the protocol's
+alone. An adapter names its language — `export const language =
+"ts"` on a module, `{ "ops": […], "language": "py" }` in a process's
+`capabilities` answer — so it is handed its own fixtures. These calls may take
+up to 120 s.
+
+| Section | Operation | → | ← |
+|---|---|---|---|
+| run-session | `unavailableReasons` | `{}` | `{ reasons: [reason…] }`: the SDK's own closed list, in order |
+| run-session | `sessionScenario` | `{ agent: { organizationId, agentId, target, runRefSecret, t0, idleTimeoutMs, rootPublicJwk }, bundle \| null, variableSources: { name: value }, steps: [step…] }`: start an offline agent pinned to `rootPublicJwk`, with a memory sink and a clock at `t0`; `applyBundle(bundle)`; run the steps (a `swapRelease` / `applyDirective` step carries its own `bundle`); stop | `{ results: [one per step], rows: [window row…], steps: [step row…], refusals: [refusal row…], wire: { rows, steps, refusals }, runCounters, log: [event…], sourceCalls }`: `wire` holds the same rows as the lines the spool writes (JSON text, numbers as the SDK spells them), compared by their digits; a step that throws answers `{ error }` in its place |
+| frameworks | `driveRun` | `{ fixture, bundle \| null, agent }`: the same agent; then the fixture's driver builds the framework with the adapter in place and runs it on `fixture.recorded.turns` | `{ placements: [{ slot, kind, reason?, versionId?, arm?, declined? }…], calls: [what the provider saw…], runRefs: [ref…], rows, steps, refusals, wire, runCounters, log, state? }` |
 
 Results are compared key-order-insensitively; a refusal is compared by
 `reason` alone. A canonical-JSON refusal the vectors express only in

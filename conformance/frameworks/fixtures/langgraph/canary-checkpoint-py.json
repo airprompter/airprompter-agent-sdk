@@ -1,0 +1,107 @@
+{
+  "framework": "langgraph",
+  "language": "py",
+  "frameworkVersion": "1.2.19",
+  "packages": {
+    "langchain-core": "1.7.4",
+    "langgraph-prebuilt": "1.1.3",
+    "langchain-openai": "1.7.3",
+    "langchain": "1.4.8"
+  },
+  "kind": "canary-checkpoint",
+  "note": "The approved text carries a canary; the checkpointed graph state after a paused and resumed run holds the graph's messages and never the canary: AirPrompter writes no prompt text into graph state, and its system message goes to the provider only.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme. CANARY-7d1e-approved-text",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "systemPrompt": "The caller's own prompt.",
+    "tools": [
+      "lookup",
+      {
+        "name": "approve",
+        "interrupt": true
+      }
+    ],
+    "checkpointer": true,
+    "resume": {
+      "value": "yes"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "toolCalls": [
+          "approve"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Done.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "stateExcludes": [
+      "CANARY-7d1e-approved-text"
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "modelCalls": 3,
+        "tools": {
+          "calls": 2,
+          "errors": 0
+        }
+      }
+    ]
+  }
+}

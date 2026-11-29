@@ -169,7 +169,9 @@ test("an Anthropic model keeps its own key with none in the environment, and its
   const { ap, rows } = await host({ model: "claude-sonnet-5" });
   const seen: Array<string | null> = [];
   const fetch = (async (_url: unknown, init?: RequestInit) => {
-    seen.push(new Headers(init?.headers).get("x-api-key"));
+    // @anthropic-ai/sdk 0.x sends the key as x-api-key, 1.x as a bearer token.
+    const headers = new Headers(init?.headers);
+    seen.push(headers.get("x-api-key") ?? headers.get("authorization")?.replace(/^Bearer /, "") ?? null);
     return new Response(JSON.stringify({ id: `m${seen.length}`, type: "message", role: "assistant", model: "claude-sonnet-5", content: [{ type: "text", text: "cut" }], stop_reason: "max_tokens", usage: { input_tokens: 4, output_tokens: 2 } }), { status: 200, headers: { "content-type": "application/json" } });
   }) as unknown as typeof globalThis.fetch;
   const model = new ChatAnthropic({ model: "claude-haiku-caller", apiKey: "caller-key", maxRetries: 0, clientOptions: { fetch } });

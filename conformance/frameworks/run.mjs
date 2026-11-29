@@ -164,17 +164,13 @@ export const REQUIRED_KINDS = {
   "root-refused": NAMED("steps"),
 };
 
-const every = (framework, reason) => Object.fromEntries(Object.keys(REQUIRED_KINDS).filter((kind) => REQUIRED_KINDS[kind](framework)).map((kind) => [kind, reason]));
 
 /**
  * The kinds a framework is excused from, per `<framework>/<language>`, each with the ticket that lifts it. Code, not
  * data, so an exemption is reviewed like code; `test/frameworks.test.mjs` pins the set, every reason names a ticket,
  * and an exemption for a kind that has a fixture fails as stale.
  */
-export const EXEMPTIONS = {
-  // S0's middleware: AIR-2234 moves it onto the adapter contract and adds every kind but its tool loop.
-  "langchain/ts": Object.fromEntries(Object.entries(every("langchain", "AIR-2234: S0's middleware moves onto the contract there")).filter(([kind]) => kind !== "tool-loop")),
-};
+export const EXEMPTIONS = {};
 
 /**
  * The framework adapters each SDK ships: a module in `frameworks/` that is not the contract (nor a `_`-named shared

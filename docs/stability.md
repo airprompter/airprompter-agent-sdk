@@ -23,7 +23,7 @@ TypeScript, one package and four beside it, each on the same version:
 | Specifier | What it is for |
 |---|---|
 | `@airprompter/agent-sdk` | The agent: `AirPrompterAgent`, its options, results and errors, and the run's types (`RunSession`, `Placement`, `AgentRuntime`, `RunInput`). |
-| `@airprompter/agent-sdk/core` | The protocol with no I/O: verify a root and a manifest, canonical JSON, arm assignment and the ramp walk, render a template, output checks and golden sets, write and open a bundle and hold it as a release (`BundleRelease`), the telemetry row schemas, the control-plane client, the port interfaces. |
+| `@airprompter/agent-sdk/core` | The protocol with no I/O: verify a root and a manifest, canonical JSON, arm assignment and the ramp walk (with the live step under rollout holds), render a template, output checks and golden sets, write and open a bundle and hold it as a release (`BundleRelease`), the telemetry row schemas, the control-plane client, the port interfaces. |
 | `@airprompter/agent-sdk/sync` | Pulling and holding releases: the encrypted slot store and its key providers, the sync pass, the pointer-first pull, the apply windows, your datastore (`KvStore` and the release rows over it). |
 | `@airprompter/agent-sdk/runtime` | Serving a release you already hold: `ReleaseResolver`, the slot's sealed settings (`applyInference`), the run's types, `observeCall`, the `ap.attribute` scope, variable sources. |
 | `@airprompter/agent-sdk/telemetry` | The content-free spool (`SpoolWriter`, `DirectorySink`, `MemorySink`) and its uploader (`SpoolUploader`). |

@@ -7,7 +7,7 @@
 //   $ node conformance/harness.mjs --adapter conformance/adapters/reference.mjs --only canonical-json,trust-manifest --json
 
 import { audiencePredicate, audienceValidator } from "../reference.mjs";
-import { AssignmentError, CanonicalJsonError, assignArm, canonicalJson, effectiveArms, mintRunRef, orderedSteps, parseRunRef, rampWeightsAt, runRefKeyFrom, sha256Prefixed, validateRamp } from "../reference.mjs";
+import { AssignmentError, CanonicalJsonError, assignArm, canonicalJson, effectiveArms, heldRampStep, liveRampStep, mintRunRef, orderedSteps, parseRunRef, rampWeightsAt, runRefKeyFrom, sha256Prefixed, validateRamp } from "../reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, experimentConflict, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "../trust.mjs";
 import { SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName } from "../spool.mjs";
 import { checksRefusals, evaluateChecks, patternRefusal, projectChecks } from "../checks.mjs";
@@ -61,6 +61,12 @@ export const ops = {
   },
   effectiveArms({ arms, ramp, disabledArms, nowMs }) {
     return { arms: effectiveArms({ arms, ramp, disabledArms: new Set(disabledArms ?? []), nowMs }) };
+  },
+  liveRampStep({ plan, at, atStepIndex }) {
+    return liveRampStep(plan, { at, atStepIndex });
+  },
+  heldRampStep({ experiment, nowMs, observation, autoAdvance, lastIndex }) {
+    return heldRampStep({ experiment, nowMs, observation, autoAdvance, lastIndex });
   },
   verifyRootMetadata({ candidate, trusted, pinned, now }) {
     const trustedRoot = trusted ?? trustedRootFromPinnedKey({ purpose: pinned.purpose, environment: pinned.environment, pinnedRootJwk: pinned.pinnedRoot });

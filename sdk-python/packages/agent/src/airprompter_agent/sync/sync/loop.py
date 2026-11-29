@@ -22,7 +22,7 @@ import random
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-from airprompter_agent.core import servable_experiments, servable_slots
+from airprompter_agent.core import HoldObservation, RolloutHold, instant, parse_rollout_holds, servable_experiments, servable_slots
 from airprompter_agent.core import Verdict, referenced_payloads, verify_manifest, verify_root_metadata
 from ..store.slot_store import LoadedSlot, SlotStore
 from airprompter_agent.core import SyncClient
@@ -44,6 +44,8 @@ class SyncPassOutput:
     reason: Optional[str] = None
     #: The generation this pass, or an earlier one, tried to complete. Hand it to the next pass: one try per generation.
     stranded_tried: Optional[int] = None
+    #: 4.2.0: the holds of the pointer last fetched. Hand them to the next pass, like ``edge_etag``: a 304 re-reads them.
+    edge_holds: Optional[list[RolloutHold]] = None
 
 
 def required_models_missing(payload: Mapping[str, Any], catalog: Optional[Sequence[str]]) -> list[str]:
@@ -84,18 +86,29 @@ def sync_once(
     catalog: Optional[Sequence[str]] = None,
     on_model_unavailable: Optional[Callable[[list[str], int], None]] = None,
     stranded_tried: Optional[int] = None,
+    on_holds: Optional[Callable[[HoldObservation], None]] = None,
+    edge_holds: Optional[list[RolloutHold]] = None,
 ) -> SyncPassOutput:
     """``on_directives`` (T9) is called with every manifest whose envelope verifies BEFORE the pass decides whether to stage,
     hold back or ignore it — so a ``disable`` (Freeze) or a ``request_unlock`` rides a manifest the runtime would otherwise
     leave staged or unchanged. Never a manifest that failed the trust chain. ``reduce_only=True`` names a manifest refused
     for a capability this SDK lacks, whose envelope verified: its disables apply and nothing else does. ``stranded_tried``
-    is the generation the last pass tried to complete, from its output: pass it back, one try per generation."""
+    is the generation the last pass tried to complete, from its output: pass it back, one try per generation.
+    ``on_holds`` (4.2.0) is called with every read of the rollout holds this pass made: the edge pointer's ``holds`` (a 304
+    re-reads ``edge_holds``, the holds of the pointer last fetched) and the manifest answer's ``x-agent-holds``, each at its
+    answer's time. The caller keeps the newest; this never decides a step."""
     at = now()
     root = trusted_root
     current_edge_etag = edge_etag
+    current_edge_holds = edge_holds
 
     def done(outcome: str, *, active_slot: Optional[LoadedSlot] = active, next_etag: Optional[str] = etag, generation: Optional[int] = None, reason: Optional[str] = None) -> SyncPassOutput:
-        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried)
+        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried, current_edge_holds)
+
+    def heard(holds: Optional[list[RolloutHold]]) -> None:
+        # A read counts at the moment its answer came back, not when the pass began.
+        if holds is not None and on_holds:
+            on_holds(HoldObservation(holds=tuple(holds), read_at_ms=instant(now())))
 
     def refuse(reason: str, generation: Optional[int]) -> None:
         if on_refusal:
@@ -129,13 +142,19 @@ def sync_once(
         if edge_pointer_url and not skip_pointer and not reload:
             edge = client.edge_pointer(edge_pointer_url, current_edge_etag)
             if edge.status == "not_modified":
+                # The pointer is the one last fetched: its holds stand, read now.
+                heard(current_edge_holds)
                 return done("pointer_unchanged")
             if edge.status == "ok" and edge.pointer is not None:
                 current_edge_etag = edge.etag
+                current_edge_holds = parse_rollout_holds(edge.pointer["holds"]) if isinstance(edge.pointer, dict) and "holds" in edge.pointer else None
+                heard(current_edge_holds)
                 if active and edge.pointer.get("generation", 0) <= active.generation:
                     return done("pointer_unchanged")
 
         fetched = client.manifest(if_none_match=etag if not reload else None)
+        if fetched.status in ("ok", "not_modified"):
+            heard(fetched.holds)
         if fetched.status == "not_modified":
             return done("unchanged")
         if fetched.status == "not_found":

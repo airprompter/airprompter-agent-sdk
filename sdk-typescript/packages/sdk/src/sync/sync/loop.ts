@@ -28,8 +28,8 @@
  * ```
  */
 
-import { referencedPayloads, servableExperiments, servableSlots, verifyManifest, verifyRootMetadata } from "../../core/index.js";
-import type { Manifest, RefusalCode, RootMetadata, Target, Verdict } from "../../core/index.js";
+import { parseRolloutHolds, referencedPayloads, servableExperiments, servableSlots, verifyManifest, verifyRootMetadata } from "../../core/index.js";
+import type { HoldObservation, Manifest, RefusalCode, RolloutHold, RootMetadata, Target, Verdict } from "../../core/index.js";
 import type { LoadedSlot, SlotStore } from "../store/slotStore.js";
 import type { SyncClient } from "../../core/index.js";
 
@@ -88,11 +88,20 @@ export interface SyncPassInput {
   onDirectives?: (payload: Manifest["payload"], options?: { reduceOnly: true }) => void;
   /** The generation the last pass tried to complete (`strandedTried` of its output). Pass it back: one try per generation. */
   strandedTried?: number | null;
+  /**
+   * 4.2.0: every read of the rollout holds this pass made — the edge pointer's `holds` (a `304` re-reads the holds of
+   * the pointer last fetched) and the manifest answer's `x-agent-holds` — each at its answer's time. The caller keeps
+   * the newest (`newerHoldObservation`); this never decides a step.
+   */
+  onHolds?: (observation: HoldObservation) => void;
+  /** The holds of the pointer last fetched (`edgeHolds` of the last output). Pass it back verbatim, like `edgeEtag`. */
+  edgeHolds?: RolloutHold[] | null;
 }
 
 export interface SyncPassOutput extends SyncPassResult {
   etag: string | null;
   edgeEtag: string | null;
+  edgeHolds: RolloutHold[] | null;
   trustedRoot: RootMetadata;
   active: LoadedSlot | null;
   strandedTried: number | null;
@@ -126,7 +135,12 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
   let trustedRoot = input.trustedRoot;
   let edgeEtag = input.edgeEtag ?? null;
   let strandedTried = input.strandedTried ?? null;
-  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, trustedRoot, active, strandedTried });
+  let edgeHolds = input.edgeHolds ?? null;
+  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, edgeHolds, trustedRoot, active, strandedTried });
+  // A read counts at the moment its answer came back, not when the pass began.
+  const heard = (holds: RolloutHold[] | null) => {
+    if (holds) input.onHolds?.({ holds, readAtMs: Date.parse(input.now()) });
+  };
 
   // A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
   // the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
@@ -154,14 +168,21 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
     // cacheable, so its silence is never contact (S3): the lease does not move on `pointer_unchanged`.
     if (input.edgePointerUrl && !input.skipPointer && !reload) {
       const edge = await input.client.edgePointer(input.edgePointerUrl, edgeEtag);
-      if (edge.status === "not_modified") return done({ outcome: "pointer_unchanged" });
+      if (edge.status === "not_modified") {
+        // The pointer is the one last fetched: its holds stand, read now.
+        heard(edgeHolds);
+        return done({ outcome: "pointer_unchanged" });
+      }
       if (edge.status === "ok") {
         edgeEtag = edge.etag;
+        edgeHolds = edge.pointer?.holds === undefined ? null : parseRolloutHolds(edge.pointer.holds);
+        heard(edgeHolds);
         if (input.active && edge.pointer.generation <= input.active.generation) return done({ outcome: "pointer_unchanged" });
       }
     }
 
     const fetched = await input.client.manifest({ ifNoneMatch: !reload ? input.etag : null });
+    if (fetched.status === "ok" || fetched.status === "not_modified") heard(fetched.holds);
     if (fetched.status === "not_modified") return done({ outcome: "unchanged" });
     if (fetched.status === "not_found") return done({ outcome: "nothing_promoted" });
     if (fetched.status === "unauthorized" || fetched.status === "forbidden") {

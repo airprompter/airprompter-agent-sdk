@@ -12,6 +12,8 @@ Example::
 from ._version import PROTOCOL_VERSION
 from .assignment import ASSIGNMENT_MODULUS, AUDIENCE_LIMITS, RAMP_MAX_STEPS, RAMP_MIN_STEP_MS, Assignment, AssignmentError, StepError, arm_for_bucket, assign_arm, bucket_from_hash, capabilities_implemented, effective_arms, ordered_steps, ramp_weights_at, servable_experiments, frozen_experiment, servable_overrides, servable_slots, subject_hash, validate_arms, validate_ramp
 from .capabilities import SUPPORTED_CAPABILITIES
+from .live_ramp_step import AutoAdvance, HeldRampStep, datastore_hold_observation, held_ramp_step, live_ramp_step, newer_hold_observation, parse_rollout_holds
+from .types import HoldObservation, RolloutHold
 from .hosted_roots import HOSTED_ROOTS, hosted_environment_of_root
 from .canonical_json import UNDEFINED, CanonicalJsonError, canonical_bytes, canonical_json, sha256_prefixed
 from .trust import (
@@ -58,6 +60,15 @@ __all__ = [
     "arm_for_bucket",
     "assign_arm",
     "effective_arms",
+    "AutoAdvance",
+    "HeldRampStep",
+    "HoldObservation",
+    "RolloutHold",
+    "datastore_hold_observation",
+    "held_ramp_step",
+    "live_ramp_step",
+    "newer_hold_observation",
+    "parse_rollout_holds",
     "ramp_weights_at",
     "validate_ramp",
     "RAMP_MAX_STEPS",

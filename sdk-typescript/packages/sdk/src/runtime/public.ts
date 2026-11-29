@@ -20,7 +20,7 @@
 export { ReleaseResolver, newSubject } from "./index.js";
 export type { Disabled, Rendered, ResolveOutcome, ResolverInput } from "./index.js";
 export { applyInference } from "./index.js";
-export type { AppliedInference, InferenceUnsupportedReason, RequestKind } from "./index.js";
+export type { AppliedInference, ApplyInferenceOptions, InferenceUnsupportedReason, RequestKind } from "./index.js";
 
 // The run: what `ap.run` hands the application and an adapter.
 export type { AgentRuntime, ModelCallRecord, ModelResolver, Placement, RunInput, RunSession, TokenUsage, ToolCallRecord, UnavailableReason } from "./index.js";

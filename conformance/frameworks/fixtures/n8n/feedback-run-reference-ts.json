@@ -1,0 +1,119 @@
+{
+  "framework": "n8n",
+  "language": "ts",
+  "frameworkVersion": "2.47.2",
+  "packages": {
+    "@airprompter/agent-sdk": "1.0.0-rc.5"
+  },
+  "kind": "feedback",
+  "note": "Thumbs and a rating ride on the run reference Get prompt minted: they land on that run's row. A reference with its MAC altered, and a rating out of range, are refused and write nothing. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        }
+      },
+      {
+        "op": "reportRun",
+        "run": "a",
+        "inputTokens": 40,
+        "outputTokens": 8,
+        "thumbs": "up",
+        "rating": 4
+      },
+      {
+        "op": "reportRun",
+        "forged": "a",
+        "inputTokens": 40,
+        "thumbs": "down"
+      },
+      {
+        "op": "reportRun",
+        "run": "a",
+        "rating": 7
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 1,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme.",
+          "model": "gpt-5",
+          "versionId": "ver_a",
+          "arm": "none",
+          "servedFrom": "network",
+          "inference": {}
+        },
+        {
+          "reported": true
+        },
+        {
+          "error": "NodeOperationError: The run reference does not verify for this connection (another agent, environment or Update key), or carries more than one slot."
+        },
+        {
+          "error": "NodeOperationError: Rating is a whole number from 1 to 5."
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "arm": "none",
+        "status": "ok",
+        "usageSource": "reported",
+        "count": 1,
+        "agentRun": 1,
+        "tokens": {
+          "input": 40,
+          "output": 8
+        },
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          },
+          "rating": {
+            "n": 1,
+            "sum": 4
+          }
+        }
+      }
+    ]
+  }
+}

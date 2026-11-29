@@ -56,6 +56,8 @@ test("Get prompt refuses an unknown slot and a missing required variable", async
   const c = h.client();
   await assert.rejects(c.getPrompt({ slot: "nope", variables: {} }), code("unknown_slot"));
   await assert.rejects(c.getPrompt({ slot: "support.triage", variables: {} }), (error: unknown) => code("invalid_input")(error) && /ticket/.test((error as Error).message));
+  // AIR-2559: a Get prompt never counts a run, a failed one included (the SDK counts a failed render as an error run).
+  assert.equal(h.plane.uploads.length, 0, [...h.plane.objects.values()].map((b) => b.toString("utf8")).join("\n"));
 });
 
 test("listSlots and slotVariables: the split in force, and the union of variables across A/B arms", async () => {

@@ -13,12 +13,12 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
-import { generateX25519KeyPair } from "../packages/core/src/bundle/hpke.js";
-import { createEncryptedBundle } from "../packages/core/src/bundle/apbundle.js";
+import { generateX25519KeyPair } from "../packages/sdk/src/core/bundle/hpke.js";
+import { createEncryptedBundle } from "../packages/sdk/src/core/bundle/apbundle.js";
 import { AgentStartError } from "../packages/sdk/src/agent.js";
-import { SyncClient } from "../packages/core/src/control/client.js";
-import { publicJwkOf, trustedRootFromPinnedKey } from "../packages/core/src/protocol/trust.js";
-import { pullBundle, nextPullDelayMs } from "../packages/sync/src/sync/pullBundle.js";
+import { SyncClient } from "../packages/sdk/src/core/control/client.js";
+import { publicJwkOf, releaseDigest, trustedRootFromPinnedKey } from "../packages/sdk/src/core/protocol/trust.js";
+import { pullBundle, nextPullDelayMs } from "../packages/sdk/src/sync/sync/pullBundle.js";
 import { FakeControlPlane, newKey } from "./helpers/controlPlane.js";
 
 const scope: { organizationId: string; agentId: string; target: "dev" | "staging" | "prod" } = { organizationId: "org_1", agentId: "agt_1", target: "prod" };
@@ -71,7 +71,7 @@ test("puller → your store → applyBundle: a dial lands on every runtime, an o
 
   // A dial-up on the board: generation 2 carries an experiment. The puller writes the row; each runtime applies it.
   const candidate = plane.slot({ tag: "support.reply", text: "Reply warmly to {{name}}.", variables: [{ name: "name", required: false, trust: "operator" }], versionId: "ver_2" });
-  plane.promote([control], { experiment: { experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 5000, releaseDigest: `sha256:${"0".repeat(64)}`, overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: `sha256:${"1".repeat(64)}`, overrides: [candidate] }] } });
+  plane.promote([control], { experiments: [{ tag: control.tag, experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([control]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: `sha256:${"1".repeat(64)}`, overrides: [candidate] }] }] });
   assert.equal(await pull(), 2);
   const changes: number[] = [];
   a.onChange((change) => { if (change.generation !== undefined) changes.push(change.generation); });
@@ -160,8 +160,9 @@ test("a compromised store cannot poison a runtime: a forged bundle is refused be
   // Fresh host, forged row first (the fallback branch): refused, and store.json is NOT advanced — the real row still boots.
   const dir = tempDir();
   const events: string[] = [];
-  const poisoned = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, logger: (e) => void events.push(`${e.event}:${e.reason ?? ""}`), vendoredBundle: { bundle: JSON.parse(forged(plane, fleetKey.publicRaw, 999)) } }).catch((e: unknown) => e);
-  assert.ok(poisoned instanceof AgentStartError, "nothing verified: start refuses rather than serving the forgery");
+  const poisoned = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, logger: (e) => void events.push(`${e.event}:${e.reason ?? ""}`), vendoredBundle: { bundle: JSON.parse(forged(plane, fleetKey.publicRaw, 999)) } });
+  assert.equal(poisoned.generation, 0, "nothing verified: it serves nothing rather than the forgery");
+  await poisoned.stop();
   assert.ok(events.some((e) => e.startsWith("vendored_bundle_refused:")), `refused, not 'unusable': ${events.join(",")}`);
   const real = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, vendoredBundle: { bundle: JSON.parse(table.newest()!.bundle) } });
   assert.equal(real.generation, 1, "the legitimate generation-1 row boots on the same store: the forgery left no generation behind");

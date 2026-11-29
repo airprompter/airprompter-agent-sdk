@@ -1,16 +1,34 @@
 # @airprompter/datastore-postgres
 
 The AirPrompter release datastore over one PostgreSQL table: a `KvStore`
-for `kvReleaseDatastore` (`@airprompter/agent-sync`). The puller writes
+for `kvReleaseDatastore` (`@airprompter/agent-sdk/sync`). The puller writes
 sealed releases through it; every runtime hydrates from it — the release,
 its dial-up and ramp, the fleet's rollback, the region
 ([docs/datastore.md](https://github.com/airprompter/airprompter-agent-sdk/blob/main/docs/datastore.md)).
 Rows are in the shared format (`protocol/datastore-format.md`), so a Python
 puller and a TypeScript runtime read each other's.
 
+## Install
+
+```bash
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.5 @airprompter/datastore-postgres@1.0.0-rc.5 pg
+```
+
+The SDK is a peer (exactly this version on a release candidate, this version or later within the major
+from 1.0.0), so one copy resolves.
+
+<!-- release-candidate -->
+This is a release candidate for 1.0.0. Pin it exactly, as above: npm's default
+range on a candidate also matches later candidates, and an unpinned install
+takes the `latest` tag, the 0.x line.
+<!-- /release-candidate -->
+
+## Use
+
 ```ts
 import pg from "pg";
-import { AirPrompterAgent, kvReleaseDatastore } from "@airprompter/agent-sdk";
+import { AirPrompterAgent } from "@airprompter/agent-sdk";
+import { kvReleaseDatastore } from "@airprompter/agent-sdk/sync";
 import { postgresKvStore } from "@airprompter/datastore-postgres";
 
 const kv = postgresKvStore({ client: new pg.Pool({ connectionString: process.env.DATABASE_URL }) });

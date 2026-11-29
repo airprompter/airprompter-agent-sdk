@@ -32,9 +32,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { SlotStore } from "../../../sdk-typescript/packages/sync/src/store/slotStore.js";
-import { SyncClient } from "../../../sdk-typescript/packages/core/src/control/client.js";
-import { EXPORTED_CAP_BYTES, inspectSegment, postSegment, SEGMENT_NAME, type UploadGrant } from "../../../sdk-typescript/packages/telemetry/src/uploader.js";
+import { SlotStore } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
+import { SyncClient } from "../../../sdk-typescript/packages/sdk/src/core/control/client.js";
+import { EXPORTED_CAP_BYTES, inspectSegment, postSegment, SEGMENT_NAME, type UploadGrant } from "../../../sdk-typescript/packages/sdk/src/telemetry/uploader.js";
 import { PROTOCOL_VERSION } from "../../../sdk-typescript/packages/sdk/src/agent.js";
 import { CLI_VERSION } from "../version.js";
 import { COMMON_OPTIONS, SCOPE_OPTIONS, STORE_OPTIONS, defaultStateDir, flag, helpFor, openStore, parse, scopeOf, str, type OptionSpec } from "../args.js";
@@ -74,7 +74,7 @@ export const IMPORT_OPTIONS: OptionSpec = {
   ...COMMON_OPTIONS,
 };
 
-function spoolDir(stateDir: string, scope: { agentId: string; target: "dev" | "staging" | "prod" }): string {
+function spoolDir(stateDir: string, scope: { agentId: string; target: string }): string {
   return join(SlotStore.path({ stateDir, agentId: scope.agentId, target: scope.target }), "spool", "telemetry");
 }
 
@@ -111,7 +111,7 @@ export async function exportTelemetry(argv: string[], ctx: Context): Promise<num
         ctx.stderr(`${name}: no valid row (${inspection.invalid.length} refused) — left in place`);
         continue;
       }
-      segments.push({ name, instanceId: match[1]!, bytes: bytes.toString("base64url") });
+      segments.push({ name, instanceId: match[1]!, bytes: inspection.payload.toString("base64url") });
       packed.push(name);
     }
   }
@@ -224,7 +224,7 @@ export async function importTelemetry(argv: string[], ctx: Context): Promise<num
         ctx.stderr(`${segment.name}: no valid row for ${instanceId} (${inspection.invalid.length} refused) — not uploaded`);
         continue;
       }
-      const outcome = await postSegment({ grant, segment: segment.name, bytes: raw, fetch: ctx.fetch, now: ctx.now });
+      const outcome = await postSegment({ grant, segment: segment.name, bytes: inspection.payload, fetch: ctx.fetch, now: ctx.now });
       if (outcome.status === "ok") {
         uploaded += 1;
         count += 1;

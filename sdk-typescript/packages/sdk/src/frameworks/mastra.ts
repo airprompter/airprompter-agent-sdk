@@ -6,20 +6,15 @@
  * the processor is typed structurally, and a test holds it to Mastra's
  * `Processor` type.
  *
- * - The same object goes in `inputProcessors` (first) and `outputProcessors`:
- *   Mastra shares one `state` per request only within one processor object.
- * - `processInput` opens the run (or joins `ap.run`, or the parent agent's
- *   run through `airprompter.active` in `requestContext`); `processInputStep`
- *   places; `processOutputStep` records each model call with its own step's
- *   usage; `processOutputResult` counts tools from the steps and ends the run,
- *   a model error with its class from the stream's error part.
- * - A tool waiting for approval parks the run and moves its reference to
- *   `airprompter.resume`. Mastra skips `processInput` on a resume, so the
- *   first hook that fires picks the run up. Left alone, the sweep ends it as
- *   interrupted. Mastra's own snapshot of a suspended run keeps its message
- *   list, approved text included: the framework's storage, not ours.
- * - Only run references enter `requestContext`, never prompt text. A
- *   processor has no around-call seam, so there is no shadow mode.
+ * The same object goes in `inputProcessors` (first) and `outputProcessors`:
+ * Mastra shares a request's `state` only within one processor object. Input
+ * opens or joins the run and places each step; output records each step's own
+ * usage and tools, and the result ends the run (a model error with the class
+ * on the stream's error part). A tool awaiting approval parks the run under
+ * `airprompter.resume`; Mastra skips `processInput` on a resume, so the first
+ * hook that fires picks it up. Only run references enter `requestContext`.
+ * Mastra's own snapshot of a paused run keeps its messages, approved text
+ * included: the framework's storage, not ours. No around-call seam, no shadow.
  *
  * @example
  * ```ts
@@ -47,7 +42,7 @@ export interface RequestContextLike {
 export type MastraModelLike = string | { modelId?: string; provider?: string };
 
 export type MastraSystemMessage = { role: "system"; content: string };
-/** The fields of a processor hook's arguments this adapter reads. */
+/** What this adapter reads of a processor hook's arguments. */
 export interface MastraHookArgs {
   state: Record<string, unknown>;
   requestContext?: RequestContextLike;
@@ -61,7 +56,7 @@ export interface MastraProcessor {
   readonly name?: string;
   processInput(args: MastraHookArgs & { messageList: unknown }): Promise<never>;
   processInputStep(args: MastraHookArgs & { stepNumber: number; model: unknown; systemMessages?: unknown[]; modelSettings?: Record<string, unknown>; providerOptions?: Record<string, unknown> }): Promise<undefined | { systemMessages: MastraSystemMessage[]; model?: never; modelSettings?: Record<string, unknown>; providerOptions?: never }>;
-  processOutputStep(args: MastraHookArgs & { messageList: unknown; stepNumber: number; finishReason?: string; usage?: unknown; text?: string; toolCalls?: unknown[] }): Promise<never>;
+  processOutputStep(args: MastraHookArgs & { messageList: unknown; stepNumber: number; finishReason?: string; usage?: unknown; text?: string; toolCalls?: unknown[]; steps?: unknown[] }): Promise<never>;
   processOutputStream(args: MastraHookArgs & { part: { type: string; payload?: unknown } }): Promise<never>;
   processOutputResult(args: MastraHookArgs & { messageList: unknown; result: { finishReason?: string; steps?: unknown[] } }): Promise<never>;
   processAPIError(args: MastraHookArgs & { error: unknown }): undefined;
@@ -80,8 +75,8 @@ export interface MastraProcessorOptions {
 
 /** The `requestContext` keys: the caller's run input, and the run references this processor writes. */
 export const REQUEST_CONTEXT_KEYS = { subject: "airprompter.subject", tags: "airprompter.tags", variables: "airprompter.variables", runRef: "airprompter.runRef", active: "airprompter.active", resume: "airprompter.resume" } as const;
-/** Contexts this module wrote `airprompter.active` into. Mastra gives a sub-agent a copy, so finding it here means a reuse. */
-const wroteActive = new WeakSet<object>();
+/** Runs requests opened, by the reference written to `airprompter.active`. A nested agent joins one only mid-tools. */
+const opened = new WeakMap<AgentRuntime, Map<string, Held>>();
 const KEYS: SettingsKeys = { temperatureMilli: "temperature", topPBps: "topP", maxOutputTokens: "maxOutputTokens", stopSequences: "stopSequences" };
 
 /** One request's hold on its run, kept beside Mastra's `state` and never inside it: that object is the framework's. */
@@ -90,11 +85,21 @@ interface Held {
   owned: boolean;
   placed?: { slot: string; model: string };
   pending?: { step: number; measurement: Measurement };
-  /** The request's last model error, for its class only. */
-  error?: unknown;
+  inTools?: boolean; // between a step's tool calls and the next step: a nested agent may join only then
+  activeRef?: string;
+  error?: unknown; // the last model error, for its class only
   said: Set<string>;
 }
 
+/** Runs `fn`, swallowing what it throws: nothing here may fail the customer's request. */
+const attempt = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch {
+    // the request runs as Mastra runs it
+  }
+};
+const reasonOf = (error: unknown): string => String((error as Error | null)?.message ?? error);
 const record = (value: unknown): Record<string, unknown> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined);
 
 /** What is usable from `requestContext`: a bad field is dropped, and bad tags end at the session's own check. */
@@ -117,10 +122,10 @@ function idsOf(model: unknown): string[] {
   return typeof provider === "string" ? [modelId, `${provider.split(".")[0]}/${modelId}`] : [modelId];
 }
 
-/** Tool results in Mastra's step content: a failed tool is a `tool-result` whose output is `error-text` (or a `tool-error`). */
-function toolResultsOf(steps: unknown[] | undefined): boolean[] {
-  const parts = (steps ?? []).flatMap((step) => (Array.isArray(record(step)?.content) ? (record(step)!.content as unknown[]) : []));
-  return parts.flatMap((part) => (record(part)?.type === "tool-result" ? [record(record(part)?.output)?.type !== "error-text"] : record(part)?.type === "tool-error" ? [false] : []));
+/** A step's tool results: a tool that threw is a `tool-result` whose output is `error-text` (or a `tool-error`). */
+function toolResultsOf(step: unknown): boolean[] {
+  const content = record(step)?.content;
+  return Array.isArray(content) ? content.flatMap((part) => (record(part)?.type === "tool-result" ? [record(record(part)?.output)?.type !== "error-text"] : record(part)?.type === "tool-error" ? [false] : [])) : [];
 }
 
 export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorOptions): MastraProcessor {
@@ -129,11 +134,7 @@ export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorO
   // system messages, so one this run does not place gets the parent's own back: approved text stays on its slot.
   const replaced = new WeakMap<RunSession, Map<string, unknown[]>>();
   const now = options.now ?? Date.now;
-  const log = (event: string, fields: Record<string, unknown>) => {
-    try {
-      ap.log({ event, adapter: "mastra", ...fields });
-    } catch {} // the log is the customer's
-  };
+  const log = (event: string, fields: Record<string, unknown>) => void attempt(() => ap.log({ event, adapter: "mastra", ...fields }));
   const once = (held: Held, key: string, event: string, fields: Record<string, unknown>) => !held.said.has(key) && (held.said.add(key), log(event, fields));
   const agentOf = (args: MastraHookArgs): string | undefined => args.agent?.id ?? args.agent?.name;
   const stepOf = (args: MastraHookArgs) => (agentOf(args) !== undefined ? { step: agentOf(args)! } : {});
@@ -143,37 +144,43 @@ export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorO
     if (!texts || !messages?.some((m) => texts.has(record(m)?.content as string))) return undefined;
     return messages.flatMap((m) => texts.get(record(m)?.content as string) ?? [m]);
   };
-
   /** Rule 3 of the contract: `ap.run`'s run, else the parent agent's, else a parked run being resumed, else a new one. */
   const holdOf = (args: MastraHookArgs): Held | undefined => {
     const existing = holds.get(args.state);
     if (existing) return existing;
     try {
       const context = args.requestContext;
-      const current = ap.currentRun();
+      const live = opened.get(ap) ?? (opened.set(ap, new Map()), opened.get(ap)!);
+      const active = context?.get(REQUEST_CONTEXT_KEYS.active);
+      const parent = typeof active === "string" ? live.get(active) : undefined;
+      const current = ap.currentRun() ?? (parent?.inTools ? parent.run : undefined);
       let held: Held = { run: current!, owned: false, said: new Set() };
       if (!current) {
-        // A context reused after a stream nobody read still holds its old `active`: that request opens a run of its own.
-        const [active, resume] = [context && !wroteActive.has(context) ? context.get(REQUEST_CONTEXT_KEYS.active) : undefined, context?.get(REQUEST_CONTEXT_KEYS.resume)];
+        // A context reused after a stream nobody read still names that request's run: this one opens its own.
+        if (parent) live.delete(active as string);
+        const resume = context?.get(REQUEST_CONTEXT_KEYS.resume);
         if (resume !== undefined) context?.delete(REQUEST_CONTEXT_KEYS.resume);
-        const ref = typeof active === "string" ? active : typeof resume === "string" ? resume : undefined;
-        held = { run: ap.openRun({ ...inputOf(context), ...(ref ? { resume: ref } : {}) }), owned: typeof active !== "string", said: new Set() };
-        if (held.owned && context) (context.set(REQUEST_CONTEXT_KEYS.active, held.run.runRef), wroteActive.add(context));
+        held = { run: ap.openRun({ ...inputOf(context), ...(typeof resume === "string" ? { resume } : {}) }), owned: true, said: new Set(), activeRef: "" };
+        held.activeRef = held.run.runRef;
+        live.set(held.activeRef, held);
+        if (live.size > 10_000) live.delete(live.keys().next().value!);
+        context?.set(REQUEST_CONTEXT_KEYS.active, held.activeRef);
       }
       holds.set(args.state, held);
       return held;
     } catch (error) {
-      log(ADAPTER_EVENTS.placementFailed, { method: "processInput", reason: (error as Error).message });
+      log(ADAPTER_EVENTS.placementFailed, { method: "processInput", reason: reasonOf(error) });
       return undefined;
     }
   };
-  const leave = (context: RequestContextLike | undefined) => context && (context.delete(REQUEST_CONTEXT_KEYS.active), wroteActive.delete(context));
-  /** The latest reference, read late (rule 1): it grows as slots pin. */
-  const publish = (held: Held, context: RequestContextLike | undefined) => {
-    try {
-      context?.set(REQUEST_CONTEXT_KEYS.runRef, held.run.runRef);
-    } catch {} // a context that refuses a key still runs the request
+  const leave = (held: Held, context: RequestContextLike | undefined) => {
+    opened.get(ap)?.delete(held.activeRef!);
+    if (context?.get(REQUEST_CONTEXT_KEYS.active) === held.activeRef) context?.delete(REQUEST_CONTEXT_KEYS.active);
   };
+  /** A step's tools, counted once: the previous step's when the next one is answered, the last step's at the result. */
+  const countTools = (held: Held, step: unknown, args: MastraHookArgs) => held.placed && toolResultsOf(step).forEach((ok) => held.run.recordToolCall(held.placed!.slot, { ok, ...stepOf(args) }));
+  /** The latest reference, read late (rule 1): it grows as slots pin. */
+  const publish = (held: Held, context: RequestContextLike | undefined) => attempt(() => context?.set(REQUEST_CONTEXT_KEYS.runRef, held.run.runRef));
 
   return {
     id: options.id ?? "airprompter",
@@ -186,10 +193,8 @@ export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorO
       const held = holdOf(args);
       if (!held) return undefined;
       const { run } = held;
-      const own = () => {
-        const messages = restored(run, args.systemMessages);
-        return messages ? { systemMessages: messages as MastraSystemMessage[] } : undefined;
-      };
+      held.inTools = false;
+      const own = () => (restored(run, args.systemMessages) ? { systemMessages: restored(run, args.systemMessages) as MastraSystemMessage[] } : undefined);
       let slot: string | undefined;
       let pinned = false;
       try {
@@ -219,11 +224,11 @@ export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorO
         if (overridden.length > 0) once(held, `overridden:${slot}`, ADAPTER_EVENTS.inferenceOverridden, { slot, method: "processInputStep", parameters: overridden });
         // The call site's `system` option is tagged `user-provided`, so `systemMessages` alone would keep it.
         args.messageList?.clearSystemMessages?.("user-provided");
-        if (!replaced.has(run)) replaced.set(run, new Map());
-        if (!replaced.get(run)!.has(placed.instructions)) replaced.get(run)!.set(placed.instructions, restored(run, args.systemMessages) ?? args.systemMessages ?? []);
+        const texts = replaced.get(run) ?? (replaced.set(run, new Map()), replaced.get(run)!);
+        if (!texts.has(placed.instructions)) texts.set(placed.instructions, restored(run, args.systemMessages) ?? args.systemMessages ?? []);
         held.placed = { slot, model: placed.model };
         // A retried step fires this hook again: the clock keeps the first attempt, and the step counts once.
-        if (held.pending?.step !== args.stepNumber) held.pending = { step: args.stepNumber, measurement: beginMeasure(run, slot, { model: placed.model, now, toolsObserved: true, ...stepOf(args) }) };
+        if (held.pending?.step !== args.stepNumber) delete held.error, (held.pending = { step: args.stepNumber, measurement: beginMeasure(run, slot, { model: placed.model, now, toolsObserved: true, ...stepOf(args) }) });
         return {
           systemMessages: [{ role: "system", content: placed.instructions }],
           ...(chosen !== args.model ? { model: chosen as never } : {}),
@@ -231,19 +236,17 @@ export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorO
           ...(sendEffort ? { providerOptions: { ...args.providerOptions, openai: { ...record(args.providerOptions?.openai), reasoningEffort: effort } } as never } : {}),
         };
       } catch (error) {
-        log(ADAPTER_EVENTS.placementFailed, { slot, method: "processInputStep", reason: (error as Error).message });
+        log(ADAPTER_EVENTS.placementFailed, { slot, method: "processInputStep", reason: reasonOf(error) });
         // The slot pinned a version this step will not serve: decline it, so no row or feedback names that version.
-        try {
-          if (pinned && slot !== undefined) run.decline(slot, "model_unresolved");
-        } catch {
-          // the step still runs as written
-        }
+        attempt(() => pinned && slot !== undefined && run.decline(slot, "model_unresolved"));
         return undefined;
       }
     },
     async processOutputStep(args) {
       const held = holds.get(args.state);
       const pending = held?.pending;
+      // The previous step's tools have run by now; this step's run after it (or are counted at the result).
+      if (held) attempt(() => ((held.inTools = (args.toolCalls ?? []).length > 0), countTools(held, args.steps?.at(-1), args)));
       if (held && pending?.step === args.stepNumber) {
         delete held.pending;
         const usage = record(args.usage);
@@ -269,24 +272,21 @@ export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorO
       else if (held && (type === "tool-call-approval" || type === "tool-call-suspended")) {
         publish(held, args.requestContext);
         // The turn ends suspended and no result hook follows: the resume picks the run up, else the sweep ends it.
-        try {
-          if (held.owned) (args.requestContext?.set(REQUEST_CONTEXT_KEYS.resume, held.run.runRef), leave(args.requestContext), held.run.end({ interrupted: true }));
-        } catch {
-          // the turn still ends as Mastra ends it
-        }
+        attempt(() => held.owned && (args.requestContext?.set(REQUEST_CONTEXT_KEYS.resume, held.run.runRef), leave(held, args.requestContext), held.run.end({ interrupted: true })));
       }
       return args.part as never;
     },
     async processOutputResult(args) {
-      const held = holdOf(args);
+      const held = holds.get(args.state);
       if (held) {
         holds.delete(args.state);
         try {
-          if (held.placed) for (const ok of toolResultsOf(args.result?.steps)) held.run.recordToolCall(held.placed.slot, { ok, ...stepOf(args) });
+          countTools(held, args.result?.steps?.at(-1), args);
+          held.pending?.measurement.fail(held.error ?? new Error("the step did not finish"));
           publish(held, args.requestContext);
-          if (held.owned) (leave(args.requestContext), held.run.end(args.result?.finishReason === "error" ? { errorClass: classifyError(held.error) } : {}));
+          if (held.owned) (leave(held, args.requestContext), held.run.end(args.result?.finishReason === "error" ? { errorClass: classifyError(held.error) } : {}));
         } catch (error) {
-          log(ADAPTER_EVENTS.placementFailed, { method: "processOutputResult", reason: (error as Error).message });
+          log(ADAPTER_EVENTS.placementFailed, { method: "processOutputResult", reason: reasonOf(error) });
         }
       }
       return args.messageList as never;

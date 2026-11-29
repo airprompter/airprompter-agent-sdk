@@ -14,7 +14,7 @@ import { APICallError } from "@ai-sdk/provider-v5";
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import type { Processor } from "@mastra/core/processors";
-import { RequestContext } from "@mastra/core/request-context";
+import { MASTRA_THREAD_ID_KEY, RequestContext } from "@mastra/core/request-context";
 import { InMemoryStore } from "@mastra/core/storage";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
@@ -262,6 +262,20 @@ test("a sub-agent the map does not name runs as it would without AirPrompter: th
   assert.deepEqual((await rows()).map((r) => [r.tag, r.modelCalls]), [["support.triage", 2]]);
 });
 
+test("an agent a tool calls with the tool's own requestContext joins the run, and the parent's later sub-agent still does", async () => {
+  const { ap, rows } = await startAgent((plane) => [plane.slot({ tag: "support.triage", text: "TRIAGE", model: "gpt-5" }), reply(plane)]);
+  const p = airprompterProcessor(ap, { slots: { top: "support.triage", inner: "support.reply", sub: "support.reply" } });
+  const inner = new Agent({ id: "inner", name: "inner", instructions: "INNER OWN", model: scripted([{ text: "inner answer" }]).model, inputProcessors: [p], outputProcessors: [p] });
+  const sub = new Agent({ id: "sub", name: "sub", description: "answers", instructions: "SUB OWN", model: scripted([{ text: "sub answer" }]).model, inputProcessors: [p], outputProcessors: [p] });
+  // Mastra hands a tool the request's own RequestContext object, not a copy.
+  const ask = createTool({ id: "ask", description: "asks inner", inputSchema: z.object({}), execute: async (_input, context) => (await inner.generate("q", { requestContext: context?.requestContext as never })).text });
+  const topModel = scripted([{ tools: ["ask"] }, { tools: ["agent-sub"], args: { prompt: "answer it" } }, { text: "done" }]);
+  await new Agent({ id: "top", name: "top", instructions: "TOP OWN", model: topModel.model, tools: { ask }, agents: { sub }, inputProcessors: [p], outputProcessors: [p] }).generate("hi");
+  const out = await rows();
+  assert.equal(out.reduce((sum, r) => sum + r.agentRun, 0), 1, "one user request, one run");
+  assert.deepEqual(out.map((r) => [r.tag, r.modelCalls]).sort(), [["support.reply", 2], ["support.triage", 3]]);
+});
+
 test("inside ap.run the processor joins the run, and the facade ends it", async () => {
   const { ap, rows } = await startAgent((plane) => [reply(plane)]);
   const p = airprompterProcessor(ap, { slots: "support.reply" });
@@ -327,21 +341,28 @@ test("a tool waiting for approval parks the run: left alone it ends interrupted;
     const { ap, drain } = await startAgent((plane) => [reply(plane)]);
     const p = airprompterProcessor(ap, { slots: "support.reply" });
     const approve = createTool({ id: "approve", description: "needs a yes", inputSchema: z.object({}), requireApproval: true, execute: async () => "ok" });
-    const { model } = scripted([{ tools: ["approve"] }, { text: "refunded" }]);
-    const mastra = new Mastra({ agents: { support: new Agent({ id: "support", name: "support", instructions: "OWN", model, tools: { approve }, inputProcessors: [p], outputProcessors: [p] }) }, storage: new InMemoryStore(), logger: false });
+    const { model } = scripted([{ tools: ["lookup"] }, { tools: ["approve"] }, { text: "refunded" }]);
+    const mastra = new Mastra({ agents: { support: new Agent({ id: "support", name: "support", instructions: "OWN", model, tools: { approve, lookup: lookupTool() }, inputProcessors: [p], outputProcessors: [p] }) }, storage: new InMemoryStore(), logger: false });
     const agent = mastra.getAgent("support");
     const requestContext = new RequestContext();
     const first = await agent.generate("refund me", { requestContext });
     assert.equal(first.finishReason, "suspended");
     assert.equal(typeof requestContext.get(REQUEST_CONTEXT_KEYS.resume), "string", "the reference moved to airprompter.resume");
     assert.equal(requestContext.get(REQUEST_CONTEXT_KEYS.active), undefined);
-    if (resume) assert.equal((await agent.approveToolCallGenerate({ runId: first.runId!, requestContext })).finishReason, "stop");
+    // No requestContext on the resume: Mastra restores the request's own from its snapshot, airprompter.resume included.
+    if (resume) assert.equal((await agent.approveToolCallGenerate({ runId: first.runId! })).finishReason, "stop");
     const { rows } = await drain();
-    assert.deepEqual(rows.map((r) => [r.count, r.modelCalls, r.status, r.errorClass]), [resume ? [1, 2, "ok", null] : [1, 1, "interrupted", null]]);
+    // The tool that ran before the pause counts even when no result hook ever comes.
+    assert.deepEqual(rows.map((r) => [r.count, r.modelCalls, r.status, r.errorClass, r.tools]), [resume ? [1, 3, "ok", null, { calls: 2, errors: 0 }] : [1, 2, "interrupted", null, { calls: 1, errors: 0 }]]);
   }
 });
 
 test("the processor exposes no shadow option", () => {
   const keys = Object.keys(airprompterProcessor({ openRun() {}, currentRun() {}, withRun() {}, log() {} } as never, { slots: "s" }));
   assert.ok(!keys.some((key) => /shadow/i.test(key)));
+});
+
+test("the Mastra names the adapter reads by value are still Mastra's", () => {
+  // `inputOf` reads the thread id under this key as the run's conversation id; a renamed key would silently drop it.
+  assert.equal(MASTRA_THREAD_ID_KEY, "mastra__threadId");
 });

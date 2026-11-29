@@ -27,7 +27,7 @@
  */
 
 import { createHmac, randomBytes } from "node:crypto";
-import { AGENT_ID, errorNamed, nodeFs, runRefKeyFrom, servableExperiments, servableSlots, SUPPORTED_CAPABILITIES, TARGET_SLUG } from "./core/index.js";
+import { AGENT_ID, errorNamed, nodeFs, runRefKeyFrom, servableExperiments, servablePins, servableSlots, servableVariantPins, SUPPORTED_CAPABILITIES, TARGET_SLUG } from "./core/index.js";
 import type { FsPort } from "./core/index.js";
 import { realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
@@ -660,7 +660,7 @@ export class AirPrompterAgent implements AgentRuntime {
       variables: this.variables,
       stampLease: () => this.guardLease(),
       stampDisabled: (generation, tag) => this.stampRefusal("disabled", generation, tag),
-      checksFor: (tag, arm) => this.declaredChecksFor(tag, arm),
+      checksFor: (tag, arm, versionId) => this.declaredChecksFor(tag, arm, versionId),
       mintRunRef: (runId, entries) => mintRunRef({ agentId: this.options.agentId, target: this.options.target, runId, entries }, this.runRefKey),
       parseRunRef: (runRef) => parseRunRef(runRef, this.runRefKeys),
       log: (event) => this.log(event),
@@ -2106,7 +2106,7 @@ export class AirPrompterAgent implements AgentRuntime {
   /** Observe a provider call without changing its return or error. */
   async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute"> & { step?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
     // T29: the slot's declared output checks run on the result here, on the host, and only their counts leave. A step's output is not the slot's.
-    const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm) : [];
+    const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm, rendered.versionId) : [];
     const evaluate: ObserveOptions["evaluate"] | undefined =
       declared.length > 0
         ? (result, usage) => {
@@ -2125,7 +2125,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * `observe()`, or one that wants the per-check results), and count them on the window. Never throws.
    */
   checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute">, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
-    const declared = this.declaredChecksFor(rendered.tag, rendered.arm);
+    const declared = this.declaredChecksFor(rendered.tag, rendered.arm, rendered.versionId);
     const text = typeof output === "string" ? output : outputTextOf(output);
     if (declared.length === 0 || text === null) return { passed: 0, failed: 0, results: [] };
     const outcome = evaluateChecks(declared, { text, outputTokens: options.outputTokens ?? null });
@@ -2135,17 +2135,23 @@ export class AirPrompterAgent implements AgentRuntime {
     return outcome;
   }
 
-  /** A servable slot as an arm serves it: the arm's override when it carries one. */
-  private slotOn(payload: ManifestPayload, tag: string, arm: string): ManifestSlot | undefined {
+  /**
+   * A servable slot as an arm serves it: the arm's override when it carries one. With the version served, a slot's
+   * variant pin of that version (4.4.0): a variant serves under arm `none`, so the arm alone cannot tell it from the slot.
+   */
+  private slotOn(payload: ManifestPayload, tag: string, arm: string, versionId?: string): ManifestSlot | undefined {
     const override = servableExperiments(payload).find((experiment) => experiment.tag === tag)?.arms.find((entry) => entry.arm === arm)?.overrides.find((entry) => entry.tag === tag);
-    return override ?? servableSlots(payload).find((entry) => entry.tag === tag);
+    const slot = servableSlots(payload).find((entry) => entry.tag === tag);
+    const base = override ?? slot;
+    if (versionId === undefined || !slot || base?.versionId === versionId) return base;
+    return servableVariantPins(slot).find((pin) => pin.versionId === versionId) ?? base;
   }
 
-  /** The active manifest's checks for a slot on an arm (the arm's override when it carries one). */
-  private declaredChecksFor(tag: string, arm: string): NonNullable<ManifestSlot["outputChecks"]> {
+  /** The active manifest's checks for a slot on an arm (the arm's override, or the variant of the version served, when it carries one). */
+  private declaredChecksFor(tag: string, arm: string, versionId?: string): NonNullable<ManifestSlot["outputChecks"]> {
     const payload = this.active?.manifest.payload;
     if (!payload) return [];
-    return this.slotOn(payload, tag, arm)?.outputChecks ?? [];
+    return this.slotOn(payload, tag, arm, versionId)?.outputChecks ?? [];
   }
 
   // ------------------------------------------------------------------ the direct path's scope
@@ -2182,12 +2188,8 @@ export class AirPrompterAgent implements AgentRuntime {
 
   private async runGoldenFor(manifest: Manifest, payloads: ReadonlyMap<string, Uint8Array>, invoke: GoldenInvoke, concurrency: number | undefined, onlyTag?: string): Promise<GoldenReport[]> {
     const payload = manifest.payload;
-    const targets: Array<{ slot: ManifestSlot; arm: string }> = servableSlots(payload).filter((slot) => slot.goldenSet && (!onlyTag || slot.tag === onlyTag)).map((slot) => ({ slot, arm: "none" }));
-    for (const experiment of servableExperiments(payload)) {
-      for (const arm of experiment.arms) {
-        for (const override of arm.overrides) if (override.goldenSet && (!onlyTag || override.tag === onlyTag)) targets.push({ slot: override, arm: arm.arm });
-      }
-    }
+    // Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
+    const targets = servablePins(payload).filter(({ pin }) => pin.goldenSet && (!onlyTag || pin.tag === onlyTag)).map(({ pin, arm }) => ({ slot: pin, arm }));
     const reports: GoldenReport[] = [];
     for (const { slot, arm } of targets) {
       const setBytes = payloads.get(slot.goldenSet!.contentHash);
@@ -2227,7 +2229,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private promptRubricFor(runRef: string): JudgeRubric {
     const entry = parseRunRef(runRef, this.runRefKeys)?.entries[0];
     const payload = this.active?.manifest.payload;
-    const slot = entry && payload ? this.slotOn(payload, entry.tag, entry.arm) : undefined;
+    const slot = entry && payload ? this.slotOn(payload, entry.tag, entry.arm, entry.versionId) : undefined;
     const text = slot ? this.active?.payloads.get(slot.contentHash) : undefined;
     const criteria = text ? rubricFromPrompt(Buffer.from(text).toString("utf8")) : [];
     return { name: "prompt", criteria, protection: [...JUDGE_RUBRICS.protection.criteria] };
@@ -2363,8 +2365,7 @@ export class AirPrompterAgent implements AgentRuntime {
       const names = unsourced({ variables: slot.variables, values: {}, registry: this.variables });
       if (names.length > 0) seen.set(`${slot.tag}\u0000${arm}`, { tag: slot.tag, arm, names });
     };
-    for (const slot of servableSlots(payload)) consider(slot, "none");
-    for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) consider(override, arm.arm);
+    for (const { pin, arm } of servablePins(payload)) consider(pin, arm);
     return { sources, unsourced: [...seen.values()].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : a.arm < b.arm ? -1 : 1)) };
   }
 
@@ -2574,8 +2575,8 @@ function defaultStateDir(): string {
   return join(home, ".local", "state");
 }
 
-/** T34: whether any slot (or arm override) of a manifest carries a golden set. */
+/** T34: whether any slot (its variant pins, or an arm override) of a manifest carries a golden set. */
 function manifestHasGolden(manifest: Manifest): boolean {
   const payload = manifest.payload;
-  return servableSlots(payload).some((slot) => !!slot.goldenSet) || servableExperiments(payload).some((experiment) => experiment.arms.some((arm) => arm.overrides.some((override) => !!override.goldenSet)));
+  return servablePins(payload).some(({ pin }) => !!pin.goldenSet);
 }

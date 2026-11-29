@@ -167,6 +167,8 @@ class Session:
         self._logged: set[str] = set()
         self._step_names: set[str] = set()
         self._late_tags: dict[str, str] = {}
+        #: The merged tags each slot resolved on, read once at its first placement: a re-place reads them again, never newer ones.
+        self._slot_tags: dict[str, Mapping[str, str]] = {}
         self._opened_at = host.now()
         self._last_error_class: Optional[str] = None
         self._last_active_at = self._opened_at
@@ -319,8 +321,9 @@ class Session:
                 counts.add_latency(latency_ms)
             approved = state.pin.placement.kind == "approved"
             arm = state.dims.arm
+            version_id = state.dims.version_id
         if output_text is not None and approved:
-            declared = self._host.checks_for(slot, arm)
+            declared = self._host.checks_for(slot, arm, version_id)
             if declared:
                 outcome = evaluate_checks(declared, output_text, tokens[2] if reported else None)
                 with self._lock:
@@ -418,7 +421,7 @@ class Session:
                     self._host.log({"event": "run_replaced", "runId": self.run_id, "slot": slot})
                     self._answers.pop(slot, None)
                     self._pins.pop(slot, None)
-            resolved = resolve(self.subject, self._tags())
+            resolved = resolve(self.subject, self._tags_of(slot))
             self._resolved[slot] = resolved
             if slot not in self._states:
                 dims = dimensions_of(slot, resolved)
@@ -491,7 +494,7 @@ class Session:
 
     def _prepared(self, slot: str) -> Union[SlotPin, PreparedRender]:
         with self._lock:
-            context = PlaceContext(host=self._host, subject=self.subject, tags=self._tags, values=dict(self._input.variables or {}), resolved=self._resolved.get(slot))
+            context = PlaceContext(host=self._host, subject=self.subject, tags=lambda: self._tags_of(slot), values=dict(self._input.variables or {}), resolved=self._resolved.get(slot))
         return prepare_slot(slot, context)
 
     def _abandon(self, slot: str, future: Future, error: BaseException) -> None:
@@ -706,6 +709,17 @@ class Session:
             self._host.register_label(slot)
         except Exception:  # noqa: BLE001
             self._host.log({"event": "run_label_invalid", "runId": self.run_id, "slot": slot})
+
+    def _tags_of(self, slot: str) -> Mapping[str, str]:
+        """The tags a slot resolves on: the run's merged tags at its first placement, kept for the run, so a later
+        ``set_tags`` never moves a slot already placed (its variant and its experiment audience), even when a disabled
+        arm re-places it."""
+        with self._lock:
+            tags = self._slot_tags.get(slot)
+            if tags is None:
+                tags = self._tags()
+                self._slot_tags[slot] = tags
+            return tags
 
     def _tags(self) -> Mapping[str, str]:
         """Read at each slot's first placement, so a late tag reaches a later slot. Bad request data must not crash a served call."""

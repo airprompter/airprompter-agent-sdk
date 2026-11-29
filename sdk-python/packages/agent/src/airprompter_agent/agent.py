@@ -46,7 +46,7 @@ from airprompter_agent.core import ERROR_CLASSES, instant
 from airprompter_agent.core._util import iso_ms, now_ms, parse_json, random_id
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
-from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_slots
+from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
 from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
@@ -513,11 +513,11 @@ class _RunHost:
     def stamp_disabled(self, generation: int, tag: Optional[str]) -> None:
         self._agent._stamp_refusal("disabled", generation, tag)
 
-    def checks_for(self, tag: str, arm: str) -> list[Mapping[str, Any]]:
+    def checks_for(self, tag: str, arm: str, version_id: Optional[str] = None) -> list[Mapping[str, Any]]:
         active = self._agent._active
         if active is None:
             return []
-        return list((self._agent._slot_on(active.manifest["payload"], tag, arm) or {}).get("outputChecks") or [])
+        return list((self._agent._slot_on(active.manifest["payload"], tag, arm, version_id) or {}).get("outputChecks") or [])
 
     def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]]) -> str:
         return mint_run_ref(RunRefFacts(self._agent._o["agent_id"], self._agent._o["target"], run_id, tuple(entries)), self._agent._run_ref_key)
@@ -2214,12 +2214,8 @@ class AirPrompterAgent:
             if names:
                 seen[f"{slot['tag']}\u0000{arm}"] = {"tag": slot["tag"], "arm": arm, "names": names}
 
-        for slot in servable_slots(payload):
-            consider(slot, "none")
-        for experiment in servable_experiments(payload):
-            for arm in experiment["arms"]:
-                for override in arm.get("overrides", []):
-                    consider(override, str(arm["arm"]))
+        for pin, arm in servable_pins(payload):
+            consider(pin, arm)
         return {"sources": sources, "unsourced": sorted(seen.values(), key=lambda entry: (entry["tag"], entry["arm"]))}
 
     # ------------------------------------------------------------------ telemetry
@@ -2277,18 +2273,23 @@ class AirPrompterAgent:
             self.spool.checks(tag=target.tag, artifact_id=getattr(rendered, "artifact_id", None), version_id=target.version_id, arm=target.arm, model=target.model, passed=outcome["passed"], failed=outcome["failed"], at_ms=self._now_ms(), audience_ids=target.audience_ids, run_minute=target.run_minute)
         return outcome
 
-    def _slot_on(self, payload: Mapping[str, Any], tag: str, arm: str) -> Optional[Mapping[str, Any]]:
-        """A servable slot as an arm serves it: the arm's override when it carries one."""
+    def _slot_on(self, payload: Mapping[str, Any], tag: str, arm: str, version_id: Optional[str] = None) -> Optional[Mapping[str, Any]]:
+        """A servable slot as an arm serves it: the arm's override when it carries one. With the version served, a slot's
+        variant pin of that version (4.4.0): a variant serves under arm ``none``, so the arm alone cannot tell it from the slot."""
         experiment = next((entry for entry in servable_experiments(payload) if entry["tag"] == tag), None)
         served = next((entry for entry in (experiment or {}).get("arms", []) if entry.get("arm") == arm), None)
         override = next((entry for entry in (served or {}).get("overrides", []) if entry.get("tag") == tag), None)
-        return override or next((entry for entry in servable_slots(payload) if entry.get("tag") == tag), None)
+        slot = next((entry for entry in servable_slots(payload) if entry.get("tag") == tag), None)
+        base = override or slot
+        if version_id is None or slot is None or (base is not None and base.get("versionId") == version_id):
+            return base
+        return next((pin for pin in servable_variant_pins(slot) if pin.get("versionId") == version_id), base)
 
     def _declared_checks_of(self, target: ObserveTarget) -> list[Mapping[str, Any]]:
         """T29: the active manifest's checks for a slot on an arm (the arm's override when it carries one). A step's output is not the slot's."""
         if self._active is None or target.step is not None:
             return []
-        return list((self._slot_on(self._active.manifest["payload"], target.tag, target.arm) or {}).get("outputChecks") or [])
+        return list((self._slot_on(self._active.manifest["payload"], target.tag, target.arm, target.version_id) or {}).get("outputChecks") or [])
 
     def _check_evaluator(self, target: ObserveTarget) -> Optional[Callable[[Any, Any], Optional[Mapping[str, int]]]]:
         declared = self._declared_checks_of(target)
@@ -2353,12 +2354,8 @@ class AirPrompterAgent:
 
     def _run_golden_for(self, manifest: Mapping[str, Any], payloads: Mapping[str, bytes], invoke: GoldenInvoke, concurrency: Optional[int], only_tag: Optional[str] = None) -> list[GoldenReport]:
         payload = manifest["payload"]
-        targets: list[tuple[Mapping[str, Any], str]] = [(slot, "none") for slot in servable_slots(payload) if slot.get("goldenSet") and (not only_tag or slot["tag"] == only_tag)]
-        for experiment in servable_experiments(payload):
-            for arm in experiment.get("arms", []):
-                for override in arm.get("overrides", []):
-                    if override.get("goldenSet") and (not only_tag or override["tag"] == only_tag):
-                        targets.append((override, arm["arm"]))
+        # Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
+        targets: list[tuple[Mapping[str, Any], str]] = [(pin, arm) for pin, arm in servable_pins(payload) if pin.get("goldenSet") and (not only_tag or pin["tag"] == only_tag)]
         reports: list[GoldenReport] = []
         for slot, arm in targets:
             set_bytes = payloads.get(slot["goldenSet"]["contentHash"])
@@ -2403,7 +2400,7 @@ class AirPrompterAgent:
     def _prompt_rubric_for(self, run_ref: str) -> JudgeRubric:
         entry = self._first_entry(run_ref)
         payload = self._active.manifest["payload"] if self._active else None
-        slot = self._slot_on(payload, entry["tag"], entry["arm"]) if entry and payload else None
+        slot = self._slot_on(payload, entry["tag"], entry["arm"], entry.get("versionId")) if entry and payload else None
         text = self._active.payloads.get(slot["contentHash"]) if (slot and self._active) else None
         criteria = rubric_from_prompt(text.decode("utf-8")) if text else []
         return JudgeRubric(name="prompt", criteria=tuple(criteria), protection=JUDGE_RUBRICS["protection"].criteria)

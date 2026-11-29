@@ -184,9 +184,10 @@ export function carriedHashes(payload) {
   return hashes;
 }
 
-/** The hashes named only under a slot or an arm override carrying `requires`: all M9 may excuse, and only for a store or a carrier. */
+/** The hashes named only under a slot, a slot's variant pin (4.4.0) or an arm override carrying `requires`: all M9 may excuse, and only for a store or a carrier. */
 export function optionalHashes(payload) {
   const positions = new Set(Array.isArray(payload.slots) ? payload.slots : []);
+  for (const slot of Array.isArray(payload.slots) ? payload.slots : []) for (const rule of Array.isArray(slot?.variants) ? slot.variants : []) if (isObject(rule)) positions.add(rule.pin);
   for (const experiment of Array.isArray(payload.experiments) ? payload.experiments : []) {
     for (const arm of Array.isArray(experiment?.arms) ? experiment.arms : []) {
       for (const override of Array.isArray(arm?.overrides) ? arm.overrides : []) positions.add(override);

@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 from .._util import b64url_decode, b64url_encode, instant, js_numbers
-from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_slots, valid_audience_manifest, validate_ramp
+from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, servable_slots, valid_audience_manifest, validate_ramp
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
 SUPPORTED_PROTOCOL_MAJORS = frozenset({4})
@@ -178,15 +178,12 @@ def slot_hashes(entry: Mapping[str, Any]) -> dict[str, int]:
     return {content_hash: length for content_hash, length in pairs if isinstance(content_hash, str)}
 
 
-def _override_lists(payload: Mapping[str, Any]) -> list[Any]:
-    return [override for experiment in servable_experiments(payload) for arm in (experiment["arms"] if isinstance(experiment.get("arms"), list) else []) for override in servable_overrides(arm)]
-
-
 def referenced_payloads(payload: Mapping[str, Any]) -> dict[str, int]:
-    """Every content hash a manifest references, with the declared length: servable slots, their steps, arm overrides."""
+    """Every content hash a manifest references, with the declared length: servable slots, their variant pins (4.4.0),
+    their steps, arm overrides."""
     hashes: dict[str, int] = {}
-    for slot in [*servable_slots(payload), *_override_lists(payload)]:
-        hashes.update(slot_hashes(slot))
+    for pin, _arm in servable_pins(payload):
+        hashes.update(slot_hashes(pin))
     return hashes
 
 
@@ -214,12 +211,15 @@ def carried_payloads(payload: Mapping[str, Any]) -> dict[str, int]:
 
 
 def optional_payloads(payload: Mapping[str, Any]) -> set[str]:
-    """The hashes named only under a slot or an arm override carrying ``requires``, by the same walk: the only payloads a
-    store or a carrier may go without (M9). A hash named anywhere else is required, so a ``requires`` slot sharing it
-    cannot excuse it, and a ``requires`` anywhere but those two positions excuses nothing."""
+    """The hashes named only under a slot, a slot's variant pin (4.4.0) or an arm override carrying ``requires``, by the
+    same walk: the only payloads a store or a carrier may go without (M9). A hash named anywhere else is required, so a
+    ``requires`` slot sharing it cannot excuse it, and a ``requires`` anywhere but those positions excuses nothing."""
     positions: set[int] = set()
     slots = payload.get("slots")
     positions.update(id(slot) for slot in (slots if isinstance(slots, list) else []))
+    for slot in slots if isinstance(slots, list) else []:
+        rules = slot.get("variants") if isinstance(slot, Mapping) else None
+        positions.update(id(rule["pin"]) for rule in (rules if isinstance(rules, list) else []) if isinstance(rule, Mapping) and "pin" in rule)
     experiments = payload.get("experiments")
     for experiment in experiments if isinstance(experiments, list) else []:
         arms = experiment.get("arms") if isinstance(experiment, Mapping) else None
@@ -421,31 +421,36 @@ def _step_digest_input(step: Mapping[str, Any]) -> dict[str, Any]:
 def release_digest_input(slots: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The digest input: pins sorted by tag, projected to exactly the covered members (canonical-json.md). An open slot
     projects the members it has."""
-    projected = []
-    for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass")):
-        entry: dict[str, Any] = {key: slot[key] for key in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model") if key in slot}
-        if slot.get("variables") is not None:
-            # `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
-            entry["variables"] = [
-                {"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {})}
-                for v in slot["variables"]
-            ]
-        if slot.get("requires") is not None:
-            entry["requires"] = slot["requires"]
-        if slot.get("modelRequired") is True:
-            entry["modelRequired"] = True
-        if slot.get("outputChecks"):
-            entry["outputChecks"] = list(slot["outputChecks"])
-        golden = slot.get("goldenSet")
-        if golden:
-            entry["goldenSet"] = {"setId": golden["setId"], "cases": golden["cases"], "contentHash": golden["contentHash"], "byteLength": golden["byteLength"], "minPassBps": golden["minPassBps"]}
-        inference = slot.get("inference")
-        if inference is not None:
-            entry["inference"] = inference_digest_input(inference)
-        if slot.get("steps") is not None:
-            entry["steps"] = [_step_digest_input(s) for s in slot["steps"]]
-        projected.append(entry)
-    return projected
+    return [slot_digest_input(slot) for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass"))]
+
+
+def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
+    """One pin as the digest covers it. 4.4.0: ``variants`` only when present, in their given order (order is the rule),
+    each ``{variantId, when, pin}`` with the pin projected exactly as a slot is."""
+    entry: dict[str, Any] = {key: slot[key] for key in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model") if key in slot}
+    if slot.get("variables") is not None:
+        # `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
+        entry["variables"] = [
+            {"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {})}
+            for v in slot["variables"]
+        ]
+    if slot.get("requires") is not None:
+        entry["requires"] = slot["requires"]
+    if slot.get("modelRequired") is True:
+        entry["modelRequired"] = True
+    if slot.get("outputChecks"):
+        entry["outputChecks"] = list(slot["outputChecks"])
+    golden = slot.get("goldenSet")
+    if golden:
+        entry["goldenSet"] = {"setId": golden["setId"], "cases": golden["cases"], "contentHash": golden["contentHash"], "byteLength": golden["byteLength"], "minPassBps": golden["minPassBps"]}
+    inference = slot.get("inference")
+    if inference is not None:
+        entry["inference"] = inference_digest_input(inference)
+    if slot.get("steps") is not None:
+        entry["steps"] = [_step_digest_input(s) for s in slot["steps"]]
+    if slot.get("variants") is not None:
+        entry["variants"] = [{"variantId": rule["variantId"], "when": rule["when"], "pin": slot_digest_input(rule["pin"])} for rule in slot["variants"]]
+    return entry
 
 
 def release_digest(slots: list[Mapping[str, Any]]) -> str:

@@ -2,7 +2,7 @@
   "schema": "heartbeat-request",
   "reason": "rootRefusal names a root-document refusal (R1-R5), never a release's (4.3.0)",
   "document": {
-    "protocol": "4.3.0",
+    "protocol": "4.4.0",
     "capabilities": [],
     "registration": {
       "tagKeys": [

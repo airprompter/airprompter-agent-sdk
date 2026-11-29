@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_slots
 from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
+from airprompter_agent.core import DEFAULT_VARIANT, resolve_variant
 from airprompter_agent.core import slot_hashes
 from airprompter_agent.core import minute_of
 from airprompter_agent.core import LoadedRelease, ReleaseSlot
@@ -144,6 +145,8 @@ def _entry(*, tag: str, artifact_id: str, version_id: str, model: str, arm: str,
 class AudienceReleaseSlot(ReleaseSlot):
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
+    #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
+    variant_id: Optional[str] = None
 
 
 class ReleaseResolver:
@@ -265,6 +268,11 @@ class ReleaseResolver:
         experiment = self.experiment_for(tag)
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
+        # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+        # for this run (arm none, bucket None). A variant pin this release does not hold serves the slot, as no match would.
+        variant = resolve_variant(slot, local_tags)
+        if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
+            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id))
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
         if experiment and any(entry["tag"] == tag and not present(entry) for arm in experiment["arms"] for entry in arm.get("overrides", [])):
             return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort))

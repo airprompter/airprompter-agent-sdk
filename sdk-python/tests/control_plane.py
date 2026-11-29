@@ -1,6 +1,6 @@
 """A fake control plane for SDK tests: an offline root ceremony, a signing
 key, sealed manifests per generation, payloads by hash, an edge pointer —
-served through an ``httpx.MockTransport`` the SDK takes as an option. Signs
+served through the SDK's ``Transport`` (``transport_of`` turns an httpx-style handler into one). Signs
 exactly as the hosted service does (canonical payload bytes, ES256, P1363).
 """
 
@@ -8,21 +8,39 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 from typing import Any, Callable, Optional
 
 import httpx
 
-from airprompter_agent_core._util import instant, iso_ms, now_ms
-from airprompter_agent_core.protocol.canonical_json import canonical_bytes, sha256_prefixed
-from airprompter_agent_core.protocol.trust import experiments_of, generate_p256_jwk, key_thumbprint, public_jwk_of, release_digest, sign_bytes
+from airprompter_agent.core import HttpRequest, HttpResponse, Transport
+from airprompter_agent.core._util import instant, iso_ms, now_ms
+from airprompter_agent.core.protocol.canonical_json import canonical_bytes, sha256_prefixed
+from airprompter_agent.core.protocol import PROTOCOL_VERSION
+from airprompter_agent.core.protocol.trust import generate_p256_jwk, key_thumbprint, public_jwk_of, release_digest, sign_bytes
 
-#: The protocol version this checkout of the repository declares; manifests the fake signs carry it.
-with open(os.path.join(os.path.dirname(__file__), "..", "..", "protocol", "VERSION"), encoding="utf-8") as _f:
-    PROTOCOL = _f.read().strip()
+PROTOCOL = PROTOCOL_VERSION
 
 new_key = generate_p256_jwk
+
+
+def transport_of(handler: Any) -> Transport:
+    """The SDK's ``Transport`` over a handler the tests write httpx-style (``httpx.Request -> httpx.Response``, or an
+    ``httpx.BaseTransport``): a timeout raises ``TimeoutError``, any other failure ``ConnectionError``. A redirect is
+    returned as it is: the SDK follows it."""
+    inner = handler if isinstance(handler, httpx.BaseTransport) else httpx.MockTransport(handler)
+
+    def send(request: HttpRequest) -> HttpResponse:
+        try:
+            response = inner.handle_request(httpx.Request(request.method, request.url, headers=dict(request.headers), content=request.content))
+            response.read()
+        except httpx.TimeoutException as error:
+            raise TimeoutError(str(error)) from error
+        except httpx.HTTPError as error:
+            raise ConnectionError(str(error)) from error
+        return HttpResponse(response.status_code, dict(response.headers), response.content)
+
+    return send
 
 
 def root_document(*, root_key: dict, signing_keys: list[dict], environment: str, version: int = 1, expires: str = "2027-12-11T00:00:00Z", purpose: str = "platform") -> dict[str, Any]:
@@ -53,7 +71,8 @@ class FakeControlPlane:
         self.api_key = api_key
         self.root_key = new_key()
         self.signing_key = new_key()
-        self.root = root_document(root_key=self.root_key, signing_keys=[self.signing_key], environment=hosted_environment or scope["target"])
+        # The hosted environment the root governs; by default the one named like the stage, else ``dev``.
+        self.root = root_document(root_key=self.root_key, signing_keys=[self.signing_key], environment=hosted_environment or (scope["target"] if scope["target"] in ("staging", "prod") else "dev"))
         self.payloads: dict[str, bytes] = {}
         self.requests: list[str] = []
         self._current: Optional[dict[str, Any]] = None
@@ -66,6 +85,10 @@ class FakeControlPlane:
         self.heartbeats: list[dict[str, Any]] = []
         #: S3: the generation a pinned pointer keeps answering with (None: the pointer follows promotions).
         self.pinned_pointer: Optional[int] = None
+        #: 4.2.0: the rollout holds this registry serves (None: none, as a registry before 4.2.0); change them with ``set_holds``.
+        self.holds: Optional[list[dict[str, Any]]] = None
+        #: 4.2.0: which carriers say the holds: the edge pointer's ``holds``, the manifest answer's ``x-agent-holds``.
+        self.holds_carriers: dict[str, bool] = {"pointer": True, "header": True}
         #: S3: whether the heartbeat answer names the origin's generation (an older service does not).
         self.heartbeat_latest_generation = True
         self.heartbeat_interval_seconds = 300
@@ -166,8 +189,8 @@ class FakeControlPlane:
                 slot["steps"].append({"stepId": f"{tag}#{index + 1}", "ordinal": index + 1, "promptArtifactId": f"art_{tag}_{index + 1}", "promptVersionId": step.get("versionId") or f"ver_{tag}_step{index + 1}", "contentHash": step_hash, "byteLength": len(step_bytes), **({"inference": step["inference"]} if step.get("inference") else {})})
         return slot
 
-    def promote(self, slots: list[dict[str, Any]], *, apply_policy: str = "auto", lease_seconds: int = 3600, experiment: Optional[dict] = None, experiments: Optional[list[dict]] = None, directives: Optional[list] = None, on_lease_expiry: str = "degrade", unlock_window: Optional[dict] = None, sign_with: Optional[dict] = None, generation: Optional[int] = None, protocol: Optional[str] = None) -> dict[str, Any]:
-        """Seal and promote: generation + 1, signed with the signing key. ``protocol`` seals as an older service would."""
+    def promote(self, slots: list[dict[str, Any]], *, apply_policy: str = "auto", lease_seconds: int = 3600, experiments: Optional[list[dict]] = None, directives: Optional[list] = None, unlock_window: Optional[dict] = None, sign_with: Optional[dict] = None, generation: Optional[int] = None, protocol: Optional[str] = None, required_capabilities: Optional[list[str]] = None, observations: Optional[list[dict]] = None) -> dict[str, Any]:
+        """Seal and promote: generation + 1, signed with the signing key. ``protocol`` seals another protocol version."""
         ordered = sorted(slots, key=lambda s: s["tag"])
         self.generation = generation if generation is not None else self.generation + 1
         payload: dict[str, Any] = {
@@ -177,7 +200,6 @@ class FakeControlPlane:
             "releaseDigest": release_digest(ordered),
             "issuedAt": iso_ms(now_ms()),
             "leaseSeconds": lease_seconds,
-            "onLeaseExpiry": on_lease_expiry,
             "applyPolicy": apply_policy,
             "requireCountersign": self.require_countersign,
             "slots": ordered,
@@ -185,8 +207,10 @@ class FakeControlPlane:
         }
         if unlock_window:
             payload["unlockWindow"] = unlock_window
-        if experiment:
-            payload["experiment"] = experiment
+        if required_capabilities is not None:
+            payload["requiredCapabilities"] = required_capabilities
+        if observations is not None:
+            payload["observations"] = observations
         if experiments:
             payload["experiments"] = experiments
         signer = sign_with or self.signing_key
@@ -196,12 +220,21 @@ class FakeControlPlane:
         self.edge_etag += 1
         return manifest
 
+    def set_holds(self, holds: Optional[list[dict[str, Any]]]) -> None:
+        """4.2.0: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves."""
+        self.holds = [dict(hold) for hold in holds] if holds is not None else None
+        self.edge_etag += 1
+
     @property
     def manifest(self) -> Optional[dict[str, Any]]:
         return self._current["manifest"] if self._current else None
 
-    def transport(self) -> httpx.MockTransport:
+    def transport(self) -> Transport:
         """The transport the SDK sees."""
+        return transport_of(self.httpx_transport())
+
+    def httpx_transport(self) -> httpx.MockTransport:
+        """The same plane for a test's own httpx client (an edge fetch the test makes itself)."""
 
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -223,28 +256,12 @@ class FakeControlPlane:
                 etag = f'"edge-{self.edge_etag}"'
                 if request.headers.get("if-none-match") == etag:
                     return httpx.Response(304)
-                return httpx.Response(200, json={"generation": payload["generation"], "releaseDigest": payload["releaseDigest"], "leaseSeconds": payload["leaseSeconds"]}, headers={"etag": etag})
+                pointer_holds = {"holds": self.holds} if self.holds is not None and self.holds_carriers["pointer"] else {}
+                return httpx.Response(200, json={"generation": payload["generation"], "releaseDigest": payload["releaseDigest"], "leaseSeconds": payload["leaseSeconds"], **pointer_holds}, headers={"etag": etag})
             if path.endswith("/root.json"):
                 return httpx.Response(200, json=self.root)
             if auth != f"Bearer {self.api_key}":
                 return httpx.Response(401, json={"error": "Unauthorized"})
-            slots_match = re.match(r"^/v1/agents/([^/]+)/targets/([^/]+)/slots$", path)
-            if slots_match:
-                if slots_match.group(1) != self.scope["agentId"] or slots_match.group(2) != self.scope["target"]:
-                    return httpx.Response(403, json={"error": "Forbidden", "code": "forbidden", "detail": "agent_mismatch" if slots_match.group(1) != self.scope["agentId"] else "target_mismatch"})
-                if not self._current:
-                    return httpx.Response(404, json={"error": "nothing is promoted to this environment", "code": "nothing_promoted"})
-                payload = self._current["manifest"]["payload"]
-                catalogue = {
-                    "agentId": payload["agentId"],
-                    "target": payload["target"],
-                    "generation": payload["generation"],
-                    "releaseDigest": payload["releaseDigest"],
-                    "slots": [{"tag": p["tag"], "kind": p["kind"], "model": p["model"], "variables": p["variables"], "steps": [{"stepId": s["stepId"]} for s in p["steps"]] if p.get("steps") else None} for p in payload["slots"]],
-                    "experiment": {"salt": payload["experiment"]["salt"], "subjectKey": payload["experiment"]["subjectKey"], "arms": [a["arm"] for a in payload["experiment"]["arms"]]} if payload.get("experiment") else None,
-                    "experiments": [{"experimentId": e["experimentId"], "tag": e.get("tag"), "salt": e["salt"], "subjectKey": e["subjectKey"], "arms": [a["arm"] for a in e["arms"]]} for e in experiments_of(payload)],
-                }
-                return httpx.Response(200, json=catalogue, headers={"x-agent-generation": str(payload["generation"])})
             heartbeat_match = re.match(r"^/v1/agents/([^/]+)/targets/([^/]+)/heartbeat$", path)
             if heartbeat_match:
                 if heartbeat_match.group(1) != self.scope["agentId"] or heartbeat_match.group(2) != self.scope["target"]:
@@ -255,7 +272,7 @@ class FakeControlPlane:
                 for key in ("protocol", "instanceId", "sdk", "syncMode", "generation", "applyState", "storageProtection", "catalog", "lease", "spool"):
                     if key not in body:
                         return httpx.Response(400, json={"error": f"heartbeat: missing {key}"})
-                allowed = {"protocol", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"}
+                allowed = {"protocol", "capabilities", "registration", "runCounters", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "rootRefusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"}
                 for key in body:
                     if key not in allowed:
                         return httpx.Response(400, json={"error": f"heartbeat: unknown {key}"})
@@ -280,6 +297,8 @@ class FakeControlPlane:
                     return httpx.Response(404, json={"error": "Not found"})
                 # The answer names the edge pointer, as the service does (a deployment without an edge omits the header).
                 pointer_header = {"x-agent-edge-pointer-url": self.edge_pointer_url} if self.edge_pointer_url else {}
+                if self.holds is not None and self.holds_carriers["header"]:
+                    pointer_header["x-agent-holds"] = json.dumps(self.holds)
                 if request.headers.get("if-none-match") == self._current["etag"]:
                     return httpx.Response(304, headers={"etag": self._current["etag"], **pointer_header})
                 return httpx.Response(200, content=self._current["bytes"], headers={"etag": self._current["etag"], "x-agent-generation": str(self._current["manifest"]["payload"]["generation"]), "content-type": "application/json", **pointer_header})

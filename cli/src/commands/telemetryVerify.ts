@@ -23,9 +23,9 @@
 
 import { join } from "node:path";
 
-import { epochMinute, segmentName, SEGMENT_MAX_BYTES, type SpoolRow } from "../../../sdk-typescript/packages/telemetry/src/spool/writer.js";
-import { EXPORTED_CAP_BYTES, QUARANTINE_CAP_BYTES, SEGMENT_NAME, SpoolUploader } from "../../../sdk-typescript/packages/telemetry/src/uploader.js";
-import { MemoryFs } from "../../../sdk-typescript/packages/core/src/testing/memoryFs.js";
+import { epochMinute, segmentName, SEGMENT_MAX_BYTES, type SpoolRow } from "../../../sdk-typescript/packages/sdk/src/telemetry/spool/writer.js";
+import { EXPORTED_CAP_BYTES, QUARANTINE_CAP_BYTES, SEGMENT_NAME, SpoolUploader } from "../../../sdk-typescript/packages/sdk/src/telemetry/uploader.js";
+import { MemoryFs } from "../../../sdk-typescript/packages/sdk/src/core/testing/memoryFs.js";
 import { COMMON_OPTIONS, flag, helpFor, parse, str, type OptionSpec } from "../args.js";
 import { CliError, EXIT, Output, type Context } from "../io.js";
 
@@ -40,7 +40,7 @@ export const TELEMETRY_VERIFY_OPTIONS: OptionSpec = {
 const DIR = "/spool";
 
 function windowRow(instanceId: string, minute: string): SpoolRow {
-  return { type: "window", v: 1, minute, instanceId, instanceClass: "resident", tag: "verify.budget", versionId: "ver_verify", arm: "none", model: "verify", status: "ok", errorClass: null, usageSource: "unavailable", count: 1, latencyMs: { buckets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], sum: 812 }, tokens: { input: 0, output: 0 }, sdk: "airprompter-cli/verify" };
+  return { type: "window", v: 5, artifactId: "prm_verify", minute, instanceId, instanceClass: "resident", tag: "verify.budget", versionId: "ver_verify", arm: "none", model: "verify", status: "ok", errorClass: null, usageSource: "unavailable", toolsReported: false, count: 1, modelCalls: 1, agentRun: 1, callsReportedRuns: 0, tools: { calls: 0, errors: 0 }, tokensSq: { input: 0, cachedInput: 0, output: 0, inputOutput: 0, inputCached: 0, cachedOutput: 0 }, latencyMs: { buckets: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], sum: 812 }, tokens: { input: 0, output: 0 }, sdk: "airprompter-cli/verify" };
 }
 
 export async function telemetryVerify(argv: string[], ctx: Context): Promise<number> {

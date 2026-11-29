@@ -1,0 +1,143 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.82.0",
+  "packages": {
+    "@mastra/core": "1.82.0",
+    "zod": "4.6.7"
+  },
+  "kind": "node-map",
+  "note": "A slot map sends each agent id to its slot and the id is the step; a sub-agent the map does not name passes through unmeasured and logs once. Mastra hands a sub-agent its parent's system messages: the unmapped one gets the parent's own prompt back, never the approved text.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage the ticket into billing or technical.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "triage": "support.triage"
+    },
+    "agents": [
+      {
+        "id": "triage",
+        "model": "gpt-5",
+        "instructions": "The triage agent's own prompt.",
+        "agents": [
+          "helper"
+        ]
+      },
+      {
+        "id": "helper",
+        "model": "gpt-5",
+        "instructions": "The helper's own prompt."
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          {
+            "name": "agent-helper",
+            "arguments": {
+              "prompt": "Help."
+            }
+          }
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Helped.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Done.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_t",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "The helper's own prompt.",
+          "The triage agent's own prompt."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "count": 1
+    },
+    "events": {
+      "run_step_unmapped": {
+        "count": 1,
+        "fields": {
+          "name": "helper"
+        }
+      }
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_t",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        }
+      }
+    ],
+    "steps": [
+      {
+        "tag": "support.triage",
+        "step": "triage"
+      }
+    ],
+    "runCounters": {
+      "passthrough": {
+        "unmapped_step": 1
+      }
+    }
+  }
+}

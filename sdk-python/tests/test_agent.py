@@ -9,6 +9,8 @@ directives, the lease, a staged release surviving a restart.
 from __future__ import annotations
 
 import json
+import hashlib
+import hmac
 import os
 import shutil
 import tempfile
@@ -16,15 +18,17 @@ import time
 
 import pytest
 
-from airprompter_agent_core._util import instant, iso_ms, now_ms
+from airprompter_agent.core._util import instant, iso_ms, now_ms
 from airprompter_agent.agent import AgentStartError, AirPrompterAgent, RenderRefusedError, SyncOptions, VendoredBundle
-from airprompter_agent_core.bundle.apbundle import DistributionKey, create_encrypted_bundle, create_plaintext_bundle
-from airprompter_agent_core.bundle.hpke import generate_x25519_key_pair
-from airprompter_agent_core.protocol.trust import key_thumbprint, public_jwk_of, release_digest
-from airprompter_agent_core.render.run_ref import parse_run_ref
-from airprompter_agent_core.render.template import MissingVariableError, UnknownVariableError
-from airprompter_agent_sync.sync.loop import required_models_missing
-from airprompter_agent_core._util import b64url_encode
+from airprompter_agent.core.bundle.apbundle import DistributionKey, create_encrypted_bundle, create_plaintext_bundle
+from airprompter_agent.core.bundle.hpke import generate_x25519_key_pair
+from airprompter_agent.core.protocol.trust import key_thumbprint, public_jwk_of, release_digest
+from airprompter_agent.core.protocol import PROTOCOL_VERSION, referenced_payloads
+from airprompter_agent.core.render.run_ref import RunRefFacts, mint_run_ref, new_run_id, parse_run_ref
+from airprompter_agent.core.render.template import MissingVariableError, UnknownVariableError
+from airprompter_agent.sync.sync.loop import required_models_missing
+from airprompter_agent.core._util import b64url_encode
+from airprompter_agent.runtime.run import Passthrough
 
 from .control_plane import FakeControlPlane, new_key
 
@@ -64,6 +68,36 @@ def state_dir():
     shutil.rmtree(path, ignore_errors=True)
 
 
+def test_run_ref_facts_round_trip_and_every_entry_field_is_checked_at_mint_and_at_parse():
+    key = bytes(32)
+    entry = {"tag": "support.reply", "artifactId": "prm_1", "versionId": "ver_1", "model": "gpt-5", "arm": "none", "bucket": None, "runMinute": "2026-09-12T14:03:00Z"}
+    facts = RunRefFacts("agt_1", "prod", new_run_id(), [entry])
+    assert len(facts.run_id) == 22
+    assert parse_run_ref(mint_run_ref(facts, key), key).to_wire() == facts.to_wire()
+    boundary = RunRefFacts("agt_1", "prod", facts.run_id, [{**entry, "bucket": 9999}])
+    assert parse_run_ref(mint_run_ref(boundary, key), key).to_wire() == boundary.to_wire()
+    for change in ({"model": None}, {"artifactId": 123}, {"artifactId": "prm_😀"}, {"model": "gpt 5"}, {"tag": ""}, {"versionId": ""}, {"arm": ""}, {"runMinute": "2026-09-12T14:03:10Z"}, {"audienceIds": ["raw-device"]}, {"bucket": float("nan")}, {"bucket": float("inf")}, {"bucket": 1.5}, {"bucket": -1}, {"bucket": 10000}, {"bucket": True}):
+        with pytest.raises(ValueError, match="run_ref_facts_invalid"):
+            mint_run_ref(RunRefFacts("agt_1", "prod", facts.run_id, [{**entry, **change}]), key)
+    without_bucket = {name: value for name, value in entry.items() if name != "bucket"}
+    with pytest.raises(ValueError, match="run_ref_facts_invalid"):
+        mint_run_ref(RunRefFacts("agt_1", "prod", facts.run_id, [without_bucket]), key)
+    for field in ("agent_id", "target", "run_id"):
+        with pytest.raises(ValueError, match="run_ref_facts_invalid"):
+            mint_run_ref(RunRefFacts(**(facts.__dict__ | {field: ""})), key)
+
+    def signed(body):
+        mac = b64url_encode(hmac.new(key, body.encode(), hashlib.sha256).digest())[:22]
+        return f"{b64url_encode(body.encode())}.{mac}"
+
+    assert parse_run_ref(signed(json.dumps(["agt_1", "prod", "run_1", [entry]])), key) is not None, "the helper signs what the reader accepts"
+    for body in ("{}", "not json", '["agt_1","prod","run_1"]', '["agt_1","prod","run_1",{}]', json.dumps(["agt_1", "prod", "run_1", [{**entry, "bucket": 10000}]]), json.dumps(["agt_1", "prod", "", [entry]]), "agt_1·prod·support.reply·ver_1·none·1·-", '["agt_1","prod","run_1",[],NaN]'):
+        assert parse_run_ref(signed(body), key) is None, body
+    invalid_utf8 = b"\xff\xfe"
+    assert parse_run_ref(f"{b64url_encode(invalid_utf8)}.{b64url_encode(hmac.new(key, invalid_utf8, hashlib.sha256).digest())[:22]}", key) is None, "invalid UTF-8 is a None, never a raise"
+    assert parse_run_ref("é.AAAAAAAAAAAAAAAAAAAAAA", key) is None
+
+
 def test_first_start_pulls_verifies_serves(state_dir):
     plane = FakeControlPlane(SCOPE)
     plane.promote(triage_slots(plane))
@@ -83,6 +117,7 @@ def test_first_start_pulls_verifies_serves(state_dir):
     with pytest.raises(UnknownVariableError):
         ap.prompt("support.triage").render({"team": "Billing", "ticket": "x", "extra": "y"})
     assert ap.prompt("support.reply").render().text == "Reply politely to ."
+    assert ap.feedback(rendered.run_ref, {"rating": 5}, model=123) is False
     with pytest.raises(KeyError, match="no slot"):
         ap.prompt("no.such").render()
     ap.stop()
@@ -150,20 +185,24 @@ def test_unknown_key_refused_keeps_serving(state_dir):
 def test_workflows_telemetry_feedback_spool(state_dir):
     plane = FakeControlPlane(SCOPE)
     wf = plane.slot(tag="docs.flow", text="flow", steps=[{"text": "Summarise {{doc}}"}, {"text": "Translate to {{lang}}"}], variables=[{"name": "doc", "required": True, "trust": "end_user"}, {"name": "lang", "required": True, "trust": "operator"}])
-    plane.promote([wf, *triage_slots(plane)])
+    audience = {"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "selector": {"mode": "all"}}
+    plane.promote([wf, *triage_slots(plane)], observations=[{**audience, "tag": wf["tag"], "observeFrom": "2026-09-12T14:00:00Z"}])
     clock = {"ms": instant("2026-09-12T14:03:10Z")}
     ap = start(plane, state_dir, now=lambda: clock["ms"])
     flow = ap.workflow("docs.flow")
     assert [(s.step_id, s.text) for s in flow.steps] == [("docs.flow#1", "Summarise {{doc}}"), ("docs.flow#2", "Translate to {{lang}}")]
     assert flow.model == "claude-sonnet-5"
+    with pytest.raises(MissingVariableError):
+        flow.render_step("docs.flow#1", {})
     rendered = ap.prompt("support.triage").render(team="Billing", ticket="my printer is on fire")
-    ap.report(tag="support.triage", version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="ok", latency_ms=812, tokens={"input": 400, "output": 90, "cachedInput": 100}, checks={"passed": 1})
-    ap.report(tag="support.triage", version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="ok", latency_ms=1201, tokens={"input": 380, "output": 70})
-    ap.report(tag="support.triage", version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="error", error_class="provider_timeout", latency_ms=30000)
+    assert rendered.run_minute == "2026-09-12T14:03:00Z", "fleet-wide renders retain their original minute for delayed feedback"
+    ap.report(tag="support.triage", artifact_id=rendered.artifact_id, version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="ok", latency_ms=812, tokens={"input": 400, "output": 90, "cachedInput": 100}, checks={"passed": 1}, audience_ids=rendered.audience_ids, run_minute=rendered.run_minute)
+    ap.report(tag="support.triage", artifact_id=rendered.artifact_id, version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="ok", latency_ms=1201, tokens={"input": 380, "output": 70}, audience_ids=rendered.audience_ids, run_minute=rendered.run_minute)
+    ap.report(tag="support.triage", artifact_id=rendered.artifact_id, version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="error", error_class="provider_timeout", latency_ms=30000, audience_ids=rendered.audience_ids, run_minute=rendered.run_minute)
     assert ap.feedback(rendered.run_ref, thumbs="up", rating=4, freeText="should be dropped", accepted=True) is True
     assert ap.feedback("forged.token", rating=5) is False
     clock["ms"] += 60_000
-    ap.report(tag="support.reply", version_id="ver_support.reply_1", arm="none", model="gpt-5", status="ok", latency_ms=5)
+    ap.report(tag="support.reply", artifact_id="art_1", version_id="ver_support.reply_1", arm="none", model="gpt-5", status="ok", latency_ms=5)
     ap.stop()
     spool_dir = os.path.join(state_dir, "airprompter", "agt_1", "prod", "spool", "telemetry")
     segments = [n for n in os.listdir(spool_dir) if n.startswith("seg-") and n.endswith(".ndjson")]
@@ -177,15 +216,18 @@ def test_workflows_telemetry_feedback_spool(state_dir):
     assert triage_ok["latencyMs"]["sum"] == 2013
     assert triage_ok["latencyMs"]["buckets"][10] == 1 and triage_ok["latencyMs"]["buckets"][11] == 1
     assert triage_ok["checks"] == {"passed": 1, "failed": 0}
-    assert triage_ok["outcomes"] == {"thumbs": {"n": 1, "sum": 1}, "rating": {"n": 1, "sum": 4}, "accepted": {"n": 1, "sum": 1}}
+    assert triage_ok["outcomes"] == {"thumbs": {"n": 1, "sum": 1, "sumSq": 1}, "rating": {"n": 1, "sum": 4, "sumSq": 16}, "accepted": {"n": 1, "sum": 1, "sumSq": 1}}
+    assert "outcomeRunMinute" not in triage_ok, "same-minute feedback merges into the observed row"
     timeout = next(r for r in rows if r["type"] == "window" and r.get("errorClass") == "provider_timeout")
     assert timeout["count"] == 1 and timeout["latencyMs"]["buckets"][15] == 1
+    workflow_failure = next(r for r in rows if r["type"] == "window" and r["tag"] == "docs.flow" and r.get("errorClass") == "render_missing_variable")
+    assert workflow_failure["artifactId"] == wf["artifactId"] and workflow_failure["audienceIds"] == [audience["audienceId"]]
     text = json.dumps(rows)
     for forbidden in ("Billing", "printer", "should be dropped", "freeText", "triage assistant"):
         assert forbidden not in text, f"{forbidden} must never reach the spool"
 
 
-def test_offline_store_then_vendored_bundle_then_refuse(state_dir):
+def test_offline_store_then_vendored_bundle_then_generation_0(state_dir):
     plane = FakeControlPlane(SCOPE)
     plane.promote(triage_slots(plane))
     start(plane, state_dir).stop()
@@ -205,7 +247,7 @@ def test_offline_store_then_vendored_bundle_then_refuse(state_dir):
         from_bundle = AirPrompterAgent.start(**KW, state_dir=fresh, root={"pinned": public_jwk_of(plane.root_key)}, sync={"mode": "on_invoke"}, vendored_bundle=VendoredBundle(bundle, DistributionKey(distribution.private_key, distribution.public_raw)))
         assert from_bundle.status().source == "vendored_bundle" and from_bundle.status().apply_state == "vendored_fallback"
         assert from_bundle.prompt("support.reply").render(name="Bo").text == "Reply politely to Bo."
-        from_bundle.invoke(lambda: from_bundle.report(tag="support.reply", version_id="v", arm="none", model="gpt-5", status="ok", latency_ms=3))
+        from_bundle.invoke(lambda: from_bundle.report(tag="support.reply", artifact_id="art_1", version_id="v", arm="none", model="gpt-5", status="ok", latency_ms=3))
         assert len(from_bundle.drain_memory_sink()) == 1
         from_bundle.stop()
         # T16: a vendored bundle inside the platform's 30-day warning logs how long it has left.
@@ -215,12 +257,19 @@ def test_offline_store_then_vendored_bundle_then_refuse(state_dir):
         assert [(e["event"], e["daysLeft"]) for e in expiry] == [("vendored_bundle_expiring_soon", 10)]
         expiring.stop()
         other = create_plaintext_bundle({**contents, "payloads": []})
-        with pytest.raises(AgentStartError) as wrong_target:
-            AirPrompterAgent.start(organization_id="org_1", agent_id="agt_1", target="staging", state_dir=tempfile.mkdtemp(), root={"pinned": public_jwk_of(plane.root_key)}, vendored_bundle={"bundle": other})
-        assert wrong_target.value.code == "no_verified_release"
-        with pytest.raises(AgentStartError) as nothing:
-            AirPrompterAgent.start(**KW, state_dir=tempfile.mkdtemp(), root={"pinned": public_jwk_of(plane.root_key)})
-        assert nothing.value.code == "no_verified_release"
+        # Nothing to serve is not a failure to start: generation 0, where a run passes through to the agent's own prompt.
+        for unusable in (
+            dict(organization_id="org_1", agent_id="agt_1", target="staging", vendored_bundle={"bundle": other}),
+            dict(**KW),
+        ):
+            events: list[dict] = []
+            nothing = AirPrompterAgent.start(**unusable, state_dir=tempfile.mkdtemp(), root={"pinned": public_jwk_of(plane.root_key)}, logger=events.append)
+            assert nothing.generation == 0 and any(e.get("event") == "started_without_release" for e in events)
+            assert nothing.open_run().place("support.reply") == Passthrough("support.reply", "no_verified_release")
+            with pytest.raises(AgentStartError) as refused:
+                nothing.prompt("support.reply").render(name="Bo")
+            assert refused.value.code == "no_verified_release", "the direct path still refuses, at the first render"
+            nothing.stop()
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
 
@@ -229,7 +278,7 @@ def test_experiment_arms_sticky_and_run_ref_carries_arm(state_dir):
     plane = FakeControlPlane(SCOPE)
     control = plane.slot(tag="support.reply", text="control", version_id="ver_c")
     candidate = plane.slot(tag="support.reply", text="candidate", version_id="ver_x")
-    plane.promote([control], experiment={"experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([control]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]})
+    plane.promote([control], experiments=[{"tag": control["tag"], "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([control]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}])
     ap = start(plane, state_dir)
     seen = {}
     for subject in [f"user-{i}" for i in range(1, 9)]:
@@ -238,8 +287,8 @@ def test_experiment_arms_sticky_and_run_ref_carries_arm(state_dir):
         assert first.arm == again.arm, "sticky"
         assert first.text == ("candidate" if first.arm == "candidate" else "control")
         seen[subject] = first.arm
-        facts = parse_run_ref(first.run_ref, ap._run_ref_key)
-        assert facts is not None and facts.arm == first.arm and facts.bucket is not None and 0 <= facts.bucket < 10000
+        facts = parse_run_ref(first.run_ref, ap._run_ref_key).entries[0]
+        assert facts["arm"] == first.arm and facts["bucket"] is not None and 0 <= facts["bucket"] < 10000
     assert len(set(seen.values())) == 2, "eight subjects split across both arms"
     ap.stop()
 
@@ -273,7 +322,7 @@ def test_disable_directive_stamps_one_refusal(state_dir):
     assert [(r["reason"], r["generation"], r["tag"]) for r in refusals] == [("disabled", 2, "support.reply"), ("disabled", 3, None)], "one row per condition, not per render"
 
 
-def test_lease_counts_from_last_contact_degrade_and_halt(state_dir):
+def test_lease_counts_from_last_contact_and_a_lapsed_lease_keeps_serving(state_dir):
     plane = FakeControlPlane(SCOPE)
     triage, reply = triage_slots(plane)
     plane.promote([triage, reply], lease_seconds=600)
@@ -288,33 +337,12 @@ def test_lease_counts_from_last_contact_degrade_and_halt(state_dir):
     assert ap.status().lease_expires_at == lease_at_start, "a pointer 304 does not move the lease"
     ap.heartbeat_now()  # the authenticated answer does
     assert ap.status().lease_expires_at == iso_ms(clock["ms"] + 600_000)
-    assert ap.status().on_lease_expiry == "degrade"
     clock["ms"] += 601_000
     assert ap.status().lease_expired is True
-    assert ap.prompt("support.reply").render().text == "Reply politely to .", "degrade: keeps serving"
+    assert ap.prompt("support.reply").render().text == "Reply politely to .", "a lapsed lease keeps serving"
     ap.prompt("support.reply").render()
     ap.stop()
     assert [r["reason"] for r in ap.drain_memory_sink() if r["type"] == "refusal"] == ["lease_expired"], "stamped once"
-
-    halt_plane = FakeControlPlane(SCOPE)
-    t2, r2 = triage_slots(halt_plane)
-    halt_plane.promote([t2, r2], lease_seconds=60, on_lease_expiry="halt")
-    halt_dir = tempfile.mkdtemp(prefix="ap-agent-halt-")
-    try:
-        halt = start(halt_plane, halt_dir, now=lambda: clock["ms"])
-        time.sleep(0.3)  # let the boot heartbeat land before the clock moves
-        clock["ms"] += 61_000
-        with pytest.raises(RenderRefusedError) as lapsed:
-            halt.prompt("support.reply").render()
-        assert lapsed.value.reason == "lease_expired"
-        halt.sync_now()  # the pointer's 304 is not contact (S3): still halted
-        with pytest.raises(RenderRefusedError):
-            halt.prompt("support.reply").render()
-        halt.heartbeat_now()  # the origin's authenticated answer is
-        assert halt.prompt("support.reply").render().text == "Reply politely to ."
-        halt.stop()
-    finally:
-        shutil.rmtree(halt_dir, ignore_errors=True)
 
 
 def test_staged_release_survives_restart_never_serves_as_fallback(state_dir):
@@ -366,7 +394,7 @@ def test_first_release_staged_under_unlock_required_starts_the_host(state_dir):
     assert staged == [1]
     assert ap.generation == 0
     assert ap.status().apply_state == "awaiting_unlock" and ap.status().staged_generation == 1
-    assert ap.healthz()["status"] == "failing"
+    assert ap.healthz()["status"] == "degraded"
     with pytest.raises(AgentStartError, match="generation 1 is staged under unlock_required and waiting for an unlock"):
         ap.prompt("support.reply").render(name="Ann")
     ap.heartbeat_now()
@@ -385,7 +413,7 @@ def test_feedback_on_candidate_arm_lands_on_that_model(state_dir):
     plane = FakeControlPlane(SCOPE)
     control = plane.slot(tag="support.reply", text="control", version_id="ver_c")
     candidate = plane.slot(tag="support.reply", text="candidate", version_id="ver_x", model="gpt-5")
-    plane.promote([control], experiment={"experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([control]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]})
+    plane.promote([control], experiments=[{"tag": control["tag"], "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([control]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}])
     ap = start(plane, state_dir, telemetry={"sink": "memory"})
     i = 1
     rendered = ap.prompt("support.reply", subject=f"user-{i}").render()
@@ -393,12 +421,14 @@ def test_feedback_on_candidate_arm_lands_on_that_model(state_dir):
         i += 1
         rendered = ap.prompt("support.reply", subject=f"user-{i}").render()
     assert rendered.model == "gpt-5"
-    ap.report(tag=rendered.tag, version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="ok", latency_ms=1)
-    assert ap.feedback(rendered.run_ref, {"rating": 5}) is True
+    ap.observe(rendered, lambda: {"usage": {"prompt_tokens": 1, "completion_tokens": 1}}, model="gpt-5-mini")
+    plane.promote([plane.slot(tag="support.reply", text="replacement", version_id=rendered.version_id, model="claude-sonnet-5")])
+    ap.sync_now()
+    assert ap.feedback(rendered.run_ref, {"rating": 5}, model="gpt-5-mini") is True
     ap.stop()
     windows = [r for r in ap.drain_memory_sink() if r["type"] == "window"]
-    assert len(windows) == 1 and windows[0]["model"] == "gpt-5" and windows[0]["count"] == 1
-    assert windows[0]["outcomes"] == {"rating": {"n": 1, "sum": 5}}
+    assert len(windows) == 1 and windows[0]["model"] == "gpt-5-mini" and windows[0]["count"] == 1
+    assert windows[0]["outcomes"] == {"rating": {"n": 1, "sum": 5, "sumSq": 25}}
 
 
 def test_context_manager_stops(state_dir):
@@ -500,6 +530,274 @@ def test_s18_pinned_root_is_scoped_to_the_hosted_environment_not_the_target(stat
         agent.stop()
     import tempfile
 
-    with pytest.raises(AgentStartError) as wrong:
-        AirPrompterAgent.start(**kw, state_dir=tempfile.mkdtemp(prefix="ap-s18-"), root={"pinned": public_jwk_of(plane.root_key), "hosted_environment": "staging"}, sync=sync)
-    assert wrong.value.code == "no_verified_release"
+    # A root for another hosted environment verifies nothing: the agent starts at generation 0 and passes through.
+    wrong = AirPrompterAgent.start(**kw, state_dir=tempfile.mkdtemp(prefix="ap-s18-"), root={"pinned": public_jwk_of(plane.root_key), "hosted_environment": "staging"}, sync=sync)
+    try:
+        assert wrong.generation == 0
+        assert wrong.open_run().place("support.reply") == Passthrough("support.reply", "no_verified_release")
+    finally:
+        wrong.stop()
+
+
+def test_targeted_broadcast_names_only_and_late_feedback(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    base = plane.slot(tag="support.reply", text="Published", version_id="ver_base")
+    candidate = plane.slot(tag="support.reply", text="Candidate {{candidate_value}}", version_id="ver_candidate", variables=[{"name":"candidate_value","required":True,"trust":"operator"}])
+    candidate["outputChecks"] = [{"kind":"enum","name":"category","path":"category","values":["ok"]}]
+    audience = {"audienceId":"aud_AAAAAAAAAAAAAAAAAAAAAA", "selector":{"mode":"when","when":{"key":"device_id","is":"private-device-042"}}}
+    plane.promote([base], observations=[{**audience,"tag":base["tag"],"observeFrom":"2026-09-12T14:00:00Z"}], experiments=[{"tag":base["tag"],"experimentId":"exp_1","salt":"AAECAwQFBgcICQoLDA0ODw","subjectKey":"instance","audience":audience,"arms":[{"arm":"control","weightBps":0,"releaseDigest":release_digest([base]),"overrides":[]},{"arm":"candidate","weightBps":10000,"releaseDigest":release_digest([candidate]),"overrides":[candidate]}]}])
+    clock = [instant("2026-09-12T14:03:10Z")]
+    ap = start(plane,state_dir,now=lambda:clock[0],tags={"device_id":"private-device-042","region":"secret-west"})
+    try:
+        handle = ap.prompt(base["tag"],display_name="Support reply")
+        rendered = handle.render(candidate_value="ok")
+        assert rendered.text == "Candidate ok"
+        assert rendered.audience_ids == (audience["audienceId"],)
+        ap.observe(rendered, lambda: {"content":[{"type":"text","text":"{\"category\":\"ok\"}"}],"usage":{"input_tokens":1,"output_tokens":1}})
+        assert ap.checks(rendered, "{\"category\":\"ok\"}")["passed"] == 1
+        from airprompter_agent.runtime.release.resolver import WorkflowStep
+        from airprompter_agent.runtime.attribution import current_attribution
+        step = WorkflowStep("support.flow#1",1,rendered.version_id,rendered.artifact_id,"step",rendered.run_ref,audience_ids=rendered.audience_ids,run_minute=rendered.run_minute)
+        captured=[]; original_observe=ap.spool.observe
+        ap.spool.observe=lambda observation, at_ms: captured.append(observation)
+        try: ap.observe(step,lambda:{"usage":{"input_tokens":1,"output_tokens":1}})
+        finally: ap.spool.observe=original_observe
+        assert captured[0].artifact_id == rendered.artifact_id and captured[0].audience_ids == rendered.audience_ids and captured[0].run_minute == rendered.run_minute
+        with ap.attribute(step):
+            assert current_attribution().artifact_id == rendered.artifact_id and current_attribution().audience_ids == rendered.audience_ids and current_attribution().run_minute == rendered.run_minute
+        heartbeat = ap.heartbeat_body()
+        assert heartbeat["protocol"] == PROTOCOL_VERSION and heartbeat["capabilities"] == ["rollout_hold"]
+        assert heartbeat["registration"]["tagKeys"] == ["device_id","region"]
+        assert "private-device-042" not in json.dumps(heartbeat) and "secret-west" not in json.dumps(heartbeat)
+        ap.set_tags({"device_id":"private-device-043"})
+        assert handle.render().text == "Published" and handle.render().audience_ids == ()
+        assert ap.prompt(base["tag"],tags={"device_id":"private-device-042"}).render(candidate_value="ok").text == "Candidate ok"
+        # Slot discovery helpers must use the same local override as render().
+        handle = ap.prompt(base["tag"], tags={"device_id":"private-device-042"})
+        assert handle.variables() == candidate["variables"]
+        assert handle.needs() == ["candidate_value"]
+        clock[0] += 120_000
+        assert ap.feedback(rendered.run_ref,thumbs="up")
+    finally:
+        ap.stop()
+    path = os.path.join(state_dir,"airprompter","agt_1","prod","spool","telemetry")
+    rows=[]
+    for name in os.listdir(path):
+        if name.endswith(".ndjson"):
+            with open(os.path.join(path,name)) as f: rows.extend(json.loads(line) for line in f if line.strip())
+    feedback = next(r for r in rows if r.get("outcomes",{}).get("thumbs"))
+    assert feedback["v"] == 5 and feedback["artifactId"] == candidate["artifactId"] and feedback["count"] == 0 and feedback["versionId"] == "ver_candidate"
+    assert feedback["outcomeRunMinute"] == "2026-09-12T14:03:00Z" and feedback["audienceIds"] == [audience["audienceId"]]
+    measured = next(r for r in rows if r.get("checks"))
+    assert measured["v"] == 5 and measured["artifactId"] == candidate["artifactId"] and measured["count"] == 1 and measured["audienceIds"] == [audience["audienceId"]]
+    assert measured["checks"] == {"passed":2,"failed":0}
+
+
+
+def test_audience_registration_stays_bounded_without_limiting_prompt_serving(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    slots = [plane.slot(tag="support.reply", text="Text 0")] + [plane.slot(tag=f"prompt.slot{i:02d}", text=f"Text {i}") for i in range(1, 33)]
+    plane.promote(slots)
+    ap = start(plane, state_dir)
+    try:
+        ap.heartbeat_now()
+        for index in range(len(slots)):
+            tag = "support.reply" if index == 0 else f"prompt.slot{index:02d}"
+            assert ap.prompt(tag, display_name=f"Prompt {index}").render().text == f"Text {index}"
+        first_heartbeat = plane.heartbeats[0]
+        assert first_heartbeat["protocol"] == PROTOCOL_VERSION and first_heartbeat["capabilities"] == ["rollout_hold"]
+        assert first_heartbeat["runCounters"] == {"passthrough": {}}
+        assert "registration" in first_heartbeat, "registration rides every heartbeat"
+        registration = ap.heartbeat_body()["registration"]
+        assert len(registration["prompts"]) == 32
+        assert any(entry["tag"] == "prompt.slot32" for entry in registration["prompts"])
+        assert registration["tagKeys"] == []
+        assert ap.status().generation == 1
+    finally:
+        ap.stop()
+
+
+def test_audience_registration_evicts_stale_names_keeps_active_names_and_serves_offline(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    old_tags = {f"old_key_{index:02d}": f"private_value_{index}" for index in range(64)}
+    base = plane.slot(tag="support.reply", text="Published")
+    slots = [base] + [plane.slot(tag=f"prompt.slot{index:02d}", text=f"Prompt {index}") for index in range(32)]
+    audience = {"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "selector": {"mode": "when", "when": {"key": "new_key", "is": "new_value"}}}
+    plane.promote(slots, observations=[{**audience, "tag": base["tag"], "observeFrom": "2026-09-12T14:00:00Z"}])
+
+    ap = start(plane, state_dir, tags=old_tags)
+    try:
+        ap.heartbeat_now()
+        for index in range(len(slots)):
+            tag = "support.reply" if index == 0 else f"prompt.slot{index - 1:02d}"
+            assert ap.prompt(tag, display_name=f"Registered {index}").render().text
+        first_registration = ap.heartbeat_body()["registration"]
+        assert len(first_registration["prompts"]) == 32
+        assert any(entry["tag"] == "prompt.slot31" for entry in first_registration["prompts"])
+        assert first_registration["tagKeys"] == sorted(first_registration["tagKeys"])
+        assert ap.heartbeat_body()["registration"] == first_registration
+
+        ap.set_tags({"new_key": "new_value"})
+        assert ap.prompt(base["tag"]).render().audience_ids == (audience["audienceId"],)
+        registration = ap.heartbeat_body()["registration"]
+        assert "new_key" in registration["tagKeys"]
+        assert len(registration["tagKeys"]) <= 64 and len(registration["prompts"]) <= 32
+        heartbeat = json.dumps(ap.heartbeat_body())
+        assert "private_value_" not in heartbeat and "new_value" not in heartbeat and "override_value" not in heartbeat
+
+        ap.set_tags({"new_key": "no_match"})
+        assert ap.prompt(base["tag"], tags={"new_key": "new_value"}).render().audience_ids == (audience["audienceId"],)
+        active64 = {f"active_key_{index:02d}": "value" for index in range(64)}
+        ap.set_tags(active64)
+        with pytest.raises(ValueError, match="audience_tags_invalid"):
+            ap.set_tags({**active64, "extra_key": "value"})
+        with pytest.raises(ValueError, match="audience_tags_invalid"):
+            ap.prompt(base["tag"], tags={"overflow_key": "value"}).render()
+    finally:
+        ap.stop()
+
+    offline = start(plane, state_dir, api_key=None, sync=SyncOptions(mode="offline"), tags={"new_key": "new_value"})
+    try:
+        assert offline.prompt("support.reply").render().audience_ids == (audience["audienceId"],)
+        heartbeat = offline.heartbeat_body()
+        assert "new_value" not in json.dumps(heartbeat)
+    finally:
+        offline.stop()
+
+
+
+
+def test_explicit_scope_is_the_one_way_a_direct_call_names_its_render():
+    from airprompter_agent.runtime.attribution import Attribution, attribution_scope, current_attribution
+    a = Attribution("support.reply", "ver_a", "control", "gpt-5", audience_ids=("aud_AAAAAAAAAAAAAAAAAAAAAA",), run_minute="2026-09-12T14:03:00Z")
+    assert current_attribution() is None
+    with attribution_scope(a):
+        assert current_attribution() == a
+    assert current_attribution() is None
+
+
+def test_a_run_ref_minted_on_one_store_parses_on_another_with_the_same_secret_and_feedback_lands():
+    plane = FakeControlPlane(SCOPE)
+    plane.promote(triage_slots(plane))
+    dirs = [tempfile.mkdtemp(prefix="ap-agent-shared-") for _ in range(2)]
+    a, b = (start(plane, directory, run_ref_secret="shared-fleet-secret") for directory in dirs)
+    try:
+        assert b.feedback(a.prompt("support.reply").render().run_ref, thumbs="up") is True, "the second store reads the first store's ref"
+    finally:
+        a.stop()
+        b.stop()
+        for directory in dirs:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_instances_holding_one_agent_key_share_run_references_with_no_new_setting():
+    plane = FakeControlPlane(SCOPE)
+    plane.promote(triage_slots(plane))
+    dirs = [tempfile.mkdtemp(prefix="ap-agent-shared-") for _ in range(2)]
+    a, b = (start(plane, directory) for directory in dirs)
+    try:
+        assert b.feedback(a.prompt("support.reply").render().run_ref, thumbs="down") is True
+    finally:
+        a.stop()
+        b.stop()
+        for directory in dirs:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_a_ref_minted_under_a_previous_secret_lands_and_with_no_shared_secret_it_fails_and_the_store_scoped_key_is_logged():
+    plane = FakeControlPlane(SCOPE)
+    plane.promote(triage_slots(plane))
+    dirs = [tempfile.mkdtemp(prefix="ap-agent-rotate-") for _ in range(3)]
+    events = []
+    before = start(plane, dirs[0], run_ref_secret="old-secret")
+    rotated = start(plane, dirs[1], run_ref_secret="new-secret", run_ref_previous_secrets=["old-secret"])
+    start(plane, dirs[2]).stop()  # a store to serve: offline, with no key and no secret
+    lonely = AirPrompterAgent.start(**KW, state_dir=dirs[2], root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="offline"), logger=events.append)
+    try:
+        old = before.prompt("support.reply").render().run_ref
+        assert rotated.feedback(old, thumbs="up") is True, "the previous key is tried"
+        assert lonely.feedback(old, thumbs="up") is False, "no shared secret, no feedback"
+        assert len([e for e in events if e["event"] == "run_ref_key_store_scoped"]) == 1, "said once"
+        assert before.feedback(rotated.prompt("support.reply").render().run_ref, thumbs="up") is False, "minting uses the current key"
+    finally:
+        for ap in (before, rotated, lonely):
+            ap.stop()
+        for directory in dirs:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_feedback_on_a_ref_with_no_entries_answers_false(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote(triage_slots(plane))
+    ap = start(plane, state_dir)
+    try:
+        run_ref = mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], new_run_id(), []), ap._run_ref_key)
+        assert ap.feedback(run_ref, thumbs="up") is False
+    finally:
+        ap.stop()
+
+
+def test_a_slot_with_an_unmet_requires_is_absent_and_the_rest_loads_and_a_disable_applies(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    triage, reply = triage_slots(plane)
+    rubric = {**plane.slot(tag="support.rubric", text="never fetched", model="not-here", variables=[{"name": "needed", "required": True, "trust": "operator"}]), "kind": "rubric", "requires": ["rubric_slots"], "contentHash": "sha256:" + "e" * 64, "goldenSet": {"setId": "gs", "cases": 1, "contentHash": "sha256:" + "f" * 64, "byteLength": 1, "minPassBps": 10000}, "modelRequired": True}
+    experiment = {"experimentId": "exp_rubric", "tag": "support.rubric", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 9000, "releaseDigest": "sha256:" + "0" * 64, "overrides": []}, {"arm": "candidate", "weightBps": 1000, "releaseDigest": "sha256:" + "1" * 64, "overrides": [rubric]}]}
+    manifest = plane.promote([triage, reply, rubric], experiments=[experiment], observations=[{"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "tag": "support.rubric", "selector": "not validated", "observeFrom": "not validated"}], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T10:00:00Z"}, {"kind": "disable", "scope": "arm", "arm": "candidate", "experimentId": "exp_rubric", "issuedAt": "2026-09-12T10:00:00Z"}])
+    assert rubric["contentHash"] not in referenced_payloads(manifest["payload"]), "its payload is not fetched"
+    assert "not-here" not in required_models_missing(manifest["payload"], ["gpt-5"]), "a skipped slot's required model refuses nothing"
+    ap = start(plane, state_dir, models=[triage["model"], reply["model"]])
+    try:
+        assert ap.generation == 1, "the release loads"
+        assert ap.prompt("support.triage").render(team="a", ticket="b").text, "other slots serve"
+        with pytest.raises(KeyError, match="no slot support.rubric"):
+            ap.prompt("support.rubric").render()
+        with pytest.raises(RenderRefusedError):
+            ap.prompt("support.reply").render()
+        status = ap.status()
+        assert status.ramps == [], "its experiment is ignored"
+        assert not any(entry["tag"] == "support.rubric" for entry in status.variables["unsourced"])
+        assert ap.golden(invoke=lambda *_: "never") == [], "the golden run skips it"
+    finally:
+        ap.stop()
+
+
+def test_attribute_on_a_workflow_step_and_report_with_step_write_the_slot_tag_in_tag_and_the_step_id_in_step(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="docs.flow", text="flow", steps=[{"text": "Step one"}])])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    try:
+        flow = ap.workflow("docs.flow")
+        step_one = flow.steps[0]
+        with ap.attribute(step_one):
+            inner = ap.current_attribution()
+        assert (inner.tag, inner.step, inner.arm) == ("docs.flow", "docs.flow#1", "none")
+        ap.observe(inner, lambda: {"usage": {"input_tokens": 3, "output_tokens": 2}}, tool_calls={"calls": 3, "errors": 0})
+        ap.report(tag="docs.flow", step="docs.flow#1", artifact_id=step_one.artifact_id, version_id=step_one.version_id, arm="none", model=step_one.model, status="ok", latency_ms=5, tool_calls={"calls": 2, "errors": 1})
+        ap.spool.close_windows(ap._now_ms())
+        rows = ap.drain_memory_sink()
+        window = next(row for row in rows if row["type"] == "window")
+        assert window["tag"] == "docs.flow"
+        assert "step" not in window, "a window row never carries step"
+        assert window["count"] == 2
+        assert window["tools"] == {"calls": 5, "errors": 1}
+        assert [(row["tag"], row["step"], row["modelCalls"]) for row in rows if row["type"] == "step"] == [("docs.flow", "docs.flow#1", 2)]
+        assert ap.feedback(step_one.run_ref, thumbs="up") is True, "a step's ref names the slot tag too"
+    finally:
+        ap.stop()
+
+
+def test_a_step_output_does_not_run_the_slots_declared_checks(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    slot = plane.slot(tag="docs.flow", text="flow", steps=[{"text": "Step one"}])
+    slot["outputChecks"] = [{"kind": "enum", "name": "category", "path": "category", "values": ["ok"]}]
+    plane.promote([slot])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    try:
+        step = ap.workflow("docs.flow").steps[0]
+        ap.observe(step, lambda: {"content": [{"type": "text", "text": '{"category":"nope"}'}], "usage": {"input_tokens": 1, "output_tokens": 1}})
+        assert ap.checks(step, '{"category":"nope"}') == {"passed": 0, "failed": 0, "results": []}
+        ap.spool.close_windows(ap._now_ms())
+        window = next(row for row in ap.drain_memory_sink() if row["type"] == "window")
+        assert "checks" not in window, "the slot's checks judge the slot's output, not a step's"
+    finally:
+        ap.stop()

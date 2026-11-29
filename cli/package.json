@@ -1,6 +1,6 @@
 {
   "name": "@airprompter/cli",
-  "version": "0.3.0",
+  "version": "1.0.0-rc.5",
   "description": "airprompter — pull, verify, apply, status, diff and keygen for AirPrompter agent releases; shipped as signed single-file executables.",
   "license": "BSD-3-Clause",
   "private": true,
@@ -27,7 +27,7 @@
     "@types/node": "^22.16.5",
     "esbuild": "^0.25.9",
     "postject": "^1.0.0-alpha.6",
-    "tsx": "^4.20.3",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
 }

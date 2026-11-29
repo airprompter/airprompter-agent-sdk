@@ -1,8 +1,9 @@
 """``AirPrompterAgent`` — the runtime a customer application holds.
 
 ``start()`` reads the store before any network and serves immediately from
-the last verified release (other slot → vendored bundle → refuse to start
-when nothing verifies); sync runs in the background per mode. ``prompt(tag)``
+the last verified release (other slot → vendored bundle → generation 0 when
+nothing verifies, logged as ``started_without_release``); sync runs in the
+background per mode. ``prompt(tag)``
 renders with trust-aware variables and hands back a content-free ``run_ref``;
 ``workflow(tag)`` yields steps in order; ``report()``, ``observe()`` and
 ``feedback()`` feed the spool. Zero network to AirPrompter on the render
@@ -14,10 +15,12 @@ coroutine-function sources. Neither holds the agent's lock while a source runs.
 Example::
 
     ap = AirPrompterAgent.start(organization_id="org_…", agent_id="agt_…", target="prod", api_key=os.environ["AIRPROMPTER_AGENT_KEY"],
-                                root={"pinned": PINNED_ROOT_JWK},
+                                root={"pinned": PINNED_ROOT_JWK},   # AirPrompter's production root: its root.json is read from api.airprompter.com
                                 variables={"customer_tier": {"resolve": lambda ctx: crm.tier_of(ctx.subject), "trust": "operator"}})
     rendered = ap.prompt("support.triage", subject=customer_id).render(ticket=ticket_text)   # customer_tier looked up only if this version uses it
     ap.status().variables                                                                    # {"sources": ["customer_tier"], "unsourced": []}
+    with ap.run(subject=customer_id) as run:                                                 # or ``async with``: one request, one version per slot
+        placed = run.place("support.triage")                                                 # a passthrough means the framework's own prompt runs
 
 Threads: resident mode runs its sync, heartbeat and window timers on daemon
 threads; every public method is safe to call from any thread. ``stop()``
@@ -36,48 +39,52 @@ import random as _random
 import re
 import sys
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, TypeVar, Union
 
-import httpx
+from airprompter_agent.core import ERROR_CLASSES, instant
+from airprompter_agent.core._util import iso_ms, now_ms, random_id
+from airprompter_agent.sync import UpdateWindow, parse_window, window_state
+from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
+from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_slots
+from airprompter_agent.core import SUPPORTED_CAPABILITIES
+from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
+from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
+from airprompter_agent.core import copy_audience_tags, valid_audience_label
+from airprompter_agent.core import RunRefFacts, mint_run_ref, parse_run_ref, run_ref_key_from
+from airprompter_agent.core import Delimiters
+from airprompter_agent.core import normalize_feedback
+from airprompter_agent.telemetry import read_daemon_discovery
+from airprompter_agent.telemetry import DirectorySink, MemorySink, Observation, SpoolSink, SpoolWriter, WriterIdentity, epoch_minute, segment_name
+from airprompter_agent.sync import KeyProvider, file_key
+from airprompter_agent.sync import LoadedSlot, SlotStore, StoreError, StoreHooks
+from airprompter_agent.sync import HydrationPlan, ReleaseDatastore, ReleaseKey, resolve_hydration
+from airprompter_agent.sync import required_models_missing
+from airprompter_agent.telemetry import GrantDecision, SpoolUploader, UploadGrant, post_segment
+from airprompter_agent.core import SyncClient
+from airprompter_agent.core import HttpRequest, Transport, require_transport, send_once
+from airprompter_agent.sync import jittered_delay_ms, sync_once
+from airprompter_agent.core import evaluate_checks, output_text_of
+from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
+from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_prompt
+from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
+from airprompter_agent.core import ReleaseSlot
+from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
+from airprompter_agent.runtime import DEFAULT_RUN_IDLE_TIMEOUT_MS, Run, RunInput, RunRegistry, RunScope, RunSession, new_subject
+from airprompter_agent.runtime import FilledRender, FillPlan, VariableSourceContext, VariableSourceInput, VariableSourceRegistry, fill_async, fill_sync, is_variable_source_error, plan_fill, unsourced
 
-from airprompter_agent_core._util import instant, iso_ms, now_ms, random_id
-from airprompter_agent_sync.apply.window import UpdateWindow, parse_window, window_state
-from airprompter_agent_core.bundle.apbundle import DistributionKey, bundle_payload_bytes, open_bundle
-from airprompter_agent_core.protocol.assignment import ramp_weights_at
-from airprompter_agent_core.protocol.trust import experiment_for_tag, experiments_of, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
-from airprompter_agent_runtime.attribution import Attribution, RenderRegistry, attribution_scope, current_attribution, request_texts
-from airprompter_agent_runtime.wrap import WrapHooks, wrap_client
-from airprompter_agent_core.render.run_ref import parse_run_ref
-from airprompter_agent_core.render.template import Delimiters
-from airprompter_agent_core.telemetry.feedback import normalize_feedback
-from airprompter_agent_telemetry.spool.manifest import read_daemon_discovery
-from airprompter_agent_telemetry.spool.writer import DirectorySink, MemorySink, Observation, SpoolSink, SpoolWriter, WriterIdentity, epoch_minute, segment_name
-from airprompter_agent_sync.store.key_provider import KeyProvider, file_key
-from airprompter_agent_sync.store.slot_store import LoadedSlot, SlotStore, StoreError, StoreHooks
-from airprompter_agent_sync.store.release_datastore import HydrationPlan, ReleaseDatastore, ReleaseKey, resolve_hydration
-from airprompter_agent_sync.sync.loop import required_models_missing
-from airprompter_agent_telemetry.uploader import GrantDecision, SpoolUploader, UploadGrant, post_segment
-from airprompter_agent_core.control.client import SyncClient
-from airprompter_agent_sync.sync.loop import jittered_delay_ms, sync_once
-from airprompter_agent_core.checks import evaluate_checks, output_text_of
-from airprompter_agent_core.golden import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
-from airprompter_agent_core.judge import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_prompt
-from airprompter_agent_runtime.observe import PendingObservation, ObserveTarget, observe_call, observe_call_async
-from airprompter_agent_core.release.reader import ReleaseSlot
-from airprompter_agent_runtime.release.resolver import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
-from airprompter_agent_runtime.variables import FilledRender, FillPlan, VariableSourceContext, VariableSourceInput, VariableSourceRegistry, fill_async, fill_sync, is_variable_source_error, plan_fill, unsourced
-
-from airprompter_agent_core import SDK_VERSION  # one constant, pinned to pyproject by tests/test_package_split.py
+from airprompter_agent.core import SDK_VERSION  # one source: the distribution's metadata (tests/test_package_shape.py)
 
 SDK_NAME = "agent-sdk-python"
 #: The protocol this SDK speaks; the heartbeat names it (the manifest carries its own). One constant, core's — a
 #: second copy here drifted a whole protocol bump behind it.
-from airprompter_agent_core import PROTOCOL_VERSION, protocol_at_least  # noqa: E402
+from airprompter_agent.core import PROTOCOL_VERSION  # noqa: E402
 # A vendored bundle this close to its notAfter logs vendored_bundle_expiring_soon at start (the platform warns at the same distance).
 VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30
 _USER_AGENT = f"{SDK_NAME}/{SDK_VERSION}"
 _REFUSAL_WORD = re.compile(r"^[a-z_]+$")
+#: R1–R5's refusals, the only codes a heartbeat's ``rootRefusal`` carries (4.3.0).
+_ROOT_REFUSALS = frozenset({"root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"})
 
 T = TypeVar("T")
 
@@ -87,17 +94,57 @@ T = TypeVar("T")
 
 @dataclass
 class SyncOptions:
-    #: ``"resident"`` | ``"on_invoke"`` | ``"offline"``. ``"daemon"`` was removed in 0.3.0 — the telemetry daemon never
-    #: serves releases — and ``start()`` refuses it with ``invalid_options``.
+    #: ``"resident"`` | ``"on_invoke"`` | ``"offline"``.
     mode: str = "resident"
     poll_seconds: float = 30
     edge_pointer_url: Optional[str] = None
+    #: Where the root document (the signing keys under the pinned root) is read. With ``root["pinned"]`` one of
+    #: AirPrompter's hosted roots it defaults to that environment's (``https://api.airprompter.com/roots/prod/root.json``,
+    #: ``https://api.airprompter.dev/roots/dev/root.json``); any other pinned root has no default, and a runtime that
+    #: syncs refuses to start without one. What it serves is trusted only if it verifies against the pinned key.
     root_url: Optional[str] = None
 
 
 #: The environment variable that names the spool folder when ``telemetry.spool_dir`` does not (``protocol/daemon.md``).
 SPOOL_DIR_ENV = "AIRPROMPTER_SPOOL_DIR"
 
+
+#: Where each hosted environment's API serves its root document (``GET <api>/roots/<environment>/root.json``).
+_HOSTED_ROOT_URLS = {"dev": "https://api.airprompter.dev/roots/dev/root.json", "prod": "https://api.airprompter.com/roots/prod/root.json"}
+
+
+def _hosted_environment(root: Mapping[str, Any]) -> str:
+    """The hosted environment a pinned root is scoped to: ``root["hosted_environment"]``, default ``prod``."""
+    named = root.get("hosted_environment")
+    return named if named is not None else "prod"
+
+
+def _root_url_for(root: Mapping[str, Any], sync: SyncOptions, *, api_key: Optional[str], base_url: Optional[str], vendored: bool) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Where this runtime reads its root document (the signing keys under the pinned root), decided at start before
+    anything opens: ``(url, default_for, missing)``. An explicit ``sync.root_url`` wins. A runtime that never syncs, or
+    holds a full root document, needs none. A pin that is AirPrompter's root for the environment named reads that
+    environment's. Any other pin has no default: a syncing runtime refuses to start, unless a vendored bundle or the
+    datastore hands it the keys (then ``missing`` says so). The URL only says where to look: what it serves is used only
+    if it verifies against the pin."""
+    if sync.root_url:
+        return (sync.root_url, None, None)
+    if "pinned" not in root or not api_key or sync.mode == "offline":
+        return (None, None, None)
+    environment = _hosted_environment(root)
+    named = hosted_environment_of_root(root["pinned"])
+    url = _HOSTED_ROOT_URLS.get(environment) if named == environment else None
+    if url:
+        return (url, environment, None)
+    if named is not None:
+        default = " (the default)" if root.get("hosted_environment") is None else ""
+        raise AgentStartError("invalid_options", f'root["pinned"] is AirPrompter\'s {named} root, but root["hosted_environment"] is "{environment}"{default}. Add "hosted_environment": "{named}" to root, or pin the {environment} root.')
+    # Named back without any user:password the caller put in it: this sentence reaches logs.
+    base = re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", r"\1", base_url, flags=re.I).rstrip("/") if base_url else ""
+    service = f" For the service at {base} that is usually {base}/roots/{environment}/root.json." if base else ""
+    missing = f'root["pinned"] is not one of AirPrompter\'s hosted roots, so the SDK cannot know where its root document is, and without it this runtime cannot learn the keys that sign your releases. Add sync={{"root_url": "https://<your service>/roots/{environment}/root.json"}}, the root document of the service that signs them.{service}'
+    if vendored:
+        return (None, None, f"{missing} Until then only the keys this host's bundle or datastore carries verify: a release signed after a key rotation is refused.")
+    raise AgentStartError("invalid_options", missing)
 
 @dataclass
 class StagedRelease:
@@ -149,12 +196,18 @@ class TelemetryOptions:
     #: explicit folder never moves; a discovered one is re-read once a minute (``protocol/daemon.md``).
     spool_dir: Optional[str] = None
     #: S13: where the uploader ships validated segments. ``None``: AirPrompter's sink (a grant per writer, a PUT to your prefix).
-    #: ``OtlpUploadSink(...)`` from ``airprompter_agent_telemetry.otel`` sends the windows to your OpenTelemetry collector
+    #: ``OtlpUploadSink(...)`` from ``airprompter_agent_otel.exporter`` sends the windows to your OpenTelemetry collector
     #: instead — no grant is ever requested — and a customer's own sink takes the same segments.
     upload_sink: Optional[Any] = None
     #: S5: serverless — ``invoke()`` flushes the invocation's rows before it returns (``"await"``, the default). ``"background"``
     #: hands the flush to a thread; a platform that freezes the process at the response loses rows in flight, silently.
     flush: str = "await"
+    #: AIR-2261: how long ``stop()`` may spend sending the runs it just ended (default 2000 ms). After the runs end and the
+    #: windows close, ``stop()`` makes one upload pass — the uploader's, or ``flush_telemetry()`` on the memory sink — on a
+    #: daemon thread and waits at most this long: a pass still running then never holds the interpreter's exit, and what
+    #: did not go stays in the spool (or the memory buffer) for the next start. ``0`` makes no pass. No pass either when
+    #: a telemetry daemon ships this folder or ``upload`` is ``False``.
+    stop_upload_timeout_ms: Optional[float] = None
 
 
 @dataclass
@@ -192,7 +245,6 @@ class AgentStatus:
     signing_key_id: Optional[str]
     lease_expires_at: Optional[str]
     lease_expired: bool
-    on_lease_expiry: Optional[str]
     last_contact_at: Optional[str]
     forced_downgrade: bool
     disabled: dict[str, Any]  # {"agent": bool, "slots": [tag]}
@@ -207,6 +259,10 @@ class AgentStatus:
     next_sync_at: Optional[str]
     #: T34: the last golden-set run before activation — counts only; None until one ran.
     golden: Optional[dict[str, Any]] = None
+    #: 4.3.0: a root document this host turned down since it last accepted one or started — ``{"reason", "at"}``, the
+    #: reason the latest, ``at`` when that reason was first refused. The release in hand keeps serving: it never makes
+    #: ``apply_state`` "refused", and ``last_refusal`` is only ever a release's.
+    root_refusal: Optional[dict[str, str]] = None
     #: S4: the apply policy in force and where it comes from — {"effective", "source": local|pinned|operator|manifest, "manifestSaid"}.
     apply_policy: dict[str, Any] = field(default_factory=lambda: {"effective": "auto", "source": "manifest", "manifestSaid": None})
     #: S5: this process's own uploader; None when a live telemetry daemon, a memory sink or ``upload=False`` owns the spool.
@@ -219,7 +275,7 @@ class AgentStatus:
     ramp: Optional[dict[str, Any]] = None
     #: S16: one entry per experiment the active manifest carries (per slot); ``ramp`` is the first of them.
     ramps: list[dict[str, Any]] = field(default_factory=list)
-    #: 0.2.11: prompt variables and where they come from — ``{"sources": [names this application can fill],
+    #: Prompt variables and where they come from — ``{"sources": [names this application can fill],
     #: "unsourced": [{"tag", "arm", "names"}]}``: per slot and arm, the required variables neither a literal nor a
     #: source fills, so the call site must. Declarations only; no payload is read.
     variables: dict[str, Any] = field(default_factory=lambda: {"sources": [], "unsourced": []})
@@ -234,51 +290,38 @@ class ReleaseChange:
     staged_generation: Optional[int]
 
 
-_HEALTHZ_LEVELS = {"ok": 0, "degraded": 1, "failing": 2}
-
-
 def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms: float) -> dict[str, Any]:
-    """S14: what a probe asks, over any status document. ``ok`` is the liveness
-    answer; ``status`` adds the one degraded middle. The rules, each a vector (``tests/test_healthz.py``):
+    """S14: what a probe asks, over any status document. Nothing AirPrompter does stops an agent from serving, so ``ok``
+    stays True and ``status`` says whether anything needs a look. The rules, each a vector (``tests/test_healthz.py``):
 
-    - ``failing`` (ok False): nothing verified to serve (generation 0); the lease lapsed under ``on_lease_expiry="halt"``.
-    - ``degraded`` (ok True): the lease lapsed under ``degrade``; three or more consecutive sync failures; the uploader
-      backing off; a forced downgrade in force; the telemetry daemon's file went stale and nothing here uploads instead
-      (``upload_daemon_stale``); the spool at 80 % of its budget or more.
+    - ``degraded``: nothing verified to serve (generation 0); the lease lapsed (serving the last verified release); three
+      or more consecutive sync failures; the uploader backing off; a forced downgrade in force; the telemetry daemon's
+      file went stale and nothing here uploads instead (``upload_daemon_stale``); the spool at 80 % of its budget or more.
     - ``ok`` otherwise. ``reasons`` names every rule that fired, in that order. Keys are the wire document's (camelCase),
       the same as the TypeScript SDK's."""
     reasons: list[str] = []
-    level = "ok"
-
-    def raise_to(to: str, reason: str) -> None:
-        nonlocal level
-        reasons.append(reason)
-        if _HEALTHZ_LEVELS[to] > _HEALTHZ_LEVELS[level]:
-            level = to
-
+    # Generation 0 serves the agent's own prompt.
     if status.generation <= 0:
-        raise_to("failing", "no_verified_release")
-    if status.lease_expired and status.on_lease_expiry == "halt":
-        raise_to("failing", "lease_expired_halt")
-    if status.lease_expired and status.on_lease_expiry == "degrade":
-        raise_to("degraded", "lease_expired_degrade")
+        reasons.append("no_verified_release")
+    if status.lease_expired:
+        reasons.append("lease_expired")
     if status.consecutive_sync_failures >= 3:
-        raise_to("degraded", "sync_failing")
+        reasons.append("sync_failing")
     backoff_until = (status.upload or {}).get("backoffUntil")
     if backoff_until and instant(backoff_until) > now_ms:
-        raise_to("degraded", "upload_backing_off")
+        reasons.append("upload_backing_off")
     if status.forced_downgrade:
-        raise_to("degraded", "forced_downgrade")
+        reasons.append("forced_downgrade")
     telemetry = status.telemetry or {}
     daemon = telemetry.get("daemon")
     if daemon is not None and not daemon.get("live") and telemetry.get("uploaded_by") == "none":
-        raise_to("degraded", "upload_daemon_stale")
+        reasons.append("upload_daemon_stale")
     depth_bytes = int(status.spool.get("depth_bytes", 0))
     if spool_budget_bytes is not None and spool_budget_bytes > 0 and depth_bytes >= spool_budget_bytes * 0.8:
-        raise_to("degraded", "spool_near_budget")
+        reasons.append("spool_near_budget")
     return {
-        "ok": _HEALTHZ_LEVELS[level] < _HEALTHZ_LEVELS["failing"],
-        "status": level,
+        "ok": True,
+        "status": "degraded" if reasons else "ok",
         "reasons": reasons,
         "generation": status.generation,
         "stagedGeneration": status.staged_generation,
@@ -286,7 +329,6 @@ def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms
         "source": status.source,
         "leaseExpiresAt": status.lease_expires_at,
         "leaseExpired": status.lease_expired,
-        "onLeaseExpiry": status.on_lease_expiry,
         "lastSyncAt": status.last_sync_at,
         "lastSyncOutcome": status.last_sync_outcome,
         "consecutiveSyncFailures": status.consecutive_sync_failures,
@@ -299,12 +341,12 @@ def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms
 
 
 def healthz_response(healthz: Mapping[str, Any]) -> tuple[int, dict[str, str], str]:
-    """An HTTP answer for any framework: ``(200, headers, body)`` when ok, ``503`` otherwise."""
-    return (200 if healthz.get("ok") else 503, {"content-type": "application/json", "cache-control": "no-store"}, json.dumps(healthz, separators=(",", ":")))
+    """An HTTP answer for any framework: ``(200, headers, body)``."""
+    return (200, {"content-type": "application/json", "cache-control": "no-store"}, json.dumps(healthz, separators=(",", ":")))
 
 
 class RenderRefusedError(Exception):
-    """``render()`` refused by the control plane's standing instructions: a disable directive, or a lapsed lease on a ``halt`` target."""
+    """``render()`` refused by the control plane's standing instructions: a disable directive."""
 
     def __init__(self, reason: str, tag: str, generation: int):
         super().__init__(f"render {tag}: refused ({reason}) on generation {generation}")
@@ -350,7 +392,7 @@ def _same_path(a: str, b: str) -> bool:
 
 
 def _default_fs() -> Any:
-    from airprompter_agent_core.ports import fs_or_default
+    from airprompter_agent.core import fs_or_default
 
     return fs_or_default(None)
 
@@ -392,21 +434,25 @@ class PromptHandle:
     """One prompt slot for one subject: ``render()`` (the call site's values, literals, and plain-callable sources
     on worker threads), ``render_async()`` (coroutine-function sources too), ``needs()`` and ``variables()``."""
 
-    def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str]):
+    def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None):
         self._agent = agent
         self._tag = tag
+        #: The caller's own subject, which a variable source sees.
         self._subject = subject
+        #: One id for the whole prompt() call, so needs(), variables() and render() read the same arm with no subject.
+        self._assign = subject if subject is not None else new_subject()
+        self._tags = copy_audience_tags(tags) if tags is not None else None
 
     def render(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> Rendered:
         """Synchronous: the call site's values, literal sources and plain-callable sources (each on a worker thread
         under its timeout). A coroutine-function source in the way is ``VariableSourceRequiredError``."""
         merged = {**(values or {}), **kwargs}
-        return self._agent._render(self._tag, self._subject, merged)
+        return self._agent._render(self._tag, self._subject, merged, self._tags, self._assign)
 
     async def render_async(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> Rendered:
         """The same render with every source awaited (each under its own timeout), values fenced by the stricter trust."""
         merged = {**(values or {}), **kwargs}
-        return await self._agent._render_async(self._tag, self._subject, merged)
+        return await self._agent._render_async(self._tag, self._subject, merged, self._tags, self._assign)
 
     def needs(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> list[str]:
         """The required names a render would still lack after these values and the registered sources — check it at
@@ -415,7 +461,7 @@ class PromptHandle:
         return unsourced(variables=self.variables(), values=merged, registry=self._agent.variables)
 
     def variables(self) -> list[Mapping[str, Any]]:
-        return list(self._agent._resolve_slot(self._tag, self._subject)[0].get("variables", []))
+        return self._agent._slot_variables(self._tag, self._assign, self._tags)
 
 
 @dataclass(frozen=True)
@@ -435,6 +481,72 @@ class WorkflowHandle(Workflow):
     async def render_step_async(self, step_id: str, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> str:
         assert self._render_step_async is not None
         return await self._render_step_async(step_id, {**(values or {}), **kwargs})
+
+
+class _RunHost:
+    """What a run needs from the agent (``runtime.run.RunHost``). Takes no agent lock: a session calls it under its own."""
+
+    def __init__(self, agent: "AirPrompterAgent", idle_timeout_ms: float):
+        self._agent = agent
+        self.variables = agent.variables
+        self.idle_timeout_ms = idle_timeout_ms
+
+    def release(self) -> Union[ReleaseResolver, str]:
+        agent = self._agent
+        if agent._active is not None:
+            return agent._resolver()
+        return "awaiting_unlock" if agent._staged_manifest is not None else "no_verified_release"
+
+    def tags_for(self, overrides: Optional[Mapping[str, str]] = None) -> Mapping[str, str]:
+        agent = self._agent
+        tags = copy_audience_tags({**agent._audience_tags, **overrides}) if overrides is not None else agent._audience_tags
+        agent._remember_audience_tag_keys(tags.keys())
+        return tags
+
+    def register_label(self, tag: str) -> None:
+        self._agent._register_prompt_label(tag, self._agent._audience_prompt_labels.get(tag, tag))
+
+    def stamp_lease(self) -> None:
+        if self._agent._active is not None:
+            self._agent._guard_lease()
+
+    def stamp_disabled(self, generation: int, tag: Optional[str]) -> None:
+        self._agent._stamp_refusal("disabled", generation, tag)
+
+    def checks_for(self, tag: str, arm: str) -> list[Mapping[str, Any]]:
+        active = self._agent._active
+        if active is None:
+            return []
+        return list((self._agent._slot_on(active.manifest["payload"], tag, arm) or {}).get("outputChecks") or [])
+
+    def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]]) -> str:
+        return mint_run_ref(RunRefFacts(self._agent._o["agent_id"], self._agent._o["target"], run_id, tuple(entries)), self._agent._run_ref_key)
+
+    def parse_run_ref(self, run_ref: str) -> Optional[RunRefFacts]:
+        return parse_run_ref(run_ref, self._agent._run_ref_keys)
+
+    def log(self, event: Mapping[str, Any]) -> None:
+        self._agent._log(dict(event))
+
+    def now(self) -> float:
+        return self._agent._now_ms()
+
+
+class _RunRecorder:
+    """Where a run's rows go (``runtime.run.RunRecorder``). The spool validates every row: one it refuses is logged and
+    dropped by the session, never raised at the caller."""
+
+    def __init__(self, agent: "AirPrompterAgent"):
+        self._agent = agent
+
+    def record_run(self, totals: Any, now_ms: float) -> None:
+        self._agent.spool.record_run(totals, now_ms)
+
+    def record_step(self, totals: Any, now_ms: float) -> None:
+        self._agent.spool.record_step(totals, now_ms)
+
+    def count_passthrough(self, reason: str) -> None:
+        self._agent._count_passthrough(reason)
 
 
 class AirPrompterAgent:
@@ -458,10 +570,20 @@ class AirPrompterAgent:
         self._change_listeners: list[Callable[[ReleaseChange], None]] = []
         self._etag: Optional[str] = None
         self._edge_etag: Optional[str] = None
+        #: 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's
+        #: ``x-agent-holds`` (read at the answer's time), the datastore edge record (read at its ``holdsFetchedAt``).
+        #: ``_observe_holds`` is the one place it changes; the resolver only reads it.
+        self._hold_observation: Optional[HoldObservation] = None
+        #: The holds of the edge pointer last fetched: a pointer 304 re-reads them.
+        self._edge_holds: Optional[list[RolloutHold]] = None
+        #: 4.2.0: the step last computed per hold-gated experiment; outlives each resolver.
+        self._ramp_steps: dict[str, int] = {}
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
         self._last_refusal: Optional[str] = None
+        #: 4.3.0: the root document refusal the heartbeat reports as ``rootRefusal``; cleared when a root is accepted.
+        self._root_refusal: Optional[dict[str, str]] = None
         # T15: the required models the last model_unavailable refusal named; empty once a release activates.
         self._unavailable_models: list[str] = []
         self._staged_manifest: Optional[Mapping[str, Any]] = None
@@ -469,6 +591,7 @@ class AirPrompterAgent:
         self._last_contact_ms: Optional[float] = None
         #: S3: the heartbeat named a generation the pointer has not shown; the next pass goes to the signed manifest.
         self._pointer_behind = False
+        self._stranded_tried: Optional[int] = None
         self._bundle_not_after: Optional[str] = None
         #: T40: what the last hydration from the customer's datastore found, and its poll timer.
         self._datastore_status: Optional[dict[str, Any]] = None
@@ -484,7 +607,6 @@ class AirPrompterAgent:
         self._last_heartbeat_ms: Optional[float] = None
         self._next_heartbeat_ms: Optional[float] = None
         self._last_heartbeat_refusal: Optional[str] = None
-        self._halt_without_contact_warned = False
         # T26 / S5: the runtime's own upload grant as the last heartbeat left it, the cadence it asked for, and a hold.
         self._upload_grant: Optional[UploadGrant] = None
         self._upload_interval_seconds = 300
@@ -503,15 +625,28 @@ class AirPrompterAgent:
         self._local_window: Optional[UpdateWindow] = parse_window(self._apply_options.window) if self._apply_options.window else None
         self._stamped_refusals: set[str] = set()
         self._stopped = False
-        # S6: the runRef key is derived from the STORE's id, which every process on the host shares, so a run_ref minted by one
-        # worker parses in another.
-        self._run_ref_key = hmac.new((run_ref_seed or own_instance_id).encode("utf-8"), b"runRef", hashlib.sha256).digest()
-        # T33: the last renders by text hash, so a wrapped client can tell which slot a call is.
-        self._renders = RenderRegistry()
+        self._audience_tags = copy_audience_tags(options.get("tags") or {})
+        self._audience_tag_keys = dict.fromkeys(self._audience_tags)
+        self._audience_prompt_labels = {}
+        for tag,label in (options.get("prompt_labels") or {}).items(): self._register_prompt_label(tag,label)
+        # The run reference key derives from a secret instances share, so a ref minted on one pod parses on another. With
+        # neither a secret nor an Agent key it falls back to the store's id, shared by every process on this host and nowhere else.
+        run_ref_secret = options.get("run_ref_secret") or options.get("api_key")
+        agent_id, target = options["agent_id"], options["target"]
+        self._run_ref_key = run_ref_key_from(run_ref_secret, agent_id, target) if run_ref_secret else hmac.new((run_ref_seed or own_instance_id).encode("utf-8"), b"runRef", hashlib.sha256).digest()
+        #: Every key a run reference may parse under: the current one, then a rotation's previous ones.
+        self._run_ref_keys = [self._run_ref_key, *[run_ref_key_from(secret, agent_id, target) for secret in options.get("run_ref_previous_secrets") or ()]]
+        if not run_ref_secret:
+            self._log({"event": "run_ref_key_store_scoped"})
         #: The application's variable sources (``start(variables=...)``, ``ap.variables.provide()``).
         self.variables = VariableSourceRegistry(options.get("variables"))
         # A source stricter than the prompt's declaration is said once per slot and name for the life of the process.
         self._stricter_said: set[str] = set()
+        #: ``runCounters.passthrough``: cumulative since start and never reset on read, because a retried heartbeat must not double count.
+        self._passthrough_counts: dict[str, int] = {}
+        self._passthrough_lock = threading.Lock()
+        #: The open runs: one version per slot per request, one count per run.
+        self._runs = RunRegistry(_RunHost(self, float(options.get("run_idle_timeout_ms") or DEFAULT_RUN_IDLE_TIMEOUT_MS)), _RunRecorder(self))
         serverless = self._sync_options.mode == "on_invoke"
         sink_kind = self._telemetry.sink or ("memory" if serverless else "directory")
         # Every closed segment gets its manifest: the writer's scope and its heartbeat report, for the telemetry daemon.
@@ -519,6 +654,11 @@ class AirPrompterAgent:
         self._sink: SpoolSink = self._directory_sink if self._directory_sink is not None else MemorySink({"instanceId": own_instance_id}, self._telemetry.buffer_bytes or 256 * 1024)
         self.spool = SpoolWriter(self._sink, WriterIdentity(own_instance_id, self._telemetry.instance_class or ("ephemeral" if serverless else "resident"), _USER_AGENT))
         self._client: Optional[SyncClient] = None
+        #: Where the root document is read: sync.root_url, else the hosted default for the pinned root, else nowhere. Set once, at start.
+        self._root_url: Optional[str] = None
+        #: The ETag of the root document last ACCEPTED: a refused one is read again in full on the next pass, never 304'd away.
+        self._root_etag: Optional[str] = None
+        self._root_fetched: Optional[tuple[Any, Optional[str]]] = None
         if options.get("api_key") and self._sync_options.mode != "offline":
             self._client = SyncClient(base_url=options.get("base_url") or "https://api.airprompter.com", agent_id=options["agent_id"], target=options["target"], api_key=options["api_key"], transport=options.get("transport"), user_agent=_USER_AGENT)
 
@@ -534,6 +674,8 @@ class AirPrompterAgent:
         root: Mapping[str, Any],
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
+        run_ref_secret: Optional[str] = None,
+        run_ref_previous_secrets: Optional[Sequence[str]] = None,
         state_dir: Optional[str] = None,
         key_provider: Optional[KeyProvider] = None,
         countersign_root: Optional[Mapping[str, Any]] = None,
@@ -549,31 +691,53 @@ class AirPrompterAgent:
         delimiters: Optional[Delimiters] = None,
         telemetry: Optional[Union[TelemetryOptions, Mapping[str, Any]]] = None,
         now: Optional[Callable[[], float]] = None,
-        transport: Optional[httpx.BaseTransport] = None,
+        transport: Optional[Transport] = None,
         random: Optional[Callable[[], float]] = None,
         logger: Optional[Callable[[dict[str, Any]], None]] = None,
         variables: Optional[Mapping[str, VariableSourceInput]] = None,
+        tags: Optional[Mapping[str,str]] = None,
+        prompt_labels: Optional[Mapping[str,str]] = None,
+        run_idle_timeout_ms: Optional[float] = None,
+        auto_advance: str = "on",
     ) -> "AirPrompterAgent":
         """``root`` is ``{"pinned": <P-256 public JWK>}`` for this environment, or a full root document (from the bundle or a previous accept).
         ``api_key`` absent means offline: serve the store or the vendored bundle, never call home.
+        ``run_ref_secret`` is what the run reference key derives from: instances of one agent and target must share it, so a
+        ref minted on one pod parses on another. Default: ``api_key``. A host with neither (offline, or a datastore runtime
+        holding only a distribution key) falls back to the store's id, which works on that one store only, and logs
+        ``run_ref_key_store_scoped``. ``run_ref_previous_secrets`` are secrets a ref may have been minted under before a
+        rotation: ``feedback`` still lands.
         ``variables`` is how this application fills prompt variables from its own system: a literal per name, or a
         source (``{"resolve": callable, "trust": "operator"|"end_user", ...}``) consulted for a declared variable the
-        version's text uses and the call site did not pass. ``ap.variables.provide()`` adds more after start."""
-        raw_sync = sync if isinstance(sync, Mapping) else (vars(sync) if sync is not None else {})
-        if raw_sync.get("mode") == "daemon" or "daemon_socket_path" in raw_sync:
-            raise AgentStartError(
-                "invalid_options",
-                'sync mode "daemon" was removed in 0.3.0: the telemetry daemon (airprompterd) only ships telemetry and never serves a release. '
-                "Start with the default mode (resident) — each process loads its release from its own store, the datastore or a vendored bundle — "
-                "and keep the daemon running for telemetry (protocol/daemon.md)",
-            )
+        version's text uses and the call site did not pass. ``ap.variables.provide()`` adds more after start.
+        ``run_idle_timeout_ms`` (default 15 minutes) ends a run with no ``place`` or record for that long. A run resumed
+        after that, or on another host, counts as a second run on the same arm.
+        ``auto_advance`` (4.2.0, automatic dial-up): ``"on"`` (the default) walks a hold-gated plan only as far as the
+        rollout hold AirPrompter clears (by a person's click or its evidence check), and any other plan on the clock.
+        ``"off"`` never walks further: each experiment stays on the step this process last served for it, or serves the
+        arm weights its signed manifest states (the step AirPrompter sealed) when it never served one, so only a new
+        generation moves it on. ``ap.set_auto_advance()`` flips it while running; a retreat (``disable``) still lands.
+        Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
+        ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
+        # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
+        if not isinstance(target, str) or not TARGET_SLUG.fullmatch(target):
+            raise AgentStartError("invalid_options", "target must be a lowercase slug: a letter, then up to 31 letters, digits or hyphens")
+        if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
+            raise AgentStartError("invalid_options", "agent_id must be an agent id: a letter or digit, then up to 127 letters, digits, dots, underscores, colons or hyphens")
+        if auto_advance not in ("on", "off"):
+            raise AgentStartError("invalid_options", f'auto_advance is "on" or "off" (got {auto_advance!r})')
         sync_options = _coerce(SyncOptions, sync)
         options: dict[str, Any] = {
+            "tags": tags,
+            "prompt_labels": prompt_labels,
             "organization_id": organization_id,
             "agent_id": agent_id,
             "target": target,
             "api_key": api_key,
             "base_url": base_url,
+            "root": root,
+            "run_ref_secret": run_ref_secret,
+            "run_ref_previous_secrets": run_ref_previous_secrets,
             "countersign_root": countersign_root,
             "require_countersign": require_countersign,
             "sync": sync_options,
@@ -589,14 +753,18 @@ class AirPrompterAgent:
             "delimiters": delimiters,
             "telemetry": _coerce(TelemetryOptions, telemetry),
             "now": now,
-            "transport": transport,
+            "transport": require_transport(transport),
             "random": random,
             "logger": logger,
             "variables": variables,
+            "run_idle_timeout_ms": run_idle_timeout_ms,
+            "auto_advance": auto_advance,
         }
+        # Where the signing keys are learned, before anything opens: a syncing runtime that could never verify refuses here.
+        root_url, default_for, missing = _root_url_for(root, sync_options, api_key=api_key, base_url=base_url, vendored=vendored_bundle is not None or datastore is not None)
         resolved_state_dir = state_dir or default_state_dir()
         # The root is scoped to the HOSTED environment (the public service is "prod"), never to this app's target.
-        pinned_root = trusted_root_from_pinned_key(purpose="platform", environment=root.get("hosted_environment", "prod"), pinned_root=root["pinned"]) if "pinned" in root else root
+        pinned_root = trusted_root_from_pinned_key(purpose="platform", environment=_hosted_environment(root), pinned_root=root["pinned"]) if "pinned" in root else root
         provider = key_provider or file_key(os.path.join(SlotStore.path(state_dir=resolved_state_dir, agent_id=agent_id, target=target), "store.key"))
         try:
             # S8: store.json records who wrote it — this SDK by default.
@@ -612,6 +780,11 @@ class AirPrompterAgent:
         # S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
         # their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
         agent = cls(options, store, trusted, cls.new_instance_id(), _spool_placement(options, store.dir, now() if now else now_ms()), store.instance_id)
+        agent._root_url = root_url
+        if default_for:
+            agent._log({"event": "root_url_default", "environment": default_for, "rootUrl": root_url})
+        if missing:
+            agent._log({"event": "root_url_missing", "hint": missing})
         agent._boot()
         return agent
 
@@ -673,6 +846,9 @@ class AirPrompterAgent:
         try:
             verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
             if verdict.ok:
+                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
+                    self._root_refusal = None
                 self._trusted_root = contents["keySet"]
                 store.accept_root(contents["keySet"])
             payloads = bundle_payload_bytes(contents)
@@ -682,6 +858,8 @@ class AirPrompterAgent:
             scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
             full = verify_manifest(manifest=contents["manifest"], root=self._trusted_root, now=now, scope=scope, stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
             if not full.ok:
+                if full.directives_stand:
+                    self._take_disables(contents["manifest"]["payload"])
                 self._log({"event": f"{source}_refused", "reason": full.reason, "bundleGeneration": generation})
                 self._last_refusal = full.reason
                 return {"outcome": "refused", "generation": generation, "reason": full.reason}
@@ -799,9 +977,11 @@ class AirPrompterAgent:
             # a host with nothing to serve yet — not a host that cannot run. T9 makes the unlock the customer's to give, and
             # a process that refuses to start can never give it: so it starts, heartbeats as generation 0 with the staged
             # generation beside it, keeps syncing, and answers unlock(), the window, or the hook. prompt() refuses until then.
-            if self._staged_manifest is None:
-                raise AgentStartError("no_verified_release", "no verified release in the store, no usable vendored bundle, and nothing could be fetched")
-            self._log({"event": "awaiting_first_unlock", "generation": self._staged_manifest["payload"]["generation"]})
+            # With nothing staged either it starts the same way: generation 0, where run.place() answers passthrough.
+            if self._staged_manifest is not None:
+                self._log({"event": "awaiting_first_unlock", "generation": self._staged_manifest["payload"]["generation"]})
+            else:
+                self._log({"event": "started_without_release", "reason": f"no verified release in the store, no usable vendored bundle, and {self._describe_fetch_failure()}"})
         if self._client is not None and self._sync_options.mode == "resident":
             self._schedule()
             # The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -812,6 +992,18 @@ class AirPrompterAgent:
         self._schedule_spool_close()
         self._schedule_window_unlock()
         self._schedule_datastore_poll()
+
+    def _describe_fetch_failure(self) -> str:
+        """Why the boot sync brought nothing, content-free."""
+        scope = f"{self._o['agent_id']} on {self._o['target']}"
+        if self._client is None:
+            return "no control plane is configured (no api_key), so nothing could be fetched"
+        outcome = self._last_sync_outcome
+        if outcome is None:
+            return "nothing could be fetched"
+        if outcome == "nothing_promoted":
+            return f"the control plane has no release promoted to {self._o['target']} for {scope} — promote one from the app's board, or check that this key is bound to this app and environment"
+        return f"the sync ended {outcome} for {scope} without a release"
 
     # ------------------------------------------------------------------ the customer's datastore (T40)
 
@@ -888,6 +1080,9 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001
             self._log({"event": "datastore_row_unusable", "region": key.region, "generation": plan.row.generation, "reason": str(error)})
             return record(plan, {"outcome": "refused", "generation": plan.row.generation, "reason": "unusable", "detail": str(error)})
+        # 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+        edge = plan.edge
+        self._observe_holds(datastore_hold_observation({"holds": edge.holds, "holdsFetchedAt": edge.holds_fetched_at} if edge is not None else None, now_ms=self._now_ms(), lease_seconds=float(contents["manifest"]["payload"]["leaseSeconds"])))
         generation = int(contents["manifest"]["payload"]["generation"])
         control = plan.control
         if control is None:
@@ -920,6 +1115,9 @@ class AirPrompterAgent:
         try:
             verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
             if verdict.ok:
+                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
+                    self._root_refusal = None
                 self._trusted_root = contents["keySet"]
                 store.accept_root(contents["keySet"])
             payloads = bundle_payload_bytes(contents)
@@ -962,6 +1160,7 @@ class AirPrompterAgent:
 
         def tick() -> None:
             try:
+                self._runs.sweep()
                 self.spool.close_stale_windows(self._now_ms())
                 self.check_telemetry_daemon()
             finally:
@@ -1035,7 +1234,7 @@ class AirPrompterAgent:
         """S5: the telemetry daemon is an optimisation, never a requirement — a resident host with no live daemon uploads its own spool. The same
         uploader the daemon runs, in-process, on a timer off the request path: closed segments go out under this runtime's own
         grant, a failed pass backs off, and past the budget the oldest unsent segments are dropped and counted. Never blocks a render."""
-        # S13: a sink of the customer's own (the OpenTelemetry bridge) needs no client and no grant: it runs offline too.
+        # S13: a sink of the customer's own (the OpenTelemetry exporter) needs no client and no grant: it runs offline too.
         custom_sink = self._telemetry.upload_sink
         if self._uploader is not None or (custom_sink is None and self._client is None) or self._store is None or not self._telemetry.upload or self._stopped:
             return
@@ -1095,7 +1294,25 @@ class AirPrompterAgent:
     def _log(self, event: dict[str, Any]) -> None:
         logger = self._o.get("logger")
         if logger:
-            logger({"sdk": SDK_NAME, "agentId": self._o["agent_id"], "target": self._o["target"], **event})
+            # AIR-2261: the one refusal a developer cannot read on its own says what to check, wherever it is logged.
+            hint = {"hint": self._signing_key_hint()} if event.get("reason") == "unknown_signing_key" and "hint" not in event else {}
+            logger({"sdk": SDK_NAME, "agentId": self._o["agent_id"], "target": self._o["target"], **event, **hint})
+
+    def _signing_key_hint(self) -> str:
+        """What to check when a manifest is signed by a key the trusted root does not name: almost always a root for another environment."""
+        root = self._o.get("root") or {}
+        pinned = isinstance(root, Mapping) and "pinned" in root
+        service = self._o.get("base_url") or "https://api.airprompter.com"
+        keys = ", ".join(sorted((self._trusted_root.get("signed") or {}).get("keys") or {})) or "none"
+        root_url = self._root_url
+        default = "" if self._sync_options.root_url else ", the default for that root"
+        return " ".join([
+            f"The manifest is signed by a key the trusted root does not name (root keys: {keys}).",
+            (f"Check that root[\"pinned\"] is AirPrompter's root for the service at {service}, and that root[\"hosted_environment\"] (\"{_hosted_environment(root)}\") is that service's environment: a dev service needs the dev root and hosted_environment \"dev\"."
+             if pinned else f"Check that the root document passed as root belongs to the service at {service}."),
+            (f"sync.root_url ({root_url}{default}) must serve that same environment's root.json." if root_url else "Pass sync.root_url (the edge's roots/{environment}/root.json) so a signing-key rotation under the pinned root is picked up."),
+            "Then check that the agent key belongs to that environment.",
+        ])
 
     def _now_ms(self) -> float:
         now = self._o.get("now")
@@ -1232,11 +1449,25 @@ class AirPrompterAgent:
         if self._client is None or self._store is None:
             return
         with self._sync_lock:
-            root_url = self._sync_options.root_url
+            root_url = self._root_url
 
             def on_refusal(reason: str, generation: Optional[int]) -> None:
-                self._last_refusal = reason
+                # Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
+                if generation is not None:
+                    self._last_refusal = reason
                 self._log({"event": "sync_refused", "reason": reason, "generation": generation})
+
+            def on_root_refusal(reason: str) -> None:
+                # R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature.
+                code = reason if reason in _ROOT_REFUSALS else "root_signature_invalid"
+                with self._lock:
+                    if self._root_refusal is None or self._root_refusal["reason"] != code:
+                        self._root_refusal = {"reason": code, "at": self._now_iso()}
+                self._log({"event": "root_refused", "reason": code})
+
+            def on_root_accepted() -> None:
+                with self._lock:
+                    self._root_refusal = None
 
             def on_model_unavailable(models: list[str], generation: int) -> None:
                 self._unavailable_models = list(models)
@@ -1251,20 +1482,30 @@ class AirPrompterAgent:
                 fetch_root=(lambda: self._fetch_root(root_url)) if root_url else None,
                 active=self._active,
                 etag=self._etag,
+                stranded_tried=self._stranded_tried,
                 edge_pointer_url=self._sync_options.edge_pointer_url,
                 edge_etag=self._edge_etag,
+                edge_holds=self._edge_holds,
+                on_holds=self._observe_holds,
                 skip_pointer=self._pointer_behind,
                 require_countersign=self._o.get("require_countersign"),
                 countersign_root=self._o.get("countersign_root"),
                 apply_policy=self._apply_policy,
                 on_refusal=on_refusal,
+                on_root_refusal=on_root_refusal,
+                on_root_accepted=on_root_accepted,
                 on_directives=self._take_verified,
                 catalog=self._declared_models(),
                 on_model_unavailable=on_model_unavailable,
             )
             with self._lock:
                 self._etag = result.etag
+                self._stranded_tried = result.stranded_tried
                 self._edge_etag = result.edge_etag
+                self._edge_holds = result.edge_holds
+                if self._root_fetched is not None:
+                    self._root_etag = self._root_fetched[1] if result.trusted_root is self._root_fetched[0] else None
+                    self._root_fetched = None
                 self._trusted_root = result.trusted_root
                 self._last_sync_ms = self._now_ms()
                 self._last_sync_outcome = result.outcome
@@ -1295,8 +1536,12 @@ class AirPrompterAgent:
             return None
         return list(models_option) if isinstance(models_option, (list, tuple)) else list(models_option.keys())
 
-    def _take_verified(self, payload: Mapping[str, Any]) -> None:
-        """Every manifest whose envelope verified, before the pass decides anything: the policy pin, then the directives."""
+    def _take_verified(self, payload: Mapping[str, Any], *, reduce_only: bool = False) -> None:
+        """Every manifest whose envelope verified, before the pass decides anything: the policy pin, then the directives.
+        ``reduce_only``: a manifest refused for a capability this SDK lacks, of which only the disables stand."""
+        if reduce_only:
+            self._take_disables(payload)
+            return
         self._take_apply_policy(payload)
         self._take_directives(payload)
 
@@ -1335,6 +1580,13 @@ class AirPrompterAgent:
             return {"effective": pin["value"], "source": "operator" if pin.get("source") == "operator" else "pinned", "manifestSaid": manifest_said}
         return {"effective": local or manifest_said or "auto", "source": "local" if local else "manifest", "manifestSaid": manifest_said}
 
+    def set_auto_advance(self, mode: str) -> None:
+        """4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now
+        and never walks further (the signed arm weights for one never served); on walks again from there."""
+        if mode not in ("on", "off"):
+            raise AgentStartError("invalid_options", f'auto_advance is "on" or "off" (got {mode!r})')
+        self._o["auto_advance"] = mode
+
     def set_apply_policy(self, value: str, *, by: Optional[str] = None) -> dict[str, Any]:
         """S4: an operator's act on this host — the one way a pinned policy loosens. ``unlock_required`` tightens the pin by
         hand; ``auto`` loosens it, and a later manifest that says ``unlock_required`` tightens it again. Logged; host-wide
@@ -1362,9 +1614,28 @@ class AirPrompterAgent:
         if requests:
             self._log({"event": "unlock_requested", "generation": payload["generation"], "requests": [{"releaseDigest": r.get("releaseDigest"), "expiresAt": r.get("expiresAt"), "requestedBy": r.get("requestedBy")} for r in requests]})
 
+    def _take_disables(self, payload: Mapping[str, Any]) -> None:
+        """A manifest refused whole, whose signature, scope and generation verified: its disables stand and nothing else
+        moves, so an emergency disable reaches a host that cannot read the release. The active release's own directives
+        plus this manifest's disables: each refused manifest replaces the last, so a lift undoes what a refused generation
+        added and never what the active release says."""
+        with self._lock:
+            standing = self._standing_directives
+            if standing and standing[0] > payload["generation"]:
+                return
+            before = self._disabled_now()
+            own = list(self._active.manifest["payload"].get("directives") or []) if self._active else []
+            directives = payload.get("directives")
+            disables = [d for d in (directives if isinstance(directives, list) else []) if isinstance(d, Mapping) and d.get("kind") == "disable"]
+            seen = {json.dumps(d, sort_keys=True) for d in own}
+            self._standing_directives = (payload["generation"], [*own, *[d for d in disables if json.dumps(d, sort_keys=True) not in seen]])
+            after = self._disabled_now()
+        if before != after:
+            self._log({"event": "disabled_by_directive", "generation": payload["generation"], **after})
+
     def _ramp_statuses(self, manifest: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
         """S9/S16: every experiment's plan as this host walks it — per slot, each on its own clock and retreat."""
-        return [self._ramp_status_of(experiment) for experiment in experiments_of(manifest or {})]
+        return [self._ramp_status_of(experiment) for experiment in servable_experiments(manifest or {})]
 
     def _ramp_status(self, manifest: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
         statuses = self._ramp_statuses(manifest)
@@ -1372,21 +1643,20 @@ class AirPrompterAgent:
 
     def _ramp_status_of(self, experiment: Mapping[str, Any]) -> dict[str, Any]:
         arms = self._resolver().arms(experiment)
-        now_ms = self._now_ms()
         plan = list(experiment.get("ramp") or [])
-        step = -1
-        for index, entry in enumerate(plan):
-            if instant(entry["notBefore"]) <= now_ms:
-                step = index
-        nxt = plan[step + 1] if step + 1 < len(plan) else None
+        held = self._resolver().ramp_step(experiment)
+        # The next step only when this host walks the plan at all.
+        walks = not (experiment.get("autoAdvance") is False or self._o.get("auto_advance") == "off")
+        nxt = plan[held.step + 1] if walks and held.step + 1 < len(plan) else None
         return {
             "experimentId": experiment["experimentId"],
-            "tag": experiment.get("tag"),
-            "weightBps": [arm["weightBps"] for arm in arms] if arms else ramp_weights_at(experiment["arms"], experiment.get("ramp"), now_ms),
+            "tag": experiment["tag"],
+            "weightBps": [arm["weightBps"] for arm in arms] if arms else list(held.weight_bps),
             "arms": [arm["arm"] for arm in experiment["arms"]],
-            "step": step,
+            "step": held.step,
             "nextStepAt": nxt["notBefore"] if nxt else None,
             "plan": [{"notBefore": entry["notBefore"], "weightBps": list(entry["weightBps"])} for entry in plan],
+            "holdGated": experiment.get("holdGated") is True,
         }
 
     def _disabled_now(self) -> dict[str, Any]:
@@ -1396,8 +1666,14 @@ class AirPrompterAgent:
             return disabled_from(standing[1]).as_dict() if standing else {"agent": False, "slots": [], "arms": []}
         return self._resolver().disabled().as_dict()
 
+    def _observe_holds(self, observation: Optional[HoldObservation]) -> None:
+        """4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept
+        and an older one never replaces it (``newer_hold_observation``). The resolver reads it at each slot's first place."""
+        with self._lock:
+            self._hold_observation = newer_hold_observation(self._hold_observation, observation, self._now_ms())
+
     def _resolver(self) -> ReleaseResolver:
-        """S10: the runtime over the active release — resolution, the ramp walk and rendering live in ``airprompter_agent_runtime``."""
+        """S10: the runtime over the active release — resolution, the ramp walk and rendering live in ``airprompter_agent.runtime``."""
         release = self._active
         if release is None:
             if self._staged_manifest is not None:
@@ -1409,23 +1685,30 @@ class AirPrompterAgent:
         resolver = ReleaseResolver(
             release=release,
             run_ref_key=self._run_ref_key,
+            tags=lambda: self._audience_tags,
             agent_id=self._o["agent_id"],
             target=self._o["target"],
             instance_id=self._own_instance_id,
             now_ms=self._now_ms,
             delimiters=self._o.get("delimiters"),
             standing_directives=self._standing_directives,
+            hold_observation=lambda: self._hold_observation,
+            auto_advance=lambda: self._o.get("auto_advance") or "on",
+            ramp_steps=self._ramp_steps,
         )
         self._resolver_for = (release, self._standing_directives, resolver)
         return resolver
 
     def _fetch_root(self, url: str) -> Optional[dict[str, Any]]:
         try:
-            with httpx.Client(transport=self._o.get("transport"), timeout=30.0) as http:
-                response = http.get(url, headers={"user-agent": _USER_AGENT})
-            if response.status_code != 200:
+            # Conditional: an unchanged root is one 304, and the trusted root stays as it is.
+            headers = {"user-agent": _USER_AGENT, **({"if-none-match": self._root_etag} if self._root_etag else {})}
+            response = send_once(self._o.get("transport"), HttpRequest("GET", url, headers, timeout=30.0))
+            if response.status != 200:
                 return None
-            return json.loads(response.text)
+            root = json.loads(response.text)
+            self._root_fetched = (root, response.header("etag"))
+            return root
         except Exception:  # noqa: BLE001
             return None
 
@@ -1445,6 +1728,10 @@ class AirPrompterAgent:
         source_names = self.variables.names()
         body: dict[str, Any] = {
             "protocol": PROTOCOL_VERSION,
+            "capabilities": sorted(SUPPORTED_CAPABILITIES),
+            "registration": {"tagKeys": sorted(self._audience_tag_keys), "prompts": [{"tag": tag, "displayName": label} for tag,label in sorted(self._audience_prompt_labels.items())]},
+            # Cumulative since this process started, so a retried heartbeat cannot double count.
+            "runCounters": {"passthrough": self._passthrough_snapshot()},
             "instanceId": self._own_instance_id,
             "instanceClass": self._telemetry.instance_class or ("ephemeral" if mode == "on_invoke" else "resident"),
             "sdk": {"name": SDK_NAME, "version": SDK_VERSION},
@@ -1454,12 +1741,10 @@ class AirPrompterAgent:
             "generation": {"active": status.generation, **({"staged": status.staged_generation} if status.staged_generation is not None else {})},
             "applyState": apply_state,
             "storageProtection": status.storage_protection,
-            # 0.3.4: the variable names this application can fill from its own sources — names, never values — so the seal
-            # can warn about a `source: runtime` variable no live instance fills before the promotion, not after. Sent only
-            # once the control plane has shown it speaks 0.3.4 (the active manifest's protocol): an older service refuses
-            # the whole heartbeat over an unknown key, and a refused heartbeat is worse than an unreported name. Past that
-            # gate the key is always sent — an empty list says "I fill nothing", which is a report; absence says nothing.
-            "catalog": {"models": list(dict.fromkeys(models))[:256], **({"variables": source_names[:256]} if protocol_at_least(str((self._active.manifest["payload"] if self._active else {}).get("protocol", "0.0.0")), "0.3.4") else {}), "reportedAt": self._now_iso()},
+            # The variable names this application can fill from its own sources, names and never values, so the seal can warn
+            # about a `source: runtime` variable no live instance fills before the promotion, not after. An empty list says
+            # "I fill nothing".
+            "catalog": {"models": list(dict.fromkeys(models))[:256], "variables": source_names[:256], "reportedAt": self._now_iso()},
             "lease": {**({"expiresAt": status.lease_expires_at} if status.lease_expires_at else {}), "expired": status.lease_expired},
             "spool": {
                 "depthSegments": status.spool["depth_segments"],
@@ -1482,6 +1767,9 @@ class AirPrompterAgent:
             body["refusal"] = status.last_refusal
             if status.last_refusal == "model_unavailable" and self._unavailable_models:
                 body["unavailableModels"] = list(self._unavailable_models)[:16]
+        # 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+        if status.root_refusal:
+            body["rootRefusal"] = dict(status.root_refusal)
         if status.signing_key_id:
             body["signingKeyId"] = status.signing_key_id
         if store_state is not None:
@@ -1639,12 +1927,15 @@ class AirPrompterAgent:
         S5: the invocation's rows are flushed before ``invoke()`` returns — a platform that freezes the process at the response
         (Lambda) would otherwise lose them with no ``dropped`` row possible. ``TelemetryOptions.flush="background"`` is the
         documented opt-out for hosts that keep running after the response."""
+        # A serverless host has no spool timer, so a run idle past its timeout ends at an invocation's edges.
+        self._runs.sweep()
         self.sync_now()
         if self._last_heartbeat_ms is None or self._now_ms() - self._last_heartbeat_ms >= self._heartbeat_interval_seconds * 1000:
             threading.Thread(target=self.heartbeat_now, name="airprompter-heartbeat", daemon=True).start()
         try:
             return handler()
         finally:
+            self._runs.sweep()
             self.spool.close_windows(self._now_ms())
             threading.Thread(target=self.sync_now, name="airprompter-sync", daemon=True).start()
             # D25 on serverless: the invocation's rows go out under the runtime's own grant; a failure keeps them for the next one.
@@ -1709,45 +2000,55 @@ class AirPrompterAgent:
             return iso_ms(instant(self._bundle_not_after))
         return iso_ms(instant(payload["issuedAt"]) + payload["leaseSeconds"] * 1000)
 
-    def _guard_lease(self, tag: str) -> LoadedSlot:
-        """The lease: the facade's rule (it knows the origin); the runtime knows nothing of contact."""
+    def _guard_lease(self) -> None:
+        """The lease: the facade's rule (it knows the origin); the runtime knows nothing of contact. A lapsed lease is staleness: the spool carries one row and rendering goes on."""
         active = self._active
         assert active is not None
-        payload = active.manifest["payload"]
         expires_at = self._lease_expires_at()
         if expires_at and instant(expires_at) <= self._now_ms():
-            # §6.4: degrade keeps serving and reports it; halt stops rendering. Either way the spool carries one row.
             self._stamp_refusal("lease_expired", active.generation, None)
-            if payload.get("onLeaseExpiry") == "halt":
-                # A runtime with no way to call home (no key, offline sync) can never renew: halt there is a self-inflicted
-                # outage, so it degrades and says so once. The console refuses to save halt on an offline environment too.
-                if self._client is None:
-                    if not self._halt_without_contact_warned:
-                        self._halt_without_contact_warned = True
-                        self._log({"event": "halt_without_contact_degraded", "generation": active.generation})
-                else:
-                    raise RenderRefusedError("lease_expired", tag, active.generation)
-        return active
 
-    def _resolve_slot(self, tag: str, subject: Optional[str]) -> tuple[Mapping[str, Any], str, Optional[int]]:
+    def _resolve_slot(self, tag: str, subject: Optional[str], return_resolved: bool = False, tags: Optional[Mapping[str,str]] = None):
         """S10: the runtime resolves; the facade turns a refusal into the spool row and the raised error, and guards the lease."""
         resolver = self._resolver()
         active = self._active
         assert active is not None
-        outcome = resolver.resolve(tag, subject)
+        outcome = resolver.resolve(tag, subject, tags)
         if not outcome.ok:
             if outcome.reason == "no_slot":
                 raise KeyError(f"no slot {tag} on generation {active.generation}")
             self._stamp_refusal("disabled", active.generation, outcome.tag)
             raise RenderRefusedError("disabled", tag, active.generation)
-        self._guard_lease(tag)
+        self._guard_lease()
         assert outcome.slot is not None
-        return outcome.slot.slot, outcome.slot.arm, outcome.slot.bucket
+        return outcome.slot if return_resolved else (outcome.slot.slot, outcome.slot.arm, outcome.slot.bucket)
 
     # ------------------------------------------------------------------ render
 
-    def prompt(self, tag: str, *, subject: Optional[str] = None) -> PromptHandle:
-        return PromptHandle(self, tag, subject)
+    def set_tags(self, tags: Mapping[str,str]) -> None:
+        """Replace local process tags; remember only key names for registration."""
+        copied = copy_audience_tags(tags)
+        with self._lock:
+            self._audience_tags = copied
+            self._remember_audience_tag_keys(copied.keys())
+
+    def _remember_audience_tag_keys(self, active_keys: Any) -> None:
+        active = list(dict.fromkeys(active_keys))
+        active_set = set(active)
+        stale = [key for key in self._audience_tag_keys if key not in active_set]
+        self._audience_tag_keys = dict.fromkeys((active + stale)[:64])
+
+    def _register_prompt_label(self, tag: str, label: str) -> None:
+        if not isinstance(tag,str) or not re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)*",tag) or len(tag) > 128 or not valid_audience_label(label): raise ValueError("prompt_label_invalid")
+        if tag not in self._audience_prompt_labels and len(self._audience_prompt_labels) >= 32:
+            oldest = next(iter(self._audience_prompt_labels), None)
+            if oldest is not None: del self._audience_prompt_labels[oldest]
+        self._audience_prompt_labels[tag] = label
+
+    def prompt(self, tag: str, *, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None, display_name: Optional[str] = None) -> PromptHandle:
+        with self._lock:
+            self._register_prompt_label(tag, display_name if display_name is not None else self._audience_prompt_labels.get(tag, tag))
+        return PromptHandle(self, tag, subject, tags)
 
     @dataclass(frozen=True)
     class _Prepared:
@@ -1758,37 +2059,49 @@ class AirPrompterAgent:
         resolved: ReleaseSlot
         text: str
         plan: FillPlan
+        #: The run this render belongs to, when it happens inside one: its reference replaces the one-slot ref.
+        run: Optional[Any] = None
 
         @property
         def row(self) -> dict[str, Any]:
-            return {"tag": self.resolved.slot["tag"], "version_id": self.resolved.slot["versionId"], "arm": self.resolved.arm, "model": self.resolved.slot["model"]}
+            return {"tag": self.resolved.slot["tag"], "artifact_id": self.resolved.slot["artifactId"], "version_id": self.resolved.slot["versionId"], "arm": self.resolved.arm, "model": self.resolved.slot["model"], "audience_ids": self.resolved.audience_ids, "run_minute": self.resolved.run_minute}
 
-    def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any]) -> "AirPrompterAgent._Prepared":
+    def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None) -> "AirPrompterAgent._Prepared":
         with self._lock:
             resolver = self._resolver()
-            slot, arm, bucket = self._resolve_slot(tag, subject)
-            resolved = ReleaseSlot(slot, arm, bucket)
+            local_tags = copy_audience_tags({**self._audience_tags, **tags}) if tags is not None else self._audience_tags
+            self._remember_audience_tag_keys(local_tags.keys())
+            # Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
+            resolved, run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags), entry=True)
+            slot = resolved.slot
             text = resolver.text_of(slot)
             plan = plan_fill(tag=tag, variables=slot.get("variables", []), text=text, values=values, registry=self.variables)
-            return AirPrompterAgent._Prepared(resolver, resolved, text, plan)
+            return AirPrompterAgent._Prepared(resolver, resolved, text, plan, run)
 
     def _finish(self, prepared: "AirPrompterAgent._Prepared", filled: FilledRender) -> Rendered:
         rendered = self._render_observed(lambda: prepared.resolver.render(prepared.resolved, filled.values, fenced=filled.fenced, text=prepared.text), prepared.row)
-        # The registry keeps its own copy of the block: the one handed out is the caller's to edit.
-        self._renders.register(rendered.text, Attribution(rendered.tag, rendered.version_id, rendered.arm, rendered.model, copy_inference(rendered.inference)))
         self._say_stricter(rendered.tag, prepared.resolved.slot, filled)
-        return rendered
+        # The run's reference, which names every slot the run used, replaces the one-slot ref.
+        run = prepared.run
+        return replace(rendered, run_ref=run.run_ref, _run_bound=True) if run is not None and not run.is_ended else rendered
 
     def _context(self, prepared: "AirPrompterAgent._Prepared", tag: str, subject: Optional[str]) -> VariableSourceContext:
         return VariableSourceContext(tag=tag, name="", subject=subject, version_id=prepared.resolved.slot["versionId"], arm=prepared.resolved.arm)
 
-    def _render(self, tag: str, subject: Optional[str], values: Mapping[str, Any]) -> Rendered:
-        prepared = self._prepare(tag, subject, values)
+    def _slot_variables(self, tag: str, subject: str, tags: Optional[Mapping[str,str]]) -> list[Mapping[str, Any]]:
+        """The variables of the version ``render`` would use: inside a run, through the run's pin."""
+        with self._lock:
+            local_tags = copy_audience_tags({**self._audience_tags, **(tags or {})})
+            resolved, _run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags), entry=True)
+            return list(resolved.slot.get("variables", []))
+
+    def _render(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None) -> Rendered:
+        prepared = self._prepare(tag, assign if assign is not None else subject, values, tags)
         # The lock is released here: a source is the customer's code and may take its time.
         return self._finish(prepared, self._fill_observed(lambda: fill_sync(prepared.plan, self._context(prepared, tag, subject), self.variables), tag, prepared.row))
 
-    async def _render_async(self, tag: str, subject: Optional[str], values: Mapping[str, Any]) -> Rendered:
-        prepared = self._prepare(tag, subject, values)
+    async def _render_async(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None) -> Rendered:
+        prepared = self._prepare(tag, assign if assign is not None else subject, values, tags)
         filled = await self._fill_observed_async(lambda: fill_async(prepared.plan, self._context(prepared, tag, subject), self.variables), tag, prepared.row)
         return self._finish(prepared, filled)
 
@@ -1804,11 +2117,14 @@ class AirPrompterAgent:
             raise
 
     def _missing_row(self, row: Mapping[str, Any]) -> None:
-        self.spool.observe(Observation(tag=row["tag"], version_id=row["version_id"], arm=row["arm"], model=row["model"], status="error", error_class="render_missing_variable", latency_ms=0, usage_source="unavailable"), self._now_ms())
+        # Inside a run that pinned this slot, its row becomes the error row instead of a one-call run.
+        if self._runs.render_failed(row["tag"]):
+            return
+        self._observe_guarded(Observation(tag=row["tag"], artifact_id=row.get("artifact_id"), version_id=row["version_id"], arm=row["arm"], model=row["model"], status="error", error_class="render_missing_variable", latency_ms=0, usage_source="unavailable", audience_ids=row.get("audience_ids"), run_minute=row.get("run_minute")))
 
     def _source_failed(self, error: BaseException, tag: str, row: Mapping[str, Any]) -> None:
         """A failed source is logged by name and reason only and counted as the same error row as a missing variable —
-        the window schema has no class for "a source failed" (a protocol 0.3.4 note), and to the board the outcome is
+        the window schema has no class for "a source failed", and to the board the outcome is
         the same: this host could not render the version."""
         if is_variable_source_error(error):
             self._log({"event": "variable_source_failed", "tag": tag, "name": getattr(error, "variable", None), "reason": getattr(error, "reason", None)})
@@ -1848,12 +2164,11 @@ class AirPrompterAgent:
         there is one, names the workflow slot."""
         with self._lock:
             resolver = self._resolver()
-            slot, arm, bucket = self._resolve_slot(tag, subject)
-            resolved = ReleaseSlot(slot, arm, bucket)
+            # Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
+            resolved, _run = self._runs.resolve_through(tag, subject, None, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else None), entry=False)
+            slot = resolved.slot
             workflow = resolver.workflow(resolved)
-            for step in workflow.steps:
-                self._renders.register(step.text, Attribution(step.step_id, step.version_id, workflow.arm, workflow.model, copy_inference(step.inference)))
-        row = {"tag": tag, "version_id": slot["versionId"], "arm": workflow.arm, "model": workflow.model}
+        row = {"tag": tag, "artifact_id": slot["artifactId"], "version_id": slot["versionId"], "arm": workflow.arm, "model": workflow.model, "audience_ids": resolved.audience_ids, "run_minute": resolved.run_minute}
         declared = list(slot.get("variables", []))
 
         def step_of(step_id: str) -> WorkflowStep:
@@ -1864,7 +2179,6 @@ class AirPrompterAgent:
 
         def finish(step: WorkflowStep, filled: FilledRender) -> str:
             text = self._render_observed(lambda: resolver.render_text(tag=step.step_id, text=step.text, variables=declared, values=filled.values, fenced=filled.fenced), row)
-            self._renders.register(text, Attribution(step.step_id, step.version_id, workflow.arm, workflow.model, copy_inference(step.inference)))
             self._say_stricter(step.step_id, slot, filled)
             return text
 
@@ -1881,7 +2195,8 @@ class AirPrompterAgent:
             plan = plan_fill(tag=step.step_id, variables=declared, text=step.text, values=values, registry=self.variables)
             return finish(step, await self._fill_observed_async(lambda: fill_async(plan, context(step), self.variables), step.step_id, row))
 
-        return WorkflowHandle(model=workflow.model, arm=workflow.arm, steps=workflow.steps, variables=workflow.variables, _render_step=render_step, _render_step_async=render_step_async)
+        steps = tuple(replace(step, _run_bound=True) for step in workflow.steps) if _run is not None and not _run.is_ended else workflow.steps
+        return WorkflowHandle(model=workflow.model, arm=workflow.arm, steps=steps, variables=workflow.variables, _render_step=render_step, _render_step_async=render_step_async)
 
     def _variables_status(self) -> dict[str, Any]:
         """Per slot and arm of the active release: the required variables neither a literal nor a source fills, so the
@@ -1899,9 +2214,9 @@ class AirPrompterAgent:
             if names:
                 seen[f"{slot['tag']}\u0000{arm}"] = {"tag": slot["tag"], "arm": arm, "names": names}
 
-        for slot in payload["slots"]:
+        for slot in servable_slots(payload):
             consider(slot, "none")
-        for experiment in experiments_of(payload):
+        for experiment in servable_experiments(payload):
             for arm in experiment["arms"]:
                 for override in arm.get("overrides", []):
                     consider(override, str(arm["arm"]))
@@ -1910,51 +2225,73 @@ class AirPrompterAgent:
     # ------------------------------------------------------------------ telemetry
 
     def report(self, observation: Optional[Observation] = None, /, **kwargs: Any) -> None:
-        """Content-free measurements for one model call: an ``Observation``, or its fields as keywords."""
-        self.spool.observe(observation if observation is not None else Observation(**kwargs), self._now_ms())
+        """Content-free measurements for one one-call run: an ``Observation``, or its fields as keywords, with ``tool_calls`` and a ``step`` when the caller has them."""
+        try:
+            built = observation if observation is not None else Observation(**kwargs)
+        except Exception as error:  # noqa: BLE001 — telemetry never fails the caller
+            self._log({"event": "observation_dropped", "reason": str(error)})
+            return
+        self._observe_guarded(built)
 
-    def observe(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], T], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None) -> T:
+    def _observe_guarded(self, observation: Observation) -> None:
+        """A row that cannot be written is logged and dropped: telemetry never replaces what the caller is doing."""
+        try:
+            self.spool.observe(observation, self._now_ms())
+        except Exception as error:  # noqa: BLE001 — telemetry never fails the caller
+            self._log({"event": "observation_dropped", "reason": str(error)})
+
+    def _record_observation(self, tool_calls: Optional[Mapping[str, int]]) -> Callable[[Observation], None]:
+        """What ``observe`` hands the writer: the observation, with the tool counts the caller gave. Inside a run that
+        pinned this slot, the call folds into the run's counters instead: one request counts once."""
+
+        def record(observation: Observation) -> None:
+            built = replace(observation, tool_calls=tool_calls) if tool_calls else observation
+            if not self._runs.take(built):
+                self.spool.observe(built, self._now_ms())
+
+        return record
+
+    def observe(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], T], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None, tool_calls: Optional[Mapping[str, int]] = None) -> T:
         """Time a model call against a rendered prompt (or a workflow step) and report it: latency, ``usage`` read off the
         provider's response (OpenAI, Anthropic, Bedrock shapes, dicts or SDK objects), a raised failure classified into the
         closed error set, and (T29) the slot's declared output checks evaluated on the answer here on the host — only their
         counts leave. The result comes back unchanged; an error is re-raised after it is counted."""
         target = self._target_of(rendered, model)
-        return observe_call(target, call, lambda o: self.spool.observe(o, self._now_ms()), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
+        return observe_call(target, call, self._record_observation(tool_calls), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
 
-    async def observe_async(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], Union[Awaitable[T], T]], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None) -> T:
+    async def observe_async(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], Union[Awaitable[T], T]], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None, tool_calls: Optional[Mapping[str, int]] = None) -> T:
         """``observe`` for a coroutine-returning call (``AsyncOpenAI``, ``AsyncAnthropic``)."""
         target = self._target_of(rendered, model)
-        return await observe_call_async(target, call, lambda o: self.spool.observe(o, self._now_ms()), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
+        return await observe_call_async(target, call, self._record_observation(tool_calls), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
 
     def checks(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], output: Any, *, output_tokens: Optional[int] = None, record: bool = True) -> dict[str, Any]:
         """T29: run the slot's declared output checks on an output you already have (an app that calls the model without
         ``observe()``, or one that wants the per-check results) and count them on the window. Never raises."""
         target = self._target_of(rendered, None)
-        declared = self._declared_checks_for(target.tag, target.arm)
+        declared = self._declared_checks_of(target)
         text = output if isinstance(output, str) else output_text_of(output)
         if not declared or text is None:
             return {"passed": 0, "failed": 0, "results": []}
         outcome = evaluate_checks(declared, text, output_tokens)
         if record and (outcome["passed"] or outcome["failed"]):
-            self.spool.checks(tag=target.tag, version_id=target.version_id, arm=target.arm, model=target.model, passed=outcome["passed"], failed=outcome["failed"], at_ms=self._now_ms())
+            self.spool.checks(tag=target.tag, artifact_id=getattr(rendered, "artifact_id", None), version_id=target.version_id, arm=target.arm, model=target.model, passed=outcome["passed"], failed=outcome["failed"], at_ms=self._now_ms(), audience_ids=target.audience_ids, run_minute=target.run_minute)
         return outcome
 
-    def _declared_checks_for(self, tag: str, arm: str) -> list[Mapping[str, Any]]:
-        """The active manifest's checks for a slot on an arm (the arm's override when it carries one)."""
-        active = self._active
-        if active is None:
+    def _slot_on(self, payload: Mapping[str, Any], tag: str, arm: str) -> Optional[Mapping[str, Any]]:
+        """A servable slot as an arm serves it: the arm's override when it carries one."""
+        experiment = next((entry for entry in servable_experiments(payload) if entry["tag"] == tag), None)
+        served = next((entry for entry in (experiment or {}).get("arms", []) if entry.get("arm") == arm), None)
+        override = next((entry for entry in (served or {}).get("overrides", []) if entry.get("tag") == tag), None)
+        return override or next((entry for entry in servable_slots(payload) if entry.get("tag") == tag), None)
+
+    def _declared_checks_of(self, target: ObserveTarget) -> list[Mapping[str, Any]]:
+        """T29: the active manifest's checks for a slot on an arm (the arm's override when it carries one). A step's output is not the slot's."""
+        if self._active is None or target.step is not None:
             return []
-        payload = active.manifest["payload"]
-        slot: Optional[Mapping[str, Any]] = None
-        for candidate in (experiment_for_tag(payload, tag) or {}).get("arms", []):
-            if candidate.get("arm") == arm:
-                slot = next((o for o in candidate.get("overrides", []) if o.get("tag") == tag), None)
-        if slot is None:
-            slot = next((s for s in payload.get("slots", []) if s.get("tag") == tag), None)
-        return list((slot or {}).get("outputChecks") or [])
+        return list((self._slot_on(self._active.manifest["payload"], target.tag, target.arm) or {}).get("outputChecks") or [])
 
     def _check_evaluator(self, target: ObserveTarget) -> Optional[Callable[[Any, Any], Optional[Mapping[str, int]]]]:
-        declared = self._declared_checks_for(target.tag, target.arm)
+        declared = self._declared_checks_of(target)
         if not declared:
             return None
 
@@ -1971,37 +2308,29 @@ class AirPrompterAgent:
         if isinstance(rendered, ObserveTarget):
             return rendered
         if isinstance(rendered, WorkflowStep):
-            facts = parse_run_ref(rendered.run_ref, self._run_ref_key)
-            return ObserveTarget(rendered.step_id, rendered.version_id, facts.arm if facts else "none", model or rendered.model or "unknown")
-        return ObserveTarget(rendered.tag, rendered.version_id, rendered.arm, rendered.model)
+            # A workflow step reports under the slot tag with its step id in ``step``; its arm is the one its run reference carries (the workflow's).
+            entry = self._first_entry(rendered.run_ref)
+            tag = entry["tag"] if entry else rendered.step_id.split("#")[0]
+            return ObserveTarget(tag, rendered.version_id, entry["arm"] if entry else "none", model or rendered.model or "unknown", rendered.artifact_id, rendered.audience_ids, rendered.run_minute, rendered.step_id)
+        return ObserveTarget(rendered.tag, rendered.version_id, rendered.arm, rendered.model, rendered.artifact_id, rendered.audience_ids, rendered.run_minute, getattr(rendered, "step", None))
 
-    # ------------------------------------------------------------------ T33: wrapped clients
-
-    def wrap(self, client: T) -> T:
-        """The ``openai`` or ``anthropic`` client (sync or async), observed without a change at the call site:
-        ``chat.completions.create``, ``responses.create``, ``messages.create`` (``stream=True`` or not) and the
-        ``.stream()`` helpers are timed, their usage and finish reason read, the slot's checks run on the text, and one
-        content-free observation filed — attributed to the render whose text the request carries (or to an enclosing
-        ``attribute()`` block). A call that names no render passes through untouched; nothing the wrapper does can fail
-        the call. Everything else on the client is its own."""
-        return wrap_client(client, self._wrap_hooks())  # type: ignore[return-value]
+    # ------------------------------------------------------------------ the direct path's scope
 
     def attribute(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget]):
-        """``with ap.attribute(rendered):`` — every wrapped call inside the block is that render's, whatever text it carries."""
+        """``with ap.attribute(rendered):`` — every instrumented call inside the block is that render's: the caller placed the text."""
         target = self._target_of(rendered, None)
         # The observe target carries no settings; the rendered prompt (or the workflow step) does.
-        return attribution_scope(Attribution(target.tag, target.version_id, target.arm, target.model, copy_inference(getattr(rendered, "inference", None))))
+        return attribution_scope(Attribution(target.tag, target.version_id, target.arm, target.model, copy_inference(getattr(rendered, "inference", None)), target.audience_ids, target.run_minute, target.artifact_id, target.step))
 
-    def attribution_for(self, params: Any) -> Optional[Attribution]:
-        """The render a request's parameters name: an explicit scope first, else a message whose text is a recent render."""
-        return current_attribution() or self._renders.match(request_texts(params))
-
-    def _wrap_hooks(self) -> WrapHooks:
-        return WrapHooks(attribute=self.attribution_for, begin=self._begin_observation, log=self._log)
+    def current_attribution(self) -> Optional[Attribution]:
+        """The attribution an enclosing ``attribute()`` block set, if any: how an instrumented client with no slot finds its render."""
+        return current_attribution()
 
     def _begin_observation(self, attribution: Attribution, model: str) -> PendingObservation:
-        target = ObserveTarget(attribution.tag, attribution.version_id, attribution.arm, attribution.model)
-        return PendingObservation(target, lambda o: self.spool.observe(o, self._now_ms()), model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
+        """Internal: the adapters reach it through the contract (``runtime.instrument``), and it is in no promise. An observation whose clock starts now and that settles later (``.settle(result)`` / ``.fail(error)``), as a
+        stream does. Inside a run that pinned this slot it folds into the run: one request counts once."""
+        target = ObserveTarget(attribution.tag, attribution.version_id, attribution.arm, attribution.model, attribution.artifact_id, attribution.audience_ids, attribution.run_minute, attribution.step)
+        return PendingObservation(target, self._record_observation(None), model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
 
     def golden(self, *, invoke: Optional[GoldenInvoke] = None, tag: Optional[str] = None, staged: bool = False, concurrency: Optional[int] = None) -> list[GoldenReport]:
         """T34: run the golden sets the active (or, with ``staged=True``, the staged) release carries — every slot with one,
@@ -2024,8 +2353,8 @@ class AirPrompterAgent:
 
     def _run_golden_for(self, manifest: Mapping[str, Any], payloads: Mapping[str, bytes], invoke: GoldenInvoke, concurrency: Optional[int], only_tag: Optional[str] = None) -> list[GoldenReport]:
         payload = manifest["payload"]
-        targets: list[tuple[Mapping[str, Any], str]] = [(slot, "none") for slot in payload.get("slots", []) if slot.get("goldenSet") and (not only_tag or slot["tag"] == only_tag)]
-        for experiment in experiments_of(payload):
+        targets: list[tuple[Mapping[str, Any], str]] = [(slot, "none") for slot in servable_slots(payload) if slot.get("goldenSet") and (not only_tag or slot["tag"] == only_tag)]
+        for experiment in servable_experiments(payload):
             for arm in experiment.get("arms", []):
                 for override in arm.get("overrides", []):
                     if override.get("goldenSet") and (not only_tag or override["tag"] == only_tag):
@@ -2040,8 +2369,9 @@ class AirPrompterAgent:
             golden_set = parse_golden_set(set_bytes, slot["goldenSet"])
             report = run_golden_set(slot=slot, arm=arm, text=text.decode("utf-8"), golden_set=golden_set, invoke=invoke, concurrency=concurrency, delimiters=self._o.get("delimiters"))
             # One goldenPass per case on the arm's window: the rollout reads pass counts per arm; nothing else leaves the host.
+            outcome_run_minute = iso_ms((self._now_ms() // 60_000) * 60_000)
             for result in report.results:
-                self.spool.outcomes(tag=slot["tag"], version_id=slot["versionId"], arm=arm, model=slot["model"], outcomes={"goldenPass": result.ok}, at_ms=self._now_ms())
+                self.spool.outcomes(tag=slot["tag"], artifact_id=slot["artifactId"], version_id=slot["versionId"], arm=arm, model=slot["model"], outcomes={"goldenPass": result.ok}, at_ms=self._now_ms(), outcome_run_minute=outcome_run_minute)
             self._log({"event": "golden_set_run", "generation": payload["generation"], "tag": slot["tag"], "arm": arm, "setId": golden_set["setId"], "cases": report.cases, "passed": report.passed, "minPassBps": report.min_pass_bps, "met": report.meets_threshold})
             reports.append(report)
         self._last_golden = {"generation": payload["generation"], "met": golden_reports_meet(reports), "reports": [r.summary() for r in reports]}
@@ -2065,40 +2395,151 @@ class AirPrompterAgent:
         self._log({"event": "judged", "rubric": resolved.name, "criteria": len(resolved.criteria), "score": result.score, "flagged": result.flagged, "filed": filed})
         return result
 
+    def _first_entry(self, run_ref: str) -> Optional[Mapping[str, Any]]:
+        """The first slot a run reference names. None for a forged token, or one with no entries."""
+        facts = parse_run_ref(run_ref, self._run_ref_keys)
+        return facts.entries[0] if facts and facts.entries else None
+
     def _prompt_rubric_for(self, run_ref: str) -> JudgeRubric:
-        facts = parse_run_ref(run_ref, self._run_ref_key)
+        entry = self._first_entry(run_ref)
         payload = self._active.manifest["payload"] if self._active else None
-        slot = None
-        if facts and payload:
-            experiment = experiment_for_tag(payload, facts.tag)
-            if experiment:
-                arm = next((a for a in experiment["arms"] if a["arm"] == facts.arm), None)
-                slot = next((entry for entry in (arm or {}).get("overrides", []) if entry["tag"] == facts.tag), None)
-            slot = slot or next((entry for entry in payload["slots"] if entry["tag"] == facts.tag), None)
+        slot = self._slot_on(payload, entry["tag"], entry["arm"]) if entry and payload else None
         text = self._active.payloads.get(slot["contentHash"]) if (slot and self._active) else None
         criteria = rubric_from_prompt(text.decode("utf-8")) if text else []
         return JudgeRubric(name="prompt", criteria=tuple(criteria), protection=JUDGE_RUBRICS["protection"].criteria)
 
-    def feedback(self, run_ref: str, signals: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> bool:
-        """Quality signals against a run: numbers, booleans and declared enums only; anything else is refused."""
-        facts = parse_run_ref(run_ref, self._run_ref_key)
-        if facts is None:
+    def feedback(self, run_ref: str, signals: Optional[Mapping[str, Any]] = None, /, *, model: Optional[str] = None, slot: Optional[str] = None, **kwargs: Any) -> bool:
+        """File bounded quality signals against a run. With no ``slot``, they file once per entry of the reference, each
+        on that entry's own version, arm and minute; with ``slot``, on that entry only, and False when the run did not
+        use it. ``model=`` names the provider model that actually answered when it overrode the slot, so on a reference
+        with several entries it needs ``slot``."""
+        if not isinstance(run_ref, str):
+            return False
+        facts = parse_run_ref(run_ref, self._run_ref_keys)
+        if facts is None or not facts.entries:
+            return False
+        entries = list(facts.entries) if slot is None else [entry for entry in facts.entries if entry["tag"] == slot]
+        if not entries:
+            return False
+        if model is not None and (not isinstance(model, str) or not 1 <= len(model) <= 128 or re.search(r"[\x00-\x1f\x7f]", model)):
+            self._log({"event": "feedback_rejected", "rejected": {"model": "invalid_model"}})
+            return False
+        if model is not None and len(entries) > 1:
+            self._log({"event": "feedback_rejected", "rejected": {"model": "slot_required"}})
             return False
         normalized = normalize_feedback({**(signals or {}), **kwargs})
         if normalized.rejected:
             self._log({"event": "feedback_rejected", "rejected": normalized.rejected})
         if not normalized.accepted:
             return False
-        # Feedback rides on the run's window: same dimension set, no extra count (the run was already counted).
-        payload = self._active.manifest["payload"] if self._active else None
-        override = None
-        experiment = experiment_for_tag(payload, facts.tag) if payload else None
-        if experiment:
-            arm = next((a for a in experiment["arms"] if a["arm"] == facts.arm), None)
-            override = next((entry for entry in (arm or {}).get("overrides", []) if entry["tag"] == facts.tag), None)
-        slot = override or (next((entry for entry in payload["slots"] if entry["tag"] == facts.tag), None) if payload else None)
-        self.spool.outcomes(tag=facts.tag, version_id=facts.version_id, arm=facts.arm, model=slot["model"] if slot else "unknown", outcomes=normalized.outcomes, at_ms=self._now_ms())
+        # Feedback rides on each run window: same dimension set, no extra count (the run was already counted).
+        for entry in entries:
+            self.spool.outcomes(tag=entry["tag"], artifact_id=entry["artifactId"], version_id=entry["versionId"], arm=entry["arm"], model=model or entry["model"], outcomes=normalized.outcomes, at_ms=self._now_ms(), audience_ids=entry.get("audienceIds"), outcome_run_minute=entry["runMinute"])
         return True
+
+    def report_run(self, run_ref: str, *, input_tokens: Optional[int] = None, cached_input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, error: Any = None, latency_ms: Optional[float] = None, model: Optional[str] = None, slot: Optional[str] = None) -> bool:
+        """What a separate step reports for a prompt rendered earlier, by its ``run_ref``: TypeScript's ``ap.reportRun``,
+        the same rules (AIR-2233 parity). Counts and a class only, no prompt, output or error message is ever written.
+        ``input_tokens`` counts cached ones too, ``cached_input_tokens`` says how many; with ``output_tokens`` as well,
+        the usage is ``reported``. ``error`` is an error class by name, else classified like a thrown error.
+        ``latency_ms`` defaults to the time since the render minute. ``model`` names the provider model that answered
+        when it was another; ``slot``, the entry when the reference names several. One one-call run on the entry's
+        own version, arm and minute; False, with one log, when the report is refused."""
+        def refuse(reason: str) -> bool:
+            self._log({"event": "run_report_rejected", "reason": reason})
+            return False
+
+        fields: dict[str, Any] = {"inputTokens": input_tokens, "cachedInputTokens": cached_input_tokens, "outputTokens": output_tokens, "error": error, "latencyMs": latency_ms, "model": model, "slot": slot}
+        if not isinstance(run_ref, str):
+            return refuse("invalid_input")
+        facts = parse_run_ref(run_ref, self._run_ref_keys)
+        if facts is None or not facts.entries:
+            return refuse("run_ref_invalid")
+        entries = list(facts.entries) if fields.get("slot") is None else [e for e in facts.entries if e["tag"] == fields["slot"]]
+        if not entries:
+            return refuse("slot_not_in_run")
+        # Usage belongs to one model step, and one step ran one slot: it is never split across a reference's entries.
+        if len(entries) > 1:
+            return refuse("slot_required")
+        entry = entries[0]
+        model = fields.get("model") if fields.get("model") is not None else entry["model"]
+        if not isinstance(model, str) or not 1 <= len(model) <= 128 or re.search(r"[\x00-\x1f\x7f]", model):
+            return refuse("invalid_model")
+
+        def is_count(value: Any) -> bool:
+            return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**53 - 1
+
+        for name in ("inputTokens", "cachedInputTokens", "outputTokens"):
+            if fields.get(name) is not None and not is_count(fields[name]):
+                return refuse(f"invalid_{name}")
+        latency = fields.get("latencyMs")
+        if latency is not None and not (isinstance(latency, (int, float)) and not isinstance(latency, bool) and math.isfinite(latency) and latency >= 0):
+            return refuse("invalid_latencyMs")
+        cached = fields.get("cachedInputTokens") or 0
+        if fields.get("inputTokens") is not None and cached > fields["inputTokens"]:
+            return refuse("invalid_cachedInputTokens")
+        # ``reported`` needs both sides: half a usage would read as a cheap run on the gate's tokens per run.
+        reported = fields.get("inputTokens") is not None and fields.get("outputTokens") is not None
+        failed = error is not None and error is not False and error != ""
+        error_class = None if not failed else (error if isinstance(error, str) and error in ERROR_CLASSES else classify_error({"message": error} if isinstance(error, str) else error))
+        now = self._now_ms()
+        try:
+            self.spool.observe(Observation(
+                tag=entry["tag"], artifact_id=entry["artifactId"], version_id=entry["versionId"], arm=entry["arm"], model=model,
+                audience_ids=tuple(entry["audienceIds"]) if entry.get("audienceIds") else None, run_minute=entry["runMinute"],
+                status="error" if error_class else "ok", error_class=error_class,
+                # The reference keeps its render minute and no finer time, so with no measured duration this is an upper bound.
+                latency_ms=latency if latency is not None else max(0, now - instant(entry["runMinute"])),
+                tokens={"input": fields["inputTokens"] - cached, "cachedInput": cached, "output": fields["outputTokens"]} if reported else None,
+                usage_source="reported" if reported else "unavailable",
+            ), now)
+        except Exception as error_:  # noqa: BLE001 — telemetry never fails the caller
+            self._log({"event": "observation_dropped", "reason": str(error_)})
+            return False
+        return True
+
+    def explain(self, run_ref: str) -> Optional[list[Mapping[str, Any]]]:
+        """Why a run got the versions it did: the reference's entries, or None when it does not verify. Reads no release, writes nothing."""
+        if not isinstance(run_ref, str):
+            return None
+        facts = parse_run_ref(run_ref, self._run_ref_keys)
+        return [dict(entry) for entry in facts.entries] if facts is not None else None
+
+    # ------------------------------------------------------------------ runs
+
+    def open_run(self, input: Optional[RunInput] = None, /, **fields: Any) -> RunSession:
+        """Open a run, or get the live one named by ``resume``: its slots stay on one version, and it counts once.
+        ``fields`` are ``RunInput``'s: ``subject``, ``conversation_id``, ``tags``, ``variables``, ``resume``."""
+        return self._runs.open(input if input is not None else RunInput(**fields))
+
+    def _find_run(self, run_ref: str) -> Optional[RunSession]:
+        """Internal (the adapter contract's ``_find_run``): the live run a verified reference names; never opens one."""
+        return self._runs._find_live(run_ref)
+
+    def current_run(self) -> Optional[RunSession]:
+        """The run this context is inside, if any, and only this agent's. A worker thread sees it when run in ``contextvars.copy_context()``."""
+        return self._runs.current()
+
+    def with_run(self, run: RunSession) -> RunScope:
+        """``with ap.with_run(run):`` (or ``async with``): the run is current inside the block, and a long tool there never looks idle to the sweep."""
+        return self._runs.with_run(run)  # type: ignore[arg-type]
+
+    def run(self, input: Optional[RunInput] = None, /, **fields: Any) -> Run:
+        """One request as one run: ``with ap.run(subject=user_id) as run:`` or ``async with``. It ends when the block
+        does, with the class of an exception that leaves it; the exception is not swallowed."""
+        return self._runs.run(input if input is not None else RunInput(**fields))
+
+    def log(self, event: Mapping[str, Any]) -> None:
+        """A line through this agent's logger, for an adapter. Never put a value, prompt or output in it."""
+        self._log(dict(event))
+
+    def _count_passthrough(self, reason: str) -> None:
+        with self._passthrough_lock:
+            self._passthrough_counts[reason] = self._passthrough_counts.get(reason, 0) + 1
+
+    def _passthrough_snapshot(self) -> dict[str, int]:
+        with self._passthrough_lock:
+            return dict(self._passthrough_counts)
 
     # ------------------------------------------------------------------ status
 
@@ -2141,7 +2582,6 @@ class AirPrompterAgent:
             signing_key_id=self._active.signing_key_id if self._active else None,
             lease_expires_at=lease_expires_at,
             lease_expired=instant(lease_expires_at) <= self._now_ms() if lease_expires_at else False,
-            on_lease_expiry=manifest.get("onLeaseExpiry") if manifest else None,
             last_contact_at=None if self._last_contact_ms is None else iso_ms(self._last_contact_ms),
             forced_downgrade=bool(state and state.get("forcedDowngrade") is True),
             disabled=self._disabled_now(),
@@ -2160,6 +2600,7 @@ class AirPrompterAgent:
             consecutive_sync_failures=self._consecutive_sync_failures,
             next_sync_at=None if self._next_sync_ms is None or not self._timer.armed else iso_ms(self._next_sync_ms),
             golden=self._last_golden,
+            root_refusal=dict(self._root_refusal) if self._root_refusal else None,
             apply_policy=self._effective_apply_policy(),
             upload=self._uploader.status() if self._uploader is not None else None,
             telemetry=self._telemetry_placement(),
@@ -2210,17 +2651,56 @@ class AirPrompterAgent:
         self._spool_timer.cancel()
         self._heartbeat_timer.cancel()
         self._datastore_timer.cancel()
+        # AIR-2261: the uploader first. A pass in flight finishes here (it cannot see a segment closed after it listed the
+        # folder), so the last pass below sees every segment.
         with self._placing:
-            if self._uploader is not None:
-                self._uploader.stop()
+            uploader = self._uploader
+            if uploader is not None:
+                uploader.stop()
         # A pass or a heartbeat in flight finishes first.
         with self._heartbeat_lock:
             pass
         with self._sync_lock:
             pass
+        # Open runs end by the idle rule before the windows close, so their rows are in them.
+        self._runs.end_all()
         self.spool.close_windows(self._now_ms())
+        self._last_upload(uploader)
         if self._client is not None:
             self._client.close()
+
+    def _last_upload(self, uploader: Optional[SpoolUploader]) -> None:
+        """AIR-2261: a short-lived process's last runs go out before ``stop()`` returns, not at the next start. One pass on a
+        daemon thread, joined for at most ``telemetry.stop_upload_timeout_ms`` (default 2000, ``0`` skips): a pass still
+        running then cannot hold the interpreter's exit, and what it did not send stays. Never raises."""
+        if not self._telemetry.upload:
+            return
+        bound_ms = 2000.0 if self._telemetry.stop_upload_timeout_ms is None else float(self._telemetry.stop_upload_timeout_ms)
+        if not bound_ms > 0:
+            return
+        work: Optional[Callable[[], bool]] = None
+        # A directory sink with no uploader of its own (a daemon's folder, or an on_invoke host's) is not this process's to ship.
+        if uploader is not None:
+            work = lambda: uploader.run_once().held  # noqa: E731
+        elif self._directory_sink is None and self._client is not None and callable(getattr(self._sink, "drain", None)):
+            work = lambda: self.flush_telemetry().get("status") == "held"  # noqa: E731
+        if work is None:
+            return
+        held: list[bool] = []
+
+        def run() -> None:
+            try:
+                held.append(work())
+            except Exception:  # noqa: BLE001 — both passes never raise; this is belt and braces on a thread nobody joins past the bound
+                held.append(True)
+
+        thread = threading.Thread(target=run, name="airprompter-stop-upload", daemon=True)
+        thread.start()
+        thread.join(bound_ms / 1000)
+        if thread.is_alive():
+            self._log({"event": "stop_upload_bounded", "boundMs": bound_ms})
+        elif held and held[0]:
+            self._log({"event": "stop_upload_held"})
 
     def __enter__(self) -> "AirPrompterAgent":
         return self

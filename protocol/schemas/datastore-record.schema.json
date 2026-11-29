@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://airprompter.com/protocol/0.3/datastore-record.schema.json",
+  "$id": "https://airprompter.com/protocol/4/datastore-record.schema.json",
   "title": "AirPrompter datastore record (format 1)",
   "description": "One value in the customer's datastore (datastore-format.md): a sealed release, the pointer to the newest one, the puller's edge state, or the fleet's rollback. Canonical JSON in UTF-8; every record names its format and its kind. A reader refuses a format above its own and a record that does not match its kind.",
   "$defs": {
@@ -93,8 +93,21 @@
         "pointerUrl": { "$ref": "#/$defs/nullableString" },
         "pointerEtag": { "$ref": "#/$defs/nullableString" },
         "manifestEtag": { "$ref": "#/$defs/nullableString" },
-        "lastOriginAt": { "type": ["string", "null"], "format": "date-time" }
-      }
+        "lastOriginAt": { "type": ["string", "null"], "format": "date-time" },
+        "holds": {
+          "description": "4.2.0: the rollout holds the puller last read from the edge pointer or the manifest answer's x-agent-holds, as they carry them. A runtime counts them read at holdsFetchedAt and ignores them once older than the manifest's leaseSeconds.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["experimentId", "atStepIndex"],
+            "properties": { "experimentId": { "type": "string", "minLength": 1 }, "atStepIndex": { "type": "integer", "minimum": 0, "maximum": 7 } }
+          }
+        },
+        "holdsFetchedAt": { "description": "4.2.0: when the puller read holds (the answer's time).", "$ref": "#/$defs/timestamp" }
+      },
+      "dependentRequired": { "holds": ["holdsFetchedAt"], "holdsFetchedAt": ["holds"] }
     },
     "control": {
       "type": "object",

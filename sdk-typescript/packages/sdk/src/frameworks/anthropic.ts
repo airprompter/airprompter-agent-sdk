@@ -11,6 +11,12 @@
  * answers synchronously, so it cannot wait for the placement and passes
  * through unmeasured, with one log.
  *
+ * A client that sends Anthropic API version 2026-10-21 or later (the
+ * `anthropic-version` header: a call's `headers`, the client's
+ * `defaultHeaders`, else the installed release's own) refuses every sampling
+ * parameter on every model, so the sealed temperature and top-p are left
+ * off, logged once as `adapter_inference_unsupported` with reason `client`.
+ *
  * @example
  * ```ts
  * import Anthropic from "@anthropic-ai/sdk";
@@ -23,7 +29,7 @@
  * ```
  */
 
-import { applySettings, instrumentClient, type ApprovedPlacement, type ClientMethods, type InstrumentRuntime, type ModelResolver, type StreamAccumulator } from "./contract.js";
+import { applySettings, instrumentClient, refusedAtApiVersion, type ApprovedPlacement, type ClientMethods, type InstrumentRuntime, type ModelResolver, type StreamAccumulator } from "./contract.js";
 
 const obj = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null);
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -79,6 +85,46 @@ export function applyPlacement(params: Record<string, unknown>, placement: Appro
   return applySettings("messages", { ...params, model: placement.model, system: placement.instructions }, placement.settings).params;
 }
 
+/** The last `anthropic-version` in a headers value as the client takes it: a plain object, a `Headers`, or `[name, value]` pairs. */
+function versionIn(headers: unknown): string | undefined {
+  if (headers === null || typeof headers !== "object") return undefined;
+  const iterable = Array.isArray(headers) ? headers : typeof (headers as { entries?: unknown }).entries === "function" ? [...(headers as Headers).entries()] : Object.entries(headers);
+  let version: string | undefined;
+  for (const entry of iterable) {
+    if (Array.isArray(entry) && typeof entry[0] === "string" && entry[0].toLowerCase() === "anthropic-version" && typeof entry[1] === "string") version = entry[1];
+  }
+  return version;
+}
+
+/**
+ * The `anthropic-version` the installed `@anthropic-ai/sdk` sends by default, read from its own header builder (which
+ * also resolves credentials, so it is read as source, never called), or undefined when it cannot be read.
+ *
+ * Guard: this reads the SDK's source text, so a release that builds the header another way, a minifier that rewrites
+ * the literal, a native or bound method, or a getter that throws all land here as undefined. Undefined is an unknown
+ * version: nothing is refused, nothing is logged as `client`, and the sealed settings go out as they did before.
+ * `test/frameworks/anthropic.test.ts` pins each of those cases.
+ */
+function installedVersion(client: object): string | undefined {
+  try {
+    const build = (client as { buildHeaders?: unknown }).buildHeaders;
+    return typeof build === "function" ? /["']anthropic-version["']\s*:\s*["'](\d{4}-\d{2}-\d{2})["']/.exec(Function.prototype.toString.call(build))?.[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The sampling parameters the API version a call sends refuses: the call's `headers`, the client's `defaultHeaders`, else the installed release's default. */
+function apiVersionRule(): (client: object, args: readonly unknown[]) => readonly string[] {
+  let installed: { version: string | undefined } | undefined;
+  return (client, args) => {
+    const call = versionIn(obj(args[1])?.headers);
+    const custom = versionIn(obj(obj(client)?._options)?.defaultHeaders);
+    installed ??= { version: installedVersion(client) };
+    return refusedAtApiVersion(call ?? custom ?? installed.version);
+  };
+}
+
 export interface InstrumentOptions {
   /** The slot this client's calls run on. Without it the client only measures, inside `ap.attribute`. */
   slot?: string;
@@ -90,5 +136,5 @@ export interface InstrumentOptions {
 
 /** `client` with its model calls placed and measured. Instrumenting twice is once: the first slot stays. */
 export function instrument<T extends object>(client: T, ap: InstrumentRuntime, options: InstrumentOptions = {}): T {
-  return instrumentClient(client, ap, { adapter: "anthropic", methods: ANTHROPIC_METHODS, apply: (params, placement) => applyPlacement(params, placement), ...(options.slot !== undefined ? { slot: options.slot } : {}), ...(options.modelFor ? { modelFor: options.modelFor } : {}), ...(options.now ? { now: options.now } : {}) });
+  return instrumentClient(client, ap, { adapter: "anthropic", methods: ANTHROPIC_METHODS, apply: (params, placement) => applyPlacement(params, placement), refuses: apiVersionRule(), ...(options.slot !== undefined ? { slot: options.slot } : {}), ...(options.modelFor ? { modelFor: options.modelFor } : {}), ...(options.now ? { now: options.now } : {}) });
 }

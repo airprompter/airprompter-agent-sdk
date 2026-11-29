@@ -64,12 +64,41 @@ export type InferenceUnsupportedReason =
   /** Anthropic Messages takes no sampling parameter beside a `thinking` block the call site set. */
   | "thinking"
   /**
-   * The client's method takes no such keyword (it is not in `accepted`), so the call goes out without it. Python's
-   * adapters pass the keywords read from the installed client's signature (`anthropic` 2.14 dropped `temperature` and
-   * `top_p` and refuses them with a `TypeError` before sending). A TypeScript client sends its params object as given,
-   * so TypeScript's adapters pass no `accepted` and never report it; the rule is shared so both SDKs answer alike.
+   * The client refuses the parameter (it is not in `accepted`), so the call goes out without it. Python's adapters
+   * pass the keywords read from the installed client's signature (`anthropic` 2.14 dropped `temperature` and `top_p`
+   * and refuses them with a `TypeError` before sending). A TypeScript client sends its params object as given, so the
+   * only refusal TypeScript reports is the API version's: an Anthropic client sending `anthropic-version` 2026-10-21 or
+   * later, which refuses every sampling parameter (`refusedAtApiVersion`).
    */
   | "client";
+
+/**
+ * From this Anthropic API version (the `anthropic-version` header the client sends) the Messages API refuses
+ * `temperature`, `top_p` and `top_k` on every model with a 400, so a sealed sampling setting is left off with reason
+ * `client`.
+ */
+export const SAMPLING_REFUSED_FROM_API_VERSION = "2026-10-21";
+const SAMPLING_PARAMETERS: readonly string[] = ["temperature", "top_p", "top_k"];
+
+/**
+ * The Messages parameters an `anthropic-version` of `version` refuses; none for an older version, or for one that is
+ * not a date (a Bedrock `bedrock-2023-05-31`, an unreadable header): nothing is guessed.
+ */
+export function refusedAtApiVersion(version: unknown): readonly string[] {
+  const date = typeof version === "string" ? version.trim() : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= SAMPLING_REFUSED_FROM_API_VERSION ? SAMPLING_PARAMETERS : [];
+}
+
+/**
+ * `accepted` (for `applyInference`) with the parameters in `refused` taken out. `accepted` undefined (the client takes
+ * anything) becomes every key the call names plus every parameter a setting lands on for `kind`.
+ */
+export function acceptedWithout(accepted: Iterable<string> | undefined, refused: Iterable<string>, kind: RequestKind, params: Record<string, unknown>): string[] | undefined {
+  const out = new Set(refused);
+  if (out.size === 0) return accepted === undefined ? undefined : [...accepted];
+  const base = accepted !== undefined ? [...accepted] : [...Object.keys(params), ...Object.values(PARAMETER[kind]).filter((p): p is string => p !== null)];
+  return [...new Set(base)].filter((p) => !out.has(p));
+}
 
 export interface AppliedInference {
   params: Record<string, unknown>;

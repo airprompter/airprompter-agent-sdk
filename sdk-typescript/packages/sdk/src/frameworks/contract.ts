@@ -57,6 +57,6 @@
 export type { AgentRuntime, ModelCallRecord, ModelResolver, Placement, RunInput, RunSession, TokenUsage, ToolCallRecord, UnavailableReason } from "../runtime/index.js";
 export type { AppliedInference, Attribution, ObserveOptions, ObserveTarget, RequestKind } from "../runtime/index.js";
 export { classifyError, classifyResult, normalizeUsage } from "../runtime/index.js";
-export { ADAPTER_EVENTS, acquireRun, applySettings, beginMeasure, chooseModel, instrumentClient, measureCall, settingsFor } from "../runtime/adapter/index.js";
-export type { AdapterEvent, ApplyPlacement, ApprovedPlacement, ChooseModelInput, ClientMethod, ClientMethods, InstrumentClientOptions, InstrumentRuntime, MappedSettings, MeasureOptions, Measurement, Pending, SettingsKeys, StreamAccumulator } from "../runtime/adapter/index.js";
+export { ADAPTER_EVENTS, acquireRun, applySettings, beginMeasure, chooseModel, instrumentClient, measureCall, refusedAtApiVersion, settingsFor } from "../runtime/adapter/index.js";
+export type { AdapterEvent, ApplyPlacement, ApprovedPlacement, ChooseModelInput, ClientMethod, ClientMethods, InstrumentClientOptions, InstrumentRuntime, MappedSettings, MeasureOptions, Measurement, Pending, Refuses, SettingsKeys, StreamAccumulator } from "../runtime/adapter/index.js";
 export type { SlotInference } from "../core/index.js";

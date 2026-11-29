@@ -8,7 +8,9 @@ adapter's docs say: inside `ap.run`, `**litellm_params(placed)` on the call
 first, measured with `measure_call` at the call site. LiteLLM has no client
 object, so the text, `modelFor` and a decline are the application's own;
 `model-caller-loses-py.json` proves `litellm_params` puts the release's model
-over the caller's.
+over the caller's, and `settings-anthropic-py.json` that a Claude model gets
+one sampling parameter, the temperature, never top-p beside it, logged once
+through the registered callback (AIR-2567).
 
 - `streaming-in-run-py.json`: a sync `stream=True` call inside `ap.run`,
   marked with `litellm_metadata((run, slot))`. LiteLLM logs it after the

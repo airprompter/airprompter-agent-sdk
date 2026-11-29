@@ -36,3 +36,14 @@ What these encode, from AIR-2231's contract (decided on AIR-2233):
   the run. TypeScript 0.129 sends its params object as given, so
   `client-refuses-setting-ts.json` shows the same release's temperature on
   the wire and nothing logged.
+- From Anthropic API version `2026-10-21` the Messages API refuses every
+  sampling parameter on every model (AIR-2567). A client that sends it (set
+  in the client spec's `headers`, the client's default headers) gets the
+  sealed temperature left off with reason `client`, logged once for two
+  calls: `client-refuses-setting-api-version-ts.json` and `-py.json`. 2.14
+  sends that version by default and its signature refuses the keyword too, so
+  the Python log is the same either way.
+- Slot mode logs every sealed setting it leaves off, whatever the reason
+  (AIR-2567): `settings-ts.json` logs top-p withheld beside the temperature
+  (`one_sampling_parameter`); `settings-py.json` logs that and the
+  temperature 2.14 refuses (`client`), in one log.

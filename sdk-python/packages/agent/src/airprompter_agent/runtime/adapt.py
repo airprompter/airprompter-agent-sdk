@@ -23,6 +23,7 @@ from typing import Any, Awaitable, Callable, Iterable, Mapping, NamedTuple, Opti
 from airprompter_agent.core import output_text_of
 from airprompter_agent.core._util import now_ms
 
+from .events import ADAPTER_EVENTS
 from .inference import INFERENCE_KEYS, AppliedInference, apply_inference, temperature_of, top_p_of
 from .observe import classify_error, classify_result, normalize_usage
 from .run import AgentRuntime, RunInput, RunSession
@@ -103,6 +104,33 @@ def apply_settings(kind: str, params: Mapping[str, Any], settings: Mapping[str, 
     ``accepted`` (the keywords the client's method takes), a setting the client would refuse is left off and reported
     with reason ``client`` (``apply_inference``)."""
     return apply_inference(kind, params, settings or {}, accepted)
+
+
+#: ``(owner of the logger, adapter, slot, model, settings)`` already said by ``say_unsupported_once``. Past this many the
+#: set is cleared: a repeat log after that is noise, never a lost one.
+_SAID_MAX = 4096
+_said: set[tuple[Any, ...]] = set()
+_said_lock = threading.Lock()
+
+
+def say_unsupported_once(logger: Optional[Callable[[Mapping[str, Any]], Any]], *, adapter: str, slot: str, model: str, method: str, settings: list) -> None:
+    """One ``adapter_inference_unsupported`` log through ``logger`` (``ap.log``, or any callable taking the event) per
+    logger, adapter, slot, model and settings, for an adapter with no instrumented client to hold the once-set (LiteLLM's
+    ``litellm_params``). No logger, or one that raises, says nothing and never fails the call."""
+    if logger is None or not settings:
+        return
+    owner = getattr(logger, "__self__", logger)  # ``ap.log`` is a new bound method on every read; the agent is one
+    key = (id(owner), adapter, slot, model, tuple((entry["setting"], entry["reason"]) for entry in settings))
+    with _said_lock:
+        if key in _said:
+            return
+        if len(_said) >= _SAID_MAX:
+            _said.clear()
+        _said.add(key)
+    try:
+        logger({"event": ADAPTER_EVENTS["inference_unsupported"], "adapter": adapter, "slot": slot, "method": method, "model": model, "settings": settings})
+    except Exception:  # noqa: BLE001 — a customer logger that raises never reaches the call
+        pass
 
 
 def _begin_call(run: RunSession, slot: str) -> Callable[..., bool]:
@@ -215,4 +243,4 @@ async def measure_call_async(run: RunSession, slot: str, call: Callable[[], Unio
     return result  # type: ignore[return-value]
 
 
-__all__ = ["AcquiredRun", "MappedSettings", "Measure", "acquire_run", "apply_settings", "begin_measure", "choose_model", "measure_call", "measure_call_async", "settings_for"]
+__all__ = ["AcquiredRun", "MappedSettings", "Measure", "acquire_run", "apply_settings", "begin_measure", "choose_model", "measure_call", "measure_call_async", "say_unsupported_once", "settings_for"]

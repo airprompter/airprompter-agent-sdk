@@ -22,7 +22,7 @@
 import { outputTextOf, type SlotInference } from "../../core/index.js";
 import { classifyError, classifyResult, normalizeUsage } from "../observe.js";
 import type { AgentRuntime, ModelCallRecord, ModelResolver, RunInput, RunSession } from "../run/index.js";
-import { INFERENCE_KEYS, applyInference, temperatureOf, topPOf, type AppliedInference, type RequestKind } from "./inference.js";
+import { INFERENCE_KEYS, applyInference, temperatureOf, topPOf, type AppliedInference, type ApplyInferenceOptions, type RequestKind } from "./inference.js";
 import type { Pending } from "./proxy.js";
 
 /** Rule 3 of the contract: the run this hook is inside, else one opened (get-or-create with `resume`). End it only if `owned`. */
@@ -104,9 +104,13 @@ export function settingsFor(settings: Readonly<SlotInference>, keys: SettingsKey
   return { values, unsupported, overridden };
 }
 
-/** The sealed settings on a direct client's request: a copy, the release's values over the call site's. */
-export function applySettings(kind: RequestKind, params: Record<string, unknown>, settings: Readonly<SlotInference>): AppliedInference {
-  return applyInference(kind, params, settings);
+/**
+ * The sealed settings on a direct client's request: a copy, the release's values over the call site's. With
+ * `options.accepted` (the keywords the client's method takes), a setting the client would refuse is left off and
+ * reported with reason `client` (`applyInference`).
+ */
+export function applySettings(kind: RequestKind, params: Record<string, unknown>, settings: Readonly<SlotInference>, options: ApplyInferenceOptions = {}): AppliedInference {
+  return applyInference(kind, params, settings, options);
 }
 
 export interface MeasureOptions {

@@ -35,7 +35,9 @@ Failure reasons (per check, never on the wire): `not_json`,
 
 ## The JSON Schema subset
 
-`type` (a name or a list; `integer` satisfies `number`), `enum`, `const`,
+`type` (a name or a list; `integer` satisfies `number`, and a number with
+no fractional part, `1.0` too, is an `integer`), `enum` and `const` (compared
+as JSON values, so `1.0` equals `1`),
 `properties`, `required`, `additionalProperties: false`, `items`,
 `minItems`, `maxItems`, `minLength`, `maxLength` (code points), `minimum`,
 `maximum`, `pattern` (the regex rule below applies), `anyOf`. Any other

@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_slots
 from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
+from airprompter_agent.core import DEFAULT_VARIANT, resolve_variant
 from airprompter_agent.core import slot_hashes
 from airprompter_agent.core import minute_of
 from airprompter_agent.core import LoadedRelease, ReleaseSlot
@@ -59,6 +60,8 @@ class Rendered:
     inference: Optional[Mapping[str, Any]] = None
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
+    #: 4.4.0: the variant rule this render served; None for the slot's own pin. Local only: never in a row or the reference.
+    variant_id: Optional[str] = None
     #: Internal (the LiteLLM adapter reads it; in no promise): rendered inside an open run, so ``run_ref`` is that run's.
     _run_bound: bool = field(default=False, repr=False, compare=False)
 
@@ -144,6 +147,8 @@ def _entry(*, tag: str, artifact_id: str, version_id: str, model: str, arm: str,
 class AudienceReleaseSlot(ReleaseSlot):
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
+    #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
+    variant_id: Optional[str] = None
 
 
 class ReleaseResolver:
@@ -263,6 +268,12 @@ class ReleaseResolver:
         cohort = {"run_minute": minute_of(now), **({"audience_ids": captured_audience_ids(payload["observations"], tag, local_tags, now)} if "observations" in payload else {})}
         # S16: the experiment for this slot — its own salt and arms, so two slots split independently.
         experiment = self.experiment_for(tag)
+        # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+        # for this run (arm none, bucket None), so an experiment's freeze does not stop it; a slot disable still does
+        # (above). A variant pin this release does not hold serves the slot, as no match would.
+        variant = resolve_variant(slot, local_tags)
+        if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
+            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id))
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
@@ -296,7 +307,7 @@ class ReleaseResolver:
         run_minute = getattr(resolved, "run_minute", None) or minute_of(self._now_ms())
         audience_ids = getattr(resolved, "audience_ids", None)
         facts = RunRefFacts(self._agent_id, self._target, new_run_id(), (_entry(tag=slot["tag"], artifact_id=slot["artifactId"], version_id=slot["versionId"], model=slot["model"], arm=resolved.arm, bucket=resolved.bucket, run_minute=run_minute, audience_ids=audience_ids),))
-        return Rendered(text=rendered_text, model=slot["model"], version_id=slot["versionId"], artifact_id=slot["artifactId"], arm=resolved.arm, generation=generation, run_ref=mint_run_ref(facts, self._run_ref_key), tag=slot["tag"], inference=copy_inference(slot.get("inference")), audience_ids=audience_ids, run_minute=run_minute)
+        return Rendered(text=rendered_text, model=slot["model"], version_id=slot["versionId"], artifact_id=slot["artifactId"], arm=resolved.arm, generation=generation, run_ref=mint_run_ref(facts, self._run_ref_key), tag=slot["tag"], inference=copy_inference(slot.get("inference")), audience_ids=audience_ids, run_minute=run_minute, variant_id=getattr(resolved, "variant_id", None))
 
     def render_text(self, *, tag: str, text: str, variables: Sequence[Mapping[str, Any]], values: Mapping[str, Any], fenced: Optional[Iterable[str]] = None) -> str:
         """The one render path: a prompt's text or a workflow step's, with the slot's declarations and this

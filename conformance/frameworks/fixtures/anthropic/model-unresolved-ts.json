@@ -1,7 +1,7 @@
 {
   "framework": "anthropic",
   "language": "ts",
-  "frameworkVersion": "0.129.0",
+  "frameworkVersion": "1.14.0",
   "kind": "model",
   "note": "modelFor declines the release's id: the slot is model_unresolved, the caller's request goes out untouched, and one error row is written against the version.",
   "release": {

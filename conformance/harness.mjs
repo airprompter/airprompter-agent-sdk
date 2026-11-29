@@ -32,7 +32,7 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
 /** Which operations each protocol section needs; a section runs only when its adapter has them all. */
 export const PROTOCOL_SECTIONS = {
@@ -45,6 +45,8 @@ export const PROTOCOL_SECTIONS = {
   ramp: ["validateRamp", "rampWeightsAt", "effectiveArms", "assignArm"],
   // 4.2.0: the live step under a rollout hold, and each experiment's step from the newest read.
   "rollout-holds": ["liveRampStep", "heldRampStep"],
+  // 4.4.0: which pin a slot serves for a run's tags (first match, an unreadable rule stops, an unmet pin falls back).
+  variants: ["resolveVariant"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
   "trust-carry": ["carriedPayloads"],
@@ -293,6 +295,11 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
           const expected = c.expected[experiment.experimentId];
           await expectOk(`holds: ${c.name} (${experiment.experimentId})`, "heldRampStep", { experiment, nowMs, observation, autoAdvance: c.localAutoAdvance, lastIndex: c.lastSteps[experiment.experimentId] ?? null }, (r) => (r.step === expected.step && r.weightBps.join() === expected.weightBps.join() ? true : `got ${short(r)}, expected ${short(expected)}`));
         }
+      }
+    },
+    variants: async () => {
+      for (const c of readJson("variants.json").cases) {
+        await expectOk(`variant: ${c.name}`, "resolveVariant", { slot: c.slot, tags: c.tags, capabilities: c.capabilities ?? [] }, (r) => (r.variantId === c.expect.variantId && r.versionId === c.expect.versionId ? true : `got ${short(r)}, expected ${short(c.expect)}`));
       }
     },
     "trust-root": async () => {

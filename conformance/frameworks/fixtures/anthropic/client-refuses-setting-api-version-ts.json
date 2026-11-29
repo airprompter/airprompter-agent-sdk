@@ -1,7 +1,7 @@
 {
   "framework": "anthropic",
   "language": "ts",
-  "frameworkVersion": "0.129.0",
+  "frameworkVersion": "1.14.0",
   "kind": "client-refuses-setting",
   "note": "AIR-2567: the client sends Anthropic API version 2026-10-21 (set in defaultHeaders), from which the Messages API refuses every sampling parameter on every model. The sealed temperature is left off, logged once (per instrumented client, slot, method and model) with reason client for both calls, and each call goes out once, with the rest of the placement, into the run.",
   "release": {

@@ -28,7 +28,7 @@ import secrets
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Sequence, Union
 
-from .._util import b64url_decode, b64url_encode
+from .._util import b64url_decode, b64url_encode, parse_json
 from ..protocol.assignment import valid_audience_ids, valid_audience_minute
 
 RUN_REF_MAX_ENTRIES = 8
@@ -120,10 +120,6 @@ def mint_run_ref(facts: RunRefFacts, key: bytes) -> str:
     return token
 
 
-def _refuse_constant(name: str) -> None:
-    raise ValueError(name)
-
-
 def parse_run_ref(token: str, keys: Union[bytes, Sequence[bytes]]) -> Optional[RunRefFacts]:
     """The authenticated facts, or None for a forged or malformed token. ``keys`` is tried in order, so a rotation keeps older refs working."""
     if not isinstance(token, str):
@@ -142,7 +138,7 @@ def parse_run_ref(token: str, keys: Union[bytes, Sequence[bytes]]) -> Optional[R
     if not any(hmac.compare_digest(mac.encode("ascii"), _mac(body, bytes(key)).encode("ascii")) for key in candidates):
         return None
     try:
-        parsed = json.loads(body.decode("utf-8"), parse_constant=_refuse_constant)
+        parsed = parse_json(body.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
     if not isinstance(parsed, list) or len(parsed) < 4:

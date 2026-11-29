@@ -22,6 +22,8 @@ import math
 import re
 from typing import Any, Mapping, Optional, Sequence
 
+from .._util import js_numbers, parse_json
+
 CHECK_BOUNDS = {
     "maxChecks": 8,
     "nameMaxLength": 64,
@@ -220,7 +222,7 @@ def checks_refusals(checks: Any) -> list[dict[str, Any]]:
 
 def _parse_json(text: str) -> tuple[bool, Any]:
     try:
-        return True, json.loads(text)
+        return True, parse_json(text)
     except ValueError:
         starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
         start = min(starts) if starts else -1
@@ -228,7 +230,7 @@ def _parse_json(text: str) -> tuple[bool, Any]:
         if start < 0 or end <= start:
             return False, None
         try:
-            return True, json.loads(text[start : end + 1])
+            return True, parse_json(text[start : end + 1])
         except ValueError:
             return False, None
 
@@ -252,7 +254,8 @@ def _type_of(value: Any) -> str:
 
 
 def _canon(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    # 1.0 and 1 are one JSON value, as in JavaScript (AIR-2611).
+    return json.dumps(js_numbers(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def validate_json_schema(schema: Any, value: Any) -> bool:

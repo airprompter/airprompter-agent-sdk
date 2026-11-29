@@ -1,7 +1,7 @@
 {
   "framework": "anthropic",
   "language": "ts",
-  "frameworkVersion": "0.129.0",
+  "frameworkVersion": "1.14.0",
   "kind": "model",
   "note": "The caller asked for another model and there is no modelFor: approved text never runs on a model the release did not pin, so the slot is model_unresolved, the caller's request goes out untouched, and one error row is written (AIR-2231's contract).",
   "release": {

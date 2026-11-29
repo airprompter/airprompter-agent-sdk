@@ -108,7 +108,8 @@ test("the walk reaches a pin no reader of this release knows, and a top-level ca
   const plane = new FakeControlPlane(scope);
   const { base, future } = release(plane);
   const pin = plane.slot({ tag: "support.variant", text: "A variant nobody here can read." });
-  const open = { ...future, variants: [{ name: "b", pin: { contentHash: pin.contentHash, byteLength: pin.byteLength } }] } as ManifestSlot;
+  // A member no reader of this release knows (`laterRules`): the pull walk carries the pair under it all the same.
+  const open = { ...future, laterRules: [{ name: "b", pin: { contentHash: pin.contentHash, byteLength: pin.byteLength } }] } as ManifestSlot;
   const manifest = plane.promote([base, open], { requiredCapabilities: [FUTURE] });
   assert.deepEqual([...carriedPayloads(manifest.payload).keys()].sort(), [base.contentHash, future.contentHash, pin.contentHash].sort());
   const key = generateX25519KeyPair();
@@ -184,7 +185,7 @@ test("a pull refuses a missing payload unless it is named only under requires, a
   const plane = new FakeControlPlane(scope);
   const base = plane.slot({ tag: "support.reply", text: "Reply politely." });
   const pin = plane.slot({ tag: "support.pin", text: "A pin outside any requires." });
-  plane.promote([{ ...base, variants: [{ pin: { contentHash: pin.contentHash, byteLength: pin.byteLength } }] } as ManifestSlot]);
+  plane.promote([{ ...base, laterRules: [{ pin: { contentHash: pin.contentHash, byteLength: pin.byteLength } }] } as ManifestSlot]);
   const key = generateX25519KeyPair();
   plane.payloads.delete(pin.contentHash);
   const missing = await pullOf(plane, key.publicRaw);

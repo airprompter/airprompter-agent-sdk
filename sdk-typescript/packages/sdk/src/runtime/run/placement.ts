@@ -19,7 +19,7 @@ import type { RunHost } from "./ports.js";
 import type { Placement, UnavailableReason } from "./types.js";
 
 /** A resolved slot: what `resolver.resolve` answers when it serves, and what the facade's `resolveSlot` returns. */
-export type Resolved = ReleaseSlot & { audienceIds?: readonly string[]; runMinute?: string };
+export type Resolved = ReleaseSlot & { audienceIds?: readonly string[]; runMinute?: string; variantId?: string };
 
 export interface SlotPin {
   placement: Placement;

@@ -2,36 +2,35 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "baseUrl": ".",
     "paths": {
       "@airprompter/agent-sdk": [
-        "packages/sdk/src/index.ts"
+        "./packages/sdk/src/index.ts"
       ],
       "@airprompter/agent-sdk/core": [
-        "packages/sdk/src/core/public.ts"
+        "./packages/sdk/src/core/public.ts"
       ],
       "@airprompter/agent-sdk/sync": [
-        "packages/sdk/src/sync/public.ts"
+        "./packages/sdk/src/sync/public.ts"
       ],
       "@airprompter/agent-sdk/runtime": [
-        "packages/sdk/src/runtime/public.ts"
+        "./packages/sdk/src/runtime/public.ts"
       ],
       "@airprompter/agent-sdk/telemetry": [
-        "packages/sdk/src/telemetry/public.ts"
+        "./packages/sdk/src/telemetry/public.ts"
       ],
       "@airprompter/agent-sdk/testing": [
-        "packages/sdk/src/testing.ts"
+        "./packages/sdk/src/testing.ts"
       ],
       "@airprompter/agent-otel/exporter": [
-        "packages/agent-otel/src/exporter/index.ts"
+        "./packages/agent-otel/src/exporter/index.ts"
       ],
       "@airprompter/agent-sdk/frameworks/steps": [
-        "packages/sdk/src/frameworks/steps/index.ts"
+        "./packages/sdk/src/frameworks/steps/index.ts"
       ]
     }
   },
   "include": [
-    "packages/*/src/**/*.ts",
+    "./packages/*/src/**/*.ts",
     "test/**/*.ts",
     "scripts/**/*.ts"
   ]

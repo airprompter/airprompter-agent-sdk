@@ -42,6 +42,22 @@ not be expired. A countersignature signs the UTF-8 bytes of a
 document of the same shape. The verification order and the refusal codes
 are `trust-chain.md`; `vectors/manifest-verify.json` has a case per refusal.
 
+## Numbers, in one paragraph
+
+Every reader holds a JSON number as JavaScript's `JSON.parse` does, for
+every document this protocol defines and for a model output under a check.
+A number with no fractional part is that integer however it is written
+(`5.0`, `5` and `5e0` are one value; JSON Schema 2020-12 agrees), so a
+reader never refuses `5000.0` where an integer belongs and never tells
+`1.0` from `1` when it compares two values. `NaN` and `Infinity` are not
+JSON: a document carrying one is not JSON. An integer past 2^53 − 1 is
+not portable: it reads as the nearest double, and canonical JSON refuses
+it. A language with a separate float type normalises at parse. A writer
+writes integers without a fraction (`canonical-json.md` rule 4). Cases
+written as text, since `JSON.stringify` cannot spell `1.0`: `manifestText`
+in `vectors/audiences.json`, and cases in `vectors/checks.json` and the
+`tolerance` list of `vectors/spool.json`.
+
 ## Scopes named here
 
 `agent.bundle.read` (manifest, payloads), `agent.telemetry.write`

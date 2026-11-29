@@ -21,12 +21,12 @@ Example::
 
 from __future__ import annotations
 
-import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
+from .._util import parse_json
 from ..checks import estimate_tokens, evaluate_checks
 from ..protocol.assignment import servable_experiments, servable_slots
 from ..render.template import Delimiters, render_template
@@ -53,7 +53,7 @@ class GoldenSetError(Exception):
 def parse_golden_set(data: bytes, reference: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
     """The payload's bytes as a set: shape only (the checks themselves are validated when evaluated)."""
     try:
-        doc = json.loads(data.decode("utf-8"))
+        doc = parse_json(data.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as error:
         raise GoldenSetError("not_json", "golden set payload is not JSON") from error
     if not isinstance(doc, dict) or doc.get("format") != GOLDEN_SET_FORMAT or doc.get("version") != GOLDEN_SET_VERSION or not isinstance(doc.get("setId"), str) or not isinstance(doc.get("cases"), list):

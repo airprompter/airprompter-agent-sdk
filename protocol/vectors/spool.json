@@ -11788,6 +11788,105 @@
       }
     },
     {
+      "name": "a number with a zero fraction is that integer: count 1.0, modelCalls 1.0 and a latency sum 10.0 pass as 1, 1 and 10",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "nowMs": 1789221790000,
+      "lines": [
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1.0,\"modelCalls\":1.0,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10.0},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0}}"
+      ],
+      "expected": {
+        "rows": [
+          {
+            "type": "window",
+            "v": 5,
+            "artifactId": "prm_support_triage",
+            "minute": "2026-09-12T14:03:00Z",
+            "instanceId": "i-7f3aQx9kLmN2pQ",
+            "instanceClass": "resident",
+            "tag": "support.triage",
+            "versionId": "ver_1",
+            "arm": "none",
+            "model": "gpt-5",
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "count": 1,
+            "modelCalls": 1,
+            "agentRun": 1,
+            "callsReportedRuns": 1,
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            },
+            "latencyMs": {
+              "buckets": [
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "sum": 10
+            },
+            "tokens": {
+              "input": 0,
+              "output": 0
+            },
+            "sdk": "agent-sdk-ts/0.1.0",
+            "tokensSq": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0,
+              "inputOutput": 0,
+              "inputCached": 0,
+              "cachedOutput": 0
+            }
+          }
+        ],
+        "invalid": [],
+        "skipped": [],
+        "stripped": []
+      }
+    },
+    {
+      "name": "NaN is not JSON: corruption, not a number",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "nowMs": 1789221790000,
+      "lines": [
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":NaN},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0}}"
+      ],
+      "expected": {
+        "rows": [],
+        "invalid": [
+          {
+            "line": 1,
+            "reason": "not_json"
+          }
+        ],
+        "skipped": [],
+        "stripped": []
+      }
+    },
+    {
       "name": "a row from another instance is corruption",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "nowMs": 1789221790000,

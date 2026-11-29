@@ -1,0 +1,99 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.50.0",
+    "zod": "4.6.7"
+  },
+  "kind": "model",
+  "note": "modelFor declines the release's model: the slot declines for the run (model_unresolved, logged once, one error row against that version) and the caller's own prompt and model run.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support-reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-4.1",
+        "tools": [
+          "lookup"
+        ]
+      }
+    ],
+    "slots": "support-reply",
+    "modelFor": {
+      "gpt-5": null
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ]
+      },
+      {
+        "content": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support-reply",
+        "kind": "passthrough",
+        "reason": "model_unresolved",
+        "versionId": "ver_a"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "The caller's own support prompt."
+        ],
+        "model": "gpt-4.1"
+      },
+      {
+        "system": [
+          "The caller's own support prompt."
+        ],
+        "model": "gpt-4.1"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support-reply",
+        "count": 1,
+        "modelCalls": 0,
+        "status": "error",
+        "errorClass": "model_unresolved"
+      }
+    ],
+    "events": {
+      "model_unresolved": {
+        "count": 1,
+        "fields": {
+          "adapter": "openai-agents",
+          "slot": "support-reply",
+          "model": "gpt-5"
+        }
+      }
+    },
+    "runCounters": {
+      "passthrough": {
+        "model_unresolved": 1
+      }
+    }
+  }
+}

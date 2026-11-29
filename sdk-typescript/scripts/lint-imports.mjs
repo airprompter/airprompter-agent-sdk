@@ -61,6 +61,7 @@ const ADAPTERS = {
   openai: ["openai"],
   anthropic: ["@anthropic-ai/sdk"],
   "ai-sdk": ["ai", "@ai-sdk/*"],
+  "openai-agents": ["@openai/agents"],
   langchain: ["langchain", "langchain/*", "@langchain/*", "zod"],
 };
 /** Not on the contract yet (AIR-2234): may still reach the runtime and core barrels. */

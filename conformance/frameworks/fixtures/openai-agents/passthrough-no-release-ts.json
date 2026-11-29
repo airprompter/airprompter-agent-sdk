@@ -1,0 +1,71 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.50.0",
+    "zod": "4.6.7"
+  },
+  "kind": "passthrough",
+  "note": "With nothing verified every call passes through: the request is byte for byte the one the SDK sends with no AirPrompter (the Runner's implicit gpt-5 settings included), and no window row is written.",
+  "release": null,
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-5",
+        "tools": [
+          "lookup"
+        ]
+      }
+    ],
+    "slots": "support-reply",
+    "baseline": true
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ]
+      },
+      {
+        "content": "Thanks for writing in."
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support-reply",
+        "kind": "passthrough",
+        "reason": "no_verified_release"
+      }
+    ],
+    "calls": [
+      {
+        "untouched": true,
+        "system": [
+          "The caller's own support prompt."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "untouched": true,
+        "system": [
+          "The caller's own support prompt."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [],
+    "runCounters": {
+      "passthrough": {
+        "no_verified_release": 1
+      }
+    }
+  }
+}

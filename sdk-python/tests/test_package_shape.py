@@ -290,6 +290,10 @@ PROMISE = {
         "litellm_metadata",
         "litellm_params",
     ],
+    "airprompter_agent.frameworks.openai_agents": [
+        "govern_agent",
+        "held_stream",
+    ],
     "airprompter_agent_otel.exporter": [
         "ExportResult",
         "Exporter",
@@ -463,7 +467,7 @@ def test_one_version_and_sdk_version_is_it_and_satellites_pin_the_agent_exactly(
     assert '"httpx>=0.27,<1"' in agent, "the agent bounds httpx below 1.0"
     for name in SATELLITES:
         assert "httpx" not in pyproject(name), f"{name} reaches HTTP through the SDK's Transport, never httpx itself"
-    for extra in ("kms", "vault", "keyring", "openai", "anthropic", "litellm"):
+    for extra in ("kms", "vault", "keyring", "openai", "anthropic", "litellm", "openai-agents"):
         assert f"\n{extra} = [" in agent, f"the {extra} extra lives on the one distribution"
     for name in SATELLITES:
         text = pyproject(name)

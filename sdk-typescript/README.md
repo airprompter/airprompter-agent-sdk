@@ -429,6 +429,7 @@ subpath, and no other subpath loads it.
 | Anthropic (`@anthropic-ai/sdk`) | `@airprompter/agent-sdk/frameworks/anthropic` | `const anthropic = instrument(new Anthropic(), ap, { slot: "support.reply" })` |
 | Vercel AI SDK (`ai`) | `@airprompter/agent-sdk/frameworks/ai-sdk` | `wrapLanguageModel({ model, middleware: airprompterMiddleware(ap, { slot: "support.reply" }) })` |
 | LangChain (`langchain`) | `@airprompter/agent-sdk/frameworks/langchain` | `createAgent({ model, tools, middleware: [airprompter(ap, { slots: "support-reply" })] })` (below) |
+| OpenAI Agents SDK (`@openai/agents`) | `@airprompter/agent-sdk/frameworks/openai-agents` | `const governed = governAgent(ap, triage, { slots: { triage: "triage", billing: "billing-reply" } })` (below) |
 
 ```ts
 import OpenAI from "openai";
@@ -551,6 +552,34 @@ await agent.invoke({ messages }, { context: { airprompter: { subject: userId, ta
 
 Inside `ap.run(...)`, the middleware joins that run and `ap.run` ends it. Two agents called inside one `ap.run`, each with its own slot, are one run under one reference. Finish the work inside it, draining a stream there too: anything still going after `ap.run` returns is not part of that run. Waiting for 1.0: several slots in one middleware, output checks on this path, `modelFor`, and Python LangChain.
 
+### OpenAI Agents SDK
+
+Govern the entry agent once. You get back a copy of it, and of every agent it can hand off to, whose model calls run on the approved prompt, model and settings of each agent's slot. Run it with your usual runner, inside `ap.run`:
+
+```ts
+import { Agent, run } from "@openai/agents";
+import { governAgent, heldStream } from "@airprompter/agent-sdk/frameworks/openai-agents";
+
+const billing = new Agent({ name: "billing", instructions: "Answer billing questions.", model: "gpt-5" });
+const triage = new Agent({ name: "triage", instructions: "Route the request.", model: "gpt-5", handoffs: [billing] });
+const governed = governAgent(ap, triage, { slots: { triage: "triage", billing: "billing-reply" } });
+
+const result = await ap.run({ subject: userId }, () => run(governed, message)); // one run, across every agent, tool and handoff
+const stream = await ap.run({ subject: userId }, (session) => heldStream(session, run(governed, message, { stream: true })));
+for await (const event of stream) { /* … */ } // still that one run
+```
+
+- **What it does.** Each copy gets a wrapped `Model`. On every model call it places the agent's slot (`slots` maps agent names, `default` allowed, or one string for every agent), replaces the system text with the approved text, runs the release's model (built by `modelProvider`, or `modelFor`) with the sealed temperature, top-p, output cap and reasoning effort, and measures usage. A stop sequence has no Responses parameter: it is reported once (`adapter_inference_unsupported`), never sent. Every agent the walk reaches is copied, mapped or not, so no path leads back to an original; handoff cycles are fine. Your agents, their `model` and their `handoffs` are never changed.
+- **One request is one run.** Inside `ap.run`, every agent, tool and handoff joins that run, with one step per agent name. With no run open, each model call is a one-call run (`run_scope_missing`, logged once). Nothing reads tracing, so measurement is the same with tracing off.
+- **Your hooks still fire.** Each copy passes its lifecycle events on to your original agent's listeners, and tool calls are counted from the same events.
+- **A custom model provider** you give your `Runner` goes in `modelProvider` too: the wrapped model never sees the Runner's config. A governed agent always runs its own model, so `RunConfig.model` no longer reaches it: an agent with no model of its own runs the provider's default model on a passthrough, not the run's. Give each agent its model. (In Python it is the other way round: `RunConfig.model` wins and runs ungoverned.)
+- **Your own prompt runs** when nothing can be served (nothing promoted, an unlock, a disable, a slot that is not in the release, an agent with no slot): the request goes to your model as the Runner built it, with the Runner's implicit settings for a named model when the agent sets none of its own, and nothing is measured. A model your provider cannot build fails with the provider's own error, as it would without AirPrompter. A release model the provider cannot build declines for the run (`model_unresolved`).
+- **Checkpoints.** The approved text is stripped from the provider data of every response and stream event, so a `RunState` you serialize never holds it. Your `callModelInputFilter` sees your own instructions, and an edit it makes to them does not reach a governed call.
+- **Streams.** `run(…, { stream: true })` returns before the first model call. Consume the stream inside `ap.run`, or return it through `heldStream(session, …)`, which holds the run until the stream completes. Returned without it, the run ends at once and the stream breaks into several runs. A held stream that nothing records on for `runIdleTimeoutMs` ends at the idle sweep, and records after that are dropped (`run_late_record`).
+- **Approvals.** A tool with `needsApproval` returns with `interruptions`. Open the run yourself so it stays open: `const session = ap.openRun(input); const out = await ap.withRun(session, () => run(governed, message));`, keep `session.runRef` if `out.interruptions.length`, else `session.end()`. Resume with `ap.openRun({ ...input, resume: ref })` and `RunState.fromString(governed, saved)`: in the same process before the sweep that is the same run; after it, or on another host, a new run with the same subject and arm.
+- **Agents as tools.** Govern first, then make the tool: `governAgent(ap, sub, opts).asTool(…)`. `sub.asTool()` on the original runs ungoverned and uncounted; a name in `slots` the walk never reaches is logged once (`slot_unreached`), the usual sign of that mistake.
+- **Limits.** A hosted tool (web search, file search) runs on the provider and fires no hook, so it is not counted. A failed function tool is an error only when it reports one of the SDK's fixed failure texts: a tool with its own `errorFunction` counts as a call, not an error. With tracing that includes data, the SDK records the system text it sent in its own spans, the approved text included; AirPrompter reads no trace and sends nothing there.
+
 ## Runs
 
 A run is one user request, across every model call, tool, step and prompt it uses. Each slot it uses stays on one approved version for the whole run, chosen at that slot's first `place`. The run counts once per slot, and once for the agent.
@@ -575,6 +604,7 @@ ap.explain(answer.runRef);                                   // which version, a
 - **Rows.** Nothing is written until the run ends: then one run row per slot, `agentRun` 1 on the first, and a `step` row per named step. See [telemetry](../docs/telemetry.md#runs-and-steps-from-a-run-session).
 - **Resume.** `ap.openRun({ resume: runRef })` returns the live run with that reference's id, or opens one with the same id. `run.end({ interrupted: true })` parks a run waiting for a person; a resume in the same process carries on as the same run and writes one row. A run resumed after the idle sweep (`runIdleTimeoutMs`, default 15 minutes) or on another host counts as a second run. With no `subject`, it keeps its arm, because the run id hashes the same.
 - **The sweep** ends a run nothing has touched for `runIdleTimeoutMs`, with the last model call's error class, else `interrupted`. Work inside `ap.withRun(run, fn)` (and `ap.run`) holds the run open, so a long tool does not end it. `stop()` ends open runs before the windows close.
+- **Work that outlives `ap.run`.** `run.hold()` defers the run's end until the function it returns is called (once; with `{ errorClass }` when the work failed). A hold is not a scope: the sweep still ends a run nothing records on, and a release after that does nothing. The OpenAI Agents adapter's `heldStream` is built on it.
 - **Nothing leaves.** Tag values, subjects, prompt text and output text never reach a row, a log line or the reference. `outputText` is read once for the slot's declared output checks and dropped.
 
 ## Module map

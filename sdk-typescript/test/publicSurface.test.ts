@@ -400,6 +400,15 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "LanguageModelLike",
     ],
   },
+  "@airprompter/agent-sdk/frameworks/openai-agents": {
+    values: [
+      "governAgent",
+      "heldStream",
+    ],
+    types: [
+      "GovernAgentOptions",
+    ],
+  },
   "@airprompter/agent-sdk/frameworks/langchain": {
     values: [
       "airprompter",

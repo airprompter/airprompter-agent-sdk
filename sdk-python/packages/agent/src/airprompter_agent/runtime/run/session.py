@@ -172,6 +172,12 @@ class Session:
         self._last_active_at = self._opened_at
         self._minted: Optional[str] = None
         self._open_scopes = 0
+        #: ``hold()``s not yet released: an ``end`` that arrives while one is out waits for the last release.
+        self._holds = 0
+        #: The deferred ``end``'s class, as a one-tuple (the class may be None); None when no end is waiting.
+        self._deferred_end: Optional[tuple[Optional[str]]] = None
+        #: The class a release reported (a stream's error): it decides the deferred end.
+        self._held_error: Optional[str] = None
         self._parked = False
         self._ended = False
         if input.tags:
@@ -347,8 +353,40 @@ class Session:
                 self._parked = True
                 self._touch()
                 return
-            chosen = error_class if error_class is not None else self._last_error_class
+            if self._holds > 0:
+                self._deferred_end = (error_class,)
+                self._touch()
+                return
+            chosen = self._held_error or (error_class if error_class is not None else self._last_error_class)
         self._finish(("error", chosen) if chosen else ("ok", None), self._host.now())
+
+    def hold(self) -> Callable[..., None]:
+        """Defer ``end`` until every hold is released, for work that outlives the block that opened the run: a stream
+        returned out of ``with ap.run(...)``. The returned function releases once, ``release(error_class=...)`` when the
+        work failed, and that class decides the run's; a later call does nothing. A hold is not a scope: the idle sweep
+        still ends a run nothing records on, and a release after that does nothing."""
+        with self._lock:
+            if self._ended:
+                return lambda error_class=None: None
+            self._holds += 1
+        released = [False]
+
+        def release(error_class: Optional[str] = None) -> None:
+            with self._lock:
+                if released[0]:
+                    return
+                released[0] = True
+                self._holds -= 1
+                if self._ended:
+                    return
+                if error_class:
+                    self._held_error = error_class
+                self._touch()
+                deferred, self._deferred_end = (self._deferred_end, None) if self._holds == 0 else (None, self._deferred_end)
+            if deferred is not None:
+                self.end(error_class=deferred[0])
+
+        return release
 
     # ---------------------------------------------------------------- the registry's side
 

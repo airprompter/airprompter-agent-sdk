@@ -6,8 +6,9 @@
 //   - `@airprompter/agent-sdk` alone: every subpath but the LangChain adapter
 //     imports, ESM and CommonJS, with no optional peer installed (the OpenAI,
 //     Anthropic and AI SDK adapters import nothing of their framework at run
-//     time); the LangChain adapter names the peer it is missing, and imports
-//     once that peer is there.
+//     time, and OpenAI Agents only at its first model call); the LangChain
+//     adapter names the peer it is missing, and imports once that peer is
+//     there.
 //   - each satellite beside it: exactly one copy of the SDK resolves, and the
 //     satellite's own import works, ESM and CommonJS.
 //   - a TypeScript `.cts` file under `module: Node16` type-checks against
@@ -42,6 +43,8 @@ const SDK_SUBPATHS = {
   "@airprompter/agent-sdk/frameworks/openai": ["instrument", "applyPlacement"],
   "@airprompter/agent-sdk/frameworks/anthropic": ["instrument", "applyPlacement"],
   "@airprompter/agent-sdk/frameworks/ai-sdk": ["airprompterMiddleware"],
+  // OpenAI Agents loads `@openai/agents` at its first model call, never at import.
+  "@airprompter/agent-sdk/frameworks/openai-agents": ["governAgent", "heldStream"],
   // No peers: the Steps core uses Node built-ins only, so it imports with the SDK alone.
   "@airprompter/agent-sdk/frameworks/steps": ["createAutomationClient", "usageFrom"],
 };

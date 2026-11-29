@@ -31,6 +31,7 @@ TypeScript, one package and four beside it, each on the same version:
 | `@airprompter/agent-sdk/frameworks/openai` | The OpenAI client adapter. |
 | `@airprompter/agent-sdk/frameworks/anthropic` | The Anthropic client adapter. |
 | `@airprompter/agent-sdk/frameworks/ai-sdk` | The AI SDK middleware. |
+| `@airprompter/agent-sdk/frameworks/openai-agents` | The OpenAI Agents SDK adapter: `governAgent`, `heldStream`. |
 | `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware. |
 | `@airprompter/agent-otel/exporter` | The spool as OTLP metrics, to any collector. |
 | `@airprompter/datastore-s3` | A `KvStore` over S3. |
@@ -55,6 +56,7 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_agent.frameworks.openai` | The openai client adapter, sync and async. |
 | `airprompter_agent.frameworks.anthropic` | The anthropic client adapter, sync and async. |
 | `airprompter_agent.frameworks.litellm` | The LiteLLM callback. |
+| `airprompter_agent.frameworks.openai_agents` | The OpenAI Agents SDK adapter: `govern_agent`, `held_stream`. |
 | `airprompter_agent_otel.exporter` | The spool as OTLP metrics, to any collector. |
 | `airprompter_datastore_s3` | A `KvStore` over S3. |
 | `airprompter_datastore_postgres` | A `KvStore` over Postgres. |

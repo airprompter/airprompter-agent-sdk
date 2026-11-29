@@ -1,0 +1,68 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.50.0",
+    "zod": "4.6.7"
+  },
+  "kind": "slot-typo",
+  "note": "A slot name the release does not have passes through untouched, logged once and counted once per run; no row.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-5"
+      }
+    ],
+    "slots": {
+      "support": "support.replly"
+    },
+    "baseline": true
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "untouched": true,
+        "system": [
+          "The caller's own support prompt."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [],
+    "events": {
+      "run_slot_not_in_release": {
+        "count": 1,
+        "fields": {
+          "slot": "support.replly"
+        }
+      }
+    },
+    "runCounters": {
+      "passthrough": {
+        "slot_not_in_release": 1
+      }
+    }
+  }
+}

@@ -97,6 +97,11 @@ export class Session implements RunSession {
   private lastActiveAt: number;
   private minted: string | undefined;
   private openScopes = 0;
+  /** `hold()`s not yet released: an `end` that arrives while one is out waits for the last release. */
+  private holds = 0;
+  private deferredEnd: { errorClass?: ErrorClass } | undefined;
+  /** The class a release reported (a stream's error): it decides the deferred end. */
+  private heldError: ErrorClass | null = null;
   private parked = false;
   private ended = false;
 
@@ -271,8 +276,32 @@ export class Session implements RunSession {
       this.touch();
       return;
     }
-    const errorClass = result.errorClass ?? this.lastErrorClass;
+    if (this.holds > 0) {
+      this.deferredEnd = result.errorClass ? { errorClass: result.errorClass } : {};
+      this.touch();
+      return;
+    }
+    const errorClass = this.heldError ?? result.errorClass ?? this.lastErrorClass;
     this.finish(errorClass ? { status: "error", errorClass } : { status: "ok", errorClass: null }, this.host.now());
+  }
+
+  hold(): (result?: { errorClass?: ErrorClass }) => void {
+    if (this.ended) return () => {};
+    this.holds += 1;
+    let released = false;
+    return (result = {}) => {
+      if (released) return;
+      released = true;
+      this.holds -= 1;
+      if (this.ended) return;
+      if (result.errorClass) this.heldError = result.errorClass;
+      this.touch();
+      if (this.holds === 0 && this.deferredEnd) {
+        const deferred = this.deferredEnd;
+        this.deferredEnd = undefined;
+        this.end(deferred);
+      }
+    };
   }
 
   /** The sweep's end, and `stop()`'s: the last record's class, else interrupted. An idle run's latency stops at its last activity. */

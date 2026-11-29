@@ -12,6 +12,12 @@ Additive, gated by a capability. A slot may carry ordered rules that serve anoth
 - Vectors: NEW `vectors/variants.json` (40 cases, `tools/gen_variant_vectors.mjs`, answers written by hand) and the conformance operation `resolveVariant` (`conformance/ADAPTER.md`); `vectors/manifest-verify.json` gains a digest case for a slot with variant rules and two carrier cases for variant pins. Four refused examples: variants without `variant_rules`, a `default` variantId, a variant pin with variants, an arm override with variants.
 - Vectors and examples carry `4.4.0`.
 
+Also in 4.4.0, every heartbeat report enum has a reader vector (AIR-2605; vectors only, no schema or capability change):
+
+- `README.md` › Versioning already says a reader takes an unknown report enum value as unknown, never as a refusal. Until now the vectors pinned that only for `refusal` and `applyState`, and the hosted reader refused a later `instanceClass`, `host.os`, `syncMode`, `storageProtection` or `applyPolicy` value, which costs the host its grant.
+- `vectors/heartbeat-readers.json` gains six cases, one per field (`applyPolicy.effective` and `applyPolicy.source` apart), each failing the writer schema and accepted by a reader.
+- A case may now carry `reads`: what the reader holds afterwards, by dotted path into the request (`"host.os": "unknown"`), with a known sibling read as itself. The six new cases, `a new refusal` and `a later applyState` carry it. A runner that only checks `reader` and `writerSchema` is unchanged.
+
 ## 4.3.0 · A refused root document is reported on its own, not as a refused release (AIR-2565)
 
 Additive. A heartbeat gains one optional member, so a 4.2 reader that strips unknown members reads the heartbeat as before.

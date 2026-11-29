@@ -166,7 +166,10 @@
         "refusal": "later_refusal"
       },
       "reader": "accepted",
-      "writerSchema": false
+      "writerSchema": false,
+      "reads": {
+        "refusal": "unknown"
+      }
     },
     {
       "name": "an unknown member in registration",
@@ -411,7 +414,517 @@
         }
       },
       "reader": "accepted",
-      "writerSchema": false
+      "writerSchema": false,
+      "reads": {
+        "applyState": "unknown"
+      }
+    },
+    {
+      "name": "a later instanceClass",
+      "document": {
+        "protocol": "4.4.0",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "later_class",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=4.0.0 <5.0.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "pinned"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "instanceClass": "unknown"
+      }
+    },
+    {
+      "name": "a later host.os",
+      "document": {
+        "protocol": "4.4.0",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=4.0.0 <5.0.0"
+        },
+        "host": {
+          "os": "later_os",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "pinned"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "host.os": "unknown",
+        "host.arch": "arm64"
+      }
+    },
+    {
+      "name": "a later syncMode",
+      "document": {
+        "protocol": "4.4.0",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=4.0.0 <5.0.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "later_mode",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "pinned"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "syncMode": "unknown"
+      }
+    },
+    {
+      "name": "a later storageProtection",
+      "document": {
+        "protocol": "4.4.0",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=4.0.0 <5.0.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "later_protection",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "pinned"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "storageProtection": "unknown"
+      }
+    },
+    {
+      "name": "a later applyPolicy.effective",
+      "document": {
+        "protocol": "4.4.0",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=4.0.0 <5.0.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "later_policy",
+          "source": "pinned"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "applyPolicy.effective": "unknown",
+        "applyPolicy.source": "pinned"
+      }
+    },
+    {
+      "name": "a later applyPolicy.source",
+      "document": {
+        "protocol": "4.4.0",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=4.0.0 <5.0.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "later_source"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "applyPolicy.effective": "unlock_required",
+        "applyPolicy.source": "unknown"
+      }
     },
     {
       "name": "a new runCounters family",

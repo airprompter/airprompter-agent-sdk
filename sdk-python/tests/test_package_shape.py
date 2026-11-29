@@ -283,6 +283,11 @@ PROMISE = {
         "apply_placement",
         "instrument",
     ],
+    "airprompter_agent.frameworks.langchain": [
+        "AirPrompterMiddleware",
+        "AirPrompterState",
+        "airprompter",
+    ],
     "airprompter_agent.frameworks.litellm": [
         "AirPrompterLiteLLMCallback",
         "LiteLLMRuntime",
@@ -515,19 +520,32 @@ def source_of(module: str) -> str:
     return spec.origin
 
 
+def imported(name: str):
+    """The module, or None for an adapter whose framework is not installed: it refuses to import, naming its extra
+    (LangChain's middleware subclasses LangChain's own base class). Its ``__all__`` is still read from the source."""
+    try:
+        return importlib.import_module(name)
+    except ImportError as error:
+        if "pip install 'airprompter-agent[" in str(error):
+            return None
+        raise
+
+
 def test_each_promised_module_lists_exactly_its_pinned_names_one_per_line():
     for name, expected in PROMISE.items():
         assert expected == sorted(expected), f"{name}: the pin is sorted"
         listed = all_of(source_of(name))
         assert listed == sorted(listed), f"{name}.__all__ is sorted"
         assert listed == expected, f"{name}.__all__ moved: a public name is a promise, so change PROMISE on purpose"
-        module = importlib.import_module(name)
+        module = imported(name)
+        if module is None:
+            continue
         assert list(module.__all__) == expected, f"{name}.__all__ at run time is the list as written (nothing appends to it)"
         assert not [n for n in expected if not hasattr(module, n)], f"{name} lists a name it does not have"
     # Small helpers stay internal: `core._util` is the distribution's own, and no satellite names it.
     helpers = {"b64url_decode", "b64url_encode", "fsync_dir", "iso_ms", "iso_seconds", "now_ms", "random_id", "check_condition"}
     for name in PROMISE:
-        assert not helpers & set(importlib.import_module(name).__all__), f"{name} lists an internal helper"
+        assert not helpers & set(all_of(source_of(name))), f"{name} lists an internal helper"
 
 
 def test_the_stability_page_promises_each_pinned_module_and_puts_the_contract_outside():

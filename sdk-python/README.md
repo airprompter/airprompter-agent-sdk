@@ -418,12 +418,13 @@ step served (`-1`: the arms' own weights) and `holdGated`.
 
 Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every adapter does the same job: it asks the
 run for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost.
-The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langgraph]`): nothing else imports it.
+The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`): nothing else imports it.
 
 | Framework | Import | One line |
 | --- | --- | --- |
 | `openai` (`OpenAI` / `AsyncOpenAI`) | `airprompter_agent.frameworks.openai` | `openai = instrument(OpenAI(), ap, slot="support.reply")` |
 | `anthropic` (`Anthropic` / `AsyncAnthropic`) | `airprompter_agent.frameworks.anthropic` | `anthropic = instrument(Anthropic(), ap, slot="support.reply")` |
+| LangChain (`create_agent`) | `airprompter_agent.frameworks.langchain` | `create_agent(model, tools, middleware=[airprompter(ap, slots="support.reply")])`, listed last |
 | LangGraph, a hand-built graph | `airprompter_agent.frameworks.langgraph` | `model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots="support.reply")` ([below](#langgraph)) |
 | LiteLLM | `airprompter_agent.frameworks.litellm` | inside `ap.run`: `measure_call(run, slot, lambda: litellm.completion(**litellm_params(placed), ...))`; outside: `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]` with `metadata=litellm_metadata(rendered)` |
 
@@ -475,6 +476,43 @@ method). Nothing guesses which prompt a call belongs to from its text. Every ada
 (`ADAPTER_EVENTS`), each with `adapter`, `slot` and `method`; pass the agent's clock as `now` when you replay recorded
 runs.
 
+### LangChain
+
+```python
+from langchain.agents import create_agent
+from airprompter_agent.frameworks.langchain import airprompter
+
+agent = create_agent(ChatOpenAI(model="gpt-5"), tools=tools, middleware=[airprompter(ap, slots="support.reply")])
+result = agent.invoke({"messages": messages}, context={"airprompter": {"subject": user_id}})
+ap.feedback(result["airprompter_run_ref"], {"thumbs": "up"})
+```
+
+One user request is one run however many model and tool calls it makes, and the whole run stays on one version. The
+run reference is in the result and in checkpoints under `airprompter_run_ref`, the one key the middleware writes
+(never prompt text). `slots` is one slot, or a map from each agent's `name` to its slot (`"default"` for the rest): an
+agent the map does not name passes through unmeasured, and the name is the run's step. A nested agent invoked in a
+tool, with the same middleware, joins the run; it never ends it.
+
+- **List it last in `middleware`.** The first entry is outermost: listed before `ModelFallbackMiddleware`, a fallback
+  model would receive the approved text, which the release never pinned to it. Listed last, it re-places on every
+  attempt, so a retry or a fallback runs the release's model.
+- **The run's input** comes from `context["airprompter"]` (`subject`, `tags`, `variables`; LangChain's `thread_id`
+  stands in for the subject's conversation). `input=lambda context, state: RunInput(...)` replaces it; it is read again
+  before each model call, so a tag a classifier step wrote to graph state reaches a later slot's variant rule.
+- **The model:** the release's model wins, built from yours where it can keep your key and endpoint (the same
+  provider, or your own gateway); another provider's model is built with `init_chat_model`, keyed from that provider's
+  environment. `model_for=lambda release_model_id, caller_model: ...` answers a chat model or an id; None declines. A
+  model that cannot be built leaves the request untouched (`model_unresolved`, one error row per run, logged once).
+- **The sealed settings** go on as `model_settings` (`temperature`, `top_p`, `max_tokens`, `stop`, `reasoning_effort`),
+  over your constructor's values.
+- **Use `ainvoke` with an async variable source.** Sync `invoke` runs sync sources only and starts no event loop: an
+  async one makes that slot pass through as `variables_unfilled`.
+- **Errors:** a provider error is raised as is (LangChain does not wrap it in Python) and reaches the row with its class
+  when the idle sweep ends the run; a retry that succeeds does not fail the run. A tool error ends exactly as it does
+  without AirPrompter and counts as a failed tool call.
+- **Interrupts:** a pause and a resume in the same process are one run. A resume after the idle sweep, or on another
+  host, is a new run on the same subject: it keeps its arm and counts again.
+
 **LiteLLM: the callback cannot measure a call made inside `ap.run`.** LiteLLM logs a call after it returns (on a
 thread pool, or a logging worker for async calls), usually after the run has ended, and an ended run takes no more
 records. Inside a run, measure the call where you make it:
@@ -513,7 +551,7 @@ To keep placing the text yourself, leave out `slot` and call inside `with ap.att
 or a gateway alias whose id is not the release's needs `model_for`, or nothing is measured.
 
 Tested against clients shaped like the real ones in CI, and held to the recorded conformance fixtures
-(`conformance/frameworks`) with the real `openai`, `anthropic` and `litellm` at their pinned versions in CI and at
+(`conformance/frameworks`) with the real `openai`, `anthropic`, `litellm` and `langchain` at their pinned versions in CI and at
 their newest releases weekly (`.github/workflows/wrap-latest.yml`; `WRAP_LIVE=1 python -m pytest
 tests/test_frameworks_live.py` locally). **Writing an adapter:** `airprompter_agent.frameworks.contract` is the contract (`acquire_run`,
 `choose_model`, `settings_for`, `measure_call` / `begin_measure`, `ADAPTER_EVENTS`, the run types); it is outside the
@@ -574,6 +612,6 @@ a `run_ref` minted there).
 | Apply control: update window (DST-safe), `on_staged` hook, Freeze precedence, heartbeat | ✓ | ✓ (`zoneinfo`) |
 | `observe()`: OpenAI / Anthropic / Bedrock usage, error classes | ✓ | ✓ + SDK objects, async variant |
 | Variable sources (`variables`, `needs()`, `status().variables`, fenced by the stricter trust, workflow steps) | ✓ (`renderAsync`) | ✓ (`render()` runs plain callables on threads; `render_async()` awaits coroutine functions) |
-| Framework adapters on one contract (`frameworks/contract`) | openai, Anthropic, Vercel AI SDK, LangChain | openai, anthropic (sync + async), LiteLLM callback |
+| Framework adapters on one contract (`frameworks/contract`) | openai, Anthropic, Vercel AI SDK, LangChain | openai, anthropic (sync + async), LiteLLM callback, LangChain (sync + async) |
 | Spool upload on hosts | `airprompterd` uploads every writer's segments under that writer's own report (T26); with no live daemon the runtime uploads its own (S5) | ✓ (`SpoolUploader`, `upload_now()`, `TelemetryOptions(upload=False)`) |
 | Serverless flush under the runtime's own grant (`flushTelemetry`, `requestUploadGrant`) | ✓, awaited before `invoke()` returns (S5) | ✓ (`flush_telemetry()`, `request_upload_grant()`, `TelemetryOptions(flush="background")` opt-out) |

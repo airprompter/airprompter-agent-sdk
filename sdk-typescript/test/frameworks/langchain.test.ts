@@ -490,3 +490,78 @@ test("a caller's own middleware keeps working beside it", async () => {
   assert.equal(calls, 1);
   await rows();
 });
+
+type Counted = WindowRow & { modelCalls: number; tools: { calls: number; errors: number } };
+
+for (const mode of ["invoke", "stream"] as const) {
+  test(`five model calls and four tools are one run, one runId, count 1, modelCalls 5, the approved text on all five (${mode})`, async () => {
+    const { ap, rows } = await host();
+    const { requests, fetch } = provider(fixture.recorded.turns);
+    const agent = createAgent({ model: chatModel(fetch, "gpt-5", mode === "stream" ? { streamUsage: true } : {}), tools: [lookup], systemPrompt: "own", middleware: [airprompter(ap, { slots: TAG })] });
+    let ref: unknown;
+    if (mode === "invoke") ref = ((await agent.invoke(ask())) as { airprompter_run_ref?: unknown }).airprompter_run_ref;
+    else for await (const chunk of await agent.stream(ask(), { streamMode: "values" } as never)) ref = (chunk as { airprompter_run_ref?: unknown }).airprompter_run_ref ?? ref;
+    assert.deepEqual(requests.map((request) => [request.model, request.system]), Array.from({ length: 5 }, () => ["gpt-5", ["Approved text."]]));
+    assert.equal(ap.explain(ref as string)?.length, 1, "one reference, one entry");
+    const [row, ...rest] = (await rows()) as Counted[];
+    assert.equal(rest.length, 0);
+    assert.deepEqual([row!.count, row!.agentRun, row!.modelCalls, row!.tools, row!.status], [1, 1, 5, { calls: 4, errors: 0 }, "ok"]);
+  });
+}
+
+test("two parallel invokes on one middleware instance are two runs", async () => {
+  const { ap, rows } = await host();
+  const { fetch } = provider([{ content: "ok" }]);
+  const agent = createAgent({ model: chatModel(fetch), tools: [], middleware: [airprompter(ap, { slots: TAG })] });
+  const results = await Promise.all(["a", "b"].map((subject) => agent.invoke(ask() as never, { context: { airprompter: { subject } } } as never)));
+  const refs = results.map((result) => (result as unknown as { airprompter_run_ref: string }).airprompter_run_ref);
+  assert.notEqual(refs[0], refs[1]);
+  assert.equal((await rows()).reduce((sum, row) => sum + row.count, 0), 2, "two runs");
+});
+
+test("a slot map sends each agent name to its slot, the name is the step, and an unmapped nested agent passes through unmeasured", async () => {
+  const { ap, events } = await host();
+  const { requests, fetch } = provider([{ toolCalls: ["ask_helper"] }, { content: "helped" }, { content: "sent" }]);
+  const middleware = airprompter(ap, { slots: { triage: TAG } });
+  const helper = createAgent({ model: chatModel(fetch), tools: [], systemPrompt: "The helper's own prompt.", name: "helper", middleware: [middleware] });
+  const askHelper = tool(async () => String((await helper.invoke(ask("x"))).messages.at(-1)?.content), { name: "ask_helper", description: "ask", schema: z.object({}) });
+  await createAgent({ model: chatModel(fetch), tools: [askHelper], systemPrompt: "own", name: "triage", middleware: [middleware] }).invoke(ask());
+  assert.deepEqual(requests.map((request) => request.system), [["Approved text."], ["The helper's own prompt."], ["Approved text."]]);
+  assert.equal(events.filter((event) => event.event === "run_step_unmapped" && event.name === "helper").length, 1);
+  await ap.stop();
+  const written = ap.drainMemorySink() as Array<Record<string, unknown>>;
+  const window = written.find((row) => row.type === "window" && (row.count as number) > 0) as unknown as Counted;
+  assert.deepEqual([window.modelCalls, window.tools], [2, { calls: 1, errors: 0 }]);
+  assert.ok(written.some((row) => row.type === "step" && row.step === "triage"), "the agent's name is the step");
+});
+
+test("a late tag: input reads graph state before the placement, so the slot's audience rule sees it", async () => {
+  const { ap, plane, rows } = await host({ promote: false });
+  const a = plane.slot({ tag: TAG, text: "Version A", versionId: "ver_a", model: "gpt-5", variables: [] });
+  const b = plane.slot({ tag: TAG, text: "Version B", versionId: "ver_b", model: "gpt-5", variables: [] });
+  const audience = { audienceId: "aud_AAAAAAAAAAAAAAAAAAAAAA", selector: { mode: "when" as const, when: { key: "intent", is: "billing" } } };
+  plane.promote([a], { experiments: [{ experimentId: "exp_1", tag: TAG, salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", audience, arms: [
+    { arm: "control", weightBps: 0, releaseDigest: releaseDigest([a]), overrides: [] },
+    { arm: "candidate", weightBps: 10_000, releaseDigest: releaseDigest([b]), overrides: [b] },
+  ] }], observations: [{ ...audience, tag: TAG, observeFrom: "2026-01-01T00:00:00Z" }] } as never);
+  await ap.syncNow();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  const intent = z.object({ intent: z.string().optional() });
+  const input = (_context: unknown, state: Record<string, unknown>) => ({ subject: "ann", ...(typeof state.intent === "string" ? { tags: { intent: state.intent } } : {}) });
+  const agent = createAgent({ model: chatModel(fetch), tools: [], stateSchema: intent, middleware: [airprompter(ap, { slots: TAG, input, stateSchema: intent })] });
+  await agent.invoke({ ...ask(), intent: "billing" } as never);
+  await agent.invoke(ask() as never);
+  assert.deepEqual(requests.map((request) => request.system), [["Version B"], ["Version A"]]);
+  await rows();
+});
+
+test("an approval interrupt fires after afterModel: the checkpoint already holds the grown reference", async () => {
+  const { ap, rows } = await host();
+  const { fetch } = provider([{ toolCalls: ["lookup"] }, { content: "done" }]);
+  const agent = createAgent({ model: chatModel(fetch), tools: [lookup], checkpointer: new MemorySaver(), middleware: [humanInTheLoopMiddleware({ interruptOn: { lookup: true } } as never) as never, airprompter(ap, { slots: TAG })] });
+  const config = { configurable: { thread_id: "t-grown" } };
+  await agent.invoke(ask() as never, config as never);
+  const saved = ((await agent.getState(config as never)) as unknown as { values: unknown }).values as { airprompter_run_ref?: string };
+  assert.equal(ap.explain(saved.airprompter_run_ref!)?.length, 1, "the reference saved before the interrupt names the slot");
+  await rows();
+});

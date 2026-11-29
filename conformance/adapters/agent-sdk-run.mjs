@@ -343,9 +343,12 @@ async function sessionScenario({ agent, bundle, variableSources, steps }) {
 
 export const STEP_API = "https://api.airprompter.com";
 
-function stepOrigin({ agent, bundle }) {
-  const contents = bundle?.encryption?.contents;
-  if (!contents) throw new Error("a step fixture needs a release: the step pulls it from AirPrompter");
+function stepOrigin({ agent, bundle, bundles = {} }) {
+  const contentsOf = (sealed, name) => {
+    const contents = sealed?.encryption?.contents;
+    if (!contents) throw new Error(name ? `release ${name} is not sealed` : "a step fixture needs a release: the step pulls it from AirPrompter");
+    return contents;
+  };
   const scope = { organizationId: agent.organizationId, agentId: agent.agentId, target: agent.target };
   // The Update key is the run-reference secret: the Steps client keys its run references by it, so the harness
   // parses what the step minted with the fixture agent's key.
@@ -353,15 +356,31 @@ function stepOrigin({ agent, bundle }) {
   const plane = new testing.FakeControlPlane(scope, updateKey);
   plane.grantBaseUrl = STEP_API;
   const inner = plane.fetch();
-  const manifest = Buffer.from(JSON.stringify(contents.manifest), "utf8");
-  const etag = `"${contents.manifest.payload.releaseDigest}"`;
-  const payloads = new Map(contents.payloads.map((p) => [p.contentHash, Buffer.from(p.bytes, "base64url")]));
+  // AIR-2406: what AirPrompter serves can move to a later generation (`publish`), and AirPrompter can stop answering
+  // (`setReachable(false)`: every request fails as a network error, the upload included). Every payload of every
+  // generation stays fetchable by its hash, as the service keeps them.
+  let contents = contentsOf(bundle);
+  let manifest = null;
+  let etag = null;
+  const serve = (next) => {
+    contents = next;
+    manifest = Buffer.from(JSON.stringify(contents.manifest), "utf8");
+    etag = `"${contents.manifest.payload.releaseDigest}:${contents.manifest.payload.generation}"`;
+  };
+  serve(contents);
+  const payloads = new Map();
+  for (const sealed of [contents, ...Object.entries(bundles).map(([name, b]) => contentsOf(b, name))]) for (const p of sealed.payloads) payloads.set(p.contentHash, Buffer.from(p.bytes, "base64url"));
+  let reachable = true;
   const requests = [];
   const answer = (status, body = null, headers = {}) => new Response(status === 204 || status === 304 ? null : body, { status, headers });
   const authorized = (init) => (init?.headers?.authorization ?? init?.headers?.Authorization) === `Bearer ${updateKey}`;
   const fetch = async (input, init) => {
     const url = String(input?.url ?? input);
     const parsed = new URL(url);
+    if (!reachable) {
+      requests.push(`${init?.method ?? "GET"} ${parsed.origin}${parsed.pathname} (unreachable)`);
+      throw new TypeError("fetch failed");
+    }
     requests.push(`${init?.method ?? "GET"} ${parsed.origin}${parsed.pathname}`);
     if (/^\/roots\/[a-z]+\/root\.json$/.test(parsed.pathname)) return answer(200, JSON.stringify(contents.keySet), { "content-type": "application/json" });
     const manifestAt = /^\/v1\/agents\/([^/]+)\/targets\/([^/]+)\/manifest$/.exec(parsed.pathname);
@@ -379,11 +398,20 @@ function stepOrigin({ agent, bundle }) {
     const reply = await inner(url, { ...init, headers: Object.fromEntries(new Headers(init?.headers ?? {}).entries()) });
     return answer(reply.status, Buffer.from(await reply.arrayBuffer()), Object.fromEntries(reply.headerEntries ?? []));
   };
+  /** Serve the fixture's named release (sealed by the harness as a later generation) from now on. */
+  const publish = (name) => {
+    if (!bundles[name]) throw new Error(`the fixture has no release ${name} to publish`);
+    serve(contentsOf(bundles[name], name));
+  };
+  /** AirPrompter answers (true) or every request fails as a network error (false). */
+  const setReachable = (value) => {
+    reachable = Boolean(value);
+  };
   /** Every row the steps uploaded, in order, as objects and as the uploaded lines. */
   const rows = () => [...plane.objects.values()].flatMap((bytes) => bytes.toString("utf8").split("\n").filter(Boolean));
   /** Each step agent's run counters, from the last heartbeat its instance sent (an instance lives one call). */
   const runCounters = () => [...new Map(plane.heartbeats.map((body) => [body.instanceId, body.runCounters])).values()];
-  return { baseUrl: STEP_API, fetch, updateKey, scope, rootPublicJwk: agent.rootPublicJwk, requests, rows, runCounters };
+  return { baseUrl: STEP_API, fetch, updateKey, scope, rootPublicJwk: agent.rootPublicJwk, requests, rows, runCounters, publish, setReachable };
 }
 
 /** A step origin's uploaded rows and run counters into the case's output, beside the agents' own. */
@@ -417,7 +445,7 @@ export function placementsOf(log) {
   return out;
 }
 
-async function driveRun({ fixture, bundle, agent, package: pkg, packages = [], home = null }) {
+async function driveRun({ fixture, bundle, bundles = {}, agent, package: pkg, packages = [], home = null }) {
   const path = join(driversDir, `${fixture.framework}.mjs`);
   if (!existsSync(path)) throw Object.assign(new Error(`no TypeScript driver for ${fixture.framework} (frameworks/drivers/${fixture.framework}.mjs)`), { reason: "no_driver" });
   const driver = await import(pathToFileURL(path).href);
@@ -433,10 +461,12 @@ async function driveRun({ fixture, bundle, agent, package: pkg, packages = [], h
   const host = {
     /**
      * AIR-2559: the AirPrompter a no-code step pulls the fixture's release from and reports to: `{ baseUrl, fetch,
-     * updateKey, scope, rootPublicJwk, requests }`. What the steps upload is collected with the agents' rows.
+     * updateKey, scope, rootPublicJwk, requests, publish(name), setReachable(bool) }`. What the steps upload is
+     * collected with the agents' rows. AIR-2406: `publish` serves one of the fixture's named `releases` (sealed by the
+     * harness as later generations, `bundles`), and `setReachable(false)` makes every request a network error.
      */
     airprompter() {
-      const origin = stepOrigin({ agent, bundle });
+      const origin = stepOrigin({ agent, bundle, bundles });
       origins.push(origin);
       return origin;
     },

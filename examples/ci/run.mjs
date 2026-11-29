@@ -50,15 +50,19 @@ const RUN_TIMEOUT_MS = 120_000;
 /**
  * Every example the job runs, and the slot it serves. `toolsCounted: false` marks an adapter that wraps the model and
  * not the tools (the AI SDK's middleware): its run row counts no tools and says so (`toolsReported: false`), as its
- * conformance fixture records.
+ * conformance fixture records. `env` is what the job sets from outside for that framework: the OpenAI Agents SDK
+ * uploads traces to api.openai.com, past `OPENAI_BASE_URL`, so the job turns tracing off there to keep every call on
+ * the fake.
  */
 const EXAMPLES = {
   "langchain-typescript": { runner: "node", slot: "support.reply", prompt: "support/reply.md" },
   "ai-sdk": { runner: "node", slot: "support.reply", prompt: "support/reply.md", toolsCounted: false },
   "langgraph-typescript": { runner: "node", slot: "support.reply", prompt: "support/reply.md" },
   "mastra": { runner: "node", slot: "support.reply", prompt: "support/reply.md" },
+  "openai-agents-typescript": { runner: "node", slot: "support.reply", prompt: "support/reply.md", env: { OPENAI_AGENTS_DISABLE_TRACING: "1" } },
   "langchain-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md" },
   "langgraph-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md" },
+  "openai-agents-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md", env: { OPENAI_AGENTS_DISABLE_TRACING: "1" } },
 };
 /** Folders in examples/ that are not framework examples, so the job never runs them. */
 const NOT_EXAMPLES = new Set(["ci", "prompts", "python-worker", "spool-writer", "conformance-adapter"]);
@@ -193,7 +197,7 @@ function pyprojectDependencies(text) {
   return [...block[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 /** `airprompter-agent[langchain]==1.0.0rc5` as its parts; null for another distribution. */
-const ourPin = (dependency) => /^(airprompter-agent(?:-[a-z]+)?)(\[[a-z,]+\])?==(.+)$/.exec(dependency);
+const ourPin = (dependency) => /^(airprompter-agent(?:-[a-z]+)?)(\[[a-z0-9,-]+\])?==(.+)$/.exec(dependency);
 /** `1.0.0-rc.5` as PEP 440 writes it, `1.0.0rc5`. */
 const pep440 = (version) => version.replace(/^(\d+\.\d+\.\d+)-(alpha|beta|rc)\.(\d+)$/, (_, base, label, n) => `${base}${{ alpha: "a", beta: "b", rc: "rc" }[label]}${n}`);
 const venvPython = (dir) => (process.platform === "win32" ? join(dir, ".venv", "Scripts", "python.exe") : join(dir, ".venv", "bin", "python"));
@@ -261,6 +265,7 @@ const RUNNERS = {
         if (pin[3] !== pep440(version)) throw new Error(`pyproject.toml pins ${dependency}, but this commit's SDK is ${pep440(version)}: run (cd sdk-python && python tools/version_lockstep.py --set ${version})`);
         local.push(`${wheel}${pin[2] ?? ""}`);
       }
+      if (!dependencies.some((dependency) => ourPin(dependency))) throw new Error(`pyproject.toml pins no airprompter-agent exactly: ${dependencies.join(", ")}`);
       writeFileSync(path, text);
       sh(python, ["-m", "venv", join(dir, ".venv")], dir);
       const pip = [venvPython(dir), "-m", "pip"];
@@ -443,6 +448,7 @@ try {
           XDG_STATE_HOME: join(work, `state-${name}`),
           OPENAI_BASE_URL: `${provider.url}/v1`,
           OPENAI_API_KEY: "fake-provider-key",
+          ...example.env,
         }));
       } finally {
         await provider.close();

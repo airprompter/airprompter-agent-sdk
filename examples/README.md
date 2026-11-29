@@ -19,12 +19,13 @@ agent.
 | [`langgraph-python/`](langgraph-python/) | LangGraph (`langgraph`), a hand-built graph | `airprompter_chat_model(ap, model, slots=…)` as the model node's chat model |
 | [`ai-sdk/`](ai-sdk/) | Vercel AI SDK (`ai`) | `airprompterMiddleware(ap, { slot })` in `wrapLanguageModel` |
 | [`mastra/`](mastra/) | Mastra (`@mastra/core`) | `airprompterProcessor(ap, { slots })` in an `Agent`'s processor lists |
+| [`openai-agents-typescript/`](openai-agents-typescript/) | OpenAI Agents SDK (`@openai/agents`) | `governAgent(ap, agent, { slots })`, run with `run` |
+| [`openai-agents-python/`](openai-agents-python/) | OpenAI Agents SDK (`openai-agents`) | `govern_agent(ap, agent, slots=…)`, run with `Runner` |
 
-More frameworks get an example once their adapter is merged:
+One more framework gets an example once its adapter is merged:
 
 | Folder | Framework | Waits for |
 | -- | -- | -- |
-| `openai-agents-typescript/`, `openai-agents-python/` | OpenAI Agents SDK, across a handoff | the OpenAI Agents adapter |
 | `pydantic-ai/` | Pydantic AI | the Pydantic AI capability |
 
 Zapier and n8n are no-code platforms, not code frameworks: their steps are
@@ -71,8 +72,9 @@ An adapter merged after the newest release is in the pin but not yet on
 npm or PyPI: the pinned release installs, without the adapter the example
 imports. Until the next release ships it (`--published` skips that example
 with a warning saying so), run it from a clone with `node
-examples/ci/run.mjs <example>`. On `main` today that is LangGraph, Mastra
-and the Python LangChain example, whose adapters came after `1.0.0-rc.5`.
+examples/ci/run.mjs <example>`. On `main` today that is LangGraph, Mastra,
+the OpenAI Agents SDK and the Python LangChain example, whose adapters came
+after `1.0.0-rc.5`.
 
 The examples ship no lockfile for the same reason: a lockfile cannot
 resolve a version before it is on npm. The framework packages are pinned

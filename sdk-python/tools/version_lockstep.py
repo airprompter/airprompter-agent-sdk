@@ -31,7 +31,7 @@ DOCS = [ROOT.parent / "README.md", *(ROOT / name / "README.md" for name in PACKA
 EXAMPLES = sorted((ROOT.parent.parent / "examples").glob("*/pyproject.toml"))
 VERSION_LINE = re.compile(r'^version = "([^"]+)"$', re.M)
 #: A dependency on one of ours: ``"airprompter-agent==1.0.0rc5"`` or ``"airprompter-agent>=1.0.0,<2"``, extras allowed.
-PIN = re.compile(r'"(airprompter-agent(?:-[a-z]+)?)(\[[a-z,]+\])?(==[^"]+|>=[^",]+,<[^"]+)"')
+PIN = re.compile(r'"(airprompter-agent(?:-[a-z]+)?)(\[[a-z0-9,-]+\])?(==[^"]+|>=[^",]+,<[^"]+)"')
 STATUS = re.compile(r'"Development Status :: [^"]+"')
 RC_BLOCK = re.compile(r"<!-- release-candidate -->.*?<!-- /release-candidate -->\n?", re.S)
 NPM_PRERELEASE = re.compile(r"^(\d+\.\d+\.\d+)-(alpha|beta|rc)\.(\d+)$")
@@ -104,6 +104,8 @@ def main() -> int:
     if expect and version != expect:
         problems.append(f"the tag says {expect}; the distributions say {version}")
     for path in EXAMPLES:
+        if not PIN.search(path.read_text()):
+            problems.append(f"examples/{path.parent.name} pins no airprompter-agent")
         for pin in PIN.finditer(path.read_text()):
             if version and pin.group(3) != f"=={version}":
                 problems.append(f"examples/{path.parent.name} pins {pin.group(1)}{pin.group(3)}; the lockstep version is {version} (--set moves it)")

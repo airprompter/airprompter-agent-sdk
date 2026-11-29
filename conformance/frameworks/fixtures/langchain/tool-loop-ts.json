@@ -1,7 +1,7 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.6.8",
   "kind": "tool-loop",
   "note": "S0's fixture on this schema. createAgent over ChatOpenAI and a recorded fetch: five model calls and four tools are one run with the release's text and model on every request.",
   "release": { "slots": [{ "tag": "support-reply", "text": "You answer support tickets for Acme.", "versionId": "ver_a", "model": "gpt-5" }] },

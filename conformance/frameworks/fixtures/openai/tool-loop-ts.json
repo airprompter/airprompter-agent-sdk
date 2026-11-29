@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "tool-loop",
   "note": "Five model calls and four tools in the application's own loop are one run, every call on the release's text and model. A direct client sees the tool loop as model calls only, so the row counts no tools and says so (toolsReported false).",
   "release": {

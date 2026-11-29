@@ -550,7 +550,7 @@
       }
     },
     "slot": {
-      "description": "One pinned slot. These members, sorted by `tag`, are exactly the release digest input (canonical-json.md); `modelRequired` is part of it only when true, `outputChecks`, `goldenSet` and `inference` only when present. `requires`, when present, is in the digest input too.",
+      "description": "One pinned slot. These members, sorted by `tag`, are exactly the release digest input (canonical-json.md); `modelRequired` is part of it only when true, `outputChecks`, `goldenSet` and `inference` only when present. `requires`, when present, is in the digest input too. `variants` (4.4.0), when present, is in the digest input too, each pin projected as a slot.",
       "oneOf": [
         {
           "type": "object",
@@ -636,6 +636,15 @@
               "items": {
                 "$ref": "#/$defs/step"
               }
+            },
+            "variants": {
+              "description": "4.4.0 (`variant_rules`): rules evaluated in order at a run's first place of this slot against the run's merged tags; the first match serves its `pin` for the rest of the run, no match serves this slot (audiences.md › Variant rules). Top-level slots only: an arm override and a variant's pin carry none. In the digest input only when present, in this order. A manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "$ref": "#/$defs/slotVariant"
+              }
             }
           },
           "if": {
@@ -691,6 +700,47 @@
         }
       ]
     },
+    "slotVariant": {
+      "description": "4.4.0: one variant rule. `variantId` is unique within its slot and never `default` (which names the slot's own pin); `pin` has the slot's `tag` and `kind` (validAudienceManifest checks both, and the uniqueness). A `when` a reader cannot read is not malformed: that reader stops at the rule and serves the slot's own pin.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variantId",
+        "when",
+        "pin"
+      ],
+      "properties": {
+        "variantId": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,32}$",
+          "not": {
+            "const": "default"
+          }
+        },
+        "when": {
+          "$ref": "#/$defs/audienceCondition"
+        },
+        "pin": {
+          "$ref": "#/$defs/pinnedSlot"
+        }
+      }
+    },
+    "pinnedSlot": {
+      "description": "A slot entry that carries no `variants`: an arm override, or a variant's pin (4.4.0).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/slot"
+        },
+        {
+          "not": {
+            "type": "object",
+            "required": [
+              "variants"
+            ]
+          }
+        }
+      ]
+    },
     "arm": {
       "type": "object",
       "additionalProperties": false,
@@ -721,7 +771,7 @@
           "type": "array",
           "maxItems": 200,
           "items": {
-            "$ref": "#/$defs/slot"
+            "$ref": "#/$defs/pinnedSlot"
           }
         }
       }
@@ -1111,7 +1161,42 @@
           },
           "description": "Optional. The audiences observed on this release; an experiment naming an audience finds its observation here."
         }
-      }
+      },
+      "allOf": [
+        {
+          "description": "4.4.0: a manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`, so a reader that cannot read rules refuses it rather than serving every segment the slot's own pin.",
+          "if": {
+            "type": "object",
+            "required": [
+              "slots"
+            ],
+            "properties": {
+              "slots": {
+                "type": "array",
+                "contains": {
+                  "type": "object",
+                  "required": [
+                    "variants"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "requiredCapabilities"
+            ],
+            "properties": {
+              "requiredCapabilities": {
+                "type": "array",
+                "contains": {
+                  "const": "variant_rules"
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "signature": {
       "type": "object",

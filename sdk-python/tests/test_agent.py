@@ -211,8 +211,8 @@ def test_a_refused_key_names_the_host_it_was_sent_to_never_the_key(state_dir):
         served = start(plane, other, logger=events.append)
         plane.heartbeat_refusal = {"status": 400, "code": None}
         served.heartbeat_now()
-        [refused] = [e for e in events if e.get("event") == "heartbeat_refused"]
-        assert refused["httpStatus"] == 400 and "host" not in refused
+        refused = [e for e in events if e.get("event") == "heartbeat_refused"]  # the resident beat may land here too
+        assert refused and all(e["httpStatus"] == 400 and "host" not in e for e in refused), refused
         served.stop()
     finally:
         shutil.rmtree(other, ignore_errors=True)
@@ -602,7 +602,7 @@ def test_targeted_broadcast_names_only_and_late_feedback(state_dir):
         with ap.attribute(step):
             assert current_attribution().artifact_id == rendered.artifact_id and current_attribution().audience_ids == rendered.audience_ids and current_attribution().run_minute == rendered.run_minute
         heartbeat = ap.heartbeat_body()
-        assert heartbeat["protocol"] == PROTOCOL_VERSION and heartbeat["capabilities"] == ["rollout_hold"]
+        assert heartbeat["protocol"] == PROTOCOL_VERSION and heartbeat["capabilities"] == ["rollout_hold", "variant_rules"]
         assert heartbeat["registration"]["tagKeys"] == ["device_id","region"]
         assert "private-device-042" not in json.dumps(heartbeat) and "secret-west" not in json.dumps(heartbeat)
         ap.set_tags({"device_id":"private-device-043"})
@@ -641,7 +641,7 @@ def test_audience_registration_stays_bounded_without_limiting_prompt_serving(sta
             tag = "support.reply" if index == 0 else f"prompt.slot{index:02d}"
             assert ap.prompt(tag, display_name=f"Prompt {index}").render().text == f"Text {index}"
         first_heartbeat = plane.heartbeats[0]
-        assert first_heartbeat["protocol"] == PROTOCOL_VERSION and first_heartbeat["capabilities"] == ["rollout_hold"]
+        assert first_heartbeat["protocol"] == PROTOCOL_VERSION and first_heartbeat["capabilities"] == ["rollout_hold", "variant_rules"]
         assert first_heartbeat["runCounters"] == {"passthrough": {}}
         assert "registration" in first_heartbeat, "registration rides every heartbeat"
         registration = ap.heartbeat_body()["registration"]

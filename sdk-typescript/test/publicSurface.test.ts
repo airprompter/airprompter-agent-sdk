@@ -16,7 +16,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
-import ts from "typescript";
+import ts from "typescript-api";
 
 const root = process.cwd();
 const sdk = join(root, "packages", "sdk");
@@ -128,6 +128,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "rampWeightsAt",
       "releaseDigest",
       "renderTemplate",
+      "resolveVariant",
       "runGoldenSet",
       "sha256Prefixed",
       "subjectHash",
@@ -202,6 +203,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "ReleaseReader",
       "ReleaseSlot",
       "RenderInput",
+      "ResolvedVariant",
       "RolloutHold",
       "RootKeyEntry",
       "RootMetadata",
@@ -216,6 +218,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "SlotInference",
       "SlotStep",
       "SlotVariable",
+      "SlotVariant",
       "SpoolRow",
       "StepRow",
       "StepTotals",

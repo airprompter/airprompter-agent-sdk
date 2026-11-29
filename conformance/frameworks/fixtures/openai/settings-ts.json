@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "settings",
   "note": "The release's sealed inference reaches the call in the provider's own key names, exactly, over the caller's own temperature.",
   "release": {

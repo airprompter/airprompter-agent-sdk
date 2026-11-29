@@ -1,7 +1,7 @@
 {
   "framework": "anthropic",
   "language": "ts",
-  "frameworkVersion": "0.129.0",
+  "frameworkVersion": "1.14.0",
   "kind": "handoff",
   "note": "Two instrumented clients on two slots in one ap.run, the reply slot under an experiment: one run, one reference with two entries, two run rows whose agentRun sums to 1, and feedback on the reference reaches both arms.",
   "release": {

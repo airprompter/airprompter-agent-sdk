@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "streaming",
   "note": "A streamed call with no ap.run: the adapter owns a one-call run, which ends when the stream ends.",
   "release": {

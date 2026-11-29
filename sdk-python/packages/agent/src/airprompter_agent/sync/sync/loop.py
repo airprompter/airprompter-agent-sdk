@@ -22,7 +22,7 @@ import random
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-from airprompter_agent.core import HoldObservation, RolloutHold, instant, parse_rollout_holds, servable_experiments, servable_slots
+from airprompter_agent.core import HoldObservation, RolloutHold, instant, parse_rollout_holds, servable_pins
 from airprompter_agent.core import Verdict, referenced_payloads, verify_manifest, verify_root_metadata
 from ..store.slot_store import LoadedSlot, SlotStore
 from airprompter_agent.core import SyncClient
@@ -49,15 +49,11 @@ class SyncPassOutput:
 
 
 def required_models_missing(payload: Mapping[str, Any], catalog: Optional[Sequence[str]]) -> list[str]:
-    """The required models of a payload (its servable slots and their arm overrides) the declared catalog lacks; empty when nothing was declared."""
+    """The required models of a payload (its servable slots, their variant pins and arm overrides) the declared catalog lacks; empty when nothing was declared."""
     if catalog is None:
         return []
     declared = set(catalog)
-    slots = list(servable_slots(payload))
-    for experiment in servable_experiments(payload):
-        for arm in experiment.get("arms", []):
-            slots.extend(arm.get("overrides", []))
-    return sorted({slot["model"] for slot in slots if slot.get("modelRequired") is True and slot["model"] not in declared})
+    return sorted({slot["model"] for slot, _arm in servable_pins(payload) if slot.get("modelRequired") is True and slot["model"] not in declared})
 
 
 def _is_stranded(active: Optional[LoadedSlot]) -> bool:

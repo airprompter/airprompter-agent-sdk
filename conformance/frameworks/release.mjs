@@ -9,7 +9,7 @@
 //   adapter: root = { pinned: sealer.rootPublicJwk }, then applyBundle(bundle)
 //
 // A release (`vector.schema.json#/$defs/release`):
-//   { slots: [{ tag, text, versionId?, model?, variables?, inference?, steps? }],
+//   { slots: [{ tag, text, versionId?, model?, variables?, inference?, steps?, variants?: [{ variantId, when, pin: slot }] }],
 //     experiments?: [{ experimentId, tag, salt, subjectKey?, audience?, ramp?, arms: [{ arm, weightBps, overrides?: [slot] }] }],
 //     observations?, directives?, applyPolicy? }
 
@@ -60,6 +60,8 @@ function manifestSlot(spec, payloads) {
     model: spec.model ?? "claude-sonnet-5",
     variables: spec.variables ?? [],
     ...(spec.inference ? { inference: spec.inference } : {}),
+    // 4.4.0: variant rules, each pin sealed as a slot of its own (its payload added too).
+    ...(spec.variants ? { variants: spec.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: manifestSlot(rule.pin, payloads) })) } : {}),
   };
   if (spec.steps) {
     slot.steps = spec.steps.map((step, index) => {
@@ -120,6 +122,8 @@ export function newSealer(scope, { hostedEnvironment = "prod" } = {}) {
         applyPolicy: release.applyPolicy ?? "auto",
         requireCountersign: false,
         slots,
+        // A slot with variant rules asks for `variant_rules`, as AirPrompter's manifest writer does.
+        ...(slots.some((slot) => slot.variants) ? { requiredCapabilities: ["variant_rules"] } : {}),
         ...(release.observations ? { observations: release.observations } : {}),
         ...(experiments.length ? { experiments } : {}),
         directives: (release.directives ?? []).map((directive) => ({ issuedAt: iso(nowMs), ...directive })),

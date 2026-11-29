@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "model",
   "note": "The caller names the release's own model: it stays, and the approved text goes with it.",
   "release": {

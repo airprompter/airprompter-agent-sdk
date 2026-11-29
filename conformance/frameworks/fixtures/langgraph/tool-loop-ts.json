@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.7.5",
   "packages": {
-    "@langchain/core": "1.3.4",
-    "@langchain/openai": "1.8.0"
+    "@langchain/core": "1.5.1",
+    "@langchain/openai": "1.8.5"
   },
   "kind": "tool-loop",
   "note": "A hand-built two-node graph (research with a ToolNode loop, then draft) inside ap.run: five model calls and three tools are one run, with the release's text and model on every request and the node names as steps.",

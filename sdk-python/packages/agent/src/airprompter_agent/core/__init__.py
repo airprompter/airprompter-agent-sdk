@@ -113,6 +113,7 @@ except Exception:
 
 
 from .protocol.assignment import matches_audience, captured_audience_ids, valid_audience_selector, copy_audience_tags
+from .protocol.assignment import DEFAULT_VARIANT, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
 from ._util import instant
 from .protocol.assignment import valid_audience_ids, valid_audience_label, valid_audience_minute
 
@@ -154,6 +155,7 @@ __all__ = [
     "PROTOCOL_VERSION",
     "ReleaseReader",
     "ReleaseSlot",
+    "ResolvedVariant",
     "RolloutHold",
     "RunDimensions",
     "RunTotals",
@@ -201,6 +203,7 @@ __all__ = [
     "ramp_weights_at",
     "release_digest",
     "render_template",
+    "resolve_variant",
     "run_golden_set",
     "sha256_prefixed",
     "subject_hash",
@@ -217,6 +220,9 @@ __all__ = [
 # Imported for the layers above and never public: named here so each import is used on purpose, and so no one
 # reads one as a promise. tests/test_package_shape.py checks this and ``__all__`` cover every import, apart.
 _FOR_THE_LAYERS_ABOVE = (
+    DEFAULT_VARIANT,
+    servable_pins,
+    servable_variant_pins,
     datastore_hold_observation,
     newer_hold_observation,
     HOSTED_ROOTS,

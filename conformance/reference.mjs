@@ -80,40 +80,44 @@ export function inferenceDigestInput(inference) {
 }
 
 export function releaseDigestInput(slots) {
-  return [...slots]
-    .sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
-    .map((slot) => ({
-      tag: slot.tag,
-      kind: slot.kind,
-      artifactId: slot.artifactId,
-      versionId: slot.versionId,
-      versionOrdinal: slot.versionOrdinal,
-      contentHash: slot.contentHash,
-      byteLength: slot.byteLength,
-      model: slot.model,
-      ...(slot.modelRequired === true ? { modelRequired: true } : {}),
-      ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
-      ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
-      // 0.3.1: the inference block is digest-bound when present — its known keys, each only when set (a JSON null is unset).
-      ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
-      // `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
-      variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}) })),
-      ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
-      ...(slot.steps
-        ? {
-            steps: slot.steps.map((s) => ({
-              stepId: s.stepId,
-              ordinal: s.ordinal,
-              promptArtifactId: s.promptArtifactId,
-              promptVersionId: s.promptVersionId,
-              contentHash: s.contentHash,
-              byteLength: s.byteLength,
-              // 0.3.2: a step's own settings, projected as a slot's are.
-              ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}),
-            })),
-          }
-        : {}),
-    }));
+  return [...slots].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)).map(pinDigestInput);
+}
+
+/** One pin as the digest covers it; 4.4.0: `variants` only when present, in their order, each pin projected as a slot is. */
+function pinDigestInput(slot) {
+  return {
+    tag: slot.tag,
+    kind: slot.kind,
+    artifactId: slot.artifactId,
+    versionId: slot.versionId,
+    versionOrdinal: slot.versionOrdinal,
+    contentHash: slot.contentHash,
+    byteLength: slot.byteLength,
+    model: slot.model,
+    ...(slot.modelRequired === true ? { modelRequired: true } : {}),
+    ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
+    ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
+    // 0.3.1: the inference block is digest-bound when present — its known keys, each only when set (a JSON null is unset).
+    ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
+    // `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
+    variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}) })),
+    ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
+    ...(slot.steps
+      ? {
+          steps: slot.steps.map((s) => ({
+            stepId: s.stepId,
+            ordinal: s.ordinal,
+            promptArtifactId: s.promptArtifactId,
+            promptVersionId: s.promptVersionId,
+            contentHash: s.contentHash,
+            byteLength: s.byteLength,
+            // 0.3.2: a step's own settings, projected as a slot's are.
+            ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}),
+          })),
+        }
+      : {}),
+    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: present(pinDigestInput(rule.pin)) })) } : {}),
+  };
 }
 
 /** An open slot projects the listed members it has (canonical-json.md); undefined never reaches the encoder. */
@@ -385,4 +389,24 @@ export function parseRunRef(token, keys) {
   const [agentId, target, runId, entries, ...extra] = parsed;
   if (![agentId, target, runId].every((value) => typeof value === "string" && value.length > 0) || !Array.isArray(entries) || entries.length > RUN_REF_READ.entries || !entries.every(runRefEntryValid)) return null;
   return { agentId, target, runId, entries, ...(extra.length > 0 ? { extra } : {}) };
+}
+
+// ---------------------------------------------------------------------------
+// 4.4.0: variant rules (audiences.md › Variant rules)
+// ---------------------------------------------------------------------------
+
+/**
+ * First match wins over `slot.variants`. A `when` this reader cannot read stops the walk on the slot's own pin; a
+ * matching rule whose pin `requires` a capability not in `capabilities` serves the slot's own pin too. No match: the slot.
+ */
+export function resolveVariant(slot, tags, capabilities = []) {
+  const fallback = { variantId: "default", pin: slot };
+  for (const rule of Array.isArray(slot.variants) ? slot.variants : []) {
+    const verdict = audiencePredicate({ selector: { mode: "when", when: rule?.when }, tags });
+    if (!verdict.valid) return fallback;
+    if (!verdict.matches) continue;
+    const requires = rule.pin?.requires;
+    return requires === undefined || (Array.isArray(requires) && requires.every((name) => capabilities.includes(name))) ? { variantId: rule.variantId, pin: rule.pin } : fallback;
+  }
+  return fallback;
 }

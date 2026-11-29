@@ -58,6 +58,18 @@ const slots = [
   { tag: "support.triage", kind: "prompt", artifactId: "prm_8b2f3c1d9e4a", versionId: "ver_01j9x4k2m7q8", versionOrdinal: 7, contentHash: sha256Prefixed(triage), byteLength: triage.length, model: "claude-sonnet-5", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
 ];
 const digest = releaseDigest(slots);
+// 4.4.0: a slot's variant rules are in its digest input when present, in rule order, each pin projected as a slot is.
+const variantText = (name) => Buffer.from(`Draft a reply for {{customer_name}} (${name}).\n`, "utf8");
+const variantPin = (versionId, versionOrdinal, name) => ({ ...slots[0], versionId, versionOrdinal, contentHash: sha256Prefixed(variantText(name)), byteLength: variantText(name).length });
+const variantRules = [
+  { variantId: "enterprise", when: { key: "plan", in: ["enterprise", "business"] }, pin: variantPin("ver_01j9x4k2n0bb", 7, "enterprise") },
+  { variantId: "young", when: { all: [{ key: "age_band", range: { gte: 18, lt: 25 } }, { not: { key: "region", is: "cn-north-1" } }] }, pin: variantPin("ver_01j9x4k2n0cc", 9, "young") },
+];
+const variantSlot = { ...slots[0], variants: variantRules };
+const variantDigest = releaseDigest([variantSlot, slots[1]]);
+if (variantDigest === digest) throw new Error("variants must change the release digest");
+if (releaseDigest([{ ...slots[0], variants: [...variantRules].reverse() }, slots[1]]) === variantDigest) throw new Error("variant order is part of the release digest");
+if (releaseDigest([{ ...slots[0], variants: undefined }, slots[1]]) !== digest) throw new Error("a slot without variants keeps its digest");
 // T15: a slot whose model is required — the flag is part of the digest input only when true, so this release has a
 // different digest from the plain one and every SDK must reproduce it from the pins.
 const requiredSlots = [slots[0], { ...slots[1], modelRequired: true }];
@@ -268,14 +280,18 @@ const doc = {
   manifests: manifestCases,
   carriers: [
     { name: "slots, steps, golden sets and arm overrides, whatever a reader can serve", payload: { slots: [{ tag: "a", contentHash: `sha256:${"1".repeat(64)}`, byteLength: 1, steps: [{ stepId: "a#1", contentHash: `sha256:${"2".repeat(64)}`, byteLength: 2 }], goldenSet: { setId: "g", contentHash: `sha256:${"3".repeat(64)}`, byteLength: 3 } }], experiments: [{ tag: "a", arms: [{ arm: "control", overrides: [] }, { arm: "b", overrides: [{ tag: "a", requires: ["later_slots"], contentHash: `sha256:${"4".repeat(64)}`, byteLength: 4 }] }] }] }, carried: [[`sha256:${"1".repeat(64)}`, 1], [`sha256:${"2".repeat(64)}`, 2], [`sha256:${"3".repeat(64)}`, 3], [`sha256:${"4".repeat(64)}`, 4]], optional: [`sha256:${"4".repeat(64)}`] },
-    { name: "a pin under a member no reader of this version knows", payload: { slots: [{ tag: "a", kind: "later_kind", requires: ["later_slots"], variants: [{ name: "b", pin: { contentHash: `sha256:${"5".repeat(64)}`, byteLength: 5 } }] }] }, carried: [[`sha256:${"5".repeat(64)}`, 5]], optional: [`sha256:${"5".repeat(64)}`] },
+    { name: "a pin under a member no reader of this version knows", payload: { slots: [{ tag: "a", kind: "later_kind", requires: ["later_slots"], laterRules: [{ name: "b", pin: { contentHash: `sha256:${"5".repeat(64)}`, byteLength: 5 } }] }] }, carried: [[`sha256:${"5".repeat(64)}`, 5]], optional: [`sha256:${"5".repeat(64)}`] },
     { name: "a pair is both members, well-formed", payload: { slots: [{ tag: "a", contentHash: `sha256:${"6".repeat(64)}` }, { tag: "b", byteLength: 7 }, { tag: "c", contentHash: "md5:abc", byteLength: 7 }, { tag: "d", contentHash: `sha256:${"7".repeat(64)}`, byteLength: -1 }, { tag: "e", contentHash: `sha256:${"8".repeat(64)}`, byteLength: 1.5 }] }, carried: [], optional: [] },
     { name: "a slot of nothing but tag, kind and requires carries nothing", payload: { slots: [{ tag: "a", kind: "later_kind", requires: ["later_slots"] }] }, carried: [], optional: [] },
     { name: "a hash a slot without requires also names is not optional", payload: { slots: [{ tag: "a", contentHash: `sha256:${"9".repeat(64)}`, byteLength: 9 }, { tag: "b", kind: "later_kind", requires: ["later_slots"], contentHash: `sha256:${"9".repeat(64)}`, byteLength: 9 }] }, carried: [[`sha256:${"9".repeat(64)}`, 9]], optional: [] },
     { name: "a requires on the payload root excuses nothing", payload: { requires: ["later_slots"], slots: [{ tag: "a", contentHash: `sha256:${"b".repeat(64)}`, byteLength: 11 }] }, carried: [[`sha256:${"b".repeat(64)}`, 11]], optional: [] },
-    { name: "a pair under a member that is not under requires is required", payload: { slots: [{ tag: "a", variants: [{ pin: { contentHash: `sha256:${"a".repeat(64)}`, byteLength: 10 } }] }] }, carried: [[`sha256:${"a".repeat(64)}`, 10]], optional: [] },
+    { name: "a pair under a member that is not under requires is required", payload: { slots: [{ tag: "a", laterRules: [{ pin: { contentHash: `sha256:${"a".repeat(64)}`, byteLength: 10 } }] }] }, carried: [[`sha256:${"a".repeat(64)}`, 10]], optional: [] },
+    // 4.4.0: a variant pin is a position like a slot or an arm override: under its own `requires` its hash may be absent.
+    { name: "a variant pin carrying requires is a position: its payload is optional", payload: { slots: [{ tag: "a", kind: "prompt", contentHash: `sha256:${"c".repeat(64)}`, byteLength: 12, variants: [{ variantId: "v", when: { key: "plan", is: "enterprise" }, pin: { tag: "a", kind: "prompt", requires: ["later_slots"], contentHash: `sha256:${"d".repeat(64)}`, byteLength: 13 } }] }] }, carried: [[`sha256:${"c".repeat(64)}`, 12], [`sha256:${"d".repeat(64)}`, 13]], optional: [`sha256:${"d".repeat(64)}`] },
+    { name: "a variant pin without requires is required", payload: { slots: [{ tag: "a", kind: "prompt", contentHash: `sha256:${"c".repeat(64)}`, byteLength: 12, variants: [{ variantId: "v", when: { key: "plan", is: "enterprise" }, pin: { tag: "a", kind: "prompt", contentHash: `sha256:${"e".repeat(64)}`, byteLength: 14 } }] }] }, carried: [[`sha256:${"c".repeat(64)}`, 12], [`sha256:${"e".repeat(64)}`, 14]], optional: [] },
   ],
   digests: [
+    { name: "a slot with variant rules: variants enter its digest input in rule order, each pin projected as a slot (4.4.0)", slots: [variantSlot, slots[1]], releaseDigest: variantDigest },
     { name: "an open slot projects the listed members it has", slots: [laterSlot], releaseDigest: releaseDigest([laterSlot]) },
     { name: "an open slot with nothing but tag, kind and requires", slots: [{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }], releaseDigest: releaseDigest([{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }]) },
     { name: "a release beside an open slot", slots: [slots[0], laterSlot, slots[1]], releaseDigest: releaseDigest([slots[0], laterSlot, slots[1]]) },

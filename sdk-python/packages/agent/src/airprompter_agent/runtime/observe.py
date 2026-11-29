@@ -157,6 +157,8 @@ class ObserveTarget:
     run_minute: Optional[str] = None
     #: A workflow step's id, or a framework node or agent name.
     step: Optional[str] = None
+    #: 4.4.0: the variant rule the render served, so the variant's own checks run. Local only: never in a row.
+    variant_id: Optional[str] = None
 
 
 def _observation(target: ObserveTarget, model: str, started: float, now: Callable[[], float], result: Any, error: Any, checks: Optional[Mapping[str, int]], evaluate: Optional[Callable[[Any, "UsageNormalized"], Optional[Mapping[str, int]]]] = None) -> Observation:

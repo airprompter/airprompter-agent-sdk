@@ -124,6 +124,27 @@ test("API version 2026-10-21 or later (a call's headers, defaultHeaders, else th
   assert.deepEqual(unsupported(events).map((e) => [e[2], e[3]]), [[refused, "0.200.1"], [refused, "0.200.1"], [beside, "0.200.1"], [refused, "0.200.1"], [beside, "0.200.1"]], "once per client, slot, method, model and settings");
 });
 
+test("the installed default is read from buildHeaders' source; a source with no version, none at all, a native method or a throwing getter is an unknown version: nothing refused, no client log, no crash", async () => {
+  const events: Record<string, unknown>[] = [];
+  const { ap } = await startAgent(slots, events);
+  const withBuilder = (build: PropertyDescriptor) => Object.defineProperty(new FakeAnthropic(), "buildHeaders", { configurable: true, ...build });
+  const newDefault = withBuilder({ value: async function buildHeaders() { return { Accept: "application/json", "anthropic-version": "2026-10-21" }; } });
+  const unknown = [
+    withBuilder({ value: async function buildHeaders() { return { Accept: "application/json", version: "anthropic-2026-10-21" }; } }),
+    new FakeAnthropic(),
+    withBuilder({ value: Math.max.bind(null) }),
+    withBuilder({ get() { throw new Error("no source for you"); } }),
+  ];
+  await ap.run({}, async () => {
+    for (const client of [newDefault, ...unknown]) await instrument(client, ap, { slot: "support.reply" }).messages.create({ model: "claude-haiku-4-5", max_tokens: 100, messages: [] });
+  });
+  assert.deepEqual(newDefault.calls.map((c) => "temperature" in (c as Params)), [false], "a default of 2026-10-21 in the source refuses sampling");
+  assert.deepEqual(unknown.map((client) => (client.calls[0] as Params).temperature), [0.2, 0.2, 0.2, 0.2], "an unknown version sends the sealed temperature");
+  const clientDrops = events.filter((e) => e.event === "adapter_inference_unsupported" && (e.settings as { reason: string }[]).some((s) => s.reason === "client"));
+  assert.equal(clientDrops.length, 1, "only the client whose default refuses it says client");
+  assert.deepEqual(events.filter((e) => e.event === "adapter_placement_failed"), [], "nothing failed placing");
+});
+
 test("in ap.attribute, an API version that refuses sampling: left off, the client drop logged once per slot", async () => {
   const events: Record<string, unknown>[] = [];
   const { ap } = await startAgent(slots, events);

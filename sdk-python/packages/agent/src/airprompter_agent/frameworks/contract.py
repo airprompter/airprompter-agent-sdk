@@ -72,6 +72,7 @@ from airprompter_agent.runtime.adapter import (
     measure_call_async,
     read_field,
     refused_at_api_version,
+    say_unsupported_once,
     settings_for,
 )
 
@@ -129,5 +130,6 @@ __all__ = [
     "output_text_of",
     "read_field",
     "refused_at_api_version",
+    "say_unsupported_once",
     "settings_for",
 ]

@@ -99,6 +99,11 @@ function versionIn(headers: unknown): string | undefined {
 /**
  * The `anthropic-version` the installed `@anthropic-ai/sdk` sends by default, read from its own header builder (which
  * also resolves credentials, so it is read as source, never called), or undefined when it cannot be read.
+ *
+ * Guard: this reads the SDK's source text, so a release that builds the header another way, a minifier that rewrites
+ * the literal, a native or bound method, or a getter that throws all land here as undefined. Undefined is an unknown
+ * version: nothing is refused, nothing is logged as `client`, and the sealed settings go out as they did before.
+ * `test/frameworks/anthropic.test.ts` pins each of those cases.
  */
 function installedVersion(client: object): string | undefined {
   try {

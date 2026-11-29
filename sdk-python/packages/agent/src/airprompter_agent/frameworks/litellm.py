@@ -41,12 +41,12 @@ otherwise, so it imports (and tests) without the library.
 from __future__ import annotations
 
 import datetime as dt
+import sys
 import threading
 from collections import OrderedDict
 from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, Union
 
-from .contract import _find_run, _open_call
-from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, Placement, RunSession, apply_settings, classify_error, classify_result, normalize_usage, output_text_of
+from .contract import _find_run, _open_call, ADAPTER_EVENTS, AgentRuntime, Approved, Placement, RunSession, apply_settings, classify_error, classify_result, normalize_usage, output_text_of, say_unsupported_once
 
 try:  # pragma: no cover - exercised only when litellm is installed
     from litellm.integrations.custom_logger import CustomLogger as _Base  # type: ignore[import-not-found]
@@ -93,22 +93,24 @@ def litellm_metadata(target: Union[Any, tuple[RunSession, str]], *, model: Optio
     return {METADATA_KEY: fields}
 
 
-def litellm_params(placement: Placement) -> dict[str, Any]:
+def litellm_params(placement: Placement, *, logger: Optional[Callable[[Mapping[str, Any]], Any]] = None) -> dict[str, Any]:
     """The release's model and sealed settings as ``litellm.completion`` keyword arguments (OpenAI chat names); ``{}``
     for a passthrough, so the call site's own model and settings run. A Claude model (``claude-…``, ``anthropic/…``, a
-    Bedrock or Vertex Claude id) gets one sampling parameter, as the Messages API takes: the temperature, never top-p
-    beside it (the rule ``apply_settings`` reports for ``messages`` as ``one_sampling_parameter``). That drop is not
-    logged: this function is handed no logger."""
+    Bedrock or Vertex Claude id) gets one sampling parameter, as Messages takes: the temperature, never top-p beside it.
+    The drop is logged once per slot and model (``one_sampling_parameter``) through ``logger`` (``ap.log``), else through
+    the ``AirPrompterLiteLLMCallback`` in ``litellm.callbacks``, else not at all."""
     if not isinstance(placement, Approved):
         return {}
     params = apply_settings("chat", {"model": placement.model}, placement.settings).params
-    if "temperature" in params and _claude(placement.model):
-        params.pop("top_p", None)
+    if "temperature" in params and "top_p" in params and ("claude" in placement.model.lower() or placement.model.lower().startswith("anthropic/")):
+        del params["top_p"]
+        say_unsupported_once(logger or _callback_logger(), adapter="litellm", slot=placement.slot, model=placement.model, method="completion", settings=[{"setting": "topPBps", "reason": "one_sampling_parameter"}])
     return params
 
 
-def _claude(model: str) -> bool:
-    return "claude" in model.lower() or model.lower().startswith("anthropic/")
+def _callback_logger() -> Optional[Callable[[Mapping[str, Any]], Any]]:  # the documented setup logs, nothing more at the call
+    registered = getattr(sys.modules.get("litellm"), "callbacks", None) or ()
+    return next((c._ap.log for c in registered if isinstance(c, AirPrompterLiteLLMCallback)), None)
 
 
 def _metadata(kwargs: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
@@ -205,10 +207,8 @@ class AirPrompterLiteLLMCallback(_Base):
 
     def _opened(self, kwargs: Mapping[str, Any]) -> Optional[tuple[RunSession, Callable[..., bool]]]:
         call_id = kwargs.get("litellm_call_id")
-        if not isinstance(call_id, str):
-            return None
         with self._open_lock:
-            return self._open.pop(call_id, None)
+            return self._open.pop(call_id, None) if isinstance(call_id, str) else None
 
     def _record(self, kwargs: Mapping[str, Any], response_obj: Any, start_time: Any, end_time: Any, error: Any) -> None:
         # Taken before attribution: a call that attributed at pre-call and not now stays open, and its run reads as not

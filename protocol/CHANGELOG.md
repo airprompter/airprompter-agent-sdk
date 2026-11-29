@@ -1,5 +1,12 @@
 # Protocol changelog
 
+## Unreleased · The OpenTelemetry mapping exports `toolsReported` (AIR-2616)
+
+Additive to the OpenTelemetry mapping only; no row, schema or capability changes, and `protocol/VERSION` stays where it is until the next release names it.
+
+- Every window point carries `airprompter.tools.reported` (boolean, from the row's `toolsReported`), after `airprompter.usage.source`. `toolsReported` has been in the window key since 3.1.0, so two rows of one minute that differ only there exported the same attributes and a collector merged or rejected them as one series.
+- `vectors/otel-mapping.json`: every window point gains the attribute, and a new case, two windows that differ only in `toolsReported`, pins two distinct series. The conformance runner's closed attribute set gains the key.
+
 ## 4.2.0 · A rollout waits at each step until AirPrompter clears it (AIR-2251)
 
 Additive, gated by a capability. It includes 4.1.0 (`callsReportedRuns` on window rows, below): a consumer that skipped 4.1.0 takes both changes with this one.

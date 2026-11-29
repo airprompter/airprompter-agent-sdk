@@ -10,6 +10,9 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### The OpenTelemetry exporter tells `toolsReported` rows apart (AIR-2616)
+- **`@airprompter/agent-otel` and `airprompter-agent-otel` export `airprompter.tools.reported`** (boolean) on every window point. Two rows of one minute that differ only in `toolsReported` (tool calls seen or not) used to export identical attributes, so a collector saw one series twice. A dashboard that groups by the existing attributes is unchanged; one that matches the full attribute set sees the new key. `protocol/vectors/otel-mapping.json` pins it in both languages.
+
 ### A rollout waits at each step until AirPrompter clears it (protocol 4.2.0, AIR-2251)
 - **Both SDKs speak protocol 4.2.0 and implement `rollout_hold`.** A hold-gated experiment's plan is walked only as far as the newest rollout hold this process read: the edge pointer's `holds`, the manifest answer's `x-agent-holds`, or the datastore edge record the puller now writes (`holds`, `holdsFetchedAt`). A host moves from step k to k+1 only on a read after step k+1's boundary whose hold allows it; with no read it serves step 0; a silent or unreachable registry keeps it where it is. Datastore holds count at `holdsFetchedAt` and are ignored past the manifest's `leaseSeconds`. An older read never replaces a newer one (one merge in the facade). A run reads its step once, at each slot's first place, so a clear reaches the next run.
 - **The local switch:** `autoAdvance: "off"` (TypeScript) / `auto_advance="off"` (Python), at start or while running (`ap.setAutoAdvance` / `ap.set_auto_advance`), freezes each experiment at the step this process was serving and never walks further; one it never served gets its signed arm weights. Switching off never drops a host below a step it served. Default `"on"`. An experiment with `autoAdvance: false` is not walked either: it serves its signed arm weights.

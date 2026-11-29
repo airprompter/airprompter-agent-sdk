@@ -107,6 +107,7 @@ def _window_attributes(row: Mapping[str, Any]) -> list[Attribute]:
         otlp_attribute("airprompter.prompt.arm", row["arm"]),
         otlp_attribute("airprompter.status", row["status"]),
         otlp_attribute("airprompter.usage.source", row["usageSource"]),
+        otlp_attribute("airprompter.tools.reported", row["toolsReported"]),
     ]
     if row.get("errorClass"):
         attrs.append(otlp_attribute("error.type", row["errorClass"]))

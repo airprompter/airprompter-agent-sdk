@@ -1,0 +1,176 @@
+{
+  "framework": "openai-agents",
+  "language": "py",
+  "frameworkVersion": "0.24.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "late-tag",
+  "note": "The triage agent's classify tool sets a tag on the run; the billing agent's slot reads it at its first placement and lands on the candidate, while the triage slot, already pinned, does not move.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Classify A",
+        "versionId": "ver_ta",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "support.reply",
+        "text": "Version A",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ],
+    "observations": [
+      {
+        "tag": "support.reply",
+        "audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA",
+        "selector": {
+          "mode": "when",
+          "when": {
+            "key": "intent",
+            "is": "billing"
+          }
+        },
+        "observeFrom": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_r",
+        "tag": "support.reply",
+        "salt": "AAECAwQFBgcICQoLDA0ODw",
+        "audience": {
+          "audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA",
+          "selector": {
+            "mode": "when",
+            "when": {
+              "key": "intent",
+              "is": "billing"
+            }
+          }
+        },
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 0
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 10000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "Version B",
+                "versionId": "ver_b",
+                "model": "gpt-5"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "triage",
+        "model": "gpt-4.1",
+        "tools": [
+          "classify"
+        ],
+        "handoffs": [
+          "billing"
+        ]
+      },
+      {
+        "name": "billing",
+        "model": "gpt-4.1"
+      }
+    ],
+    "slots": {
+      "triage": "support.triage",
+      "billing": "support.reply"
+    },
+    "setTags": {
+      "classify": {
+        "intent": "billing"
+      }
+    }
+  },
+  "input": {
+    "subject": "ann"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "classify"
+        ]
+      },
+      {
+        "toolCalls": [
+          "transfer_to_billing"
+        ]
+      },
+      {
+        "content": "Here is your refund."
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_ta",
+        "arm": "none"
+      },
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_b",
+        "arm": "candidate"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Classify A"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Classify A"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Version B"
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_ta",
+        "count": 1,
+        "modelCalls": 2
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "count": 1,
+        "modelCalls": 1,
+        "audienceIds": [
+          "aud_AAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      }
+    ]
+  }
+}

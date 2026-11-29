@@ -39,6 +39,7 @@ resolves the same pins with no flag.
 | --- | --- |
 | `airprompter_agent` | `AirPrompterAgent`, its options and results, and the run's types (`RunSession`, `Placement`, `AgentRuntime`, `RunInput`). Everything else is reached through a layer, and `import airprompter_agent.core` loads no agent. |
 | `airprompter_agent.frameworks.openai`, `.anthropic`, `.litellm` | The openai and anthropic clients (sync and async) and LiteLLM as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). The frameworks are extras, imported by nothing else. |
+| `airprompter_agent.frameworks.openai_agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). Outside the 1.0 promise for now, while `openai-agents` is 0.x. |
 | `airprompter_agent.frameworks.langgraph` | A chat model for a LangGraph graph wired by hand ([LangGraph](#langgraph)). Outside the 1.0 promise for now. |
 | `airprompter_agent.frameworks.contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
 | `airprompter_agent.core` | You need the protocol without any I/O: verify a manifest or a key set, canonical JSON, arm assignment and the ramp walk, render a template, run output checks or a golden set, open a bundle, the telemetry row schemas, the control-plane client, the port protocols. |
@@ -194,7 +195,11 @@ so hand `run` to the worker or run it in `contextvars.copy_context()`.
 `run.end(interrupted=True)` parks a run until `ap.open_run(resume=ref)` picks it
 up. A run with no activity for `run_idle_timeout_ms` (default 15 minutes) ends
 on its own; a run resumed after that, or on another host, counts as a second
-run on the same arm.
+run on the same arm. Work that outlives the block (a stream returned out of it)
+holds the run: `release = run.hold()` defers its end until `release()` is
+called, once (`release(error_class=...)` when the work failed). A hold is not
+a scope: the sweep still ends a run nothing records on, and a release after
+that does nothing.
 
 A release may give a slot **variant rules** (protocol 4.4.0): "runs tagged
 `plan in [enterprise, business]` get version 7, everyone else the released
@@ -429,7 +434,7 @@ step served (`-1`: the arms' own weights) and `holdGated`.
 
 Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every adapter does the same job: it asks the
 run for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost.
-The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`): nothing else imports it.
+The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`, `[openai-agents]`): nothing else imports it.
 
 | Framework | Import | One line |
 | --- | --- | --- |
@@ -438,6 +443,7 @@ The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`
 | LangChain (`create_agent`) | `airprompter_agent.frameworks.langchain` | `create_agent(model, tools, middleware=[airprompter(ap, slots="support.reply")])`, listed last |
 | LangGraph, a hand-built graph | `airprompter_agent.frameworks.langgraph` | `model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots="support.reply")` ([below](#langgraph)) |
 | LiteLLM | `airprompter_agent.frameworks.litellm` | inside `ap.run`: `measure_call(run, slot, lambda: litellm.completion(**litellm_params(placed), ...))`; outside: `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]` with `metadata=litellm_metadata(rendered)` |
+| OpenAI Agents SDK (`openai-agents`) | `airprompter_agent.frameworks.openai_agents` | `governed = govern_agent(ap, triage, slots={"triage": "triage", "billing": "billing-reply"})` (below) |
 
 ```python
 from openai import OpenAI
@@ -556,13 +562,78 @@ rendered inside `ap.run` carries that run's reference, so `litellm_metadata(rend
 as `(run, slot)` does. A call you send under another id for the release's model (a deployment, a Bedrock id, a Router
 model group) names it: `litellm_metadata((run, slot), model=sent_id)`; LiteLLM's stripped provider prefix still matches.
 
+### OpenAI Agents SDK
+
+Outside the 1.0 promise for now, while `openai-agents` is 0.x: a minor release may change it.
+
+Govern the entry agent once. You get back a copy of it, and of every agent it can hand off to, whose model calls run on
+the approved prompt, model and settings of each agent's slot. Run it with your usual runner, inside `ap.run`:
+
+```python
+from agents import Agent, Runner
+from airprompter_agent.frameworks.openai_agents import govern_agent, held_stream
+
+billing = Agent(name="billing", instructions="Answer billing questions.", model="gpt-5")
+triage = Agent(name="triage", instructions="Route the request.", model="gpt-5", handoffs=[billing])
+governed = govern_agent(ap, triage, slots={"triage": "triage", "billing": "billing-reply"})
+
+with ap.run(subject=user_id):
+    result = await Runner.run(governed, message)       # one run, across every agent, tool and handoff
+
+with ap.run(subject=user_id) as run:
+    events = held_stream(run, Runner.run_streamed(governed, message))   # holds the run until the events finish
+async for event in events:                             # read after the block: still that one run
+    ...
+```
+
+- **What it does.** Each copy gets a wrapped `Model`. On every model call it places the agent's slot (`slots` maps
+  agent names, `default` allowed, or one string for every agent), replaces the system text with the approved text, runs
+  the release's model (built by `model_provider`, default `MultiProvider()`, or `model_for`) with the sealed
+  temperature, top-p, output cap and reasoning effort, and measures usage. A stop sequence has no Responses parameter:
+  it is reported once (`adapter_inference_unsupported`), never sent. Every agent the walk reaches is copied, mapped or
+  not, so no path leads back to an original; handoff cycles are fine, and a handoff whose target is chosen at run time
+  is governed when it runs (on a copy made for that call, so a factory that builds an agent per request pins none). Your agents, their `model`, `handoffs` and `hooks` are never changed.
+- **One request is one run.** Inside `ap.run`, every agent, tool and handoff joins that run, with one step per agent
+  name. With no run open, each model call is a one-call run (`run_scope_missing`, logged once). Nothing reads tracing,
+  so measurement is the same with tracing off.
+- **Your hooks still fire.** Each copy's `hooks` count tool calls and pass every event on to your agent's own `hooks`.
+- **A custom model provider** you give your `RunConfig` goes in `model_provider` too: the wrapped model never sees the
+  run's config. **`RunConfig.model` runs ungoverned:** in this SDK it wins over every agent's own model, so the wrapped
+  model never runs: your own prompt goes to that model and nothing is measured. Give the agents their models instead.
+- **Your own prompt runs** when nothing can be served (nothing promoted, an unlock, a disable, a slot that is not in
+  the release, an agent with no slot): the request goes to your model exactly as the Runner built it, including the
+  Runner's implicit settings for a named model, and nothing is measured. A release model the provider cannot build
+  declines for the run (`model_unresolved`).
+- **Checkpoints.** The approved text is stripped from the response of every stream event on a governed call; a
+  `ModelResponse` holds no provider payload in this SDK, so a `RunState` you serialize never holds it.
+- **Streams.** `Runner.run_streamed` returns before the first model call. Consume `stream_events()` inside `ap.run`,
+  or wrap it there with `held_stream(run, result)`: it holds the run (`run.hold()`) and releases it when the iteration
+  finishes, is closed or cancelled, with the error's class if it raises. Read after the block without it, the run ends
+  at once and the stream breaks into several runs. A held stream nobody iterates, or that nothing records on for
+  `run_idle_timeout_ms`, ends at the idle sweep, and records after that are dropped (`run_late_record`).
+- **Approvals.** A tool with `needs_approval` returns with `interruptions`. Open the run yourself so it stays open:
+  `session = ap.open_run(subject=user_id)`, run inside `with ap.with_run(session):`, keep `session.run_ref` if
+  `result.interruptions`, else `session.end()`. Resume with `ap.open_run(subject=user_id, resume=ref)` and
+  `await RunState.from_string(governed, saved)`: in the same process before the sweep that is the same run; after it,
+  or on another host, a new run with the same subject and arm.
+- **Agents as tools.** Govern first, then make the tool: `govern_agent(ap, sub, ...).as_tool(...)`. `sub.as_tool()` on
+  the original runs ungoverned and uncounted; a name in `slots` the walk never reaches is logged once
+  (`slot_unreached`), the usual sign of that mistake.
+- **Limits.** A hosted tool (web search, file search, code interpreter, hosted MCP, image generation, tool search) runs
+  on the provider and fires no hook, so it is not counted and a call that offers one reports its tools as unobserved;
+  local tools (function, MCP, computer, shell, apply-patch) are counted. A
+  failed function tool is an error only when it reports the SDK's default failure text: a tool with its own
+  `failure_error_function` counts as a call, not an error. Output guardrails with server-managed history
+  (`conversation_id`, `previous_response_id`, `auto_previous_response_id`) raise the SDK's `UserError` on a governed
+  agent: the SDK allows that only for its own Chat Completions model, and a governed agent's model is the wrapper.
+
 **Coming from an earlier candidate?** The wrapped clients, the explicit helpers, the old integrations package and the
 match on rendered text are gone; the [CHANGELOG](../CHANGELOG.md) entry for this release maps each one to its adapter.
 To keep placing the text yourself, leave out `slot` and call inside `with ap.attribute(rendered):`. An Azure deployment
 or a gateway alias whose id is not the release's needs `model_for`, or nothing is measured.
 
 Tested against clients shaped like the real ones in CI, and held to the recorded conformance fixtures
-(`conformance/frameworks`) with the real `openai`, `anthropic`, `litellm` and `langchain` at their pinned versions in CI and at
+(`conformance/frameworks`) with the real `openai`, `anthropic`, `litellm`, `langchain` and `openai-agents` at their pinned versions in CI and at
 their newest releases weekly (`.github/workflows/wrap-latest.yml`; `WRAP_LIVE=1 python -m pytest
 tests/test_frameworks_live.py` locally). **Writing an adapter:** `airprompter_agent.frameworks.contract` is the contract (`acquire_run`,
 `choose_model`, `settings_for`, `measure_call` / `begin_measure`, `ADAPTER_EVENTS`, the run types); it is outside the

@@ -62,7 +62,10 @@ export function openAIChat(turns, { clock } = {}) {
   }, (body) => (body.messages ?? []).filter((m) => m.role === "system" || m.role === "developer").map((m) => textOf(m.content)), ["temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "reasoning_effort"]);
 }
 
-/** The OpenAI Responses API (`POST /responses`), plain. The system text is `instructions`. */
+/**
+ * The OpenAI Responses API (`POST /responses`), plain or streamed. The system text is `instructions`, which the
+ * response echoes back, as OpenAI's does (the OpenAI Agents SDK keeps the whole response as provider data).
+ */
 export function openAIResponses(turns, { clock } = {}) {
   return recorder(turns, clock, (turn, body, n) => {
     const usage = usageOf(turn);
@@ -70,7 +73,16 @@ export function openAIResponses(turns, { clock } = {}) {
       ...toolCallsOf(turn).map((call, index) => ({ type: "function_call", id: `fc_${n}_${index}`, call_id: `call_${n}_${index}`, name: call.name, arguments: call.arguments, status: "completed" })),
       ...(turn.content ? [{ type: "message", id: `msg_${n}`, status: "completed", role: "assistant", content: [{ type: "output_text", text: turn.content, annotations: [] }] }] : []),
     ];
-    return json({ id: `resp_${n}`, object: "response", created_at: 1, status: "completed", model: body.model, output, usage: { input_tokens: usage.input, output_tokens: usage.output, total_tokens: usage.input + usage.output, input_tokens_details: { cached_tokens: usage.cachedInput }, output_tokens_details: { reasoning_tokens: 0 } } });
+    const response = { id: `resp_${n}`, object: "response", created_at: 1, status: "completed", model: body.model, ...(body.instructions !== undefined ? { instructions: body.instructions } : {}), output, usage: { input_tokens: usage.input, output_tokens: usage.output, total_tokens: usage.input + usage.output, input_tokens_details: { cached_tokens: usage.cachedInput }, output_tokens_details: { reasoning_tokens: 0 } } };
+    if (!body.stream) return json(response);
+    const events = [{ event: "response.created", data: { type: "response.created", sequence_number: 0, response: { ...response, status: "in_progress", output: [], usage: null } } }];
+    output.forEach((item, index) => {
+      events.push({ event: "response.output_item.added", data: { type: "response.output_item.added", output_index: index, item: item.type === "message" ? { ...item, status: "in_progress", content: [] } : item } });
+      if (item.type === "message") for (const piece of item.content[0].text.match(/.{1,6}/gs) ?? []) events.push({ event: "response.output_text.delta", data: { type: "response.output_text.delta", item_id: item.id, output_index: index, content_index: 0, delta: piece } });
+      events.push({ event: "response.output_item.done", data: { type: "response.output_item.done", output_index: index, item } });
+    });
+    events.push({ event: "response.completed", data: { type: "response.completed", response } });
+    return sse(events.map((e, i) => ({ ...e, data: { ...e.data, sequence_number: i } })), false);
   }, (body) => (body.instructions === undefined ? [] : [textOf(body.instructions)]), ["temperature", "top_p", "max_output_tokens", "reasoning"]);
 }
 

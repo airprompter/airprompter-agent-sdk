@@ -1,5 +1,21 @@
 # Protocol changelog
 
+## 4.3.0 · A refused root document is reported on its own, not as a refused release (AIR-2565)
+
+Additive. A heartbeat gains one optional member, so a 4.2 reader that strips unknown members reads the heartbeat as before.
+
+- `rootRefusal: { reason, at }` (`heartbeat.schema.json`): a root document this instance turned down (R1–R5, `trust-chain.md` › Root metadata) since it last accepted one or started. `reason` is one of the five root codes and the latest refusal; `at` is when the instance first refused a root document for that reason, kept while the same reason repeats. It is cleared when a root document is accepted, an identical copy of the trusted one included, so it clears once a stale cache has caught up.
+- `applyState` and `refusal` speak only about releases. Before 4.3.0 a root document refused during a sync pass set `applyState: refused` and `refusal: root_*` until the next activation, though the pass went on to verify the manifest against the kept root and the instance kept serving. At the hosted root rotation one stale `root.json` (`root_rollback`) would have painted every instance refused. `refusal` keeps the root codes for M1 (the trusted root expired under a manifest), which is a release refusal.
+- A reader keeps `rootRefusal` and does not count it as refused. A writer sends it only with one of the five root codes; a reader accepts a later code and an unknown member inside it, as for `refusal`.
+- Vectors: `vectors/heartbeat-readers.json` gains three cases (a refused root document beside an active release, a later root code, an unknown member in `rootRefusal`). `examples/refused/heartbeat.request.root-refusal-release-code.json`: a release code in `rootRefusal` fails the writer schema.
+- No capability: nothing a manifest asks for changes.
+- Vectors and examples carry `4.3.0`.
+
+Also in 4.3.0, the OpenTelemetry mapping exports `toolsReported` (AIR-2616; additive to the mapping only, no row, schema or capability change):
+
+- Every window point carries `airprompter.tools.reported` (boolean, from the row's `toolsReported`), after `airprompter.usage.source`. `toolsReported` has been in the window key since 3.1.0, so two rows of one minute that differ only there exported the same attributes and a collector merged or rejected them as one series.
+- `vectors/otel-mapping.json`: every window point gains the attribute, and a new case, two windows that differ only in `toolsReported`, pins two distinct series. The conformance runner's closed attribute set gains the key.
+
 ## 4.2.0 · A rollout waits at each step until AirPrompter clears it (AIR-2251)
 
 Additive, gated by a capability. It includes 4.1.0 (`callsReportedRuns` on window rows, below): a consumer that skipped 4.1.0 takes both changes with this one.

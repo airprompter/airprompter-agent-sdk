@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "1.0.0-rc.5",
   "kind": "root-pin",
-  "note": "With no root passed in, the client verifies against the Production root this build pins, reading the root document from its root URL (<baseUrl>/roots/prod/root.json): the harness's own root does not chain to it, so nothing is served or stored. With the harness's root passed in, the same URL is read and the step serves.",
+  "note": "With no root passed in, the client verifies against the Production root this build pins, reading the root document from its root URL (<baseUrl>/roots/prod/root.json): the harness's own root does not chain to it, so nothing is served or stored, and the step is refused (not unreachable: retrying cannot help, AIR-2565). With the harness's root passed in, the same URL is read and the step serves.",
   "release": {
     "slots": [
       {
@@ -58,7 +58,7 @@
     "results": {
       "steps": [
         {
-          "error": "unreachable"
+          "error": "refused"
         },
         {
           "prompt": "You answer the billing queue for Acme.",

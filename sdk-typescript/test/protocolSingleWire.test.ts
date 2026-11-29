@@ -120,6 +120,13 @@ test("a live heartbeat is the one schema: the fields older runtimes left out are
     assert.equal(heartbeat(body), true, JSON.stringify(heartbeat.errors));
     assert.deepEqual(body.capabilities, [...SUPPORTED_CAPABILITIES]);
     assert.deepEqual(body.runCounters, { passthrough: {} });
+    // 4.3.0: a root document turned down rides its own member, and the body still validates.
+    plane.root.signed.version = 0;
+    await ap.syncNow();
+    const refused = ap.heartbeatBody();
+    assert.equal((refused.rootRefusal as { reason: string }).reason, "root_rollback");
+    assert.equal(refused.applyState, "active");
+    assert.equal(heartbeat(refused), true, JSON.stringify(heartbeat.errors));
   } finally {
     await ap.stop();
     rmSync(stateDir, { recursive: true, force: true });

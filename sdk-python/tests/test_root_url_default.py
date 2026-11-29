@@ -234,7 +234,70 @@ def test_a_root_url_answering_something_other_than_a_root_document_does_not_stop
             plane.promote([plane.slot(tag="support.reply", text=f"Reply {i}.", version_id=f"ver_reply_{i + 2}")])
             ap.sync_now()
             assert ap.prompt("support.reply").render().version_id == f"ver_reply_{i + 2}", f"the pass went on to the manifest after {junk!r}"
-        assert any(e.get("event") == "sync_refused" and e.get("reason") == "root_signature_invalid" for e in events)
+        assert any(e.get("event") == "root_refused" and e.get("reason") == "root_signature_invalid" for e in events)
+    finally:
+        ap.stop()
+
+
+def test_air_2565_a_refused_root_document_is_root_refusal_never_apply_state_refused(tmp_path, monkeypatch):
+    plane = promoted()
+    as_hosted(monkeypatch, "prod", public_jwk_of(plane.root_key))
+    v2 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2)
+    v1 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=1)
+    serving: dict = {"doc": v2, "down": False}
+    clock = {"ms": 1_796_119_200_000}  # 2026-12-01T10:00:00Z
+    base = plane.httpx_transport()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if serving["down"]:
+            raise httpx.ConnectError("unreachable", request=request)
+        if str(request.url) == PROD_URL:
+            return httpx.Response(200, content=json.dumps(serving["doc"]))
+        return base.handle_request(request)
+
+    events: list = []
+    ap = start(plane, str(tmp_path), events, transport=transport_of(handler), now=lambda: clock["ms"])
+    try:
+        assert ap.status().root_refusal is None
+        assert "rootRefusal" not in ap.heartbeat_body(), "nothing refused, nothing reported"
+
+        # A stale copy of root.json beside the new one (the rotation's case): refused, and the release keeps serving.
+        serving["doc"] = v1
+        clock["ms"] += 60_000
+        ap.sync_now()
+        refused_at = datetime.fromtimestamp(clock["ms"] / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        status = ap.status()
+        assert status.root_refusal == {"reason": "root_rollback", "at": refused_at}
+        assert status.apply_state == "active", "a root document is not a release"
+        assert status.last_refusal is None
+        body = ap.heartbeat_body()
+        assert body["applyState"] == "active"
+        assert "refusal" not in body, "refusal speaks only about releases"
+        assert body["rootRefusal"] == {"reason": "root_rollback", "at": refused_at}
+        ap.heartbeat_now()
+        assert plane.heartbeats[-1]["rootRefusal"] == {"reason": "root_rollback", "at": refused_at}, "the registry took the heartbeat"
+        assert any(e.get("event") == "root_refused" and e.get("reason") == "root_rollback" for e in events)
+        assert not any(e.get("event") == "sync_refused" and str(e.get("reason")).startswith("root_") for e in events)
+
+        # The same refusal again keeps when it began; a release signed under the kept root still activates beside it.
+        plane.promote([plane.slot(tag="support.reply", text="Reply kindly.", version_id="ver_reply_2")])
+        clock["ms"] += 60_000
+        ap.sync_now()
+        assert ap.prompt("support.reply").render().version_id == "ver_reply_2"
+        assert ap.status().root_refusal == {"reason": "root_rollback", "at": refused_at}
+
+        # A network failure is the sync outcome, not a refusal: the instance still reports the release it serves.
+        serving["down"] = True
+        ap.sync_now()
+        serving["down"] = False
+        assert ap.status().apply_state == "active"
+        assert ap.status().last_refusal is None
+
+        # The cache caught up: the trusted root, served again, is accepted, and the refusal clears.
+        serving["doc"] = v2
+        ap.sync_now()
+        assert ap.status().root_refusal is None
+        assert "rootRefusal" not in ap.heartbeat_body()
     finally:
         ap.stop()
 

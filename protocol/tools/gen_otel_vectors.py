@@ -5,8 +5,9 @@ and spool-format.md, not from any SDK: how a spool segment's rows become one
 OTLP/HTTP JSON ExportMetricsServiceRequest — the resource, the scope, the
 duration histogram in seconds with the spool's fixed buckets, the token,
 check, feedback, refusal and dropped sums (delta, monotonic), the attribute
-names, the minute's start and end in nanoseconds. Two implementations
-agreeing on this file is the point. Usage::
+names (every window-key field, `toolsReported` included), the minute's start
+and end in nanoseconds. Two implementations agreeing on this file is the
+point. Usage::
 
     python3 protocol/tools/gen_otel_vectors.py protocol/vectors/otel-mapping.json
 """
@@ -62,6 +63,7 @@ def window_attrs(row):
         attr("airprompter.prompt.arm", row["arm"]),
         attr("airprompter.status", row["status"]),
         attr("airprompter.usage.source", row["usageSource"]),
+        attr("airprompter.tools.reported", row["toolsReported"]),  # in the window key since 3.1.0: without it two rows export the same attributes
     ]
     if row.get("errorClass"):
         attrs.append(attr("error.type", row["errorClass"]))
@@ -158,12 +160,15 @@ def main(out_path: str) -> None:
         "tag": "support.triage", "versionId": "rev-4", "arm": "candidate", "model": "claude-sonnet-5", "step": "support.triage#2", "status": "ok", "errorClass": None,
         "usageSource": "reported", "toolsReported": True, "modelCalls": 2, "latencyMs": {"buckets": step_buckets, "sum": 400}, "tokens": {"input": 300, "output": 70}, "tools": {"calls": 1, "errors": 0}, "sdk": "agent-sdk-ts/0.1.0",
     }
+    # The same key but toolsReported: tool calls not seen, so tools.calls 0 says nothing. Two series, never one.
+    tools_unseen = {**window, "toolsReported": False, "tools": {"calls": 0, "errors": 0}}
     refusal = {"type": "refusal", "v": 1, "at": "2026-09-12T14:03:07Z", "instanceId": "i-writer-a", "reason": "lease_expired", "generation": 41, "tag": None}
     dropped = {"type": "dropped", "v": 1, "at": "2026-09-12T14:04:00Z", "instanceId": "i-writer-a", "segments": 2, "bytes": 1048576}
     cases = [
         {"name": "one window with every field: the duration histogram in seconds, the three token sums, checks, feedback count and sum", "rows": [window], "resource": {"service.name": "support-bot"}, "expected": to_otlp([window], {"service.name": "support-bot"})},
         {"name": "an error window: error.type carries the class; unavailable usage; the overflow bucket", "rows": [error_window], "resource": {}, "expected": to_otlp([error_window])},
         {"name": "step rows change no metric: the same request as the windows alone, even with a step row first", "rows": [step, window, step], "resource": {"service.name": "support-bot"}, "expected": to_otlp([window], {"service.name": "support-bot"})},
+        {"name": "two windows that differ only in toolsReported: airprompter.tools.reported tells their points apart", "rows": [window, tools_unseen], "resource": {"service.name": "support-bot"}, "expected": to_otlp([window, tools_unseen], {"service.name": "support-bot"})},
         {"name": "a segment of mixed rows: two windows, a refusal, a dropped row — one request, one resource, one scope", "rows": [window, error_window, refusal, dropped], "resource": {"service.name": "support-bot", "deployment.environment": "prod"}, "expected": to_otlp([window, error_window, refusal, dropped], {"service.name": "support-bot", "deployment.environment": "prod"})},
     ]
     doc = {

@@ -244,7 +244,69 @@ test("a root URL that answers something other than a root document is refused, a
         await ap.syncNow();
         assert.equal(ap.prompt("support.reply").render({}).versionId, `ver_reply_${i + 2}`, `the pass went on to the manifest after ${JSON.stringify(junk)}`);
       }
-      assert.ok(events.some((e) => e.event === "sync_refused" && e.reason === "root_signature_invalid"));
+      assert.ok(events.some((e) => e.event === "root_refused" && e.reason === "root_signature_invalid"));
+    } finally {
+      await ap.stop();
+    }
+  });
+});
+
+test("AIR-2565: a refused root document is the heartbeat's rootRefusal, never applyState refused; a root accepted again clears it", async () => {
+  const plane = promoted();
+  const key = publicJwkOf(plane.rootKey);
+  const v2 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 2 });
+  const v1 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 1 });
+  let serving: unknown = v2;
+  let down = false;
+  const clock = { ms: Date.parse("2026-12-01T10:00:00.000Z") };
+  const base = hijacked(plane, () => serving);
+  const fetch: FetchLike = async (url, init) => {
+    if (down) throw new TypeError("fetch failed");
+    return base(url, init);
+  };
+  const events: Array<Record<string, unknown>> = [];
+  await asHosted("prod", key, async () => {
+    const ap = await AirPrompterAgent.start(options(plane, { fetch, now: () => clock.ms }, events));
+    try {
+      assert.equal(ap.status().rootRefusal, null);
+      assert.equal("rootRefusal" in ap.heartbeatBody(), false, "nothing refused, nothing reported");
+
+      // A stale copy of root.json beside the new one (the rotation's case): refused, and the release keeps serving.
+      serving = v1;
+      clock.ms += 60_000;
+      await ap.syncNow();
+      const refusedAt = new Date(clock.ms).toISOString();
+      assert.deepEqual(ap.status().rootRefusal, { reason: "root_rollback", at: refusedAt });
+      assert.equal(ap.status().applyState, "active", "a root document is not a release");
+      assert.equal(ap.status().lastRefusal, null);
+      const body = ap.heartbeatBody();
+      assert.equal(body.applyState, "active");
+      assert.equal("refusal" in body, false, "refusal speaks only about releases");
+      assert.deepEqual(body.rootRefusal, { reason: "root_rollback", at: refusedAt });
+      await ap.heartbeatNow();
+      assert.deepEqual(plane.heartbeats.at(-1)?.rootRefusal, { reason: "root_rollback", at: refusedAt }, "the registry took the heartbeat");
+      assert.ok(events.some((e) => e.event === "root_refused" && e.reason === "root_rollback"));
+      assert.ok(!events.some((e) => e.event === "sync_refused" && String(e.reason).startsWith("root_")), "a root document is never a sync refusal");
+
+      // The same refusal again keeps when it began; a release signed under the kept root still activates beside it.
+      plane.promote([plane.slot({ tag: "support.reply", text: "Reply kindly.", versionId: "ver_reply_2" })]);
+      clock.ms += 60_000;
+      await ap.syncNow();
+      assert.equal(ap.prompt("support.reply").render({}).versionId, "ver_reply_2");
+      assert.deepEqual(ap.status().rootRefusal, { reason: "root_rollback", at: refusedAt }, "an activation does not clear a root refusal, and a repeat keeps its first time");
+
+      // A network failure is the sync outcome, not a refusal: the instance still reports the release it serves.
+      down = true;
+      await ap.syncNow();
+      down = false;
+      assert.equal(ap.status().applyState, "active");
+      assert.equal(ap.status().lastRefusal, null);
+
+      // The cache caught up: the trusted root, served again, is accepted, and the refusal clears.
+      serving = v2;
+      await ap.syncNow();
+      assert.equal(ap.status().rootRefusal, null);
+      assert.equal("rootRefusal" in ap.heartbeatBody(), false);
     } finally {
       await ap.stop();
     }

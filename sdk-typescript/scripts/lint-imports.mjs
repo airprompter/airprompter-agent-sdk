@@ -45,7 +45,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
+import ts from "typescript-api";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = resolve(here, "..");
@@ -61,6 +61,7 @@ const ADAPTERS = {
   openai: ["openai"],
   anthropic: ["@anthropic-ai/sdk"],
   "ai-sdk": ["ai", "@ai-sdk/*"],
+  "openai-agents": ["@openai/agents"],
   langchain: ["langchain", "langchain/*", "@langchain/*", "zod"],
   // AIR-2244: a BaseChatModel for hand-built graphs; `langchain` only for `initChatModel`, loaded when a model is built.
   langgraph: ["@langchain/core/*", "@langchain/langgraph", "@langchain/langgraph/*", "langchain/chat_models/universal"],

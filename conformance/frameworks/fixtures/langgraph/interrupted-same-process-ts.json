@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.7.5",
   "packages": {
-    "@langchain/core": "1.3.4",
-    "@langchain/openai": "1.8.0"
+    "@langchain/core": "1.5.1",
+    "@langchain/openai": "1.8.5"
   },
   "kind": "interrupted",
   "note": "A tool asks a human (interrupt) on a checkpointed thread; the graph owns its run, parks it on the pause, and the resume in the same process, before the sweep, reopens it by reference: one run, one row, two model calls, never an error.",

@@ -44,9 +44,9 @@ SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-red
 PACKAGES = ["agent", *SATELLITES]
 SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
 #: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this on purpose.
-AGENT_PY_LINES = 2709
+AGENT_PY_LINES = 2715
 #: Modules that import but promise nothing (docs/stability.md, "Outside the promise").
-OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph"}
+OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph", "airprompter_agent.frameworks.openai_agents"}
 #: The 1.0 promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
 #: a promise made on purpose, in a minor release; a name removed is a major release.
 PROMISE = {
@@ -118,6 +118,7 @@ PROMISE = {
         "PROTOCOL_VERSION",
         "ReleaseReader",
         "ReleaseSlot",
+        "ResolvedVariant",
         "RolloutHold",
         "RunDimensions",
         "RunTotals",
@@ -165,6 +166,7 @@ PROMISE = {
         "ramp_weights_at",
         "release_digest",
         "render_template",
+        "resolve_variant",
         "run_golden_set",
         "sha256_prefixed",
         "subject_hash",
@@ -468,7 +470,7 @@ def test_one_version_and_sdk_version_is_it_and_satellites_pin_the_agent_exactly(
     assert '"httpx>=0.27,<1"' in agent, "the agent bounds httpx below 1.0"
     for name in SATELLITES:
         assert "httpx" not in pyproject(name), f"{name} reaches HTTP through the SDK's Transport, never httpx itself"
-    for extra in ("kms", "vault", "keyring", "openai", "anthropic", "litellm"):
+    for extra in ("kms", "vault", "keyring", "openai", "anthropic", "litellm", "openai-agents"):
         assert f"\n{extra} = [" in agent, f"the {extra} extra lives on the one distribution"
     for name in SATELLITES:
         text = pyproject(name)

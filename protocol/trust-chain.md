@@ -85,7 +85,7 @@ this order:
 | M7 | `organizationId`, `agentId`, `target` equal the runtime's configuration | `scope_mismatch` |
 | M8 | `generation` ≥ the stored generation (equal is a no-op re-fetch, not a refusal) | `generation_rollback` |
 | M8b | every `requiredCapabilities` value is one the runtime implements (`capabilities.md`). Checked after M3–M8, so a host that cannot read a release still takes its `disable` directives, on a sync pass, a bundle or a datastore read (`capabilities.md`) | `protocol_unsupported` |
-| M9 | every payload the manifest references is present (slots, steps, arm overrides). A store and a carrier may go without a payload named only under a slot or an arm override carrying `requires`: that slot is absent, not a failure. Every other reader refuses | `payload_missing` |
+| M9 | every payload the manifest references is present (slots, their variant pins (4.4.0), steps, arm overrides). A store and a carrier may go without a payload named only under a slot, a variant pin or an arm override carrying `requires`: that slot is absent, not a failure. Every other reader refuses | `payload_missing` |
 | M10 | every present payload's SHA-256 equals its `contentHash` and its length its `byteLength` | `payload_hash_mismatch` |
 | M11 | when `requireCountersign` (or the target is locally configured to require it): every release the manifest can activate — the manifest's `releaseDigest` and each experiment arm's — carries a countersignature from a key in the **customer** root's `targets` role | `countersign_missing` |
 | M12 | …and each of those signatures verifies over the UTF-8 digest string | `countersign_invalid` |

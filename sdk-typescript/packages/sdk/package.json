@@ -1,7 +1,7 @@
 {
   "name": "@airprompter/agent-sdk",
   "version": "1.0.0-rc.5",
-  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/langchain, /frameworks/langgraph, /frameworks/mastra; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
+  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/openai-agents, /frameworks/langchain, /frameworks/langgraph, /frameworks/mastra; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
   "keywords": [
     "airprompter",
     "prompts",
@@ -131,6 +131,16 @@
         "default": "./dist/cjs/frameworks/ai-sdk.js"
       }
     },
+    "./frameworks/openai-agents": {
+      "import": {
+        "types": "./dist/esm/frameworks/openai-agents.d.ts",
+        "default": "./dist/esm/frameworks/openai-agents.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/openai-agents.d.ts",
+        "default": "./dist/cjs/frameworks/openai-agents.js"
+      }
+    },
     "./frameworks/langchain": {
       "import": {
         "types": "./dist/esm/frameworks/langchain.d.ts",
@@ -201,6 +211,9 @@
       "frameworks/ai-sdk": [
         "dist/esm/frameworks/ai-sdk.d.ts"
       ],
+      "frameworks/openai-agents": [
+        "dist/esm/frameworks/openai-agents.d.ts"
+      ],
       "frameworks/langchain": [
         "dist/esm/frameworks/langchain.d.ts"
       ],
@@ -227,15 +240,16 @@
   "airprompter": {
     "sizeBudgetBytes": {
       ".": 295000,
-      "./core": 325000,
+      "./core": 335000,
       "./sync": 220000,
-      "./runtime": 250000,
+      "./runtime": 255000,
       "./telemetry": 192000,
       "./testing": 85000,
       "./frameworks/contract": 10000,
       "./frameworks/openai": 14000,
       "./frameworks/anthropic": 15000,
       "./frameworks/ai-sdk": 30000,
+      "./frameworks/openai-agents": 40000,
       "./frameworks/langchain": 30000,
       "./frameworks/langgraph": 40000,
       "./frameworks/mastra": 36000,
@@ -250,6 +264,7 @@
     "@anthropic-ai/sdk": ">=0.40",
     "@langchain/core": ">=1.3",
     "@mastra/core": ">=1.82 <2",
+    "@openai/agents": ">=0.21",
     "ai": ">=5",
     "langchain": ">=1.6",
     "openai": ">=4.50",
@@ -263,6 +278,9 @@
       "optional": true
     },
     "@mastra/core": {
+      "optional": true
+    },
+    "@openai/agents": {
       "optional": true
     },
     "ai": {

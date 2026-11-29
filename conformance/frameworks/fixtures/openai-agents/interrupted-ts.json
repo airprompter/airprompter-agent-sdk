@@ -1,0 +1,86 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.65.0",
+    "zod": "4.6.7"
+  },
+  "kind": "interrupted",
+  "note": "A tool that needs approval interrupts the run; the application keeps the run open (openRun + withRun), saves the RunState, and resumes it with RunState.fromString on the governed agent under the same reference: one run, both calls approved text.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support-reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-4.1",
+        "tools": [
+          "refund"
+        ],
+        "approve": [
+          "refund"
+        ]
+      }
+    ],
+    "slots": "support-reply",
+    "mode": "approval"
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "refund"
+        ]
+      },
+      {
+        "content": "Refunded."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "count": 2,
+      "runIdStable": true
+    },
+    "rows": [
+      {
+        "tag": "support-reply",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        },
+        "status": "ok"
+      }
+    ]
+  }
+}

@@ -41,6 +41,7 @@ may still change before 1.0.0. rc.5 removes the wrapped clients of rc.4 (see
 | `@airprompter/agent-sdk/frameworks/openai`, `/frameworks/anthropic`, `/frameworks/ai-sdk` | The OpenAI and Anthropic clients and the Vercel AI SDK as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). Their frameworks are optional peers, and these subpaths import nothing of them at run time. |
 | `@airprompter/agent-sdk/frameworks/mastra` | One processor for a Mastra agent's `inputProcessors` and `outputProcessors` ([Mastra](#mastra)). `@mastra/core` is an optional peer, and this subpath imports nothing of it at run time. |
 | `@airprompter/agent-sdk/frameworks/langchain` | Middleware for LangChain's `createAgent`. `langchain`, `@langchain/core` and `zod` are optional peers: install them to use this subpath, and no other subpath loads them. |
+| `@airprompter/agent-sdk/frameworks/openai-agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). `@openai/agents` is an optional peer, loaded at the first model call. Outside the 1.0 promise for now, while `@openai/agents` is 0.x. |
 | `@airprompter/agent-sdk/frameworks/langgraph` | A chat model for a LangGraph graph wired by hand. `@langchain/core` is an optional peer, and `langchain` too when the release's model must be built (`initChatModel`). |
 | `@airprompter/agent-sdk/frameworks/contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
 | `@airprompter/agent-sdk/frameworks/steps` | A no-code automation step (one invocation per step, nothing kept warm): `createAutomationClient` — Get prompt, Report run (through `ap.reportRun`, the run's one count), slots and variables for field schemas, rollout events for a polling trigger — over a signed copy kept in the platform's own storage. The core of the [Zapier app](../integrations/zapier/) and the [n8n nodes](../integrations/n8n/), which import the SDK only through it. Outside the 1.0 promise for now; TypeScript only. |
@@ -433,6 +434,7 @@ subpath, and no other subpath loads it.
 | LangChain (`langchain`) | `@airprompter/agent-sdk/frameworks/langchain` | `createAgent({ model, tools, middleware: [airprompter(ap, { slots: "support-reply" })] })` (below) |
 | LangGraph, a hand-built graph (`@langchain/langgraph`) | `@airprompter/agent-sdk/frameworks/langgraph` | `const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5" }))` (below) |
 | Mastra (`@mastra/core`) | `@airprompter/agent-sdk/frameworks/mastra` | `new Agent({ ..., inputProcessors: [p], outputProcessors: [p] })` with `p = airprompterProcessor(ap, { slots: "support.reply" })` (below) |
+| OpenAI Agents SDK (`@openai/agents`) | `@airprompter/agent-sdk/frameworks/openai-agents` | `const governed = governAgent(ap, triage, { slots: { triage: "triage", billing: "billing-reply" } })` (below) |
 
 ```ts
 import OpenAI from "openai";
@@ -612,6 +614,36 @@ requestContext.get("airprompter.runRef"); // the run reference, for ap.feedback
 - **Streams.** A stream you break out of early still finishes the run. A stream you never read, or a request you abort, never reaches the result hook, so the idle sweep ends that run. Inside `ap.run(...)`, consume the stream inside the function: the processor joins that run and `ap.run` ends it.
 - **No shadow mode.** A processor has no seam around the model call, so the adapter never makes a second call.
 
+### OpenAI Agents SDK
+
+Outside the 1.0 promise for now, while `@openai/agents` is 0.x: a minor release may change it.
+
+Govern the entry agent once. You get back a copy of it, and of every agent it can hand off to, whose model calls run on the approved prompt, model and settings of each agent's slot. Run it with your usual runner, inside `ap.run`:
+
+```ts
+import { Agent, run } from "@openai/agents";
+import { governAgent, heldStream } from "@airprompter/agent-sdk/frameworks/openai-agents";
+
+const billing = new Agent({ name: "billing", instructions: "Answer billing questions.", model: "gpt-5" });
+const triage = new Agent({ name: "triage", instructions: "Route the request.", model: "gpt-5", handoffs: [billing] });
+const governed = governAgent(ap, triage, { slots: { triage: "triage", billing: "billing-reply" } });
+
+const result = await ap.run({ subject: userId }, () => run(governed, message)); // one run, across every agent, tool and handoff
+const stream = await ap.run({ subject: userId }, (session) => heldStream(session, run(governed, message, { stream: true })));
+for await (const event of stream) { /* … */ } // still that one run
+```
+
+- **What it does.** Each copy gets a wrapped `Model`. On every model call it places the agent's slot (`slots` maps agent names, `default` allowed, or one string for every agent), replaces the system text with the approved text, runs the release's model (built by `modelProvider`, or `modelFor`) with the sealed temperature, top-p, output cap and reasoning effort, and measures usage. A stop sequence has no Responses parameter: it is reported once (`adapter_inference_unsupported`), never sent. Every agent the walk reaches is copied, mapped or not, so no path leads back to an original; handoff cycles are fine. Your agents, their `model` and their `handoffs` are never changed.
+- **One request is one run.** Inside `ap.run`, every agent, tool and handoff joins that run, with one step per agent name. With no run open, each model call is a one-call run (`run_scope_missing`, logged once). Nothing reads tracing, so measurement is the same with tracing off.
+- **Your hooks still fire.** Each copy passes its lifecycle events on to your original agent's listeners, and tool calls are counted from the same events.
+- **A custom model provider** you give your `Runner` goes in `modelProvider` too: the wrapped model never sees the Runner's config. A governed agent always runs its own model, so `RunConfig.model` no longer reaches it: an agent with no model of its own runs the provider's default model on a passthrough, not the run's. Give each agent its model. (In Python it is the other way round: `RunConfig.model` wins and runs ungoverned.)
+- **Your own prompt runs** when nothing can be served (nothing promoted, an unlock, a disable, a slot that is not in the release, an agent with no slot): the request goes to your model as the Runner built it, with the Runner's implicit settings for a named model when the agent sets none of its own, and nothing is measured. A model your provider cannot build fails with the provider's own error, as it would without AirPrompter. A release model the provider cannot build declines for the run (`model_unresolved`).
+- **Checkpoints.** The approved text is stripped from the provider data of every response and stream event, so a `RunState` you serialize never holds it. Your `callModelInputFilter` sees your own instructions, and an edit it makes to them does not reach a governed call.
+- **Streams.** `run(…, { stream: true })` returns before the first model call. Consume the stream inside `ap.run`, or return it through `heldStream(session, …)`, which holds the run until the stream completes. Returned without it, the run ends at once and the stream breaks into several runs. A held stream that nothing records on for `runIdleTimeoutMs` ends at the idle sweep, and records after that are dropped (`run_late_record`).
+- **Approvals.** A tool with `needsApproval` returns with `interruptions`. Open the run yourself so it stays open: `const session = ap.openRun(input); const out = await ap.withRun(session, () => run(governed, message));`, keep `session.runRef` if `out.interruptions.length`, else `session.end()`. Resume with `ap.openRun({ ...input, resume: ref })` and `RunState.fromString(governed, saved)`: in the same process before the sweep that is the same run; after it, or on another host, a new run with the same subject and arm.
+- **Agents as tools.** Govern first, then make the tool: `governAgent(ap, sub, opts).asTool(…)`. `sub.asTool()` on the original runs ungoverned and uncounted; a name in `slots` the walk never reaches is logged once (`slot_unreached`), the usual sign of that mistake.
+- **Limits.** A hosted tool (web search, file search) runs on the provider and fires no hook, so it is not counted. A failed function tool is an error only when it reports one of the SDK's fixed failure texts: a tool with its own `errorFunction` counts as a call, not an error. With tracing that includes data, the SDK records the system text it sent in its own spans, the approved text included; AirPrompter reads no trace and sends nothing there.
+
 ## Runs
 
 A run is one user request, across every model call, tool, step and prompt it uses. Each slot it uses stays on one approved version for the whole run, chosen at that slot's first `place`. The run counts once per slot, and once for the agent.
@@ -620,7 +652,7 @@ A run is one user request, across every model call, tool, step and prompt it use
 const answer = await ap.run({ subject: userId, tags: { plan } }, async (run) => {
   const intent = await run.place("support.classify");
   // … call your model with intent.instructions, then:
-  run.setTags({ intent: "billing" }); // a later slot's audience rule can read it; a pinned slot never moves
+  run.setTags({ intent: "billing" }); // a later slot's variant or audience rule can read it; a pinned slot never moves
   const reply = await run.place("support.reply");
   run.recordModelCall("support.reply", { step: "draft", model: reply.kind === "approved" ? reply.model : "own", latencyMs, usage, outputText });
   run.recordToolCall("support.reply", { step: "lookup", ok: true });
@@ -636,7 +668,12 @@ ap.explain(answer.runRef);                                   // which version, a
 - **Rows.** Nothing is written until the run ends: then one run row per slot, `agentRun` 1 on the first, and a `step` row per named step. See [telemetry](../docs/telemetry.md#runs-and-steps-from-a-run-session).
 - **Resume.** `ap.openRun({ resume: runRef })` returns the live run with that reference's id, or opens one with the same id. `run.end({ interrupted: true })` parks a run waiting for a person; a resume in the same process carries on as the same run and writes one row. A run resumed after the idle sweep (`runIdleTimeoutMs`, default 15 minutes) or on another host counts as a second run. With no `subject`, it keeps its arm, because the run id hashes the same.
 - **The sweep** ends a run nothing has touched for `runIdleTimeoutMs`, with the last model call's error class, else `interrupted`. Work inside `ap.withRun(run, fn)` (and `ap.run`) holds the run open, so a long tool does not end it. `stop()` ends open runs before the windows close.
+- **Work that outlives `ap.run`.** `run.hold()` defers the run's end until the function it returns is called (once; with `{ errorClass }` when the work failed). A hold is not a scope: the sweep still ends a run nothing records on, and a release after that does nothing. The OpenAI Agents adapter's `heldStream` is built on it.
 - **Nothing leaves.** Tag values, subjects, prompt text and output text never reach a row, a log line or the reference. `outputText` is read once for the slot's declared output checks and dropped.
+
+### A version per segment (protocol 4.4.0)
+
+A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, business]` get version 7, everyone else the released version". The rules are signed into the release and read here, against tags your code sets; tag values never leave this process. At a slot's first `place` in a run the SDK merges process tags (`ap.setTags`), `RunInput.tags` and `run.setTags`, later winning, takes the first rule that matches, and keeps that version for the run. A tag set after a slot's first `place` never moves it; one set before a later slot's first `place` reaches that slot's rules, as with `intent` above. `ap.prompt(tag, { tags })` outside a run is a one-call run. A slot served by a variant takes no experiment arm (`arm: "none"`). The rule is [`protocol/audiences.md` › Variant rules](../protocol/audiences.md#variant-rules).
 
 ## Module map
 

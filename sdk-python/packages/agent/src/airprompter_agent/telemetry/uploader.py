@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
 from airprompter_agent.core import instant
-from airprompter_agent.core._util import iso_ms
+from airprompter_agent.core._util import iso_ms, parse_json
 from airprompter_agent.core import FsPort, OsFs, fs_failure_code
 from airprompter_agent.core import valid_audience_ids, valid_audience_minute
 from airprompter_agent.core._util import iso_seconds
@@ -334,7 +334,7 @@ def inspect_segment(data: bytes, instance_id: str, now_ms: Optional[float] = Non
         if not line.strip():
             continue
         try:
-            parsed = json.loads(line)
+            parsed = parse_json(line)
         except ValueError:
             inspection.invalid.append({"line": index + 1, "reason": "not_json"})
             continue

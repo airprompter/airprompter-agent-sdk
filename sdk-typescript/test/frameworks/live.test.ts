@@ -212,7 +212,8 @@ test("AIR-2558: the real TypeScript clients send every sealed setting in the one
     ],
     events,
   );
-  const anthropic = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl }), ap, { slot: "support.reply" });
+  // The API version is pinned below 2026-10-21 (from @anthropic-ai/sdk 1.x the installed default), which still takes sampling.
+  const anthropic = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2023-06-01" } }), ap, { slot: "support.reply" });
   const openai = instrumentOpenAI(new OpenAI({ apiKey: "sk-test", fetch: fetchImpl }), ap, { slot: "support.triage" });
   await ap.run({}, async () => {
     assert.equal((await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] })).content[0].text, "Hello there");

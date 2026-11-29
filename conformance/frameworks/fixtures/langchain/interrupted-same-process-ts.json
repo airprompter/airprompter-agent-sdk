@@ -1,11 +1,11 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.6.8",
   "packages": {
-    "@langchain/core": "1.3.4",
-    "@langchain/langgraph": "1.6.1",
-    "@langchain/openai": "1.8.0"
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.5"
   },
   "kind": "interrupted",
   "note": "A tool asks a human (interrupt) on a checkpointed thread; the resume in the same process, before the sweep, re-enters at the tool without before_agent: one run, one row, two model calls, never an error.",

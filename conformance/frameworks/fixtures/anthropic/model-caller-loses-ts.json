@@ -1,7 +1,7 @@
 {
   "framework": "anthropic",
   "language": "ts",
-  "frameworkVersion": "0.129.0",
+  "frameworkVersion": "1.14.0",
   "kind": "model",
   "note": "The caller asked for another model and modelFor answers the release's id: the release's model wins on the wire and on the row.",
   "release": {

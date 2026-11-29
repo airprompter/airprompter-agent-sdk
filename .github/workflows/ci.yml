@@ -49,6 +49,8 @@ jobs:
           diff -u protocol/vectors/ramp.json /tmp/ramp.json
           python3 protocol/tools/gen_live_step_vectors.py /tmp/live-step.json
           diff -u protocol/vectors/live-step.json /tmp/live-step.json
+          node protocol/tools/gen_variant_vectors.mjs /tmp/variants.json >/dev/null
+          diff -u protocol/vectors/variants.json /tmp/variants.json
           python3 protocol/tools/gen_heartbeat_reader_vectors.py /tmp/heartbeat-readers.json
           diff -u protocol/vectors/heartbeat-readers.json /tmp/heartbeat-readers.json
           python3 protocol/tools/gen_otel_vectors.py /tmp/otel-mapping.json
@@ -188,8 +190,8 @@ jobs:
       - name: Python, run-session and frameworks, its rows compared with TypeScript's
         run: node harness.mjs --adapter-command "python ../examples/conformance-adapter/python/adapter.py" --only run-session,frameworks --compare "$RUNNER_TEMP/ts.json"
         working-directory: conformance
-      - name: The live wrapper suites on the pinned Python frameworks (the SDK job's pytest runs before they are installed)
-        run: WRAP_LIVE=1 python -m pytest -rs tests/test_frameworks_live.py tests/test_framework_langchain.py tests/test_framework_langgraph.py
+      - name: The live wrapper suites and the OpenAI Agents adapter tests on the pinned Python frameworks (the SDK job's pytest runs before they are installed)
+        run: WRAP_LIVE=1 python -m pytest -rs tests/test_frameworks_live.py tests/test_framework_langchain.py tests/test_framework_langgraph.py tests/test_framework_openai_agents.py
         working-directory: sdk-python
       - name: The telemetry upload under a host's userland undici (7 and 8) as the global dispatcher, no case skipped
         run: |

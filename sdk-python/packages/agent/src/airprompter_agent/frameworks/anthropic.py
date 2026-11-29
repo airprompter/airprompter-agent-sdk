@@ -6,6 +6,11 @@ imported: the shapes read here are its documented response and stream-event shap
 
 With a slot, stream with ``create(stream=True)``: ``messages.stream()`` passes through unmeasured, with one log.
 
+A client that sends Anthropic API version ``2026-10-21`` or later (the ``anthropic-version`` header: the installed
+release's default, one set in ``default_headers``, or a call's ``extra_headers``) refuses every sampling parameter on
+every model, so the sealed temperature and top-p are left off, logged once as ``adapter_inference_unsupported`` with
+reason ``client``.
+
 Example::
 
     from anthropic import Anthropic
@@ -21,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Optional
 
-from .contract import Approved, ClientMethod, InstrumentRuntime, apply_settings, instrument_client, read_field
+from .contract import Approved, ClientMethod, InstrumentRuntime, apply_settings, instrument_client, read_field, refused_at_api_version
 
 
 class _MessagesAccumulator:
@@ -82,11 +87,29 @@ def apply_placement(params: Mapping[str, Any], placement: Approved, kind: str = 
     return apply_settings("messages", {**params, "model": placement.model, "system": placement.instructions}, placement.settings).params
 
 
+def _api_version(headers: Any) -> Optional[str]:
+    if isinstance(headers, Mapping):
+        for key, value in headers.items():
+            if isinstance(key, str) and key.lower() == "anthropic-version" and isinstance(value, str):
+                return value
+    return None
+
+
+def _refused_by_api_version(client: Any, kwargs: Mapping[str, Any]) -> frozenset[str]:
+    """The sampling parameters the API version this call sends refuses: the call's ``extra_headers``, else the client's
+    ``default_headers`` (the installed release's own version, or one the customer set). Read, never guessed."""
+    version = _api_version(kwargs.get("extra_headers"))
+    return refused_at_api_version(version if version is not None else _api_version(getattr(client, "default_headers", None)))
+
+
 def instrument(client: Any, ap: InstrumentRuntime, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
     """``client`` with its model calls placed and measured. ``model_for(release_model_id, caller_model)`` maps the
     release's id onto the one this client sends (a Bedrock or Vertex id, a gateway alias); None declines. ``now`` is the agent's clock for latencies.
     Instrumenting twice is once: the first slot stays."""
-    return instrument_client(client, ap, adapter="anthropic", methods=ANTHROPIC_METHODS, apply=apply_placement, slot=slot, model_for=model_for, now=now)
+    return instrument_client(client, ap, adapter="anthropic", methods=ANTHROPIC_METHODS, apply=apply_placement, slot=slot, model_for=model_for, now=now, refuses=_refused_by_api_version)
 
 
-__all__ = ["ANTHROPIC_METHODS", "apply_placement", "instrument"]
+__all__ = [
+    "apply_placement",
+    "instrument",
+]

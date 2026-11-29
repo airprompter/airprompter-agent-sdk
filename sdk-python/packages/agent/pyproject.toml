@@ -12,7 +12,7 @@ requires-python = ">=3.10"
 authors = [{ name = "AirPrompter" }]
 keywords = ["airprompter", "prompts", "llm", "agent", "governance"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -37,6 +37,8 @@ keyring = ["keyring>=25"]
 openai = ["openai>=1.40"]
 anthropic = ["anthropic>=0.40"]
 litellm = ["litellm>=1.50"]
+langchain = ["langchain>=1.4,<2", "langgraph>=1.2,<2"]
+langgraph = ["langchain-core>=1.7,<2", "langgraph>=1.2,<2", "langchain>=1.4,<2"]
 
 [project.urls]
 Homepage = "https://github.com/airprompter/airprompter-agent-sdk"

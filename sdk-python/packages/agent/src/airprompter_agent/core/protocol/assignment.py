@@ -19,7 +19,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from typing import Callable, Any, Mapping, Sequence, TypeVar
+from typing import Callable, Any, Mapping, Optional, Sequence, TypeVar
 
 from .._util import b64url_decode, instant
 from .canonical_json import MAX_SAFE_INTEGER
@@ -140,10 +140,11 @@ def ramp_weights_at(arms: Sequence[Mapping[str, Any]], ramp: Any, now_ms: float)
     return weights
 
 
-def effective_arms(*, arms: Sequence[A], ramp: Any = None, disabled_arms: Any = None, now_ms: float) -> list[dict[str, Any]] | None:
+def effective_arms(*, arms: Sequence[A], ramp: Any = None, disabled_arms: Any = None, now_ms: float, weight_bps: Optional[Sequence[int]] = None) -> list[dict[str, Any]] | None:
     """The arms as they stand at ``now_ms``: the plan's weights, then any disabled arm's share handed to the first arm in manifest
-    order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (None)."""
-    weights = ramp_weights_at(arms, ramp, now_ms)
+    order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (None). ``weight_bps``
+    (4.2.0): the step's weights already chosen (``held_ramp_step``), instead of the clock's walk."""
+    weights = [int(w) for w in weight_bps] if weight_bps is not None else ramp_weights_at(arms, ramp, now_ms)
     disabled = set(disabled_arms or ())
     first_live = next((i for i, arm in enumerate(arms) if arm["arm"] not in disabled), -1)
     if first_live == -1:

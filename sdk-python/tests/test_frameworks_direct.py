@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import tempfile
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,7 +19,7 @@ from airprompter_agent.frameworks.openai import apply_placement as openai_placem
 from airprompter_agent.frameworks.openai import instrument as instrument_openai
 
 from .control_plane import FakeControlPlane
-from .fake_clients import FakeAnthropic, FakeAsyncAnthropic, FakeAsyncOpenAI, FakeOpenAI
+from .fake_clients import FakeAnthropic, FakeAsyncAnthropic, FakeAsyncOpenAI, FakeOpenAI, StrictAnthropic, StrictAsyncAnthropic, anthropic_message, chat_completion
 from .test_agent import SCOPE, start
 
 
@@ -63,7 +64,7 @@ def by_key(rows):
 def test_the_agent_is_an_instrument_runtime(state_dir):
     ap, rows = start_agent(state_dir, support)
     runtime: InstrumentRuntime = ap  # the type check; at run time, every member is there
-    assert all(callable(getattr(runtime, name)) for name in ("open_run", "current_run", "with_run", "log", "current_attribution", "begin_observation"))
+    assert all(callable(getattr(runtime, name)) for name in ("open_run", "current_run", "with_run", "log", "current_attribution", "_begin_observation"))
     rows()
 
 
@@ -252,6 +253,195 @@ def test_anthropic_system_and_settings_one_sampling_parameter_none_beside_thinki
     assert [(r["status"], r.get("errorClass"), r["modelCalls"]) for r in out] == [("error", "truncated", 1), ("ok", None, 2)]
 
 
+def test_a_sealed_setting_the_installed_client_does_not_take_is_left_off_once_logged_and_the_call_is_recorded(state_dir):
+    # AIR-2558: anthropic 2.14 dropped `temperature` from `messages.create`, and refuses it with a TypeError before sending.
+    events: list = []
+    ap, rows = start_agent(state_dir, sealed, events)
+    client = StrictAnthropic()
+    anthropic = instrument_anthropic(client, ap, slot="support.reply")
+    with ap.run():
+        for _ in range(2):
+            reply = anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[{"role": "user", "content": "hi"}])
+            assert reply.content[0].text == "strict reply"
+    assert client.sent == [{"max_tokens": 800, "model": "claude-haiku-4-5", "system": "Reply politely.", "stop_sequences": ["\n\nHuman:"], "thinking": None}] * 2, "one request per call, with the rest of the placement"
+    refused = [e for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
+    every = [{"setting": "temperatureMilli", "reason": "client"}, {"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]
+    assert [(e["adapter"], e["slot"], e["method"], e["settings"]) for e in refused] == [("anthropic", "support.reply", "messages.create", every)], "every setting left off, logged once, not per call"
+    aclient = StrictAsyncAnthropic()
+    instrumented = instrument_anthropic(aclient, ap, slot="support.reply")
+
+    async def go():
+        async with ap.run():
+            await instrumented.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
+
+    asyncio.run(go())
+    assert aclient.sent == [{"max_tokens": 800, "model": "claude-haiku-4-5", "system": "Reply politely.", "stop_sequences": ["\n\nHuman:"]}]
+    out = by_key(rows())
+    assert [(r["status"], r["count"], r["modelCalls"]) for r in out] == [("ok", 2, 3)], "both runs recorded, every call counted"
+
+
+class VersionedAnthropic(FakeAnthropic):
+    """A client that takes any keyword, sending the ``anthropic-version`` its ``default_headers`` name, as the real one
+    merges the installed release's own with the customer's."""
+
+    user_agent = "Anthropic/Python 1.9.0"
+
+    def __init__(self, version: str):
+        super().__init__()
+        self.default_headers = {"Accept": "application/json", "anthropic-version": version}
+
+
+def test_in_slot_mode_every_sealed_setting_left_off_is_logged_once_per_slot_method_model_and_settings(state_dir):
+    # AIR-2567: shape, one_sampling_parameter and thinking drops were silent in slot mode.
+    events: list = []
+    ap, _rows = start_agent(state_dir, sealed, events)
+    anthropic = instrument_anthropic(FakeAnthropic(), ap, slot="support.reply")
+    with ap.run():
+        for _ in range(2):
+            anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
+        anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, thinking={"type": "enabled", "budget_tokens": 1024}, messages=[])
+    logged = [(e["slot"], e["method"], e["settings"]) for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
+    assert logged == [
+        ("support.reply", "messages.create", [{"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]),
+        ("support.reply", "messages.create", [{"setting": "temperatureMilli", "reason": "thinking"}, {"setting": "topPBps", "reason": "thinking"}, {"setting": "reasoningEffort", "reason": "shape"}]),
+    ], "once for the two plain calls, once for the call beside thinking"
+    assert all("clientVersion" not in e for e in events), "a client whose user agent names no version: no field"
+
+
+def test_an_anthropic_client_on_api_version_2026_10_21_or_later_gets_no_sampling_setting_logged_once(state_dir):
+    # AIR-2567 item 5: from 2026-10-21 the Messages API refuses temperature, top_p and top_k on every model.
+    events: list = []
+    ap, _rows = start_agent(state_dir, sealed, events)
+    new, old = VersionedAnthropic("2026-10-21"), VersionedAnthropic("2023-06-01")
+    on_new, on_old = instrument_anthropic(new, ap, slot="support.reply"), instrument_anthropic(old, ap, slot="support.reply")
+    with ap.run():
+        for _ in range(2):
+            on_new.messages.create(model="claude-haiku-4-5", max_tokens=100, temperature=1, messages=[])
+        on_old.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
+        # A call's own header is what that call sends.
+        on_old.messages.create(model="claude-haiku-4-5", max_tokens=100, extra_headers={"Anthropic-Version": "2027-01-05"}, messages=[])
+        on_new.messages.create(model="claude-haiku-4-5", max_tokens=100, extra_headers={"anthropic-version": "2023-06-01"}, messages=[])
+    assert [("temperature" in c, "top_p" in c, c["max_tokens"]) for c in new.calls] == [(False, False, 800), (False, False, 800), (True, False, 800)], "the caller's own temperature goes too: the version refuses it"
+    assert [(c.get("temperature"), "top_p" in c) for c in old.calls] == [(0.2, False), (None, False)]
+    logged = [(e["settings"], e.get("clientVersion")) for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
+    # top-p is withheld beside the temperature first (one_sampling_parameter), as apply_inference orders its rules.
+    refused = [{"setting": "temperatureMilli", "reason": "client"}, {"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]
+    beside = [{"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]
+    assert logged == [(refused, "1.9.0"), (beside, "1.9.0"), (refused, "1.9.0"), (beside, "1.9.0")], "once per client, slot, method, model and settings"
+
+
+def test_in_a_scope_an_api_version_that_refuses_sampling_is_logged_once_per_slot(state_dir):
+    events: list = []
+    ap, _rows = start_agent(state_dir, sealed, events)
+    client = VersionedAnthropic("2026-11-02")
+    anthropic = instrument_anthropic(client, ap)
+    for _ in range(2):
+        rendered = ap.prompt("support.reply").render()
+        with ap.attribute(rendered):
+            anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, system=rendered.text, messages=[])
+    assert [("temperature" in c, "top_p" in c) for c in client.calls] == [(False, False)] * 2
+    refused = [e["settings"] for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"] and e["settings"][0]["reason"] == "client"]
+    assert refused == [[{"setting": "temperatureMilli", "reason": "client"}]], "once; top-p is withheld beside it, logged per call as before"
+
+
+def test_in_a_scope_a_setting_the_client_refuses_is_left_off_and_logged_once_per_slot(state_dir):
+    events: list = []
+
+    def two(plane):
+        return [{**plane.slot(tag=tag, text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": {"temperatureMilli": 200, "maxOutputTokens": 800}} for tag in ("support.reply", "support.other")]
+
+    ap, rows = start_agent(state_dir, two, events)
+    client = StrictAnthropic()
+    anthropic = instrument_anthropic(client, ap)
+    for tag in ("support.reply", "support.other", "support.reply"):
+        rendered = ap.prompt(tag).render()
+        with ap.attribute(rendered):
+            anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, system=rendered.text, messages=[])
+    assert [sent["max_tokens"] for sent in client.sent] == [800, 800, 800]
+    refused = [(e["slot"], e["settings"]) for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
+    assert refused == [(tag, [{"setting": "temperatureMilli", "reason": "client"}]) for tag in ("support.reply", "support.other")], "once per slot: one client serves every scope"
+    assert sorted((r["tag"], r["count"], r["status"]) for r in rows()) == [("support.other", 1, "ok"), ("support.reply", 2, "ok")]
+
+
+def test_a_keyword_only_the_caller_wrote_is_theirs_even_when_the_client_refuses_it(state_dir):
+    def cap_only(plane):
+        return [{**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": {"maxOutputTokens": 50}}]
+
+    events: list = []
+    ap, rows = start_agent(state_dir, cap_only, events)
+    strict = StrictAnthropic()
+    anthropic = instrument_anthropic(strict, ap, slot="support.reply")
+    with ap.run():
+        # The slot seals no temperature: the caller's own is the caller's, and the client refuses it as it would bare.
+        with pytest.raises(TypeError, match="temperature"):
+            anthropic.messages.create(model="claude-haiku-4-5", max_tokens=10, temperature=0.5, messages=[])
+    rows()
+    other_dir = tempfile.mkdtemp(prefix="ap-frameworks-")
+    try:
+        ap2, rows2 = start_agent(other_dir, sealed, events)
+        anthropic2 = instrument_anthropic(strict, ap2, slot="support.reply")
+        with ap2.run():
+            # The sealed temperature is not applied beside `thinking`, so the caller's own is theirs here too.
+            with pytest.raises(TypeError, match="temperature"):
+                anthropic2.messages.create(model="claude-haiku-4-5", max_tokens=10, temperature=1, thinking={"type": "enabled", "budget_tokens": 1024}, messages=[])
+        rows2()
+    finally:
+        shutil.rmtree(other_dir, ignore_errors=True)
+    assert strict.sent == [] and not [e for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"] and any(s["reason"] == "client" for s in e["settings"])]
+
+
+def test_a_signature_that_cannot_be_read_is_read_once_and_leaves_the_placement_whole(state_dir):
+    class Create:
+        reads = 0
+
+        def __init__(self):
+            self.sent: list = []
+
+        @property
+        def __signature__(self):
+            Create.reads += 1
+            raise RuntimeError("no signature here")
+
+        def __call__(self, **params):
+            self.sent.append(params)
+            return anthropic_message("opaque reply")
+
+    create = Create()
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    ap, rows = start_agent(state_dir, sealed)
+    anthropic = instrument_anthropic(client, ap, slot="support.reply")
+    with ap.run():
+        for _ in range(2):
+            anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
+    assert [sent["temperature"] for sent in create.sent] == [0.2, 0.2], "nothing is left off on a guess"
+    assert Create.reads == 1, "read once per method"
+    assert [(r["count"], r["modelCalls"]) for r in rows()] == [(1, 2)]
+
+
+def test_an_openai_release_without_max_completion_tokens_gets_the_sealed_cap_as_max_tokens(state_dir):
+    class OldCompletions:
+        def __init__(self):
+            self.sent: list = []
+
+        def create(self, *, messages: list, model: str, max_tokens: Any = None, temperature: Any = None, stream: Any = None):
+            self.sent.append({"model": model, "max_tokens": max_tokens, "temperature": temperature})
+            return chat_completion("old answer")
+
+    def capped(plane):
+        return [{**plane.slot(tag="support.reply", text="Reply politely.", model="gpt-4o", variables=[]), "inference": {"maxOutputTokens": 300, "temperatureMilli": 200}}]
+
+    events: list = []
+    ap, rows = start_agent(state_dir, capped, events)
+    completions = OldCompletions()
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    openai = instrument_openai(client, ap, slot="support.reply")
+    with ap.run():
+        openai.chat.completions.create(model="gpt-4o", max_tokens=900, messages=[{"role": "user", "content": "hi"}])
+    assert completions.sent == [{"model": "gpt-4o", "max_tokens": 300, "temperature": 0.2}], "the release's cap, on the lever this release has"
+    assert not [e for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
+    assert [(r["count"], r["status"]) for r in rows()] == [(1, "ok")]
+
+
 def test_apply_placement_keeps_a_developer_role_and_never_mutates():
     params = {"model": "x", "temperature": 1, "messages": [{"role": "developer", "content": "old"}, {"role": "user", "content": "hi"}]}
     out = openai_placement(params, Approved(slot="s", instructions="new", model="gpt-5", settings={"temperatureMilli": 300, "stopSequences": ["END"]}))
@@ -309,13 +499,13 @@ def test_scope_mode_never_fails_the_call_when_observing_fails(state_dir):
     client = FakeOpenAI()
     openai = instrument_openai(client, ap)
     rendered = ap.prompt("support.reply").render()
-    original = ap.begin_observation
-    ap.begin_observation = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("spool exploded"))  # type: ignore[method-assign]
+    original = ap._begin_observation
+    ap._begin_observation = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("spool exploded"))  # type: ignore[method-assign]
     try:
         with ap.attribute(rendered):
             completion = openai.chat.completions.create(model="claude-haiku-4-5", messages=[])
     finally:
-        ap.begin_observation = original  # type: ignore[method-assign]
+        ap._begin_observation = original  # type: ignore[method-assign]
     assert completion.choices[0].message.content == "answer 1 refund guaranteed"
     assert [e["event"] for e in events if e.get("adapter") == "openai"] == [ADAPTER_EVENTS["attribution_failed"]]
     rows()

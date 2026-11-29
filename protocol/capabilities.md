@@ -25,5 +25,6 @@ This table, `SUPPORTED_CAPABILITIES` in the TypeScript SDK (`core/protocol/capab
 
 | Name | Added in | What a reader must do |
 | -- | -- | -- |
+| `rollout_hold` | 4.2.0 | Walk a `holdGated` experiment's plan only as far as the newest rollout hold it read allows: min(the plan's step at the read's time, `atStepIndex`), step 0 before any read, and serve `arms[].weightBps` for an experiment with `autoAdvance: false` (`assignment-hash.md` › Rollout holds). Read holds from the edge pointer, the manifest answer's `x-agent-holds` and the datastore edge record. A manifest lists it when any experiment with more than one plan step is `holdGated: true` or `autoAdvance: false`. |
 
-4.0.0 ships the registry empty, as 3.0.0 did: every 4.0.0 SDK speaks everything 4.0.0 defines, so nothing needs asking for.
+4.0.0 shipped the registry empty, as 3.0.0 did: every 4.0.0 SDK spoke everything 4.0.0 defined, so nothing needed asking for.

@@ -29,6 +29,9 @@ import {
   runRefKeyFrom,
   rampWeightsAt,
   validateRamp,
+  liveRampStep,
+  heldRampStep,
+  newestHoldRead,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
 import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName } from "./spool.mjs";
@@ -281,6 +284,27 @@ for (const r of as.refused) {
     if (error instanceof AssignmentError && error.reason === r.reason) ok(`refused: ${r.name} → ${r.reason}`);
     else fail(`refused: ${r.name}`, `expected ${r.reason}, got ${error.reason ?? error.message}`);
   }
+}
+
+section("vectors: live step and rollout holds (4.2.0)");
+for (const c of readJson(join(protocolDir, "vectors", "live-step.json")).cases) {
+  const got = liveRampStep(c.plan, { at: c.at, atStepIndex: c.atStepIndex });
+  if (got.index === c.expected.index && got.weightBps === c.expected.weightBps) ok(`live step: ${c.name}`);
+  else fail(`live step: ${c.name}`, `${JSON.stringify(got)} ≠ ${JSON.stringify(c.expected)}`);
+}
+const holdValidate = ajv.getSchema("https://airprompter.com/protocol/4/manifest.schema.json#/$defs/rolloutHold");
+for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
+  const nowMs = Date.parse(c.now);
+  const observation = newestHoldRead(c.reads, { nowMs, leaseSeconds: c.leaseSeconds });
+  const wrong = c.experiments.flatMap((experiment) => {
+    const got = heldRampStep({ experiment, nowMs, observation, autoAdvance: c.localAutoAdvance, lastIndex: c.lastSteps[experiment.experimentId] ?? null });
+    const expected = c.expected[experiment.experimentId];
+    // Every hold a read carries is the wire shape the three carriers share.
+    for (const read of c.reads) for (const hold of read.holds) if (!holdValidate(hold)) return [`${read.carrier} hold ${JSON.stringify(hold)} fails the schema`];
+    return got.step === expected.step && got.weightBps.join() === expected.weightBps.join() ? [] : [`${experiment.experimentId}: ${JSON.stringify(got)} ≠ ${JSON.stringify(expected)}`];
+  });
+  if (wrong.length === 0) ok(`holds: ${c.name}`);
+  else fail(`holds: ${c.name}`, wrong.join("; "));
 }
 
 section("vectors: ramp plan (S9)");
@@ -554,7 +578,7 @@ for (const c of otel.cases) {
   else fail(`otel: ${c.name}`, `the reference's request differs from the vector`);
   // Nothing in the request is prompt text or an end-user identifier: every attribute key is from the documented set.
   const keys = new Set(JSON.stringify(got).match(/"key":"([^"]+)"/g)?.map((m) => m.slice(7, -1)) ?? []);
-  const allowed = new Set(["service.instance.id", "airprompter.instance.class", "telemetry.sdk.name", "telemetry.sdk.version", "gen_ai.request.model", "airprompter.prompt.tag", "airprompter.prompt.version", "airprompter.prompt.arm", "airprompter.status", "airprompter.usage.source", "error.type", "gen_ai.token.type", "airprompter.check.outcome", "airprompter.feedback.signal", "airprompter.refusal.reason", "airprompter.generation", ...Object.keys(c.resource)]);
+  const allowed = new Set(["service.instance.id", "airprompter.instance.class", "telemetry.sdk.name", "telemetry.sdk.version", "gen_ai.request.model", "airprompter.prompt.tag", "airprompter.prompt.version", "airprompter.prompt.arm", "airprompter.status", "airprompter.usage.source", "airprompter.tools.reported", "error.type", "gen_ai.token.type", "airprompter.check.outcome", "airprompter.feedback.signal", "airprompter.refusal.reason", "airprompter.generation", ...Object.keys(c.resource)]);
   const strangers = [...keys].filter((k) => !allowed.has(k));
   if (strangers.length === 0) ok(`otel: ${c.name} — every attribute key is a documented one`);
   else fail(`otel: ${c.name} — every attribute key is a documented one`, strangers.join(", "));

@@ -1,9 +1,9 @@
 """The framework adapters (``frameworks/openai``, ``frameworks/anthropic``, ``frameworks/litellm``) against the REAL
 ``openai``, ``anthropic`` and ``litellm`` packages, sync and async, with recorded responses served through each client's
 own ``http_client`` option (an ``httpx.MockTransport`` — the public extension point) or LiteLLM's ``mock_response``, so
-nothing here reaches the network. The packages are not dependencies of this SDK: the suite skips when they are absent and runs in
-the weekly ``wrap-latest`` workflow, which installs their latest releases (``WRAP_LIVE=1`` turns a skip into a
-failure there).
+nothing here reaches the network. The packages are not dependencies of this SDK: the suite skips when they are absent,
+and ``WRAP_LIVE=1`` turns a skip into a failure. The newest releases are held weekly by the conformance fixtures
+(``conformance/frameworks``, ``wrap-latest.yml``).
 
     pip install openai anthropic litellm && WRAP_LIVE=1 python -m pytest tests/test_frameworks_live.py
 """
@@ -221,6 +221,35 @@ def test_anthropic_sync_and_async_clients(state_dir):
     ]
 
 
+def test_a_sealed_temperature_never_fails_the_call_on_any_anthropic_release(state_dir):
+    # AIR-2558: anthropic 2.14 dropped `temperature` from `messages.create` and refuses it with a TypeError before
+    # sending. On a release that still takes it the setting is sent; on one that does not it is left off, logged once.
+    import inspect
+
+    anthropic = load("anthropic")
+    takes_temperature = "temperature" in inspect.signature(anthropic.Anthropic(api_key="sk-ant-test").messages.create).parameters
+    handler, seen = recorded(anthropic_routes())
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([{**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": {"temperatureMilli": 200, "maxOutputTokens": 50}}])
+    events: list = []
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=events.append)
+    client = instrument_anthropic(anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), ap, slot="support.reply")
+    with ap.run():
+        for _ in range(2):
+            assert client.messages.create(model="claude-haiku-4-5", max_tokens=64, messages=[{"role": "user", "content": "hi"}]).content[0].text == "Hello there"
+    assert len(seen) == 2, "one request per call, never a retry"
+    assert all(body["max_tokens"] == 50 and body["system"] == "Reply politely." for _, body in seen)
+    refused = [e["settings"] for e in events if e.get("event") == "adapter_inference_unsupported"]
+    if takes_temperature:
+        assert [body["temperature"] for _, body in seen] == [0.2, 0.2] and refused == []
+    else:
+        assert all("temperature" not in body for _, body in seen)
+        assert refused == [[{"setting": "temperatureMilli", "reason": "client"}]]
+    ap.stop()
+    windows = [r for r in ap.drain_memory_sink() if r["type"] == "window"]
+    assert [(r["count"], r["modelCalls"], r["status"]) for r in windows] == [(1, 2, "ok")]
+
+
 def test_litellm_every_call_shape_inside_a_run_is_that_run_and_a_forged_or_stale_reference_attaches_to_nothing(state_dir):
     litellm = load("litellm")
     from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, litellm_metadata, litellm_params
@@ -303,3 +332,37 @@ def test_litellm_every_call_shape_inside_a_run_is_that_run_and_a_forged_or_stale
     assert {(r["tag"], r["model"]) for r in rows} == {("support.triage", "gpt-5")}, rows
     assert (sum(r["count"] for r in rows), sum(r["agentRun"] for r in rows)) == (2, 2), rows
     assert sum(r["modelCalls"] for r in rows) in (4, 5), rows
+    # Protocol 4.1.0: the pre-call hook opened each call, so the first run is measured, and the second only when its log
+    # beat the end of the block. Never a run whose call was dropped and still reads as measured.
+    assert sum(r["callsReportedRuns"] for r in rows) == sum(r["modelCalls"] for r in rows) - 3, rows
+
+
+def test_litellm_a_log_that_lands_after_the_run_ended_writes_the_run_as_not_measured(state_dir):
+    """LiteLLM 1.111 logs a sync call on a thread pool after the call returns. Held until the run has ended, the log is
+    dropped, and the run's row says its call was not measured (``callsReportedRuns`` 0), never that it made none."""
+    litellm = load("litellm")
+    from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, litellm_metadata, litellm_params
+
+    ap, windows = start_agent(state_dir)
+    release = threading.Event()
+    seen = threading.Semaphore(0)
+
+    class Held(AirPrompterLiteLLMCallback):
+        def _observe(self, *args, **kwargs):
+            release.wait(10)
+            try:
+                super()._observe(*args, **kwargs)
+            finally:
+                seen.release()
+
+    litellm.callbacks = [Held(ap)]
+    try:
+        with ap.run(subject="sync") as run:
+            placed = run.place("support.triage")
+            litellm.completion(messages=[{"role": "user", "content": "hi"}], mock_response="Regards", metadata=litellm_metadata((run, "support.triage")), **litellm_params(placed))
+        release.set()
+        assert seen.acquire(timeout=10), "the logger hook fired"
+    finally:
+        litellm.callbacks = []
+    rows = windows()
+    assert [(r["count"], r["modelCalls"], r["usageSource"], r["callsReportedRuns"]) for r in rows] == [(1, 0, "unavailable", 0)], rows

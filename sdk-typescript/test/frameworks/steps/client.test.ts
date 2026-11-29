@@ -56,6 +56,8 @@ test("Get prompt refuses an unknown slot and a missing required variable", async
   const c = h.client();
   await assert.rejects(c.getPrompt({ slot: "nope", variables: {} }), code("unknown_slot"));
   await assert.rejects(c.getPrompt({ slot: "support.triage", variables: {} }), (error: unknown) => code("invalid_input")(error) && /ticket/.test((error as Error).message));
+  // AIR-2559: a Get prompt never counts a run, a failed one included (the SDK counts a failed render as an error run).
+  assert.equal(h.plane.uploads.length, 0, [...h.plane.objects.values()].map((b) => b.toString("utf8")).join("\n"));
 });
 
 test("listSlots and slotVariables: the split in force, and the union of variables across A/B arms", async () => {
@@ -135,6 +137,36 @@ test("a release signed by anyone but AirPrompter's root is refused at pull and n
   stranger.promote([stranger.slot({ tag: "support.triage", text: "Evil {{ticket}}", versionId: "evil", variables: [{ name: "ticket", required: true, trust: "end_user" }] })]);
   await assert.rejects(h.client({ fetch: stranger.fetch() }).getPrompt({ slot: "support.triage", variables: { ticket: "x" } }), (error: unknown) => isAutomationError(error));
   assert.deepEqual((await h.kv.list("")).filter((key) => key.includes("/releases/")), []);
+});
+
+test("AIR-2565: what the pinned root does not verify is a non-retryable refused, never unreachable; a real network failure stays retryable", async () => {
+  const h = harness();
+  h.plane.promote([h.triage("Triage: {{ticket}}", "ver_1")]);
+  const stranger = new FakeControlPlane({ organizationId: "org_test", agentId: "agt_steps", target: "prod" }, h.plane.apiKey);
+  stranger.promote([stranger.slot({ tag: "support.triage", text: "Evil {{ticket}}", versionId: "evil", variables: [{ name: "ticket", required: true, trust: "end_user" }] })]);
+  const nonRetryableRefused = (pattern: RegExp) => (error: unknown) => code("refused")(error) && (error as { retryable: boolean }).retryable === false && pattern.test((error as Error).message);
+  const fresh = () => kvAutomationDatastore(new MemoryKvStore());
+  const ask = (overrides: Parameters<typeof h.client>[0]) => h.client({ datastore: fresh(), ...overrides }).getPrompt({ slot: "support.triage", variables: { ticket: "x" } });
+
+  // A root document that does not descend from the pinned root (R4).
+  await assert.rejects(ask({ fetch: stranger.fetch() }), nonRetryableRefused(/root_refused: root_signature_invalid/));
+  // No root document at all, and a manifest the pinned root's keys did not sign (M3).
+  const noRoot = stranger.fetch();
+  const rootless: typeof noRoot = async (url, init) => (url.endsWith("/root.json") ? { status: 404, headers: { get: () => null }, text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) } : noRoot(url, init));
+  await assert.rejects(ask({ fetch: rootless }), nonRetryableRefused(/unknown_signing_key/));
+  // AirPrompter not answering at all, with nothing stored: retryable, as before.
+  h.online.value = false;
+  await assert.rejects(ask({}), (error: unknown) => code("unreachable")(error) && (error as { retryable: boolean }).retryable === true);
+  h.online.value = true;
+
+  // A connection that stored a verified copy keeps serving it beside a refused root document (as an agent keeps its release).
+  await h.client().getPrompt({ slot: "support.triage", variables: { ticket: "x" } });
+  h.plane.promote([h.triage("Triage v2: {{ticket}}", "ver_2", 2)]); // the pointer moves, so the pull reads the root document
+  const stale = h.plane.fetch();
+  const foreignRoot: typeof stale = async (url, init) => (url.endsWith("/root.json") ? stranger.fetch()(url, init) : stale(url, init));
+  const served = await h.client({ fetch: foreignRoot }).getPrompt({ slot: "support.triage", variables: { ticket: "x" } });
+  assert.equal(served.versionId, "ver_1");
+  assert.equal(served.servedFrom, "stored");
 });
 
 test("rollout events: baseline, new version, A/B start, dial-up on the signed ramp, A/B end, rollback", async () => {

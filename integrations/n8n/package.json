@@ -39,7 +39,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint nodes credentials src package.json",
     "lint:cloud": "N8N_LINT_CLOUD=1 eslint nodes credentials src package.json",
-    "test": "TSX_DISABLE_CACHE=1 node --import tsx --test --test-timeout=90000 --test-force-exit \"test/**/*.test.ts\""
+    "test": "TSX_DISABLE_CACHE=1 node --import tsx --test --test-timeout=90000 --test-force-exit \"test/**/*.test.ts\"",
+    "smoke:live": "node scripts/live-n8n-smoke.mjs"
   },
   "n8n": {
     "n8nNodesApiVersion": 1,
@@ -53,7 +54,7 @@
     ]
   },
   "dependencies": {
-    "@airprompter/agent-sdk": "1.0.0-rc.4"
+    "@airprompter/agent-sdk": "1.0.0-rc.5"
   },
   "peerDependencies": {
     "n8n-workflow": "*"

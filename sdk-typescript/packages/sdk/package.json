@@ -1,7 +1,7 @@
 {
   "name": "@airprompter/agent-sdk",
   "version": "1.0.0-rc.5",
-  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/langchain; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
+  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/langchain, /frameworks/langgraph, /frameworks/mastra; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
   "keywords": [
     "airprompter",
     "prompts",
@@ -32,79 +32,159 @@
   "types": "./dist/esm/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/esm/index.d.ts",
-      "import": "./dist/esm/index.js",
-      "require": "./dist/cjs/index.js"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     },
     "./core": {
-      "types": "./dist/esm/core/index.d.ts",
-      "import": "./dist/esm/core/index.js",
-      "require": "./dist/cjs/core/index.js"
+      "import": {
+        "types": "./dist/esm/core/public.d.ts",
+        "default": "./dist/esm/core/public.js"
+      },
+      "require": {
+        "types": "./dist/cjs/core/public.d.ts",
+        "default": "./dist/cjs/core/public.js"
+      }
     },
     "./sync": {
-      "types": "./dist/esm/sync/index.d.ts",
-      "import": "./dist/esm/sync/index.js",
-      "require": "./dist/cjs/sync/index.js"
+      "import": {
+        "types": "./dist/esm/sync/public.d.ts",
+        "default": "./dist/esm/sync/public.js"
+      },
+      "require": {
+        "types": "./dist/cjs/sync/public.d.ts",
+        "default": "./dist/cjs/sync/public.js"
+      }
     },
     "./runtime": {
-      "types": "./dist/esm/runtime/index.d.ts",
-      "import": "./dist/esm/runtime/index.js",
-      "require": "./dist/cjs/runtime/index.js"
+      "import": {
+        "types": "./dist/esm/runtime/public.d.ts",
+        "default": "./dist/esm/runtime/public.js"
+      },
+      "require": {
+        "types": "./dist/cjs/runtime/public.d.ts",
+        "default": "./dist/cjs/runtime/public.js"
+      }
     },
     "./telemetry": {
-      "types": "./dist/esm/telemetry/index.d.ts",
-      "import": "./dist/esm/telemetry/index.js",
-      "require": "./dist/cjs/telemetry/index.js"
+      "import": {
+        "types": "./dist/esm/telemetry/public.d.ts",
+        "default": "./dist/esm/telemetry/public.js"
+      },
+      "require": {
+        "types": "./dist/cjs/telemetry/public.d.ts",
+        "default": "./dist/cjs/telemetry/public.js"
+      }
     },
     "./testing": {
-      "types": "./dist/esm/testing.d.ts",
-      "import": "./dist/esm/testing.js",
-      "require": "./dist/cjs/testing.js"
+      "import": {
+        "types": "./dist/esm/testing.d.ts",
+        "default": "./dist/esm/testing.js"
+      },
+      "require": {
+        "types": "./dist/cjs/testing.d.ts",
+        "default": "./dist/cjs/testing.js"
+      }
     },
     "./frameworks/contract": {
-      "types": "./dist/esm/frameworks/contract.d.ts",
-      "import": "./dist/esm/frameworks/contract.js",
-      "require": "./dist/cjs/frameworks/contract.js"
+      "import": {
+        "types": "./dist/esm/frameworks/contract.d.ts",
+        "default": "./dist/esm/frameworks/contract.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/contract.d.ts",
+        "default": "./dist/cjs/frameworks/contract.js"
+      }
     },
     "./frameworks/openai": {
-      "types": "./dist/esm/frameworks/openai.d.ts",
-      "import": "./dist/esm/frameworks/openai.js",
-      "require": "./dist/cjs/frameworks/openai.js"
+      "import": {
+        "types": "./dist/esm/frameworks/openai.d.ts",
+        "default": "./dist/esm/frameworks/openai.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/openai.d.ts",
+        "default": "./dist/cjs/frameworks/openai.js"
+      }
     },
     "./frameworks/anthropic": {
-      "types": "./dist/esm/frameworks/anthropic.d.ts",
-      "import": "./dist/esm/frameworks/anthropic.js",
-      "require": "./dist/cjs/frameworks/anthropic.js"
+      "import": {
+        "types": "./dist/esm/frameworks/anthropic.d.ts",
+        "default": "./dist/esm/frameworks/anthropic.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/anthropic.d.ts",
+        "default": "./dist/cjs/frameworks/anthropic.js"
+      }
     },
     "./frameworks/ai-sdk": {
-      "types": "./dist/esm/frameworks/ai-sdk.d.ts",
-      "import": "./dist/esm/frameworks/ai-sdk.js",
-      "require": "./dist/cjs/frameworks/ai-sdk.js"
+      "import": {
+        "types": "./dist/esm/frameworks/ai-sdk.d.ts",
+        "default": "./dist/esm/frameworks/ai-sdk.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/ai-sdk.d.ts",
+        "default": "./dist/cjs/frameworks/ai-sdk.js"
+      }
     },
     "./frameworks/langchain": {
-      "types": "./dist/esm/frameworks/langchain.d.ts",
-      "import": "./dist/esm/frameworks/langchain.js",
-      "require": "./dist/cjs/frameworks/langchain.js"
+      "import": {
+        "types": "./dist/esm/frameworks/langchain.d.ts",
+        "default": "./dist/esm/frameworks/langchain.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/langchain.d.ts",
+        "default": "./dist/cjs/frameworks/langchain.js"
+      }
+    },
+    "./frameworks/langgraph": {
+      "import": {
+        "types": "./dist/esm/frameworks/langgraph.d.ts",
+        "default": "./dist/esm/frameworks/langgraph.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/langgraph.d.ts",
+        "default": "./dist/cjs/frameworks/langgraph.js"
+      }
+    },
+    "./frameworks/mastra": {
+      "import": {
+        "types": "./dist/esm/frameworks/mastra.d.ts",
+        "default": "./dist/esm/frameworks/mastra.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/mastra.d.ts",
+        "default": "./dist/cjs/frameworks/mastra.js"
+      }
     },
     "./frameworks/steps": {
-      "types": "./dist/esm/frameworks/steps/index.d.ts",
-      "import": "./dist/esm/frameworks/steps/index.js",
-      "require": "./dist/cjs/frameworks/steps/index.js"
+      "import": {
+        "types": "./dist/esm/frameworks/steps/index.d.ts",
+        "default": "./dist/esm/frameworks/steps/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/steps/index.d.ts",
+        "default": "./dist/cjs/frameworks/steps/index.js"
+      }
     }
   },
   "typesVersions": {
     "*": {
       "core": [
-        "dist/esm/core/index.d.ts"
+        "dist/esm/core/public.d.ts"
       ],
       "sync": [
-        "dist/esm/sync/index.d.ts"
+        "dist/esm/sync/public.d.ts"
       ],
       "runtime": [
-        "dist/esm/runtime/index.d.ts"
+        "dist/esm/runtime/public.d.ts"
       ],
       "telemetry": [
-        "dist/esm/telemetry/index.d.ts"
+        "dist/esm/telemetry/public.d.ts"
       ],
       "testing": [
         "dist/esm/testing.d.ts"
@@ -124,6 +204,12 @@
       "frameworks/langchain": [
         "dist/esm/frameworks/langchain.d.ts"
       ],
+      "frameworks/langgraph": [
+        "dist/esm/frameworks/langgraph.d.ts"
+      ],
+      "frameworks/mastra": [
+        "dist/esm/frameworks/mastra.d.ts"
+      ],
       "frameworks/steps": [
         "dist/esm/frameworks/steps/index.d.ts"
       ]
@@ -140,17 +226,19 @@
   },
   "airprompter": {
     "sizeBudgetBytes": {
-      ".": 285000,
-      "./core": 315000,
+      ".": 295000,
+      "./core": 325000,
       "./sync": 220000,
-      "./runtime": 242000,
-      "./telemetry": 187000,
+      "./runtime": 250000,
+      "./telemetry": 192000,
       "./testing": 85000,
       "./frameworks/contract": 10000,
       "./frameworks/openai": 14000,
-      "./frameworks/anthropic": 12000,
+      "./frameworks/anthropic": 15000,
       "./frameworks/ai-sdk": 30000,
       "./frameworks/langchain": 30000,
+      "./frameworks/langgraph": 40000,
+      "./frameworks/mastra": 36000,
       "./frameworks/steps": 100000
     }
   },
@@ -161,6 +249,7 @@
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.40",
     "@langchain/core": ">=1.3",
+    "@mastra/core": ">=1.82 <2",
     "ai": ">=5",
     "langchain": ">=1.6",
     "openai": ">=4.50",
@@ -171,6 +260,9 @@
       "optional": true
     },
     "@langchain/core": {
+      "optional": true
+    },
+    "@mastra/core": {
       "optional": true
     },
     "ai": {

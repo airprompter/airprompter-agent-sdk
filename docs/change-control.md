@@ -228,5 +228,8 @@ payload fetched and hashed, the heartbeat's answer. CI runs it against
 `applyState` (`active`, `staged`, `awaiting_unlock`,
 `awaiting_countersign`, `refused`, `vendored_fallback`), the active and
 staged generations, the refusal reason, `storageProtection`, the model
-catalogue, the lease state, spool depth. Nothing about *why* your hook
+catalogue, the lease state, spool depth. A root document the instance
+turned down (a stale `root.json` at a rotation, say) is reported apart, as
+`rootRefusal`: the instance keeps serving the release it verified, so its
+`applyState` stays what it serves. Nothing about *why* your hook
 declined — that stays in your log.

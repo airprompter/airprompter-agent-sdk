@@ -17,9 +17,11 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from typing import Any, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
-import httpx
+from ..http import HttpRequest, HttpResponse, Transport, close_transport, default_transport, require_transport, send
+from ..protocol.live_ramp_step import parse_rollout_holds
+from ..protocol.types import RolloutHold
 
 
 @dataclass
@@ -32,6 +34,8 @@ class ManifestFetch:
     http_status: Optional[int] = None
     #: The edge pointer this target's answers name (``x-agent-edge-pointer-url``); None on a deployment without an edge.
     edge_pointer_url: Optional[str] = None
+    #: 4.2.0: what ``x-agent-holds`` said on a 200 or a 304; None when absent or malformed (no read at all).
+    holds: Optional[list[RolloutHold]] = None
 
 
 @dataclass
@@ -49,6 +53,16 @@ class HeartbeatResult:
     code: Optional[str] = None
 
 
+def holds_header(value: Optional[str]) -> Optional[list[RolloutHold]]:
+    """``x-agent-holds`` as rollout holds: JSON in the edge pointer's ``holds`` shape, or None (absent, not JSON, malformed)."""
+    if value is None:
+        return None
+    try:
+        return parse_rollout_holds(json.loads(value))
+    except ValueError:
+        return None
+
+
 def _refusal_code(text: str) -> Optional[str]:
     try:
         details = json.loads(text).get("details") or {}
@@ -59,16 +73,21 @@ def _refusal_code(text: str) -> Optional[str]:
 
 
 class SyncClient:
-    def __init__(self, *, base_url: str, agent_id: str, target: str, api_key: str, transport: Optional[httpx.BaseTransport] = None, user_agent: str = "airprompter-agent-sdk-python", timeout: float = 30.0):
+    def __init__(self, *, base_url: str, agent_id: str, target: str, api_key: str, transport: Optional[Transport] = None, user_agent: str = "airprompter-agent-sdk-python", timeout: float = 30.0):
         self._base_url = base_url.rstrip("/")
         self._agent_id = agent_id
         self._target = target
         self._api_key = api_key
         self._user_agent = user_agent
-        self._client = httpx.Client(transport=transport, timeout=timeout, follow_redirects=True)
+        self._timeout = timeout
+        self._transport = require_transport(transport) or default_transport()
 
     def close(self) -> None:
-        self._client.close()
+        close_transport(self._transport)
+
+    def _send(self, method: str, url: str, headers: dict[str, str], content: bytes = b"") -> HttpResponse:
+        # A payload may answer with a presigned redirect: every read follows one, and the key stays on this origin.
+        return send(self._transport, HttpRequest(method, url, headers, content, timeout=self._timeout))
 
     def _headers(self, **extra: str) -> dict[str, str]:
         return {"authorization": f"Bearer {self._api_key}", "user-agent": self._user_agent, **extra}
@@ -77,22 +96,25 @@ class SyncClient:
         headers = {"user-agent": self._user_agent}
         if etag:
             headers["if-none-match"] = etag
-        response = self._client.get(url, headers=headers)
-        if response.status_code == 304:
+        response = self._send("GET", url, headers)
+        if response.status == 304:
             return EdgePointerFetch("not_modified")
-        if response.status_code != 200:
+        if response.status != 200:
             return EdgePointerFetch("unavailable")
-        return EdgePointerFetch("ok", pointer=json.loads(response.text), etag=response.headers.get("etag"))
+        return EdgePointerFetch("ok", pointer=json.loads(response.text), etag=response.header("etag"))
 
     def manifest(self, *, if_none_match: Optional[str] = None, wait: Optional[int] = None) -> ManifestFetch:
         url = f"{self._base_url}/v1/agents/{quote(self._agent_id, safe='')}/targets/{self._target}/manifest"
-        params = {"wait": str(wait)} if wait else None
+        if wait:
+            url += "?" + urlencode({"wait": str(wait)})
         headers = self._headers(**({"if-none-match": if_none_match} if if_none_match else {}))
-        response = self._client.get(url, headers=headers, params=params)
-        status = response.status_code
-        edge_pointer_url = response.headers.get("x-agent-edge-pointer-url")
+        response = self._send("GET", url, headers)
+        status = response.status
+        edge_pointer_url = response.header("x-agent-edge-pointer-url")
+        # 4.2.0: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
+        holds = holds_header(response.header("x-agent-holds"))
         if status == 304:
-            return ManifestFetch("not_modified", edge_pointer_url=edge_pointer_url)
+            return ManifestFetch("not_modified", edge_pointer_url=edge_pointer_url, holds=holds)
         if status == 404:
             return ManifestFetch("not_found")
         if status == 401:
@@ -101,14 +123,14 @@ class SyncClient:
             return ManifestFetch("forbidden", code=_refusal_code(response.text))
         if status != 200:
             return ManifestFetch("error", http_status=status)
-        generation = response.headers.get("x-agent-generation")
-        return ManifestFetch("ok", manifest=json.loads(response.text), etag=response.headers.get("etag"), generation=int(generation) if generation else None, edge_pointer_url=edge_pointer_url)
+        generation = response.header("x-agent-generation")
+        return ManifestFetch("ok", manifest=json.loads(response.text), etag=response.header("etag"), generation=int(generation) if generation else None, edge_pointer_url=edge_pointer_url, holds=holds)
 
     def heartbeat(self, body: dict[str, Any]) -> HeartbeatResult:
         """T9: the heartbeat. Content-free by schema; the response carries the cadence, the expiry and (T12) the upload grant."""
         url = f"{self._base_url}/v1/agents/{quote(self._agent_id, safe='')}/targets/{self._target}/heartbeat"
-        response = self._client.post(url, headers=self._headers(**{"content-type": "application/json"}), content=json.dumps(body).encode("utf-8"))
-        status = response.status_code
+        response = self._send("POST", url, self._headers(**{"content-type": "application/json"}), json.dumps(body).encode("utf-8"))
+        status = response.status
         if status == 200:
             return HeartbeatResult("ok", response=json.loads(response.text))
         if status in (400, 401, 403, 429):
@@ -117,9 +139,9 @@ class SyncClient:
 
     def payload(self, content_hash: str) -> Optional[bytes]:
         url = f"{self._base_url}/v1/agents/{quote(self._agent_id, safe='')}/payloads/{content_hash}"
-        response = self._client.get(url, headers=self._headers())
-        if response.status_code == 404:
+        response = self._send("GET", url, self._headers())
+        if response.status == 404:
             return None
-        if response.status_code != 200:
-            raise RuntimeError(f"payload {content_hash}: HTTP {response.status_code}")
+        if response.status != 200:
+            raise RuntimeError(f"payload {content_hash}: HTTP {response.status}")
         return response.content

@@ -6,11 +6,12 @@
  *
  * @example
  * ```ts
- * import { RunRegistry, type RunSession } from "@airprompter/agent-sdk/runtime";
+ * import { RunRegistry, type RunSession } from "../index.js"; // the runtime barrel; the registry is internal, `RunSession` is on `/runtime`
  * ```
  */
 
 export { RunRegistry, DEFAULT_RUN_IDLE_TIMEOUT_MS, MAX_OPEN_RUNS } from "./registry.js";
 export { pinVerdict, type PinVerdict } from "./pin.js";
+export { UNAVAILABLE_REASONS } from "./types.js";
 export type { RunHost, RunRecorder } from "./ports.js";
 export type { AgentRuntime, ModelCallRecord, ModelResolver, Placement, RunInput, RunSession, TokenUsage, ToolCallRecord, UnavailableReason } from "./types.js";

@@ -21,5 +21,9 @@ What these encode (AIR-2244):
 - Two nodes on two slots inside one `ap.run` are one run with two entries;
   `agentRun` sums to 1.
 
-Python LangGraph adds `*-py.json` fixtures in its own PR and owes every kind
-from its first one.
+The `*-py.json` twins run the same graphs through
+`examples/conformance-adapter/python/drivers/langgraph.py` (sync `invoke` and
+`stream`, `ChatOpenAI` over a recorded `httpx` transport), with the same
+expectations: recorded from `langgraph` 1.2.19, `langchain-core` 1.7.4,
+`langgraph-prebuilt` 1.1.3, `langchain-openai` 1.7.3 and `langchain` 1.4.8. A
+tool `{ name, tags }` is `ap.current_run().set_tags(tags)` there.

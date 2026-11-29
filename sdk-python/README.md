@@ -39,6 +39,7 @@ resolves the same pins with no flag.
 | --- | --- |
 | `airprompter_agent` | `AirPrompterAgent`, its options and results, and the run's types (`RunSession`, `Placement`, `AgentRuntime`, `RunInput`). Everything else is reached through a layer, and `import airprompter_agent.core` loads no agent. |
 | `airprompter_agent.frameworks.openai`, `.anthropic`, `.litellm` | The openai and anthropic clients (sync and async) and LiteLLM as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). The frameworks are extras, imported by nothing else. |
+| `airprompter_agent.frameworks.langgraph` | A chat model for a LangGraph graph wired by hand ([LangGraph](#langgraph)). Outside the 1.0 promise for now. |
 | `airprompter_agent.frameworks.contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
 | `airprompter_agent.core` | You need the protocol without any I/O: verify a manifest or a key set, canonical JSON, arm assignment and the ramp walk, render a template, run output checks or a golden set, open a bundle, the telemetry row schemas, the control-plane client, the port protocols. |
 | `airprompter_agent.sync` | Your CI pulls and verifies releases (`sync_once`), or a host holds them in the encrypted slot store and decides when they apply (`SlotStore`, the apply policy and its windows, the customer's datastore). Key providers are extras: `[kms]`, `[vault]`, `[keyring]`. |
@@ -417,12 +418,13 @@ step served (`-1`: the arms' own weights) and `holdGated`.
 
 Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every adapter does the same job: it asks the
 run for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost.
-The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`): nothing else imports it.
+The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langgraph]`): nothing else imports it.
 
 | Framework | Import | One line |
 | --- | --- | --- |
 | `openai` (`OpenAI` / `AsyncOpenAI`) | `airprompter_agent.frameworks.openai` | `openai = instrument(OpenAI(), ap, slot="support.reply")` |
 | `anthropic` (`Anthropic` / `AsyncAnthropic`) | `airprompter_agent.frameworks.anthropic` | `anthropic = instrument(Anthropic(), ap, slot="support.reply")` |
+| LangGraph, a hand-built graph | `airprompter_agent.frameworks.langgraph` | `model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots="support.reply")` ([below](#langgraph)) |
 | LiteLLM | `airprompter_agent.frameworks.litellm` | inside `ap.run`: `measure_call(run, slot, lambda: litellm.completion(**litellm_params(placed), ...))`; outside: `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]` with `metadata=litellm_metadata(rendered)` |
 
 ```python
@@ -516,6 +518,39 @@ their newest releases weekly (`.github/workflows/wrap-latest.yml`; `WRAP_LIVE=1 
 tests/test_frameworks_live.py` locally). **Writing an adapter:** `airprompter_agent.frameworks.contract` is the contract (`acquire_run`,
 `choose_model`, `settings_for`, `measure_call` / `begin_measure`, `ADAPTER_EVENTS`, the run types); it is outside the
 1.0 promise. See [CONTRIBUTING.md › Adding a framework adapter](../CONTRIBUTING.md#adding-a-framework-adapter).
+
+### LangGraph
+
+A graph you wired by hand has no middleware list, so AirPrompter is its chat model. Wrap the model you already use, use
+the wrapper wherever the graph used the model, and put `ap.run` around the invocation. Nothing else in the graph changes.
+
+```python
+from langchain_openai import ChatOpenAI
+from airprompter_agent.frameworks.langgraph import airprompter_chat_model
+
+model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots={"research": "support.research", "draft": "support.draft"})
+researcher = model.bind_tools(tools)  # your nodes call researcher and model; edges and ToolNode stay as they are
+with ap.run(subject=user_id):
+    out = graph.invoke({"messages": messages})  # one run, a step row per node
+```
+
+- **Slots by node.** `slots` is one slot for every node, or a map from node name to slot (`"default"` for the rest). The
+  node name is the step. An unmapped node passes through unmeasured, on your own prompt.
+- **What changes on the call.** The approved text replaces the first system message, or goes first. The release's
+  model runs: yours when the ids match, the same provider's on your client's key and endpoint when they do not, or what
+  `model_for(release_model_id, your_model)` answers (None declines). Sealed settings go on the call over your model's
+  own. `bind_tools` and `with_structured_output` bind on the release's model at call time.
+- **Sync and async.** `invoke` and `stream` place with `place`, so a coroutine variable source cannot run there and the
+  slot passes through as `variables_unfilled`; use `ainvoke` or `astream` with one.
+- **One run.** Inside `ap.run`, every model call in the graph is one run; with none open, each call is its own run,
+  logged once as `run_scope_missing`. Consume `graph.stream` inside `ap.run`; in `messages` mode the tokens are the
+  bare model's.
+- **Tools** are counted from the tool results after the last AI message each model call receives, once per
+  `tool_call_id`. A tool batch no model call follows is not counted.
+- **Interrupts.** A graph that pauses owns its run: `run = ap.open_run(input)`, `with ap.with_run(run):
+  graph.invoke(...)`, then `run.end()`, or on `__interrupt__` `run.end(interrupted=True)`; resume under
+  `ap.open_run(RunInput(..., resume=run.run_ref))` and end that. After the idle sweep or on another host the resume is
+  a new run on the same subject. AirPrompter writes nothing into graph state.
 
 ## Parity with the TypeScript SDK
 

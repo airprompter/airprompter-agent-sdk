@@ -62,6 +62,8 @@ const ADAPTERS = {
   anthropic: ["@anthropic-ai/sdk"],
   "ai-sdk": ["ai", "@ai-sdk/*"],
   langchain: ["langchain", "langchain/*", "@langchain/*", "zod"],
+  // AIR-2244: a BaseChatModel for hand-built graphs; `langchain` only for `initChatModel`, loaded when a model is built.
+  langgraph: ["@langchain/core/*", "@langchain/langgraph", "@langchain/langgraph/*", "langchain/chat_models/universal"],
   mastra: ["@mastra/*"],
 };
 /** Rule 2: no layer below the adapters imports any of these. */

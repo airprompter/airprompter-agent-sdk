@@ -34,7 +34,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Into a variable first: a plan that fails fails this step, not the matrix job on an empty value.
@@ -58,7 +58,7 @@ jobs:
       AIRPROMPTER_FRAMEWORKS_LATEST: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: actions/setup-python@v5
@@ -154,7 +154,7 @@ jobs:
         with:
           python-version: "3.13"
       # test_dev_registry runs `airprompter dev` from source: a real registry over real HTTP.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund

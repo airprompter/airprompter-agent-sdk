@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "passthrough",
   "note": "A version whose required variable the run does not fill passes through untouched as variables_unfilled, and writes one error row against that version.",
   "release": {

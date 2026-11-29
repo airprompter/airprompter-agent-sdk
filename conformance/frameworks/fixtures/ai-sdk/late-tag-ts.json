@@ -1,10 +1,10 @@
 {
   "framework": "ai-sdk",
   "language": "ts",
-  "frameworkVersion": "7.0.162",
+  "frameworkVersion": "7.0.183",
   "packages": {
-    "ai": "7.0.162",
-    "@ai-sdk/provider": "4.0.35",
+    "ai": "7.0.183",
+    "@ai-sdk/provider": "4.0.39",
     "zod": "4.6.7"
   },
   "kind": "late-tag",

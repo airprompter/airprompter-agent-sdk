@@ -1,11 +1,11 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.6.8",
   "packages": {
-    "@langchain/core": "1.3.4",
-    "@langchain/langgraph": "1.6.1",
-    "@langchain/openai": "1.8.0"
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.5"
   },
   "kind": "canary-checkpoint",
   "note": "The approved text carries a canary; the checkpointed graph state after a paused and resumed run holds the run reference and never the canary: AirPrompter writes no prompt text into framework state, and LangChain keeps the system message out of it.",

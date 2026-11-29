@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.7.5",
   "packages": {
-    "@langchain/core": "1.3.4",
-    "@langchain/openai": "1.8.0"
+    "@langchain/core": "1.5.1",
+    "@langchain/openai": "1.8.5"
   },
   "kind": "handoff",
   "note": "A triage node hands the ticket to a reply node on another slot, through a slot map: one run, one reference with two entries, two run rows whose agentRun sums to 1, the reply slot on its experiment arm, and feedback on the final reference reaches both.",

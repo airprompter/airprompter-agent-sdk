@@ -10,6 +10,9 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### LangGraph, for a graph wired by hand (AIR-2244, TypeScript)
+- **New `@airprompter/agent-sdk/frameworks/langgraph`:** `airprompterChatModel(ap, { slots, modelFor?, now? }, model)`, a real `BaseChatModel`. Each node that calls it runs on the approved prompt, model and sealed settings for its slot (`slots` maps node names; the node is the step), and `ap.run` around `graph.invoke` makes the request one run. `bindTools` and `withStructuredOutput` delegate to the release's model at call time; `messages` stream mode yields the bare model's tokens. With no `ap.run`, each call is a one-call run (`run_scope_missing`, once). Tools are counted from the incoming `ToolMessage`s, once per `tool_call_id`. `@langchain/core` is an optional peer it already had; `langchain` loads only to build another model. Size budget `./frameworks/langgraph` 40 000 bytes. Conformance: every kind LangGraph owes, in TypeScript (`conformance/frameworks/fixtures/langgraph/`). Python follows in its own PR.
+
 ### The OpenTelemetry exporter tells `toolsReported` rows apart (AIR-2616)
 - **`@airprompter/agent-otel` and `airprompter-agent-otel` export `airprompter.tools.reported`** (boolean) on every window point. Two rows of one minute that differ only in `toolsReported` (tool calls seen or not) used to export identical attributes, so a collector saw one series twice. A dashboard that groups by the existing attributes is unchanged; one that matches the full attribute set sees the new key. `protocol/vectors/otel-mapping.json` pins it in both languages.
 

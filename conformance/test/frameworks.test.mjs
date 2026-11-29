@@ -183,7 +183,7 @@ test("the tree's own coverage holds for both languages, every shipped adapter is
   assert.deepEqual(coverageGaps(loadFixtures()), []);
   const shipped = shippedAdapters().map((a) => `${a.framework}/${a.language}`).sort();
   // AIR-2559: the Steps core and the Zapier and n8n integrations built on it are counted like any adapter.
-  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/ts", "litellm/py", "n8n/ts", "openai/py", "openai/ts", "steps/ts", "zapier/ts"]);
+  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/ts", "langgraph/ts", "litellm/py", "n8n/ts", "openai/py", "openai/ts", "steps/ts", "zapier/ts"]);
   // Pinned: an exemption is added or lifted here on purpose, with its ticket.
   assert.deepEqual(Object.fromEntries(Object.entries(EXEMPTIONS).map(([key, kinds]) => [key, Object.keys(kinds).sort()])), {
     "langchain/ts": ["canary-checkpoint", "handoff", "interrupted", "late-tag", "model", "node-map", "passthrough", "settings", "slot-typo", "streaming"],

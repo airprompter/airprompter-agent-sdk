@@ -1,0 +1,112 @@
+{
+  "framework": "langgraph",
+  "language": "ts",
+  "frameworkVersion": "1.6.1",
+  "packages": {
+    "@langchain/core": "1.3.4",
+    "@langchain/openai": "1.8.0"
+  },
+  "kind": "interrupted",
+  "note": "The same pause, resumed after the idle sweep ended the parked run: the sweep writes it as interrupted, and the resume opens one new run with the same run id on the same arm.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "systemPrompt": "The caller's own prompt.",
+    "tools": [
+      {
+        "name": "approve",
+        "interrupt": true
+      }
+    ],
+    "checkpointer": true,
+    "resume": {
+      "value": "yes",
+      "advanceMs": 1800000
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "approve"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Refund sent.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      },
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "runIdStable": true,
+      "count": 2
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "status": "interrupted"
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "status": "ok"
+      }
+    ]
+  }
+}

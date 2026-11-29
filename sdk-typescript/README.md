@@ -40,6 +40,7 @@ may still change before 1.0.0. rc.5 removes the wrapped clients of rc.4 (see
 | `@airprompter/agent-sdk/testing` | The kit a customer's CI imports: `FakeControlPlane`, `MemoryFs`, `FakeClock`. Never loaded by the runtime. |
 | `@airprompter/agent-sdk/frameworks/openai`, `/frameworks/anthropic`, `/frameworks/ai-sdk` | The OpenAI and Anthropic clients and the Vercel AI SDK as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). Their frameworks are optional peers, and these subpaths import nothing of them at run time. |
 | `@airprompter/agent-sdk/frameworks/langchain` | Middleware for LangChain's `createAgent`. `langchain`, `@langchain/core` and `zod` are optional peers: install them to use this subpath, and no other subpath loads them. |
+| `@airprompter/agent-sdk/frameworks/langgraph` | A chat model for a LangGraph graph wired by hand. `@langchain/core` is an optional peer, and `langchain` too when the release's model must be built (`initChatModel`). |
 | `@airprompter/agent-sdk/frameworks/contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
 | `@airprompter/agent-sdk/frameworks/steps` | A no-code automation step (one invocation per step, nothing kept warm): `createAutomationClient` — Get prompt, Report run (through `ap.reportRun`, the run's one count), slots and variables for field schemas, rollout events for a polling trigger — over a signed copy kept in the platform's own storage. The core of the [Zapier app](../integrations/zapier/) and the [n8n nodes](../integrations/n8n/), which import the SDK only through it. Outside the 1.0 promise for now; TypeScript only. |
 
@@ -429,6 +430,7 @@ subpath, and no other subpath loads it.
 | Anthropic (`@anthropic-ai/sdk`) | `@airprompter/agent-sdk/frameworks/anthropic` | `const anthropic = instrument(new Anthropic(), ap, { slot: "support.reply" })` |
 | Vercel AI SDK (`ai`) | `@airprompter/agent-sdk/frameworks/ai-sdk` | `wrapLanguageModel({ model, middleware: airprompterMiddleware(ap, { slot: "support.reply" }) })` |
 | LangChain (`langchain`) | `@airprompter/agent-sdk/frameworks/langchain` | `createAgent({ model, tools, middleware: [airprompter(ap, { slots: "support-reply" })] })` (below) |
+| LangGraph, a hand-built graph (`@langchain/langgraph`) | `@airprompter/agent-sdk/frameworks/langgraph` | `const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5" }))` (below) |
 
 ```ts
 import OpenAI from "openai";
@@ -551,6 +553,32 @@ await agent.invoke({ messages }, { context: { airprompter: { subject: userId, ta
 
 Inside `ap.run(...)`, the middleware joins that run and `ap.run` ends it. Two agents called inside one `ap.run`, each with its own slot, are one run under one reference. Finish the work inside it, draining a stream there too: anything still going after `ap.run` returns is not part of that run. Waiting for 1.0: several slots in one middleware, output checks on this path, `modelFor`, and Python LangChain.
 
+### LangGraph
+
+A graph you wired by hand has no middleware list, so AirPrompter is its chat model. Wrap the model you already use, use the wrapper wherever the graph used the model, and put `ap.run` around the invocation. Nothing else in the graph changes.
+
+```ts
+import { ChatOpenAI } from "@langchain/openai";
+import { MessagesAnnotation, StateGraph } from "@langchain/langgraph";
+import { airprompterChatModel } from "@airprompter/agent-sdk/frameworks/langgraph";
+
+const model = airprompterChatModel(ap, { slots: { research: "support.research", draft: "support.draft" } }, new ChatOpenAI({ model: "gpt-5" }));
+const researcher = model.bindTools(tools);
+const graph = new StateGraph(MessagesAnnotation)
+  .addNode("research", async (state) => ({ messages: [await researcher.invoke(state.messages)] }))
+  .addNode("draft", async (state) => ({ messages: [await model.invoke(state.messages)] }))
+  // … your edges and ToolNode, unchanged
+  .compile();
+const out = await ap.run({ subject: userId }, () => graph.invoke({ messages })); // one run, a step row per node
+```
+
+- **Slots by node.** `slots` is one slot for every node, or a map from node name to slot (`default` for the rest). The node name is the step. A node the map does not name passes through unmeasured, on your own prompt, and logs `run_step_unmapped` once.
+- **What changes on the call.** The approved text replaces the first system message, or goes first. The release's model runs: your own when the ids match, the same provider's on your client's key and endpoint when they do not, or what `modelFor(releaseModelId, yourModel)` answers. A release on a model it cannot build runs your own prompt and model, logs `model_unresolved` once, and writes one error row. Sealed settings reach the provider, over your constructor's values. `bindTools` and `withStructuredOutput` bind on the release's model at call time, keeping the provider's own structured-output mode; a structured-output call takes no call options, so stop sequences and reasoning effort are left off there and logged once (`adapter_inference_unsupported`).
+- **One run.** Inside `ap.run`, every model call in the graph is one run. With none open, each model call is its own one-call run, logged once as `run_scope_missing`. `graph.stream` returns before the graph runs, so consume it inside `ap.run`. In `messages` stream mode the tokens are the bare model's.
+- **Tools.** A hand-built graph gives the model no tool hook, so a call counts the `ToolMessage`s after the last AI message it receives, once per `tool_call_id` (a retry does not recount), and `status: "error"` is a failure. A tool batch that no model call follows is not counted.
+- **Interrupts.** A graph that interrupts owns its run: `const run = ap.openRun(input)`, `await ap.withRun(run, () => graph.invoke(state, config))`, then `run.end()`, or on `__interrupt__` `run.end({ interrupted: true })` to park it. Resume with `ap.openRun({ ...input, resume: run.runRef })` around `new Command({ resume })` and end that run: in the same process, before the idle sweep, it is the same run. After a sweep or on another host it is a new run on the same subject.
+- **Graph state.** AirPrompter writes nothing into it. Your node returns the model's reply as it always did, and the system message goes to the provider only.
+
 ## Runs
 
 A run is one user request, across every model call, tool, step and prompt it uses. Each slot it uses stays on one approved version for the whole run, chosen at that slot's first `place`. The run counts once per slot, and once for the agent.
@@ -595,7 +623,7 @@ ap.explain(answer.runRef);                                   // which version, a
 | `packages/sdk/src/sync/sync/`, `apply/` | `syncOnce` (root → pointer → manifest → only the changed payloads → verify → stage → policy), `pullToDatastore`, the apply policy's update windows |
 | `packages/sdk/src/runtime/release/` | `ReleaseResolver`: which slot a subject gets under which arm (the plan walked on this host's clock, a retreat honoured), the rendered text with its run reference — over any `LoadedRelease` |
 | `packages/sdk/src/runtime/wrap/`, `adapter/`, `observe.ts` | What the adapters share, behind the internal barrel `runtime/adapter/` that only `frameworks/contract` imports: the client proxy and stream taps (`proxy.ts`), placement and measurement for a direct client (`instrument.ts`), `acquireRun` / `chooseModel` / `settingsFor` / `measureCall` / `beginMeasure` (`adapt.ts`), the log events (`events.ts`); the `ap.attribute` scope (`attribution.ts`) and the settings table (`inference.ts`) are on `/runtime`; `observeCall` (usage off the provider's answer, the closed error set) |
-| `packages/sdk/src/frameworks/` | The adapters, one file each, translation only: `contract.ts` (re-exports what they may use), `openai.ts`, `anthropic.ts`, `ai-sdk.ts`, `langchain.ts`; `steps/` (the no-code automation core) |
+| `packages/sdk/src/frameworks/` | The adapters, one file each, translation only: `contract.ts` (re-exports what they may use), `openai.ts`, `anthropic.ts`, `ai-sdk.ts`, `langchain.ts`, `langgraph.ts`; `steps/` (the no-code automation core) |
 | `packages/sdk/src/telemetry/spool/`, `uploader.ts` | Minute windows per dimension set, segment naming and rotation (`SegmentPlanner`), `DirectorySink` (0600, `.open` until fsync + rename, crash recovery, a manifest per closed segment) and `MemorySink`; `SpoolUploader` (grant, budget, quarantine, manifests, the marker); `spool/manifest.ts` (the daemon's `daemon.json` and the segment manifest) |
 
 Every file in `protocol/vectors/` runs through these modules in `test/`;

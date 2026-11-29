@@ -62,6 +62,8 @@ const ADAPTERS = {
   anthropic: ["@anthropic-ai/sdk"],
   "ai-sdk": ["ai", "@ai-sdk/*"],
   langchain: ["langchain", "langchain/*", "@langchain/*", "zod"],
+  // AIR-2244: a BaseChatModel for hand-built graphs; `langchain` only for `initChatModel`, loaded when a model is built.
+  langgraph: ["@langchain/core/*", "@langchain/langgraph", "@langchain/langgraph/*", "langchain/chat_models/universal"],
 };
 /** Not on the contract yet (AIR-2234): may still reach the runtime and core barrels. */
 const CONTRACT_EXEMPT = new Set(["langchain"]);

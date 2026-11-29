@@ -46,7 +46,7 @@ SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
 #: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this on purpose.
 AGENT_PY_LINES = 2709
 #: Modules that import but promise nothing (docs/stability.md, "Outside the promise").
-OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph"}
+OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph", "airprompter_agent.frameworks.openai_agents"}
 #: The 1.0 promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
 #: a promise made on purpose, in a minor release; a name removed is a major release.
 PROMISE = {
@@ -294,10 +294,6 @@ PROMISE = {
         "METADATA_KEY",
         "litellm_metadata",
         "litellm_params",
-    ],
-    "airprompter_agent.frameworks.openai_agents": [
-        "govern_agent",
-        "held_stream",
     ],
     "airprompter_agent_otel.exporter": [
         "ExportResult",

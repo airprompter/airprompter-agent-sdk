@@ -31,7 +31,6 @@ TypeScript, one package and four beside it, each on the same version:
 | `@airprompter/agent-sdk/frameworks/openai` | The OpenAI client adapter. |
 | `@airprompter/agent-sdk/frameworks/anthropic` | The Anthropic client adapter. |
 | `@airprompter/agent-sdk/frameworks/ai-sdk` | The AI SDK middleware. |
-| `@airprompter/agent-sdk/frameworks/openai-agents` | The OpenAI Agents SDK adapter: `governAgent`, `heldStream`. |
 | `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware. |
 | `@airprompter/agent-sdk/frameworks/mastra` | The Mastra processor. |
 | `@airprompter/agent-otel/exporter` | The spool as OTLP metrics, to any collector. |
@@ -58,7 +57,6 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_agent.frameworks.anthropic` | The anthropic client adapter, sync and async. |
 | `airprompter_agent.frameworks.litellm` | The LiteLLM callback. |
 | `airprompter_agent.frameworks.langchain` | The LangChain middleware, sync and async. |
-| `airprompter_agent.frameworks.openai_agents` | The OpenAI Agents SDK adapter: `govern_agent`, `held_stream`. |
 | `airprompter_agent_otel.exporter` | The spool as OTLP metrics, to any collector. |
 | `airprompter_datastore_s3` | A `KvStore` over S3. |
 | `airprompter_datastore_postgres` | A `KvStore` over Postgres. |
@@ -118,6 +116,10 @@ These resolve, and may change in any release:
 - `@airprompter/agent-sdk/frameworks/langgraph` and
   `airprompter_agent.frameworks.langgraph`: the chat model for a hand-built
   LangGraph graph (AIR-2244), until 1.0 (AIR-2245) takes it into the promise.
+- `@airprompter/agent-sdk/frameworks/openai-agents` and
+  `airprompter_agent.frameworks.openai_agents`: the OpenAI Agents SDK adapter
+  (AIR-2235), while `@openai/agents` and `openai-agents` are still 0.x. 1.0
+  (AIR-2245) decides whether it moves into the promise.
 - `@airprompter/agent-sdk/frameworks/steps`: the no-code automation core
   under the Zapier and n8n integrations, until they pass the shared adapter
   suite.

@@ -4,7 +4,7 @@
  * exports for another layer is not public; a name added here is, on purpose and in a minor release; a name removed
  * from here is a major release.
  *
- * `@airprompter/agent-sdk/frameworks/contract`, `/frameworks/langgraph` and `/frameworks/steps` resolve but sit outside the promise (OUTSIDE):
+ * `@airprompter/agent-sdk/frameworks/contract`, `/frameworks/langgraph`, `/frameworks/openai-agents` and `/frameworks/steps` resolve but sit outside the promise (OUTSIDE):
  * they may change in any release.
  */
 
@@ -30,7 +30,7 @@ const SPECIFIERS = new Map(
 );
 
 /** Specifiers that resolve but promise nothing: the adapter contract (AIR-2231) and the Steps core (AIR-2405, until AIR-2233). */
-const OUTSIDE = ["@airprompter/agent-sdk/frameworks/contract", "@airprompter/agent-sdk/frameworks/langgraph", "@airprompter/agent-sdk/frameworks/steps"];
+const OUTSIDE = ["@airprompter/agent-sdk/frameworks/contract", "@airprompter/agent-sdk/frameworks/langgraph", "@airprompter/agent-sdk/frameworks/openai-agents", "@airprompter/agent-sdk/frameworks/steps"];
 
 /** One name per line, sorted, so a diff names exactly what moved. */
 const PROMISE: Record<string, { values: string[]; types: string[] }> = {
@@ -399,15 +399,6 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "AiSdkMiddleware",
       "AiSdkMiddlewareOptions",
       "LanguageModelLike",
-    ],
-  },
-  "@airprompter/agent-sdk/frameworks/openai-agents": {
-    values: [
-      "governAgent",
-      "heldStream",
-    ],
-    types: [
-      "GovernAgentOptions",
     ],
   },
   "@airprompter/agent-sdk/frameworks/langchain": {

@@ -38,7 +38,8 @@ resolves the same pins with no flag.
 | Import | Use it when |
 | --- | --- |
 | `airprompter_agent` | `AirPrompterAgent`, its options and results, and the run's types (`RunSession`, `Placement`, `AgentRuntime`, `RunInput`). Everything else is reached through a layer, and `import airprompter_agent.core` loads no agent. |
-| `airprompter_agent.frameworks.openai`, `.anthropic`, `.litellm`, `.openai_agents` | The openai and anthropic clients (sync and async), LiteLLM and the OpenAI Agents SDK as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). The frameworks are extras, imported by nothing else. |
+| `airprompter_agent.frameworks.openai`, `.anthropic`, `.litellm` | The openai and anthropic clients (sync and async) and LiteLLM as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). The frameworks are extras, imported by nothing else. |
+| `airprompter_agent.frameworks.openai_agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). Outside the 1.0 promise for now, while `openai-agents` is 0.x. |
 | `airprompter_agent.frameworks.langgraph` | A chat model for a LangGraph graph wired by hand ([LangGraph](#langgraph)). Outside the 1.0 promise for now. |
 | `airprompter_agent.frameworks.contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
 | `airprompter_agent.core` | You need the protocol without any I/O: verify a manifest or a key set, canonical JSON, arm assignment and the ramp walk, render a template, run output checks or a golden set, open a bundle, the telemetry row schemas, the control-plane client, the port protocols. |
@@ -551,6 +552,8 @@ as `(run, slot)` does. A call you send under another id for the release's model 
 model group) names it: `litellm_metadata((run, slot), model=sent_id)`; LiteLLM's stripped provider prefix still matches.
 
 ### OpenAI Agents SDK
+
+Outside the 1.0 promise for now, while `openai-agents` is 0.x: a minor release may change it.
 
 Govern the entry agent once. You get back a copy of it, and of every agent it can hand off to, whose model calls run on
 the approved prompt, model and settings of each agent's slot. Run it with your usual runner, inside `ap.run`:

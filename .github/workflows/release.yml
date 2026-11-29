@@ -95,7 +95,7 @@ jobs:
             --certificate-identity-regexp '^https://github.com/airprompter/airprompter-agent-sdk/' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             protocol.spdx.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: protocol-sbom-signed
           path: |
@@ -112,14 +112,14 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
       # Trusted publishing (OIDC) needs npm 11.5.1+; Node 22 ships npm 10, which publishes unauthenticated and gets a 404.
       # A fixed version, the same one as ci.yml: npm@latest moved to 12 under a release and changed `npm pack --json`.
       - run: npm install -g npm@11.21.2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -148,7 +148,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -225,7 +225,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install build
@@ -280,7 +280,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Create compat/<version> on each fork that this release certifies
@@ -318,7 +318,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24  # current LTS; the executable embeds this runtime
       - uses: sigstore/cosign-installer@v3

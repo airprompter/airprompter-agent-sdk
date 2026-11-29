@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Any, Mapping, Optional, Sequence, TypeVar
 
-from .._util import b64url_decode, instant
+from .._util import b64url_decode, instant, js_numbers
 from .canonical_json import MAX_SAFE_INTEGER
 from .capabilities import SUPPORTED_CAPABILITIES
 
@@ -352,6 +352,8 @@ def _valid_audience(e: Mapping[str, Any], observations: list[Any]) -> bool:
 def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
     """The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it lacks is refused after the signature instead."""
     if not isinstance(p, Mapping): return False
+    # 5000.0 is the weight 5000, and a selector bound 1.0 is the bound 1, as in JavaScript (AIR-2611).
+    p = js_numbers(p)
     if "experiments" in p:
         listed = p["experiments"]
         if not isinstance(listed, list) or len(listed) > 32 or any(not isinstance(e, Mapping) for e in listed): return False

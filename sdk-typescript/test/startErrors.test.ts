@@ -64,11 +64,28 @@ test("started_without_release names the control plane's answer: nothing promoted
 test("started_without_release names a refused key (401) and a forbidden read (403 with the server's code)", async () => {
   const plane = new FakeControlPlane(scope);
   const unauthorized = await startLog(options(plane, { apiKey: "apa_prod_not-this-key" }));
-  assert.match(unauthorized, /refused this key for agt_1 on prod \(HTTP 401\)/);
+  assert.match(unauthorized, /the control plane at api\.test refused this key for agt_1 on prod \(HTTP 401\)/);
   assert.match(unauthorized, /wrong, revoked, or minted for another environment/);
 
   const forbidden = await startLog(options(plane, { agentId: "agt_other" }));
-  assert.match(forbidden, /forbade the read for agt_other on prod \(HTTP 403 agent_mismatch\)/);
+  assert.match(forbidden, /the control plane at api\.test forbade the read for agt_other on prod \(HTTP 403 agent_mismatch\)/);
+});
+
+test("a refused key names the host it was sent to, never the key: started_without_release, sync_refused, heartbeat_refused", async () => {
+  // A dev key sent to the default baseUrl reads "refused this key" — the host says it went to the wrong service.
+  const plane = new FakeControlPlane(scope);
+  const events: Array<Record<string, unknown>> = [];
+  const key = "apa_dev_sent-to-the-wrong-host";
+  const agent = await AirPrompterAgent.start(options(plane, { apiKey: key, baseUrl: "https://api.test:8443/", logger: (event) => events.push(event) }));
+  const started = events.find((event) => event.event === "started_without_release");
+  assert.match(String(started?.reason), /the control plane at api\.test:8443 refused this key/);
+  assert.deepEqual(events.filter((event) => event.event === "sync_refused").map((event) => [event.reason, event.host]), [["unauthorized", "api.test:8443"]]);
+
+  await agent.heartbeatNow();
+  const beats = events.filter((event) => event.event === "heartbeat_refused");
+  assert.ok(beats.length > 0 && beats.every((event) => event.httpStatus === 401 && event.host === "api.test:8443"), JSON.stringify(beats));
+  await agent.stop();
+  assert.ok(!JSON.stringify(events).includes(key), "the key is never logged");
 });
 
 test("started_without_release names a transport failure with the base URL and the error", async () => {
@@ -123,6 +140,7 @@ test("heartbeat_refused carries the control plane's message and validation issue
   const refused = events.find((event) => event.event === "heartbeat_refused");
   assert.ok(refused, "heartbeat_refused was logged");
   assert.equal(refused.httpStatus, 400);
+  assert.equal("host" in refused, false, "the host is named on 401/403 only");
   assert.equal(refused.message, "The heartbeat body does not match the protocol");
   assert.equal((refused.issues as unknown[]).length, 8, "issues are bounded to eight");
   assert.deepEqual((refused.issues as Array<{ path: string; message: string }>)[0], { path: "field0", message: "issue 0" });
@@ -133,6 +151,7 @@ test("heartbeat_refused carries the control plane's message and validation issue
   await agent.heartbeatNow();
   const capped = events.find((event) => event.event === "heartbeat_refused");
   assert.equal(capped?.code, "instance_cap_reached");
+  assert.equal(capped?.host, "api.test");
   assert.equal("issues" in (capped ?? {}), false);
   await agent.stop();
 });

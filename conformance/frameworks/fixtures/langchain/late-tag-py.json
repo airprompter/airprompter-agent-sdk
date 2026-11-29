@@ -1,0 +1,256 @@
+{
+  "framework": "langchain",
+  "language": "py",
+  "frameworkVersion": "1.4.8",
+  "packages": {
+    "langchain-core": "1.7.4",
+    "langgraph": "1.2.19",
+    "langgraph-prebuilt": "1.1.3",
+    "langchain-openai": "1.7.3"
+  },
+  "kind": "late-tag",
+  "note": "A classifier tool writes intent to graph state; the custom input reads it before the next model call, so the reply slot's variant rule sees it at its first placement, and the triage slot pinned before it does not move.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Classify A",
+        "versionId": "ver_ta",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "support.reply",
+        "text": "Version A",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ],
+    "observations": [
+      {
+        "tag": "support.triage",
+        "audienceId": "aud_BBBBBBBBBBBBBBBBBBBBBB",
+        "selector": {
+          "mode": "when",
+          "when": {
+            "key": "intent",
+            "is": "billing"
+          }
+        },
+        "observeFrom": "2026-01-01T00:00:00Z"
+      },
+      {
+        "tag": "support.reply",
+        "audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA",
+        "selector": {
+          "mode": "when",
+          "when": {
+            "key": "intent",
+            "is": "billing"
+          }
+        },
+        "observeFrom": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_t",
+        "tag": "support.triage",
+        "salt": "AAECAwQFBgcICQoLDA0ODw",
+        "audience": {
+          "audienceId": "aud_BBBBBBBBBBBBBBBBBBBBBB",
+          "selector": {
+            "mode": "when",
+            "when": {
+              "key": "intent",
+              "is": "billing"
+            }
+          }
+        },
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 0
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 10000,
+            "overrides": [
+              {
+                "tag": "support.triage",
+                "text": "Classify B",
+                "versionId": "ver_tb",
+                "model": "gpt-5"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "experimentId": "exp_r",
+        "tag": "support.reply",
+        "salt": "AAECAwQFBgcICQoLDA0ODw",
+        "audience": {
+          "audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA",
+          "selector": {
+            "mode": "when",
+            "when": {
+              "key": "intent",
+              "is": "billing"
+            }
+          }
+        },
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 0
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 10000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "Version B",
+                "versionId": "ver_b",
+                "model": "gpt-5"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "triage": "support.triage",
+      "reply": "support.reply"
+    },
+    "name": "triage",
+    "systemPrompt": "The caller's own prompt.",
+    "tagsFrom": [
+      "intent"
+    ],
+    "tools": [
+      {
+        "name": "classify",
+        "sets": {
+          "intent": "billing"
+        }
+      },
+      {
+        "name": "ask_reply",
+        "agent": "reply"
+      }
+    ],
+    "agents": {
+      "reply": {
+        "name": "reply",
+        "systemPrompt": "The caller's own prompt."
+      }
+    }
+  },
+  "input": {
+    "subject": "ann"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "classify"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "toolCalls": [
+          "ask_reply"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Here is your refund.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Sent.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_ta",
+        "arm": "none"
+      },
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_b",
+        "arm": "candidate"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Classify A"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Classify A"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Version B"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Classify A"
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 2,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_ta",
+        "arm": "none",
+        "count": 1,
+        "modelCalls": 3
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "count": 1,
+        "modelCalls": 1,
+        "audienceIds": [
+          "aud_AAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      }
+    ]
+  }
+}

@@ -1396,3 +1396,40 @@ def test_the_internal_lookup_finds_only_a_live_run_by_its_verified_reference_and
     assert "_find_run" not in dir(__import__("airprompter_agent")), "not on the package root"
     import airprompter_agent.frameworks.contract as contract
     assert "_find_run" not in contract.__all__ and not hasattr(ap, "find_run"), "internal: not on the contract's public list, not on ap"
+
+
+def test_hold_an_end_while_held_waits_for_the_last_release_a_releases_error_class_decides_a_second_release_does_nothing(fx):
+    """The twin of runSession.test.ts › hold: an end while held waits for the last release (AIR-2235)."""
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    run = ap.open_run()
+    run.place(TAG)
+    first = run.hold()
+    second = run.hold()
+    run.end()
+    first()
+    first(error_class="provider_error")
+    assert fx.counted(ap) == [], "one hold is still out"
+    second(error_class="provider_timeout")
+    assert [(row["count"], row["status"], row["errorClass"]) for row in fx.counted(ap)] == [(1, "error", "provider_timeout")]
+    released = ap.open_run()
+    released.place(TAG)
+    free = released.hold()
+    free()
+    released.end()
+    assert [(row["count"], row["status"]) for row in fx.counted(ap)] == [(1, "ok")], "released before the end: the end writes at once"
+
+
+def test_hold_the_idle_sweep_still_ends_a_held_run_once_nothing_records_and_a_release_after_it_writes_nothing(fx):
+    """The twin of runSession.test.ts › hold: the idle sweep still ends a held run (AIR-2235)."""
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    run = ap.open_run()
+    run.place(TAG)
+    release = run.hold()
+    run.end()
+    fx.advance(15 * MINUTE)
+    ap.open_run()
+    assert [(row["count"], row["status"]) for row in fx.counted(ap)] == [(1, "interrupted")]
+    release(error_class="provider_error")
+    assert fx.counted(ap) == []

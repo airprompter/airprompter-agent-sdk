@@ -1,0 +1,63 @@
+{
+  "framework": "openai-agents",
+  "language": "py",
+  "frameworkVersion": "0.24.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "model",
+  "note": "modelFor maps the release's id to a deployment name the provider builds; the row is still counted under the release's id.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support-reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-4.1"
+      }
+    ],
+    "slots": "support-reply",
+    "modelFor": {
+      "gpt-5": "acme-gpt-5-deployment"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "acme-gpt-5-deployment"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support-reply",
+        "model": "gpt-5",
+        "count": 1,
+        "modelCalls": 1
+      }
+    ],
+    "runCounters": {
+      "passthrough": {}
+    }
+  }
+}

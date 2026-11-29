@@ -1,0 +1,90 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.65.0",
+    "zod": "4.6.7"
+  },
+  "kind": "passthrough",
+  "note": "An agent with no slot and no default runs untouched, byte for byte, beside a mapped one in the same run; the unmapped name is counted once.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-5",
+        "handoffs": [
+          "helper"
+        ]
+      },
+      {
+        "name": "helper",
+        "model": "gpt-5"
+      }
+    ],
+    "slots": {
+      "support": "support.reply"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "transfer_to_helper"
+        ]
+      },
+      {
+        "content": "Helped."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "The caller's own helper prompt."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "count": 1,
+        "modelCalls": 1
+      }
+    ],
+    "events": {
+      "run_step_unmapped": {
+        "count": 1,
+        "fields": {
+          "name": "helper"
+        }
+      }
+    },
+    "runCounters": {
+      "passthrough": {
+        "unmapped_step": 1
+      }
+    }
+  }
+}

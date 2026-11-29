@@ -214,7 +214,11 @@ run on the same arm.
    distribution key, so keep that column as private as the key.
 3. With still nothing, one synchronous sync runs — the only time the SDK
    waits on the network. If that fails too, the agent starts at generation
-   0 and logs `started_without_release` with the control plane's answer:
+   0 and logs `started_without_release` with the control plane's answer
+   (a 401 or 403 names the host the key was sent to, never the key, and the
+   `sync_refused` / `heartbeat_refused` lines for a 401/403 carry it as
+   `host`: a dev key on the default `base_url` shows `api.airprompter.com`,
+   so set `base_url` to your environment's API):
    every `run.place` passes through to your own prompt, and `prompt()`
    raises `AgentStartError("no_verified_release")` at its first render.
    `start()` raises `"store_newer"` when

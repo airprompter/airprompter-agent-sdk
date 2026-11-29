@@ -1411,7 +1411,7 @@ export class AirPrompterAgent implements AgentRuntime {
         onRefusal: (reason, generation) => {
           // Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
           if (generation !== null) this.lastRefusal = reason;
-          this.log({ event: "sync_refused", reason, generation });
+          this.log({ event: "sync_refused", reason, generation, ...(reason === "unauthorized" || reason === "forbidden" ? { host: this.controlPlaneHost() } : {}) });
         },
         onRootRefusal: (reason) => this.refuseRoot(reason),
         onRootAccepted: () => {
@@ -1600,6 +1600,12 @@ export class AirPrompterAgent implements AgentRuntime {
     return Array.isArray(this.options.models) ? [...this.options.models] : Object.keys(this.options.models);
   }
 
+  /** The host this agent's control plane calls go to (baseUrl's, never its user:password or the key), named when the key is refused. */
+  private controlPlaneHost(): string {
+    const base = this.options.baseUrl ?? "https://api.airprompter.com";
+    return URL.canParse(base) ? new URL(base).host : "the configured baseUrl";
+  }
+
   /** Explain a failed boot sync with an actionable, content-free message. */
   private describeFetchFailure(): string {
     const scope = `${this.options.agentId} on ${this.options.target}`;
@@ -1611,8 +1617,8 @@ export class AirPrompterAgent implements AgentRuntime {
       case "refused":
         return `the manifest for ${scope} was fetched but refused: ${reason ?? "unknown"}`;
       case "unavailable":
-        if (reason === "unauthorized") return `the control plane refused this key for ${scope} (HTTP 401) — the key is wrong, revoked, or minted for another environment`;
-        if (reason === "forbidden") return `the control plane forbade the read for ${scope} (HTTP 403${detail ? ` ${detail}` : ""})`;
+        if (reason === "unauthorized") return `the control plane at ${this.controlPlaneHost()} refused this key for ${scope} (HTTP 401) — the key is wrong, revoked, or minted for another environment (check baseUrl)`;
+        if (reason === "forbidden") return `the control plane at ${this.controlPlaneHost()} forbade the read for ${scope} (HTTP 403${detail ? ` ${detail}` : ""})`;
         if (reason === "network") return `the control plane at ${this.options.baseUrl ?? "the configured baseUrl"} could not be reached${detail ? `: ${detail}` : ""}`;
         return `the control plane answered ${reason ?? "an error"} for ${scope}`;
       case null:
@@ -1699,7 +1705,7 @@ export class AirPrompterAgent implements AgentRuntime {
           this.log({ event: "heartbeat", intervalSeconds: this.heartbeatIntervalSeconds, expiresAt: result.response.expiresAt ?? null, grant: this.uploadGrant ? this.uploadGrant.grantId : null });
         } else if (result.status === "refused") {
           this.lastHeartbeatRefusal = result.code ?? `http_${result.httpStatus}`;
-          this.log({ event: "heartbeat_refused", httpStatus: result.httpStatus, code: result.code, ...(result.message ? { message: result.message } : {}), ...(result.issues.length ? { issues: result.issues } : {}) });
+          this.log({ event: "heartbeat_refused", httpStatus: result.httpStatus, code: result.code, ...(result.httpStatus === 401 || result.httpStatus === 403 ? { host: this.controlPlaneHost() } : {}), ...(result.message ? { message: result.message } : {}), ...(result.issues.length ? { issues: result.issues } : {}) });
         } else {
           this.log({ event: "heartbeat_failed", httpStatus: result.httpStatus });
         }

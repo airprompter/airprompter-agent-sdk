@@ -5,6 +5,9 @@ datastore. The Development Status classifier follows: ``4 - Beta`` for a candida
 A version may be given in the npm form (``1.0.0-rc.0``); it equals the PEP 440 form the distributions carry
 (``1.0.0rc0``).
 
+The runnable examples (``examples/*/pyproject.toml``) pin ``airprompter-agent`` exactly too, at this version whatever it
+is, and ``--set`` moves them with the distributions, so an example never names a version this commit is not.
+
 ``--set`` also moves the version in the READMEs that name it (the SDK's and each distribution's PyPI page) and, from a
 final version on, drops what sits between ``<!-- release-candidate -->`` and ``<!-- /release-candidate -->``: advice
 that only holds for a candidate. So a release is ``--set`` alone.
@@ -25,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent / "packages"
 PACKAGES = ["agent", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"]
 DOCS = [ROOT.parent / "README.md", *(ROOT / name / "README.md" for name in PACKAGES)]
+EXAMPLES = sorted((ROOT.parent.parent / "examples").glob("*/pyproject.toml"))
 VERSION_LINE = re.compile(r'^version = "([^"]+)"$', re.M)
 #: A dependency on one of ours: ``"airprompter-agent==1.0.0rc5"`` or ``"airprompter-agent>=1.0.0,<2"``, extras allowed.
 PIN = re.compile(r'"(airprompter-agent(?:-[a-z]+)?)(\[[a-z,]+\])?(==[^"]+|>=[^",]+,<[^"]+)"')
@@ -71,6 +75,8 @@ def main() -> int:
             text = PIN.sub(lambda m: f'"{m.group(1)}{m.group(2) or ""}{pin_for(set_to)}"', text)
             text = STATUS.sub(status_for(set_to), text)
             path.write_text(text)
+        for path in EXAMPLES:
+            path.write_text(PIN.sub(lambda m: f'"{m.group(1)}{m.group(2) or ""}=={set_to}"', path.read_text()))
         for path in DOCS:
             text = version_token(previous).sub(set_to, path.read_text())
             if not is_prerelease(set_to):
@@ -97,6 +103,10 @@ def main() -> int:
     version = next(iter(distinct)) if distinct else None
     if expect and version != expect:
         problems.append(f"the tag says {expect}; the distributions say {version}")
+    for path in EXAMPLES:
+        for pin in PIN.finditer(path.read_text()):
+            if version and pin.group(3) != f"=={version}":
+                problems.append(f"examples/{path.parent.name} pins {pin.group(1)}{pin.group(3)}; the lockstep version is {version} (--set moves it)")
     for path in DOCS:
         text = path.read_text()
         if version and not is_prerelease(version) and RC_BLOCK.search(text):

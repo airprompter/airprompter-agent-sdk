@@ -14,17 +14,22 @@ agent.
 | Folder | Framework | Shows |
 | -- | -- | -- |
 | [`langchain-typescript/`](langchain-typescript/) | LangChain (`langchain`, TypeScript) | `airprompter(ap, { slots })` in `createAgent`'s `middleware` |
+| [`langchain-python/`](langchain-python/) | LangChain (`langchain`, Python) | `airprompter(ap, slots=…)` in `create_agent`'s `middleware` |
+| [`langgraph-typescript/`](langgraph-typescript/) | LangGraph (`@langchain/langgraph`), a hand-built graph | `airprompterChatModel(ap, { slots }, model)` as the model node's chat model |
+| [`langgraph-python/`](langgraph-python/) | LangGraph (`langgraph`), a hand-built graph | `airprompter_chat_model(ap, model, slots=…)` as the model node's chat model |
+| [`ai-sdk/`](ai-sdk/) | Vercel AI SDK (`ai`) | `airprompterMiddleware(ap, { slot })` in `wrapLanguageModel` |
+| [`mastra/`](mastra/) | Mastra (`@mastra/core`) | `airprompterProcessor(ap, { slots })` in an `Agent`'s processor lists |
 
-More frameworks get an example once their adapter is released:
+More frameworks get an example once their adapter is merged:
 
-| Folder | Framework | Waits for the release of |
+| Folder | Framework | Waits for |
 | -- | -- | -- |
-| `ai-sdk/` | Vercel AI SDK (`ai`) | `/frameworks/ai-sdk` (merged, not yet on npm) |
-| `langchain-python/` | LangChain (`langchain`, Python) | the Python LangChain middleware |
-| `langgraph-typescript/`, `langgraph-python/` | LangGraph, a hand-built graph | the LangGraph chat model |
 | `openai-agents-typescript/`, `openai-agents-python/` | OpenAI Agents SDK, across a handoff | the OpenAI Agents adapter |
 | `pydantic-ai/` | Pydantic AI | the Pydantic AI capability |
-| `mastra/` | Mastra | the Mastra processor |
+
+Zapier and n8n are no-code platforms, not code frameworks: their steps are
+the apps in [`../integrations/`](../integrations/), each with its own tests
+against `airprompter dev`.
 
 ## Before you start: the `airprompter` CLI
 
@@ -62,6 +67,13 @@ install` in the folder fails. Copy from the newest `sdk-typescript/v…` tag
 that has the example in that window. The examples start at `1.0.0-rc.5`: until it is on npm,
 `node examples/ci/run.mjs` from a clone is the way to run one.
 
+An adapter merged after the newest release is in the pin but not yet on
+npm or PyPI: the pinned release installs, without the adapter the example
+imports. Until the next release ships it (`--published` skips that example
+with a warning saying so), run it from a clone with `node
+examples/ci/run.mjs <example>`. On `main` today that is LangGraph, Mastra
+and the Python LangChain example, whose adapters came after `1.0.0-rc.5`.
+
 The examples ship no lockfile for the same reason: a lockfile cannot
 resolve a version before it is on npm. The framework packages are pinned
 exactly; what they depend on resolves fresh, as it does for a developer
@@ -70,23 +82,29 @@ copying the folder.
 ## How CI runs them
 
 The [`examples` CI job](../.github/workflows/ci.yml) runs every example
-unchanged with [`ci/run.mjs`](ci/run.mjs), on Node 20 and 22. It serves
-`prompts/` with `airprompter dev` built from the same commit, installs the
-SDK packed from that commit in place of the pin, and points the framework
+unchanged with [`ci/run.mjs`](ci/run.mjs), on Node 20 with Python 3.10 and
+Node 22 with Python 3.12 (an example whose own Node floor is higher, Mastra's
+22.13, runs on the second only). It serves `prompts/` with `airprompter dev`
+built from the same commit, installs the SDK packed from that commit in
+place of the pin (a Python example: the wheel built from it, then `pip
+install .`), and points the framework
 at a fake provider ([`ci/fake-provider.mjs`](ci/fake-provider.mjs)) that
 plays one recorded tool loop. No provider key is used. It checks that the
 approved prompt and the release's model reached the provider on every call,
-and that the spool holds one run with `count: 1` for the whole request.
+and that the spool holds one run with `count: 1` for the whole request,
+with its model calls and tool calls (the AI SDK's middleware wraps the
+model, not the tools, so its row counts none and says so).
 Then it edits the prompt while the registry runs and runs the example
 again: every call must carry the edited text. Every week
 `wrap-latest.yml` runs them again against each framework's newest release
 (`--latest`), and as a developer gets them, from npm with the newest
-released CLI (`--published`).
+released CLI (`--published`); the Python examples from PyPI.
 
 ## Adding an example
 
 A new framework example is a folder here, added in its own pull request
-once its adapter is released, with:
+once its adapter is merged ([Pins](#pins) says how it runs before the
+release that ships the adapter), with:
 
 - **One agent file** of about 40 lines, on public imports only
   (`@airprompter/agent-sdk`, `@airprompter/agent-sdk/frameworks/<name>`,
@@ -111,9 +129,10 @@ once its adapter is released, with:
   both without streaming or `previous_response_id`; an example that needs
   either extends it first.
 - **The model.** Where the adapter puts the release's model on the call
-  (LangChain), the code names another model, so CI proves the swap. Where
-  the adapter declines a call to another model (the AI SDK, direct
-  clients), the code names the release's model, `gpt-5-mini`.
+  (LangChain, LangGraph), the code names another model, so CI proves the
+  swap. Where the adapter declines a call to another model (the AI SDK,
+  Mastra, direct clients), the code names the release's model,
+  `gpt-5-mini`.
 - **Exact pins** on every AirPrompter package and every framework package.
 - **A README** with these parts, in this order, so the docs can link them:
   the one line that adds AirPrompter, as it appears in the agent file; the
@@ -121,10 +140,13 @@ once its adapter is released, with:
   `## Make it your agent`.
 - **Wiring:** an entry in `EXAMPLES` in [`ci/run.mjs`](ci/run.mjs) (the job
   fails on an example folder that is missing from it), the folder in the
-  examples entry in `.github/dependabot.yml`, and its row moved to the first
-  table above. A Python example also extends
-  `sdk-python/tools/version_lockstep.py` to read `examples/*/pyproject.toml`,
-  and `ci/run.mjs` with a `python` runner.
+  examples entry for its ecosystem in `.github/dependabot.yml`, and its row
+  moved to the first table above.
+- **Python:** `agent.py` and a `pyproject.toml` whose `dependencies` list
+  pins `airprompter-agent[<extra>]==<version>` and each framework package,
+  one per line, with hatchling's `bypass-selection` so `pip install .`
+  installs only them. `sdk-python/tools/version_lockstep.py` checks and moves
+  that pin, as `version-lockstep` does the npm ones.
 
 `prompts/` holds only prompt files: `airprompter dev` serves every `.md`,
 `.txt` and `.prompt` file in it as a slot.

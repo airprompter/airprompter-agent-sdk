@@ -13,12 +13,21 @@ updates:
   - package-ecosystem: npm
     directory: /conformance
     schedule: { interval: weekly }
-  # The framework examples, one PR a week for all of them. The SDK pin moves with version-lockstep, never here.
+  # The framework examples, one PR a week for all of them per ecosystem. The SDK pin moves with version-lockstep,
+  # never here.
   - package-ecosystem: npm
-    directories: ["/examples/langchain-typescript"]
+    directories: ["/examples/langchain-typescript", "/examples/ai-sdk", "/examples/langgraph-typescript", "/examples/mastra"]
     schedule: { interval: weekly }
     ignore:
       - dependency-name: "@airprompter/*"
+    groups:
+      examples:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directories: ["/examples/langchain-python", "/examples/langgraph-python"]
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "airprompter-agent"
     groups:
       examples:
         patterns: ["*"]

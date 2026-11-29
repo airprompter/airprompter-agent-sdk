@@ -652,7 +652,7 @@ A run is one user request, across every model call, tool, step and prompt it use
 const answer = await ap.run({ subject: userId, tags: { plan } }, async (run) => {
   const intent = await run.place("support.classify");
   // … call your model with intent.instructions, then:
-  run.setTags({ intent: "billing" }); // a later slot's audience rule can read it; a pinned slot never moves
+  run.setTags({ intent: "billing" }); // a later slot's variant or audience rule can read it; a pinned slot never moves
   const reply = await run.place("support.reply");
   run.recordModelCall("support.reply", { step: "draft", model: reply.kind === "approved" ? reply.model : "own", latencyMs, usage, outputText });
   run.recordToolCall("support.reply", { step: "lookup", ok: true });
@@ -670,6 +670,10 @@ ap.explain(answer.runRef);                                   // which version, a
 - **The sweep** ends a run nothing has touched for `runIdleTimeoutMs`, with the last model call's error class, else `interrupted`. Work inside `ap.withRun(run, fn)` (and `ap.run`) holds the run open, so a long tool does not end it. `stop()` ends open runs before the windows close.
 - **Work that outlives `ap.run`.** `run.hold()` defers the run's end until the function it returns is called (once; with `{ errorClass }` when the work failed). A hold is not a scope: the sweep still ends a run nothing records on, and a release after that does nothing. The OpenAI Agents adapter's `heldStream` is built on it.
 - **Nothing leaves.** Tag values, subjects, prompt text and output text never reach a row, a log line or the reference. `outputText` is read once for the slot's declared output checks and dropped.
+
+### A version per segment (protocol 4.4.0)
+
+A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, business]` get version 7, everyone else the released version". The rules are signed into the release and read here, against tags your code sets; tag values never leave this process. At a slot's first `place` in a run the SDK merges process tags (`ap.setTags`), `RunInput.tags` and `run.setTags`, later winning, takes the first rule that matches, and keeps that version for the run. A tag set after a slot's first `place` never moves it; one set before a later slot's first `place` reaches that slot's rules, as with `intent` above. `ap.prompt(tag, { tags })` outside a run is a one-call run. A slot served by a variant takes no experiment arm (`arm: "none"`). The rule is [`protocol/audiences.md` › Variant rules](../protocol/audiences.md#variant-rules).
 
 ## Module map
 

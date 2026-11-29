@@ -66,6 +66,10 @@ export const ops = {
     const held = core.heldRampStep({ experiment, nowMs, observation: observation ? { holds: core.parseRolloutHolds(observation.holds) ?? [], readAtMs: observation.readAtMs } : null, autoAdvance, lastIndex });
     return { step: held.step, weightBps: held.weightBps };
   },
+  resolveVariant: ({ slot, tags, capabilities }) => {
+    const chosen = core.resolveVariant(slot, tags, new Set(capabilities ?? []));
+    return { variantId: chosen.variantId, versionId: chosen.pin.versionId };
+  },
   verifyRootMetadata: ({ candidate, trusted, pinned, now }) => core.verifyRootMetadata({ candidate, trusted: trusted ?? core.trustedRootFromPinnedKey({ purpose: pinned.purpose, environment: pinned.environment, pinnedRoot: pinned.pinnedRoot }), now }),
   servableSlots: ({ payload, tags }) => ({ frozen: (Array.isArray(payload.experiments) ? payload.experiments : []).map((experiment) => experiment.tag).filter((tag) => core.frozenExperiment(payload, (id) => new Set(core.disabledFrom(payload.directives).armsByExperiment[id] ?? []), tag, tags ?? {})).sort(), tags: core.servableSlots(payload).map((slot) => slot.tag), overrides: Object.fromEntries(core.servableExperiments(payload).map((experiment) => [experiment.experimentId, Object.fromEntries(experiment.arms.map((arm) => [arm.arm, arm.overrides.map((override) => override.tag)]))])) }),
   inspectSegment: ({ instanceId, lines, nowMs }) => {

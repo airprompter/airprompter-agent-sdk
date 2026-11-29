@@ -128,11 +128,37 @@
             },
             "additionalProperties": false
           }
+        },
+        "variants": {
+          "description": "4.4.0: variant rules, each `{ variantId, when, pin }` where `pin` is a slot spec of the same tag (sealed as `slot.variants`; the release then lists `variant_rules`).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "variantId",
+              "when",
+              "pin"
+            ],
+            "properties": {
+              "variantId": {
+                "type": "string"
+              },
+              "when": {
+                "type": "object"
+              },
+              "pin": {
+                "$ref": "#/$defs/slot"
+              }
+            }
+          }
         }
       }
     },
     "release": {
-      "description": "A release as the harness seals it (release.mjs): slots, and optionally experiments whose arms list override slots, observations, directives and an apply policy.",
+      "description": "A release as the harness seals it (release.mjs): slots, and optionally experiments whose arms list override slots, observations, directives and an apply policy; a slot may carry variant rules (4.4.0).",
       "type": "object",
       "additionalProperties": false,
       "required": [

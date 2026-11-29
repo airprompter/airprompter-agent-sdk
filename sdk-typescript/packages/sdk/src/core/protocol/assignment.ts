@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 
 import { SUPPORTED_CAPABILITIES } from "./capabilities.js";
-import type { Experiment, ExperimentArm, ManifestPayload, RampStep } from "./types.js";
+import type { Experiment, ExperimentArm, ManifestPayload, ManifestSlot, RampStep } from "./types.js";
 
 export const ASSIGNMENT_MODULUS = 10000;
 // 128 bits of salt: a bucket that leaks cannot be reversed by hashing candidate subjects.
@@ -267,6 +267,70 @@ export function frozenExperiment(payload: Pick<ManifestPayload, "experiments">, 
   if (!raw.arms.every((arm) => audienceObject(arm) && off.has(arm.arm))) return false;
   return raw.audience === undefined || matchesAudience(raw.audience?.selector, tags);
 }
+// ---------------------------------------------------------------------------
+// 4.4.0: signed per-slot variant rules (audiences.md › Variant rules)
+// ---------------------------------------------------------------------------
+
+/** A slot's variants: at most this many rules, each `variantId` this shape. `"default"` names "no variant" and is never an id. */
+export const VARIANT_LIMITS = { maxVariants: 16 } as const;
+export const VARIANT_ID = /^[a-z0-9-]{1,32}$/;
+export const DEFAULT_VARIANT = "default";
+
+/** The variant a slot serves for these tags: a rule's id and pin, or `"default"` and the slot itself. */
+export interface ResolvedVariant<S> { variantId: string; pin: S }
+
+/**
+ * First match wins over `slot.variants`, in order. A rule whose `when` this reader cannot read stops the walk on the
+ * slot's own pin (never a later rule); a matching rule whose pin `requires` a capability this reader lacks also falls
+ * back to the slot's own pin. No rule, or no match: the slot. Tags never leave this call.
+ */
+export function resolveVariant<S extends { variants?: readonly { variantId: string; when: unknown; pin: S }[] | undefined }>(slot: S, tags: Readonly<Record<string, string>>, supported: ReadonlySet<string> = SUPPORTED_CAPABILITIES): ResolvedVariant<S> {
+  const fallback = { variantId: DEFAULT_VARIANT, pin: slot };
+  for (const rule of Array.isArray(slot.variants) ? slot.variants : []) {
+    const selector = { mode: "when", when: audienceObject(rule) ? rule.when : undefined } as AudienceSelector;
+    if (!validAudienceSelector(selector)) return fallback;
+    if (!matchesAudience(selector, tags)) continue;
+    const requires = audienceObject(rule.pin) ? (rule.pin as { requires?: unknown }).requires : undefined;
+    const met = requires === undefined || (Array.isArray(requires) && requires.every((name) => supported.has(name)));
+    return met ? { variantId: rule.variantId, pin: rule.pin } : fallback;
+  }
+  return fallback;
+}
+
+/** A slot's variant pins this SDK can serve (their `requires` met), in rule order. */
+export function servableVariantPins<S extends { requires?: readonly string[]; variants?: readonly { pin: S }[] | undefined }>(slot: S): readonly S[] {
+  return Array.isArray(slot.variants) ? slot.variants.filter((rule) => audienceObject(rule) && audienceObject(rule.pin) && capabilitiesMet(rule.pin)).map((rule) => rule.pin) : [];
+}
+
+/**
+ * Every pin this SDK may serve, with the arm it serves under: each servable slot and its servable variant pins (arm
+ * `none`), and each servable arm override. The one walk for every reader that visits pins (payloads, models, golden
+ * sets, variables), so a variant pin is never missed.
+ */
+export function servablePins(payload: Pick<ManifestPayload, "slots" | "experiments">): Array<{ pin: ManifestSlot; arm: string }> {
+  const pins: Array<{ pin: ManifestSlot; arm: string }> = [];
+  for (const slot of servableSlots(payload)) {
+    pins.push({ pin: slot, arm: "none" });
+    for (const pin of servableVariantPins(slot)) pins.push({ pin, arm: "none" });
+  }
+  for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) pins.push({ pin: override, arm: arm.arm });
+  return pins;
+}
+
+/** A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, pins of the slot's own tag and kind with no rules of their own. A `when` it cannot read is not malformed: `resolveVariant` stops there. */
+function validVariants(slot: ManifestSlot): boolean {
+  if (slot.variants === undefined) return true;
+  if (!Array.isArray(slot.variants) || slot.variants.length < 1 || slot.variants.length > VARIANT_LIMITS.maxVariants) return false;
+  const ids = new Set<string>();
+  for (const rule of slot.variants) {
+    if (!audienceObject(rule) || !audienceKeys(rule, ["variantId", "when", "pin"]) || !own(rule, "when")) return false;
+    if (typeof rule.variantId !== "string" || !VARIANT_ID.test(rule.variantId) || rule.variantId === DEFAULT_VARIANT || ids.has(rule.variantId)) return false;
+    ids.add(rule.variantId);
+    if (!audienceObject(rule.pin) || rule.pin.tag !== slot.tag || rule.pin.kind !== slot.kind || own(rule.pin, "variants")) return false;
+  }
+  return true;
+}
+
 /** Every capability a manifest asks for is one this SDK implements (`capabilities.md`). */
 export function capabilitiesImplemented(payload: Pick<ManifestPayload, "requiredCapabilities">): boolean {
   return (payload.requiredCapabilities ?? []).every((name) => SUPPORTED_CAPABILITIES.has(name));
@@ -281,6 +345,8 @@ export function validAudienceManifest(p: ManifestPayload): boolean {
   if (p.experiments !== undefined && (!Array.isArray(p.experiments) || p.experiments.length > 32 || p.experiments.some(e => !audienceObject(e)))) return false;
   if (!Array.isArray(p.slots) || p.observations !== undefined && (!Array.isArray(p.observations) || p.observations.length < 1 || p.observations.length > 8)) return false;
   const served = servableSlots(p);
+  // 4.4.0: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
+  if (!served.every(validVariants) || servableExperiments(p).some((e) => Array.isArray(e.arms) && e.arms.some((arm) => audienceObject(arm) && Array.isArray(arm.overrides) && arm.overrides.some((o) => audienceObject(o) && own(o, "variants"))))) return false;
   // An observation on a skipped slot is skipped with it; one naming no slot at all is refused below.
   const observations = (p.observations ?? []).filter((o) => !audienceObject(o) || served.some((s) => s.tag === o.tag) || !p.slots.some((s) => audienceObject(s) && s.tag === o.tag));
   const ids = new Set<string>();

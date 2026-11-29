@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "passthrough",
   "note": "With nothing verified the call passes through untouched as no_verified_release, and writes no window row.",
   "release": null,

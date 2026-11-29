@@ -28,13 +28,13 @@ export type { FsPort, FsFailure, FsOpenFlags, ClockPort, FetchPort } from "./pro
 export { fsFailureCode } from "./protocol/ports.js";
 export { nodeFs, systemClock } from "./ports/node.js";
 export { canonicalJson, canonicalBytes, sha256Prefixed, CanonicalJsonError } from "./protocol/canonicalJson.js";
-export { assignArm, subjectHash, bucketFromHash, armForBucket, validateArms, validateRamp, rampWeightsAt, effectiveArms, isAssignmentError, orderedSteps, capabilitiesImplemented, servableExperiments, servableOverrides, frozenExperiment, servableSlots, AssignmentError, StepError, ASSIGNMENT_MODULUS, RAMP_MIN_STEP_MS, RAMP_MAX_STEPS } from "./protocol/assignment.js";
+export { assignArm, subjectHash, bucketFromHash, armForBucket, validateArms, validateRamp, rampWeightsAt, effectiveArms, isAssignmentError, orderedSteps, capabilitiesImplemented, servableExperiments, servableOverrides, frozenExperiment, servableSlots, servablePins, servableVariantPins, resolveVariant, AssignmentError, StepError, ASSIGNMENT_MODULUS, RAMP_MIN_STEP_MS, RAMP_MAX_STEPS, VARIANT_LIMITS, VARIANT_ID, DEFAULT_VARIANT } from "./protocol/assignment.js";
 export { liveRampStep, heldRampStep, parseRolloutHolds, newerHoldObservation, datastoreHoldObservation } from "./protocol/liveRampStep.js";
 export type { AutoAdvance, HeldRampStep } from "./protocol/liveRampStep.js";
-export { keyThumbprint, publicJwkOf, signBytes, verifyBytes, trustedRootFromPinnedKey, verifyRootMetadata, verifyManifest, referencedPayloads, slotHashes, optionalPayloads, carriedPayloads, releaseDigest, releaseDigestInput, instant } from "./protocol/trust.js";
+export { keyThumbprint, publicJwkOf, signBytes, verifyBytes, trustedRootFromPinnedKey, verifyRootMetadata, verifyManifest, referencedPayloads, slotHashes, optionalPayloads, carriedPayloads, releaseDigest, releaseDigestInput, slotDigestInput, instant } from "./protocol/trust.js";
 export type { Verdict, VerifyManifestInput } from "./protocol/trust.js";
 export { HOSTED_ROOTS, hostedEnvironmentOfRoot } from "./protocol/hostedRoots.js";
-export type { AssignmentRefusal } from "./protocol/assignment.js";
+export type { AssignmentRefusal, ResolvedVariant } from "./protocol/assignment.js";
 export type { CanonicalJsonRefusal } from "./protocol/canonicalJson.js";
 
 export { renderTemplate, placeholdersOf, defaultOf, xmlDelimiters, MissingVariableError, UnknownVariableError } from "./render/template.js";

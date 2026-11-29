@@ -92,6 +92,8 @@ export class Session implements RunSession {
   private readonly logged = new Set<string>();
   private readonly stepNames = new Set<string>();
   private readonly lateTags: Record<string, string> = {};
+  /** The merged tags each slot resolved on, read once at its first placement: a re-place reads them again, never newer ones. */
+  private readonly slotTags = new Map<string, Readonly<Record<string, string>>>();
   private readonly openedAt: number;
   private lastErrorClass: ErrorClass | null = null;
   private lastActiveAt: number;
@@ -252,7 +254,7 @@ export class Session implements RunSession {
       step.latencySum += Number.isFinite(call.latencyMs) ? Math.max(0, Math.round(call.latencyMs)) : 0;
     }
     if (call.outputText !== undefined && state.pin.placement.kind === "approved") {
-      const declared = this.host.checksFor(slot, state.dims.arm);
+      const declared = this.host.checksFor(slot, state.dims.arm, state.pin.resolved?.variantId);
       if (declared.length > 0) {
         const outcome = evaluateChecks(declared, { text: call.outputText, outputTokens: reported ? tokens.output : null });
         state.checks = { passed: (state.checks?.passed ?? 0) + outcome.passed, failed: (state.checks?.failed ?? 0) + outcome.failed };
@@ -356,13 +358,13 @@ export class Session implements RunSession {
       if (verdict === "stands") return pinned;
       // A disable keeps the pin: `resolve` is the throwing path and refuses, and the run keeps its version if the
       // disable lifts. Only a disabled arm moves the run.
-      if (verdict === "disabled") return resolve(this.subject, this.tags());
+      if (verdict === "disabled") return resolve(this.subject, this.tagsOf(slot));
       this.host.log({ event: "run_replaced", runId: this.runId, slot });
       this.resolved.delete(slot);
       this.answers.delete(slot);
       this.pins.delete(slot);
     }
-    const resolved = resolve(this.subject, this.tags());
+    const resolved = resolve(this.subject, this.tagsOf(slot));
     this.resolved.set(slot, resolved);
     if (!this.states.has(slot)) {
       const dims = dimensionsOf(slot, resolved);
@@ -485,7 +487,9 @@ export class Session implements RunSession {
     const release = this.host.release();
     if (!("resolver" in release)) return "stands";
     const { resolver } = release;
-    const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen: resolver.frozen(slot, this.tags()), experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
+    // 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+    const frozen = this.resolved.get(slot)?.variantId !== undefined ? false : resolver.frozen(slot, this.tags());
+    const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen, experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
     if (verdict.kind === "disabled") {
       this.once(`stamp\u0000${slot}`, () => this.host.stampDisabled(resolver.release.generation, verdict.stampTag));
       this.countOnce(`${slot}\u0000slot_disabled`, "slot_disabled");
@@ -497,7 +501,7 @@ export class Session implements RunSession {
   }
 
   private firstPlacement(slot: string): Promise<SlotPin> {
-    return placeSlot(slot, { host: this.host, subject: this.subject, tags: () => this.tags(), values: this.input.variables ?? {}, resolved: this.resolved.get(slot) });
+    return placeSlot(slot, { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot) });
   }
 
   /** The first settle of a pin: remember the answer, pin the version, count and log once. A pin settles once, however many callers awaited it. */
@@ -570,6 +574,19 @@ export class Session implements RunSession {
     } catch {
       this.host.log({ event: "run_label_invalid", runId: this.runId, slot });
     }
+  }
+
+  /**
+   * The tags a slot resolves on: the run's merged tags at its first placement, kept for the run, so a later `setTags`
+   * never moves a slot already placed (its variant and its experiment audience), even when a disabled arm re-places it.
+   */
+  private tagsOf(slot: string): Readonly<Record<string, string>> {
+    let tags = this.slotTags.get(slot);
+    if (!tags) {
+      tags = this.tags();
+      this.slotTags.set(slot, tags);
+    }
+    return tags;
   }
 
   /** Read at each slot's first placement, so a late tag reaches a later slot. Bad request data must not crash a served call. */

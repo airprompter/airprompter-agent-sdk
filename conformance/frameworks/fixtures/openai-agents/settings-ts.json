@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "0.21.0",
   "packages": {
-    "openai": "7.50.0",
+    "openai": "7.65.0",
     "zod": "4.6.7"
   },
   "kind": "settings",

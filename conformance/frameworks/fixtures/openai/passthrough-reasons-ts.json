@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "passthrough",
   "note": "A slot absent from the release, a disabled slot and a workflow slot each pass through: the request is the bare client's (URL, method, headers and body), no window row is written, and runCounters move.",
   "release": {

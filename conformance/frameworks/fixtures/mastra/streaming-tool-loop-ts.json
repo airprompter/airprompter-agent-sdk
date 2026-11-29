@@ -1,9 +1,9 @@
 {
   "framework": "mastra",
   "language": "ts",
-  "frameworkVersion": "1.82.0",
+  "frameworkVersion": "1.86.0",
   "packages": {
-    "@mastra/core": "1.82.0",
+    "@mastra/core": "1.86.0",
     "zod": "4.6.7"
   },
   "kind": "streaming",

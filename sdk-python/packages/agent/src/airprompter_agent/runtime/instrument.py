@@ -38,12 +38,15 @@ from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 from .adapt import acquire_run, begin_measure, choose_model
 from .attribution import Attribution
 from .events import ADAPTER_EVENTS
-from .inference import _PARAMETER, INFERENCE_KEYS, _value_for, apply_inference
+from .inference import AppliedInference, apply_inference
 from .observe import classify_error
 from .proxy import ClientMethod, Pending, is_async, proxy_client, tap_result
 from .run import AgentRuntime, Approved, RunSession
 
 #: The adapter's placement: instructions in the system position, the model and the settings, on a copy.
+#: ``instrument_client`` hands it a placement with empty settings and puts them on itself with ``apply_inference``, which
+#: also leaves off what the installed client cannot take: a setting an ``apply`` writes itself is replaced by the
+#: release's.
 ApplyPlacement = Callable[[Mapping[str, Any], Approved, str], dict[str, Any]]
 
 
@@ -90,28 +93,6 @@ def _accepted_keywords(method: Callable[..., Any]) -> Optional[frozenset[str]]:
     return frozenset(p.name for p in parameters if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY))
 
 
-def _refused_by_client(kind: str, caller: Mapping[str, Any], params: dict[str, Any], inference: Mapping[str, Any], accepted: Optional[frozenset[str]]) -> list[dict[str, str]]:
-    """The sealed settings this placement put on ``params`` whose keyword the client does not take: removed from
-    ``params`` (the adapter's own copy) and returned as ``{"setting", "reason": "client"}``. A keyword only the caller
-    set is the caller's, and stays."""
-    if accepted is None or not inference:
-        return []
-    skipped = {entry["setting"] for entry in apply_inference(kind, caller, inference).unsupported}
-    refused: list[dict[str, str]] = []
-    for key in INFERENCE_KEYS:
-        parameter = _PARAMETER.get(kind, {}).get(key)
-        if parameter is None or key in skipped or _value_for(key, inference) is None:
-            continue
-        if parameter in params and parameter not in accepted:
-            value = params.pop(parameter)
-            # An openai release older than ``max_completion_tokens`` takes the cap as ``max_tokens``: the same lever.
-            if parameter == "max_completion_tokens" and "max_tokens" in accepted:
-                params["max_tokens"] = value
-                continue
-            refused.append({"setting": key, "reason": "client"})
-    return refused
-
-
 def _model_of(params: Any) -> Optional[str]:
     model = params.get("model") if isinstance(params, Mapping) else None
     return model if isinstance(model, str) else None
@@ -138,12 +119,17 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             said.add(key)
         log(event, **fields)
 
-    def fit_client(original: Callable[..., Any], kind: str, caller: Mapping[str, Any], params: dict[str, Any], inference: Mapping[str, Any], name: str, tag: Optional[str], model: str) -> None:
-        """Leave off the sealed settings the installed client cannot take: one log per slot, method, model and settings
-        (the installed client does not change while the process runs, so every later call would say the same)."""
+    def accepted_by(original: Callable[..., Any], name: str) -> Optional[frozenset[str]]:
+        """The keywords the client's method takes, read once per method (the installed client does not change while the
+        process runs)."""
         if name not in accepted:
             accepted[name] = _accepted_keywords(original)
-        refused = _refused_by_client(kind, caller, params, inference, accepted[name])
+        return accepted[name]
+
+    def say_refused(applied: AppliedInference, name: str, tag: Optional[str], model: str) -> None:
+        """One log per slot, method, model and settings for the sealed settings the client cannot take: every later
+        call would say the same."""
+        refused = [entry for entry in applied.unsupported if entry["reason"] == "client"]
         if refused:
             once(ADAPTER_EVENTS["inference_unsupported"], key=(tag, name, model, tuple(entry["setting"] for entry in refused)), slot=tag, method=name, settings=refused)
 
@@ -163,9 +149,10 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                 once(ADAPTER_EVENTS["model_unresolved"], slot=slot, method=name, model=placement.model)
                 run.decline(slot, "model_unresolved")  # type: ignore[arg-type]
                 return None
-            params = apply(kwargs, dataclasses.replace(placement, model=model), method.kind)
-            fit_client(original, method.kind, kwargs, params, placement.settings or {}, name, slot, placement.model)
-            return params, placement.model
+            params = apply(kwargs, dataclasses.replace(placement, model=model, settings={}), method.kind)
+            applied = apply_inference(method.kind, params, placement.settings or {}, accepted_by(original, name))
+            say_refused(applied, name, slot, placement.model)
+            return applied.params, placement.model
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["placement_failed"], slot=slot, method=name, reason=str(error))
             # The slot pinned a version this call will not serve: decline it, so no row or feedback names that version.
@@ -266,12 +253,13 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                     unresolved = True
                     once(ADAPTER_EVENTS["model_unresolved"], slot=attribution.tag, method=name, model=attribution.model)
                 else:
-                    applied = apply_inference(method.kind, {**kwargs, "model": model}, attribution.inference or {})
+                    applied = apply_inference(method.kind, {**kwargs, "model": model}, attribution.inference or {}, accepted_by(original, name))
                     if applied.overridden:
                         log(ADAPTER_EVENTS["inference_overridden"], slot=attribution.tag, method=name, parameters=applied.overridden)
-                    if applied.unsupported:
-                        log(ADAPTER_EVENTS["inference_unsupported"], slot=attribution.tag, method=name, settings=applied.unsupported)
-                    fit_client(original, method.kind, kwargs, applied.params, attribution.inference or {}, name, attribution.tag, attribution.model)
+                    skipped = [entry for entry in applied.unsupported if entry["reason"] != "client"]
+                    if skipped:
+                        log(ADAPTER_EVENTS["inference_unsupported"], slot=attribution.tag, method=name, settings=skipped)
+                    say_refused(applied, name, attribution.tag, attribution.model)
                     kwargs = applied.params
             except Exception as error:  # noqa: BLE001
                 log(ADAPTER_EVENTS["placement_failed"], slot=attribution.tag, method=name, reason=str(error))

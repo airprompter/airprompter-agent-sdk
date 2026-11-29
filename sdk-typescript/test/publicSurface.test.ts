@@ -302,6 +302,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
     types: [
       "AgentRuntime",
       "AppliedInference",
+      "ApplyInferenceOptions",
       "Attribution",
       "Disabled",
       "InferenceUnsupportedReason",

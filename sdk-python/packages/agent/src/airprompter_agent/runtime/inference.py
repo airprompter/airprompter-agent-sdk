@@ -12,13 +12,19 @@ Example::
     applied = apply_inference("chat", {"model": "gpt-5", "temperature": 1, "max_tokens": 900}, {"temperatureMilli": 200, "maxOutputTokens": 400})
     applied.params       # {"model": "gpt-5", "temperature": 0.2, "max_completion_tokens": 400} — max_tokens dropped: one lever, not two
     applied.overridden   # ["temperature", "max_tokens"]: told once in the log, never failed
+
+With ``accepted`` (the keywords the installed client's method takes), a setting whose parameter is not among them is
+left off and reported with reason ``client``; without it (the default, and always in TypeScript) nothing is::
+
+    apply_inference("messages", {"max_tokens": 10}, {"temperatureMilli": 200}, accepted={"model", "max_tokens", "messages"}).unsupported
+    # [{"setting": "temperatureMilli", "reason": "client"}]
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Literal, Mapping, Optional
+from typing import AbstractSet, Any, Iterable, Literal, Mapping, Optional
 
 #: The settings in one order, so every log line and every SDK names them alike.
 INFERENCE_KEYS = ("temperatureMilli", "topPBps", "maxOutputTokens", "stopSequences", "reasoningEffort")
@@ -31,9 +37,9 @@ _PARAMETER: dict[str, dict[str, Optional[str]]] = {
 }
 
 #: Why a setting was not applied: the request shape has no such parameter; Messages takes one sampling parameter
-#: (temperature goes, top-p does not); Messages takes none beside a ``thinking`` block the call site set; the installed
-#: client's method takes no such keyword (``anthropic`` 2.14 dropped ``temperature`` and ``top_p``), so the call goes
-#: out without it rather than failing on the client's ``TypeError``.
+#: (temperature goes, top-p does not); Messages takes none beside a ``thinking`` block the call site set; the client's
+#: method takes no such keyword (not in ``accepted``: ``anthropic`` 2.14 dropped ``temperature`` and ``top_p``), so the
+#: call goes out without it rather than failing on the client's ``TypeError``.
 UnsupportedReason = Literal["shape", "one_sampling_parameter", "thinking", "client"]
 
 
@@ -75,10 +81,17 @@ class AppliedInference:
     unsupported: list[dict[str, str]] = field(default_factory=list)
 
 
-def apply_inference(kind: str, params: Mapping[str, Any], inference: Mapping[str, Any]) -> AppliedInference:
-    """A copy of ``params`` with the slot's settings applied; the original mapping is never mutated."""
+def apply_inference(kind: str, params: Mapping[str, Any], inference: Mapping[str, Any], accepted: Optional[Iterable[str]] = None) -> AppliedInference:
+    """A copy of ``params`` with the slot's settings applied; the original mapping is never mutated.
+
+    ``accepted``, when given, is every keyword the client's method takes. A setting whose parameter is not among them
+    is left off (with any value the call site wrote under that parameter, which the client would refuse the same way)
+    and reported as ``{"setting": …, "reason": "client"}``. One exception: an OpenAI chat client that takes no
+    ``max_completion_tokens`` but takes ``max_tokens`` (an older ``openai`` release) gets the cap as ``max_tokens``, the
+    same lever. A keyword the call site wrote that no setting covers is the call site's, and is left as written."""
     out: dict[str, Any] = dict(params)
     applied = AppliedInference(params=out)
+    takes: Optional[AbstractSet[str]] = None if accepted is None else frozenset(accepted)
     table = _PARAMETER.get(kind, {})
     thinking = kind == "messages" and out.get("thinking") is not None
     both_sampling = kind == "messages" and inference.get("temperatureMilli") is not None and inference.get("topPBps") is not None
@@ -96,6 +109,14 @@ def apply_inference(kind: str, params: Mapping[str, Any], inference: Mapping[str
         if both_sampling and key == "topPBps":
             applied.unsupported.append({"setting": key, "reason": "one_sampling_parameter"})
             continue
+        if takes is not None and parameter not in takes:
+            out.pop(parameter, None)
+            if kind == "chat" and parameter == "max_completion_tokens" and "max_tokens" in takes:
+                # An openai release older than ``max_completion_tokens`` takes the cap as ``max_tokens``: the same lever.
+                parameter = "max_tokens"
+            else:
+                applied.unsupported.append({"setting": key, "reason": "client"})
+                continue
         if key == "reasoningEffort" and kind == "responses":
             # The Responses ``reasoning`` object has other members (``summary``): the effort is set, the rest kept.
             existing = out.get("reasoning")

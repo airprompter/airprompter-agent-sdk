@@ -18,7 +18,7 @@ from __future__ import annotations
 import inspect
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Mapping, NamedTuple, Optional, TypeVar, Union
+from typing import Any, Awaitable, Callable, Iterable, Mapping, NamedTuple, Optional, TypeVar, Union
 
 from airprompter_agent.core import output_text_of
 from airprompter_agent.core._util import now_ms
@@ -98,9 +98,11 @@ def settings_for(settings: Mapping[str, Any], keys: Mapping[str, str], caller: O
     return mapped
 
 
-def apply_settings(kind: str, params: Mapping[str, Any], settings: Mapping[str, Any]) -> AppliedInference:
-    """The sealed settings on a direct client's request: a copy, the release's values over the call site's."""
-    return apply_inference(kind, params, settings or {})
+def apply_settings(kind: str, params: Mapping[str, Any], settings: Mapping[str, Any], accepted: Optional[Iterable[str]] = None) -> AppliedInference:
+    """The sealed settings on a direct client's request: a copy, the release's values over the call site's. With
+    ``accepted`` (the keywords the client's method takes), a setting the client would refuse is left off and reported
+    with reason ``client`` (``apply_inference``)."""
+    return apply_inference(kind, params, settings or {}, accepted)
 
 
 def _begin_call(run: RunSession, slot: str) -> Callable[..., bool]:

@@ -3,6 +3,8 @@ LiteLLM keyword arguments, the workflow step, the golden invocation, the digest 
 
 from __future__ import annotations
 
+import json
+import pathlib
 import shutil
 import tempfile
 from types import SimpleNamespace
@@ -26,6 +28,24 @@ def state_dir():
 
 
 FULL = {"temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800, "stopSequences": ["\n\nHuman:"], "reasoningEffort": "low"}
+
+
+#: The shared vectors: ``sdk-typescript/test/inference.test.ts`` answers the same.
+APPLY_VECTORS = json.loads((pathlib.Path(__file__).resolve().parents[2] / "conformance" / "frameworks" / "vectors" / "apply-inference.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("vector", APPLY_VECTORS["vectors"], ids=[v["name"] for v in APPLY_VECTORS["vectors"]])
+def test_apply_inference_vectors(vector):
+    frozen = json.loads(json.dumps(vector["params"]))
+    applied = apply_inference(vector["kind"], vector["params"], vector["inference"], vector.get("accepted"))
+    assert {"params": applied.params, "overridden": applied.overridden, "unsupported": applied.unsupported} == vector["expect"]
+    assert vector["params"] == frozen, "params are never mutated"
+
+
+def test_apply_inference_accepted_takes_any_collection_and_none_reports_no_client_refusal():
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}, accepted=frozenset({"max_tokens"})).unsupported == [{"setting": "temperatureMilli", "reason": "client"}]
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}, accepted=iter(["max_tokens"])).unsupported == [{"setting": "temperatureMilli", "reason": "client"}]
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}).unsupported == []
 
 
 def test_apply_inference_null_keys_and_uncomparable_values():

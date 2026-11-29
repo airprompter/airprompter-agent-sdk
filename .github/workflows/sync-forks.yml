@@ -56,7 +56,7 @@ jobs:
           node scripts/forks/sync.mjs "${args[@]}"
       - name: Keep the report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: fork-sync-report
           path: sync-report.json

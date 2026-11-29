@@ -183,18 +183,16 @@ test("the tree's own coverage holds for both languages, every shipped adapter is
   assert.deepEqual(coverageGaps(loadFixtures()), []);
   const shipped = shippedAdapters().map((a) => `${a.framework}/${a.language}`).sort();
   // AIR-2559: the Steps core and the Zapier and n8n integrations built on it are counted like any adapter.
-  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/ts", "litellm/py", "mastra/ts", "n8n/ts", "openai/py", "openai/ts", "steps/ts", "zapier/ts"]);
-  // Pinned: an exemption is added or lifted here on purpose, with its ticket.
-  assert.deepEqual(Object.fromEntries(Object.entries(EXEMPTIONS).map(([key, kinds]) => [key, Object.keys(kinds).sort()])), {
-    "langchain/ts": ["canary-checkpoint", "handoff", "interrupted", "late-tag", "model", "node-map", "passthrough", "settings", "slot-typo", "streaming"],
-  });
+  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/py", "langchain/ts", "litellm/py", "mastra/ts", "n8n/ts", "openai/py", "openai/ts", "steps/ts", "zapier/ts"]);
+  // Pinned: an exemption is added or lifted here on purpose, with its ticket. AIR-2234 lifted LangChain's, the last one.
+  assert.deepEqual(Object.fromEntries(Object.entries(EXEMPTIONS).map(([key, kinds]) => [key, Object.keys(kinds).sort()])), {});
   assert.ok(!Object.values(EXEMPTIONS).some((kinds) => Object.values(kinds).some((reason) => /AIR-2233 part 2/.test(reason))), "part 2 left no exemption of its own");
   for (const kinds of Object.values(EXEMPTIONS)) for (const reason of Object.values(kinds)) assert.match(reason, /\bAIR-\d+\b/);
 });
 
 test("AIR-2406: the Steps core owes its own vectors in every language it ships in; a step program refuses what its driver cannot give", async () => {
   const owed = (framework) => Object.keys(REQUIRED_KINDS).filter((kind) => REQUIRED_KINDS[kind](framework)).sort();
-  const core = ["feedback", "lease", "passthrough", "report-run", "rollout", "root-pin", "split-invocation", "stored-copy"];
+  const core = ["feedback", "lease", "passthrough", "report-run", "rollout", "root-pin", "root-refused", "split-invocation", "stored-copy"];
   assert.deepEqual(owed("steps"), core);
   for (const platform of ["zapier", "n8n"]) assert.deepEqual(owed(platform), ["feedback", "passthrough", "report-run", "root-pin"], `${platform} inherits the core's own kinds`);
   // A Python Steps core owes the same kinds the day its package lands, with nothing in run.mjs to change.
@@ -202,17 +200,18 @@ test("AIR-2406: the Steps core owes its own vectors in every language it ships i
   assert.deepEqual(gaps.filter((g) => g.framework === "steps").map((g) => g.kind).sort(), core);
   // The vectors are language-neutral: plain data in the program, the expectations in the core's error codes.
   for (const { fixture } of loadFixtures().filter((e) => e.folder === "steps")) {
-    for (const step of fixture.agent.steps) assert.ok(["getPrompt", "reportRun", "rolloutEvents", "offline", "online", "advance", "publish"].includes(step.op), `${fixture.kind}: ${step.op}`);
+    for (const step of fixture.agent.steps) assert.ok(["getPrompt", "reportRun", "rolloutEvents", "offline", "online", "advance", "publish", "rootDocument"].includes(step.op), `${fixture.kind}: ${step.op}`);
     for (const answer of fixture.expect.results.steps) if (answer.error !== undefined) assert.match(answer.error, /^[a-z_]+$/, `${fixture.kind}: a step's error is the core's code, never an exception's text`);
   }
   const { runSteps } = await import("../frameworks/drivers/step-program.mjs");
   const origin = { requests: [], setReachable() {}, publish() {} };
   const call = { getPrompt: async () => ({ runRef: "r" }), reportRun: async () => {} };
-  const program = { agent: { steps: [{ op: "advance", ms: 1 }, { op: "getPrompt", slot: "s", storage: "b" }, { op: "rolloutEvents" }, { op: "rolloutEvents", since: "nope" }] } };
+  const program = { agent: { steps: [{ op: "advance", ms: 1 }, { op: "getPrompt", slot: "s", storage: "b" }, { op: "rolloutEvents" }, { op: "rolloutEvents", since: "nope" }, { op: "rootDocument", serve: "foreign" }] } };
   const { results } = await runSteps({ fixture: program, origin, call, errorOf: (e) => e.message });
   assert.match(results.steps[0].error, /wall clock/);
   assert.match(results.steps[1].error, /one platform storage/);
   assert.match(results.steps[2].error, /no rollout poll/);
+  assert.match(results.steps[4].error, /cannot serve another root document/);
   const withPoll = await runSteps({ fixture: program, origin, call: { ...call, rolloutEvents: async () => ({ events: [], cursor: {} }) }, errorOf: (e) => e.message });
   assert.match(withPoll.results.steps[3].error, /no earlier poll/);
 });

@@ -37,6 +37,7 @@ keyring = ["keyring>=25"]
 openai = ["openai>=1.40"]
 anthropic = ["anthropic>=0.40"]
 litellm = ["litellm>=1.50"]
+langchain = ["langchain>=1.4,<2", "langgraph>=1.2,<2"]
 
 [project.urls]
 Homepage = "https://github.com/airprompter/airprompter-agent-sdk"

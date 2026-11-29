@@ -56,6 +56,7 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_agent.frameworks.openai` | The openai client adapter, sync and async. |
 | `airprompter_agent.frameworks.anthropic` | The anthropic client adapter, sync and async. |
 | `airprompter_agent.frameworks.litellm` | The LiteLLM callback. |
+| `airprompter_agent.frameworks.langchain` | The LangChain middleware, sync and async. |
 | `airprompter_agent_otel.exporter` | The spool as OTLP metrics, to any collector. |
 | `airprompter_datastore_s3` | A `KvStore` over S3. |
 | `airprompter_datastore_postgres` | A `KvStore` over Postgres. |

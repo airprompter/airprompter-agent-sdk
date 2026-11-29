@@ -22,6 +22,7 @@
  *   edgePointerUrl, // the CDN pointer read first; its silence never moves the lease
  *   applyPolicy: (manifest) => (manifest.payload.applyPolicy === "auto" ? "activated" : "staged"),
  *   onRefusal: (reason, generation) => log({ event: "sync_refused", reason, generation }),
+ *   onRootRefusal: (reason) => log({ event: "root_refused", reason }), // the release in hand keeps serving
  * });
  * state = { active: pass.active, etag: pass.etag, edgeEtag: pass.edgeEtag, trustedRoot: pass.trustedRoot }; // hand back verbatim next time
  * setTimeout(tick, jitteredDelayMs(pollSeconds)); // ±20 %, so a fleet restarted together does not poll together
@@ -68,7 +69,18 @@ export interface SyncPassInput {
   countersignRoot?: RootMetadata | null;
   /** Local policy: `auto` activates a verified release; `unlock_required` stages it and calls `onStaged`. */
   applyPolicy: (manifest: Manifest) => ApplyPolicyDecision | Promise<ApplyPolicyDecision>;
+  /**
+   * A release refused (`generation` set), or a pass the origin did not answer (`unauthorized`, `forbidden`,
+   * `network:<message>`; `generation` null). Never a root document: that is `onRootRefusal`.
+   */
   onRefusal?: (reason: RefusalCode | string, generation: number | null) => void;
+  /**
+   * 4.3.0: a candidate root document failed R1–R5. The pass keeps the root it trusted and goes on to the manifest, so
+   * this says nothing about the release: the heartbeat reports it as `rootRefusal`, never as `applyState: refused`.
+   */
+  onRootRefusal?: (reason: RefusalCode) => void;
+  /** 4.3.0: a candidate root document was accepted (an identical copy of the trusted one included). */
+  onRootAccepted?: () => void;
   /**
    * T15: the models this application declared it can call (`models` at start). A manifest whose slot (or arm
    * override) requires a model outside it is refused locally — `model_unavailable`, the release stays unactivated,
@@ -158,8 +170,9 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
         if (verdict.ok) {
           trustedRoot = candidate;
           input.store.acceptRoot(candidate);
+          input.onRootAccepted?.();
         } else {
-          input.onRefusal?.(verdict.reason, null);
+          input.onRootRefusal?.(verdict.reason);
         }
       }
     }

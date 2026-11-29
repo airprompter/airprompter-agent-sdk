@@ -35,7 +35,7 @@ import { join, resolve as resolvePath } from "node:path";
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
 import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
-import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, SlotVariable, Target, UploadSink } from "./core/index.js";
+import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback } from "./core/index.js";
@@ -66,6 +66,8 @@ export const SDK_NAME = "agent-sdk-ts";
 export { PROTOCOL_VERSION, SDK_VERSION };
 /** A vendored bundle this close to its notAfter logs `vendored_bundle_expiring_soon` at start (the platform warns at the same distance). */
 export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30;
+/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (4.3.0). */
+const ROOT_REFUSALS: readonly RootRefusalCode[] = ["root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"];
 
 export type SyncMode = "resident" | "on_invoke" | "offline";
 
@@ -293,7 +295,13 @@ export interface AgentStatus {
   generation: number;
   stagedGeneration: number | null;
   applyState: "active" | "staged" | "awaiting_unlock" | "refused" | "vendored_fallback";
+  /** The last release this host refused (a manifest or bundle that failed the chain, or `model_unavailable`); null once one activates. Never a root document. */
   lastRefusal: string | null;
+  /**
+   * 4.3.0: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
+   * that reason was first refused). The release in hand keeps serving: it never makes `applyState` "refused".
+   */
+  rootRefusal: { reason: RootRefusalCode; at: string } | null;
   storageProtection: StorageProtection;
   signingKeyId: string | null;
   /** When the lease runs out: last successful contact + leaseSeconds (a vendored bundle's notAfter when nothing ever synced). */
@@ -525,6 +533,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private syncing: Promise<void> | null = null;
   private lastRefusal: string | null = null;
+  /** 4.3.0: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
+  private rootRefusal: { reason: RootRefusalCode; at: string } | null = null;
   /** T15: the required models the last `model_unavailable` refusal named; empty once a release activates. */
   private unavailableModels: string[] = [];
   private stagedManifest: Manifest | null = null;
@@ -779,6 +789,8 @@ export class AirPrompterAgent implements AgentRuntime {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -1035,6 +1047,8 @@ export class AirPrompterAgent implements AgentRuntime {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -1395,8 +1409,13 @@ export class AirPrompterAgent implements AgentRuntime {
           this.spool.refusal({ at: this.nowIso(), reason: "model_unavailable", generation, tag: null }, this.nowMs());
         },
         onRefusal: (reason, generation) => {
-          this.lastRefusal = reason;
+          // Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
+          if (generation !== null) this.lastRefusal = reason;
           this.log({ event: "sync_refused", reason, generation });
+        },
+        onRootRefusal: (reason) => this.refuseRoot(reason),
+        onRootAccepted: () => {
+          this.rootRefusal = null;
         },
         onDirectives: (payload, options) => {
           if (options?.reduceOnly) return this.takeDisables(payload);
@@ -1603,6 +1622,14 @@ export class AirPrompterAgent implements AgentRuntime {
     }
   }
 
+  /** A candidate root document failed R1–R5: logged, and reported as `rootRefusal` (its first time for this reason kept). */
+  private refuseRoot(reason: RefusalCode): void {
+    // R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature, as an unreadable body does.
+    const code: RootRefusalCode = (ROOT_REFUSALS as readonly string[]).includes(reason) ? (reason as RootRefusalCode) : "root_signature_invalid";
+    if (this.rootRefusal?.reason !== code) this.rootRefusal = { reason: code, at: this.nowIso() };
+    this.log({ event: "root_refused", reason: code });
+  }
+
   heartbeatBody(): Record<string, unknown> {
     const status = this.status();
     const store = this.store?.state ?? null;
@@ -1629,6 +1656,8 @@ export class AirPrompterAgent implements AgentRuntime {
       applyState,
       ...(status.applyState === "refused" && status.lastRefusal && /^[a-z_]+$/.test(status.lastRefusal) ? { refusal: status.lastRefusal } : {}),
       ...(status.applyState === "refused" && status.lastRefusal === "model_unavailable" && this.unavailableModels.length > 0 ? { unavailableModels: this.unavailableModels.slice(0, 16) } : {}),
+      // 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+      ...(status.rootRefusal ? { rootRefusal: status.rootRefusal } : {}),
       ...(status.signingKeyId ? { signingKeyId: status.signingKeyId } : {}),
       storageProtection: status.storageProtection,
       // The variable names this application can fill from its own sources, names and never values, so the seal can warn
@@ -2361,6 +2390,7 @@ export class AirPrompterAgent implements AgentRuntime {
       stagedGeneration: this.stagedManifest?.payload.generation ?? null,
       applyState: this.stagedManifest ? "awaiting_unlock" : this.lastRefusal ? "refused" : this.source === "vendored_bundle" ? "vendored_fallback" : "active",
       lastRefusal: this.lastRefusal,
+      rootRefusal: this.rootRefusal ? { ...this.rootRefusal } : null,
       storageProtection: this.store?.storageProtection ?? "custom",
       signingKeyId: this.active?.signingKeyId ?? null,
       leaseExpiresAt,

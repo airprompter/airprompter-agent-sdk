@@ -371,6 +371,10 @@ function stepOrigin({ agent, bundle, bundles = {} }) {
   const payloads = new Map();
   for (const sealed of [contents, ...Object.entries(bundles).map(([name, b]) => contentsOf(b, name))]) for (const p of sealed.payloads) payloads.set(p.contentHash, Buffer.from(p.bytes, "base64url"));
   let reachable = true;
+  // AIR-2565: what `/roots/<environment>/root.json` answers: the release's own root document, or a stranger's (a root
+  // document that does not descend from the root a step trusts, R4), as a misconfigured or hostile edge would.
+  let rootServed = "release";
+  let foreignRoot = null;
   const requests = [];
   const answer = (status, body = null, headers = {}) => new Response(status === 204 || status === 304 ? null : body, { status, headers });
   const authorized = (init) => (init?.headers?.authorization ?? init?.headers?.Authorization) === `Bearer ${updateKey}`;
@@ -382,7 +386,7 @@ function stepOrigin({ agent, bundle, bundles = {} }) {
       throw new TypeError("fetch failed");
     }
     requests.push(`${init?.method ?? "GET"} ${parsed.origin}${parsed.pathname}`);
-    if (/^\/roots\/[a-z]+\/root\.json$/.test(parsed.pathname)) return answer(200, JSON.stringify(contents.keySet), { "content-type": "application/json" });
+    if (/^\/roots\/[a-z]+\/root\.json$/.test(parsed.pathname)) return answer(200, JSON.stringify(rootServed === "foreign" ? foreignRoot : contents.keySet), { "content-type": "application/json" });
     const manifestAt = /^\/v1\/agents\/([^/]+)\/targets\/([^/]+)\/manifest$/.exec(parsed.pathname);
     if (manifestAt) {
       if (!authorized(init)) return answer(401, JSON.stringify({ error: "Unauthorized" }));
@@ -403,6 +407,12 @@ function stepOrigin({ agent, bundle, bundles = {} }) {
     if (!bundles[name]) throw new Error(`the fixture has no release ${name} to publish`);
     serve(contentsOf(bundles[name], name));
   };
+  /** AIR-2565: the root URL serves the release's root document (`release`) or a stranger's (`foreign`) from now on. */
+  const serveRoot = (kind) => {
+    if (kind !== "release" && kind !== "foreign") throw new Error(`a root document is release or foreign, not ${kind}`);
+    if (kind === "foreign" && !foreignRoot) foreignRoot = new testing.FakeControlPlane(scope, updateKey, {}, { hostedEnvironment: contents.keySet.signed.environment }).root; // fresh keys: another registry's root
+    rootServed = kind;
+  };
   /** AirPrompter answers (true) or every request fails as a network error (false). */
   const setReachable = (value) => {
     reachable = Boolean(value);
@@ -411,7 +421,7 @@ function stepOrigin({ agent, bundle, bundles = {} }) {
   const rows = () => [...plane.objects.values()].flatMap((bytes) => bytes.toString("utf8").split("\n").filter(Boolean));
   /** Each step agent's run counters, from the last heartbeat its instance sent (an instance lives one call). */
   const runCounters = () => [...new Map(plane.heartbeats.map((body) => [body.instanceId, body.runCounters])).values()];
-  return { baseUrl: STEP_API, fetch, updateKey, scope, rootPublicJwk: agent.rootPublicJwk, requests, rows, runCounters, publish, setReachable };
+  return { baseUrl: STEP_API, fetch, updateKey, scope, rootPublicJwk: agent.rootPublicJwk, requests, rows, runCounters, publish, setReachable, serveRoot };
 }
 
 /** A step origin's uploaded rows and run counters into the case's output, beside the agents' own. */
@@ -461,7 +471,7 @@ async function driveRun({ fixture, bundle, bundles = {}, agent, package: pkg, pa
   const host = {
     /**
      * AIR-2559: the AirPrompter a no-code step pulls the fixture's release from and reports to: `{ baseUrl, fetch,
-     * updateKey, scope, rootPublicJwk, requests, publish(name), setReachable(bool) }`. What the steps upload is
+     * updateKey, scope, rootPublicJwk, requests, publish(name), setReachable(bool), serveRoot("release" | "foreign") }`. What the steps upload is
      * collected with the agents' rows. AIR-2406: `publish` serves one of the fixture's named `releases` (sealed by the
      * harness as later generations, `bundles`), and `setReachable(false)` makes every request a network error.
      */

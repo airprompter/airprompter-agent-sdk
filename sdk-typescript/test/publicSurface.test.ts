@@ -206,6 +206,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "RootKeyEntry",
       "RootMetadata",
       "RootMetadataSigned",
+      "RootRefusalCode",
       "RootRole",
       "RunDimensions",
       "RunRefEntry",

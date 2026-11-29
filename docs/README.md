@@ -1,7 +1,7 @@
 # Customer documentation
 
 What a customer's security or platform team needs to evaluate and run
-Team Agents, written against the design's stated threat model (revision
+Team Agents (progressive delivery for agents), written against the design's stated threat model (revision
 7, 2026-09-12) — never beyond it. The protocol documents under
 `../protocol/` are the contract; the pages here are the narrative over
 them. Both cite the design revision they follow.

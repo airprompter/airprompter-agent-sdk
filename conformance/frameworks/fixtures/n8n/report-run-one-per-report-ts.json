@@ -1,0 +1,201 @@
+{
+  "framework": "n8n",
+  "language": "ts",
+  "frameworkVersion": "2.47.2",
+  "packages": {
+    "@airprompter/agent-sdk": "1.0.0-rc.5"
+  },
+  "kind": "report-run",
+  "note": "Three Get prompts, two Report runs: one window row per Report run, on the version and arm Get prompt served, its usage or error class attached once; the Get prompt nobody reported writes nothing. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ],
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 400
+        }
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_1",
+        "tag": "support.reply",
+        "salt": "_____________________w",
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 9000
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 1000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "You answer the {{team}} queue for Acme, kindly.",
+                "versionId": "ver_b",
+                "model": "gpt-5",
+                "variables": [
+                  {
+                    "name": "team",
+                    "required": true,
+                    "trust": "operator"
+                  }
+                ],
+                "inference": {
+                  "temperatureMilli": 200,
+                  "maxOutputTokens": 400
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "getPrompt",
+        "as": "b",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "getPrompt",
+        "as": "c",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "reportRun",
+        "run": "a",
+        "inputTokens": 812,
+        "outputTokens": 96,
+        "latencyMs": 1200
+      },
+      {
+        "op": "reportRun",
+        "run": "b",
+        "error": "upstream timed out after 30s"
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 3,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "servedFrom": "network",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "servedFrom": "network",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "servedFrom": "network",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "reported": true
+        },
+        {
+          "reported": true
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "model": "gpt-5",
+        "status": "ok",
+        "errorClass": null,
+        "usageSource": "reported",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "tokens": {
+          "input": 812,
+          "output": 96
+        },
+        "latencyMs": {
+          "sum": 1200
+        }
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "model": "gpt-5",
+        "status": "error",
+        "errorClass": "provider_timeout",
+        "usageSource": "unavailable",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1
+      }
+    ]
+  }
+}

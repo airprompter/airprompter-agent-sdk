@@ -10,7 +10,7 @@
 //   $ npx @airprompter/protocol-conformance --adapter ./adapter.mjs
 //   $ npx @airprompter/protocol-conformance --adapter-command "python3 adapter.py" --only trust-manifest,otel
 //   $ node conformance/harness.mjs --adapter conformance/adapters/reference.mjs --json     # in this repository
-//     … [--vectors <dir>] [--allow-skips]
+//     … [--vectors <dir>] [--allow-skips] [--compare <report.json>] [--write-golden]   (the last two: run-session, frameworks/README.md)
 //
 // The adapter contract is ADAPTER.md: the operations it lists, JSON in, JSON
 // out, an error as `{ error: { reason } }` where the protocol names a
@@ -32,26 +32,43 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentForTag", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
-/** Which operations each section needs; a section runs only when its adapter has them all. */
-export const SECTIONS = {
+/** Which operations each protocol section needs; a section runs only when its adapter has them all. */
+export const PROTOCOL_SECTIONS = {
   audiences: ["audiencePredicate","audienceValidator","verifyManifest"],
   "canonical-json": ["canonicalJson"],
   "workflow-steps": ["orderedSteps"],
   assignment: ["assignArm"],
   // S16: which experiment decides a slot, and the shape rule (M15).
-  "assignment-per-tag": ["assignArm", "experimentForTag", "experimentConflict"],
+  "assignment-per-tag": ["assignArm", "experimentConflict"],
   ramp: ["validateRamp", "rampWeightsAt", "effectiveArms", "assignArm"],
+  // 4.2.0: the live step under a rollout hold, and each experiment's step from the newest read.
+  "rollout-holds": ["liveRampStep", "heldRampStep"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
+  "trust-carry": ["carriedPayloads"],
   "spool-basics": ["latencyBucketIndex", "minuteOf", "segmentName"],
   "spool-rotation": ["planSegments"],
   "spool-windows": ["aggregateWindows"],
+  "spool-tolerance": ["inspectSegment"],
+  "slot-requires": ["verifyManifest", "servableSlots"],
+  "frozen-runs": ["servableSlots"],
+  "run-ref": ["runRefKeyFrom", "mintRunRef", "parseRunRef"],
   feedback: ["normalizeFeedback"],
   checks: ["evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks"],
   otel: ["spoolRowsToOtlp"],
 };
+
+// AIR-2233: the framework sections (`frameworks`, `run-session`) and their operations, from frameworks/run.mjs's
+// registry. Repository-only: the published package carries the protocol sections, so this loads when it is there.
+const frameworksRunner = existsSync(join(here, "frameworks", "run.mjs")) ? await import(pathToFileURL(join(here, "frameworks", "run.mjs")).href) : null;
+
+export const OPERATIONS = [...PROTOCOL_OPERATIONS, ...(frameworksRunner?.OPERATIONS ?? [])];
+export const SECTIONS = { ...PROTOCOL_SECTIONS, ...(frameworksRunner?.SECTIONS ?? {}) };
+/** A real framework run or a whole scenario takes longer than a protocol vector. */
+const SLOW_TIMEOUT_MS = 120_000;
+const timeoutFor = (fn, timeoutMs) => (frameworksRunner?.SLOW_OPERATIONS.has(fn) ? Math.max(timeoutMs, SLOW_TIMEOUT_MS) : timeoutMs);
 
 // ---------------------------------------------------------------------------
 // Adapters: an ES module's exports, or a JSON-lines process.
@@ -64,6 +81,8 @@ export async function moduleAdapter(specifier) {
   return {
     kind: `module ${specifier}`,
     capabilities,
+    // The language of the SDK under test: a framework fixture runs only on its own language's adapter.
+    language: typeof mod.language === "string" ? mod.language : null,
     async call(fn, args) {
       if (typeof ops[fn] !== "function") return { error: { reason: "unsupported", message: `${fn} is not implemented` } };
       try {
@@ -104,13 +123,16 @@ export async function commandAdapter(command, { cwd = process.cwd(), timeoutMs =
     }
   });
   const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+  // A write to an adapter that has exited is answered `adapter_exited` below; the pipe's own EPIPE must not crash the run.
+  child.stdin.on("error", () => {});
   const call = (fn, args) =>
     new Promise((resolve) => {
       const id = nextId++;
+      const limitMs = timeoutFor(fn, timeoutMs);
       const timer = setTimeout(() => {
         pending.delete(id);
-        resolve({ error: { reason: "timeout", message: `${fn}: no answer in ${timeoutMs} ms` } });
-      }, timeoutMs);
+        resolve({ error: { reason: "timeout", message: `${fn}: no answer in ${limitMs} ms` } });
+      }, limitMs);
       pending.set(id, { resolve, timer });
       if (!child.stdin.writable) {
         pending.delete(id);
@@ -128,6 +150,7 @@ export async function commandAdapter(command, { cwd = process.cwd(), timeoutMs =
   return {
     kind: `command "${command}"`,
     capabilities,
+    language: typeof caps.result?.language === "string" ? caps.result.language : null,
     call,
     async close() {
       child.stdin.end();
@@ -147,7 +170,7 @@ const short = (value) => {
   return text && text.length > 160 ? `${text.slice(0, 157)}…` : text;
 };
 
-export async function runHarness({ adapter, vectors, only = null, allowSkips = false, log = console.log }) {
+export async function runHarness({ adapter, vectors, only = null, allowSkips = false, compare = null, writeGolden = false, framework = null, log = console.log }) {
   const readJson = (name) => JSON.parse(readFileSync(join(vectors, "vectors", name), "utf8"));
   const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [] };
   let current = null;
@@ -206,10 +229,6 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
         const payload = { experiments: c.experiments.map((e) => ({ ...e, subjectKey: "request", arms: e.arms.map((a) => ({ ...a, releaseDigest: `sha256:${"0".repeat(64)}`, overrides: [] })) })) };
         for (const tag of c.tags) {
           const expected = c.expected[tag];
-          await expectOk(`${c.name} · ${tag}`, "experimentForTag", { payload, tag }, (r) => {
-            if (!r.experiment) return expected.arm === "none" && expected.experimentId === null ? true : `got no experiment, expected ${short(expected)}`;
-            return r.experiment.experimentId === expected.experimentId ? true : `got ${r.experiment.experimentId}, expected ${expected.experimentId}`;
-          });
           if (expected.arm === "none") continue;
           const e = payload.experiments.find((x) => x.tag === tag);
           await expectOk(`${c.name} · ${tag} arm`, "assignArm", { salt: e.salt, subject: c.subject, arms: e.arms }, (r) => (r.bucket === expected.bucket && r.arm === expected.arm ? true : `got ${short(r)}, expected ${short(expected)}`));
@@ -219,7 +238,6 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
         const payload = {
           slots: [{ tag: "support.triage" }, { tag: "support.reply" }],
           directives: [],
-          ...(r.experiment ? { experiment: r.experiment } : {}),
           experiments: r.experiments.map((e) => ({ ...e, subjectKey: "request", arms: e.arms.map((a) => ({ ...a, releaseDigest: `sha256:${"0".repeat(64)}`, overrides: (e.overrideTags?.[a.arm] ?? []).map((tag) => ({ tag })) })) })),
         };
         await expectOk(`refused: ${r.name}`, "experimentConflict", { payload }, (res) => (res.reason === r.reason ? true : `got ${short(res)}, expected ${r.reason}`));
@@ -258,6 +276,25 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       }
       for (const r of rp.refused) await expectRefusal(`refused: ${r.name}`, "validateRamp", { ramp: r.ramp, armCount: r.arms.length }, r.reason);
     },
+    "rollout-holds": async () => {
+      for (const c of readJson("live-step.json").cases) {
+        await expectOk(`live step: ${c.name}`, "liveRampStep", { plan: c.plan, at: c.at, atStepIndex: c.atStepIndex }, (r) => (r.index === c.expected.index && r.weightBps === c.expected.weightBps ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      }
+      for (const c of readJson("ramp.json").holds) {
+        // The merge is the facade's (the newest valid read); the step per experiment is the adapter's.
+        const nowMs = Date.parse(c.now);
+        let observation = null;
+        for (const read of c.reads) {
+          const at = Date.parse(read.readAt);
+          if (at > nowMs || (read.carrier === "datastore" && nowMs - at > c.leaseSeconds * 1000)) continue;
+          if (!observation || at >= observation.readAtMs) observation = { holds: read.holds, readAtMs: at };
+        }
+        for (const experiment of c.experiments) {
+          const expected = c.expected[experiment.experimentId];
+          await expectOk(`holds: ${c.name} (${experiment.experimentId})`, "heldRampStep", { experiment, nowMs, observation, autoAdvance: c.localAutoAdvance, lastIndex: c.lastSteps[experiment.experimentId] ?? null }, (r) => (r.step === expected.step && r.weightBps.join() === expected.weightBps.join() ? true : `got ${short(r)}, expected ${short(expected)}`));
+        }
+      }
+    },
     "trust-root": async () => {
       const tv = readJson("manifest-verify.json");
       const matches = (result, expected) => result.ok === expected.ok && (expected.ok ? (expected.signingKeyId === undefined || result.signingKeyId === expected.signingKeyId) && (expected.generation === undefined || result.generation === expected.generation) : result.reason === expected.reason);
@@ -265,8 +302,11 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     },
     "trust-manifest": async () => {
       const tv = readJson("manifest-verify.json");
-      const matches = (result, expected) => result.ok === expected.ok && (expected.ok ? (expected.signingKeyId === undefined || result.signingKeyId === expected.signingKeyId) && (expected.generation === undefined || result.generation === expected.generation) : result.reason === expected.reason);
-      for (const c of tv.manifests) await expectOk(c.name, "verifyManifest", { manifest: c.manifest, root: c.root, now: c.now, scope: c.scope, storedGeneration: c.storedGeneration, payloads: c.payloads ?? null, countersignRoot: c.countersignRoot ?? null, requireCountersign: c.requireCountersign ?? false }, (r) => (matches(r, c.expected) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      const matches = (result, expected) => result.ok === expected.ok && (expected.ok ? (expected.signingKeyId === undefined || result.signingKeyId === expected.signingKeyId) && (expected.generation === undefined || result.generation === expected.generation) : result.reason === expected.reason && (result.directivesStand === true) === (expected.directivesStand === true));
+      for (const c of tv.manifests) await expectOk(c.name, "verifyManifest", { manifest: c.manifest, root: c.root, now: c.now, scope: c.scope, storedGeneration: c.storedGeneration, payloads: c.payloads ?? null, countersignRoot: c.countersignRoot ?? null, requireCountersign: c.requireCountersign ?? false, carrying: c.carrying === true, absentRequires: c.absentRequires === true }, (r) => (matches(r, c.expected) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+    },
+    "trust-carry": async () => {
+      for (const c of readJson("manifest-verify.json").carriers) await expectOk(`carried: ${c.name}`, "carriedPayloads", { payload: c.payload }, (r) => (sameJson(r.carried, c.carried) && sameJson(r.optional, c.optional) ? true : `got ${short(r)}, expected ${short({ carried: c.carried, optional: c.optional })}`));
     },
     "spool-basics": async () => {
       const sp = readJson("spool.json");
@@ -289,13 +329,46 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     },
     "spool-windows": async () => {
       const sp = readJson("spool.json");
-      const key = (row) => JSON.stringify([row.minute, row.tag, row.artifactId ?? null, row.versionId, row.arm, row.model, row.status, row.errorClass ?? null, row.audienceIds ?? null, row.outcomeRunMinute ?? null]);
+      const key = (row) => JSON.stringify([row.minute, row.tag, row.artifactId ?? null, row.versionId, row.arm, row.model, row.status, row.errorClass ?? null, row.audienceIds ?? null, row.outcomeRunMinute ?? null, row.step ?? null]);
       const sortRows = (rows) => [...rows].sort((a, b) => (key(a) < key(b) ? -1 : 1));
       for (const c of sp.windows) await expectOk(`windows: ${c.name}`, "aggregateWindows", { instanceId: c.instanceId, instanceClass: c.instanceClass, sdk: c.sdk, events: c.events.filter((e) => e.kind !== "refusal") }, (r) => {
         const got = sortRows(r.windows ?? []);
         const expected = sortRows(c.expectedWindows);
-        return got.length === expected.length && got.every((row, i) => sameJson(row, expected[i])) ? true : `got ${short(got)}\n       expected ${short(expected)}`;
+        const gotSteps = sortRows(r.steps ?? []);
+        const expectedSteps = sortRows(c.expectedSteps);
+        return got.length === expected.length && got.every((row, i) => sameJson(row, expected[i])) && sameJson(gotSteps, expectedSteps) ? true : `got ${short(got)} ${short(gotSteps)}\n       expected ${short(expected)} ${short(expectedSteps)}`;
       });
+    },
+    "spool-tolerance": async () => {
+      const ordered = (entry) => ({ ...entry, stripped: [...entry.stripped].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) });
+      for (const c of readJson("spool.json").tolerance) await expectOk(`tolerance: ${c.name}`, "inspectSegment", { instanceId: c.instanceId, lines: c.lines, nowMs: c.nowMs }, (r) => (sameJson(ordered(r), ordered(c.expected)) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+    },
+    "slot-requires": async () => {
+      for (const c of readJson("manifest-verify.json").manifests.filter((entry) => entry.servableTags)) {
+        await expectOk(`servable: ${c.name}`, "servableSlots", { payload: c.manifest.payload }, (r) => {
+          if (!sameJson(r.tags, c.servableTags)) return `got ${short(r)}, expected ${short(c.servableTags)}`;
+          if (c.frozenTags && !sameJson(r.frozen, c.frozenTags)) return `frozen ${short(r.frozen)}, expected ${short(c.frozenTags)}`;
+          return !c.servableOverrides || sameJson(r.overrides, c.servableOverrides) ? true : `got ${short(r.overrides)}, expected ${short(c.servableOverrides)}`;
+        });
+      }
+    },
+    "frozen-runs": async () => {
+      for (const c of readJson("manifest-verify.json").manifests.filter((entry) => entry.frozenRuns)) {
+        for (const entry of c.frozenRuns) await expectOk(`frozen: ${c.name}: ${entry.name}`, "servableSlots", { payload: c.manifest.payload, tags: entry.tags }, (r) => (sameJson(r.frozen, entry.frozenTags) ? true : `got ${short(r.frozen)}, expected ${short(entry.frozenTags)}`));
+      }
+    },
+    "run-ref": async () => {
+      const rr = readJson("feedback.json").runRef;
+      for (const c of rr.keys) await expectOk(`key: ${c.name}`, "runRefKeyFrom", { secret: c.secret, agentId: c.agentId, target: c.target }, (r) => (r.keyHex === c.keyHex ? true : `got ${r.keyHex}`));
+      for (const c of rr.tokens) {
+        await expectOk(`parse: ${c.name}`, "parseRunRef", { token: c.token, keysHex: [rr.keyHex] }, (r) => (sameJson(r.facts, c.facts) ? true : `got ${short(r.facts)}`));
+        if (c.mintRefused) await expectRefusal(`mint: ${c.name}`, "mintRunRef", { facts: c.facts, keyHex: rr.keyHex }, "run_ref_facts_invalid");
+        else await expectOk(`mint: ${c.name}`, "mintRunRef", { facts: c.facts, keyHex: rr.keyHex }, (r) => (r.token === c.token ? true : "the token differs from the vector"));
+      }
+      for (const c of rr.mintRefused) await expectRefusal(`mint: ${c.name}`, "mintRunRef", { facts: c.facts, keyHex: rr.keyHex }, "run_ref_facts_invalid");
+      await expectOk(rr.rotation.name, "parseRunRef", { token: rr.rotation.token, keysHex: [rr.rotation.currentKeyHex, rr.rotation.previousKeyHex] }, (r) => (sameJson(r.facts, rr.rotation.facts) ? true : `got ${short(r.facts)}`));
+      await expectOk(`${rr.rotation.name}: without it, null`, "parseRunRef", { token: rr.rotation.token, keysHex: [rr.rotation.currentKeyHex] }, (r) => (r.facts === null ? true : `got ${short(r.facts)}`));
+      for (const c of rr.refused) await expectOk(`refused: ${c.name}`, "parseRunRef", { token: c.token, keysHex: [rr.keyHex] }, (r) => (r.facts === null ? true : `got ${short(r.facts)}`));
     },
     feedback: async () => {
       for (const c of readJson("feedback.json").cases) await expectOk(`feedback: ${c.name}`, "normalizeFeedback", { signals: c.signals }, (r) => (sameJson(r.normalized, c.expected) ? true : `got ${short(r.normalized)}, expected ${short(c.expected)}`));
@@ -312,6 +385,8 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       for (const c of otel.cases) await expectOk(`otel: ${c.name}`, "spoolRowsToOtlp", { rows: c.rows, resource: c.resource, sdkVersion: "0.1.0" }, (r) => (sameJson(r.request, c.expected) ? true : "the request differs from the vector"));
     },
   };
+
+  for (const name of Object.keys(frameworksRunner?.SECTIONS ?? {})) sections[name] = () => frameworksRunner.runSection(name, { adapter, ok, fail, report, options: { compare, writeGolden, framework } });
 
   const wanted = only ? only.split(",").map((s) => s.trim()).filter(Boolean) : Object.keys(sections);
   for (const name of wanted) {
@@ -336,7 +411,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
 // The command line.
 
 export async function main(argv = process.argv.slice(2)) {
-  const opts = { adapter: null, command: null, vectors: null, only: null, allowSkips: false, json: false };
+  const opts = { adapter: null, command: null, vectors: null, only: null, allowSkips: false, json: false, compare: null, writeGolden: false, framework: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = () => argv[++i];
@@ -345,9 +420,15 @@ export async function main(argv = process.argv.slice(2)) {
     else if (arg === "--vectors") opts.vectors = next();
     else if (arg === "--only") opts.only = next();
     else if (arg === "--allow-skips") opts.allowSkips = true;
+    else if (arg === "--compare") opts.compare = next();
+    else if (arg === "--write-golden") opts.writeGolden = true;
+    else if (arg === "--framework") {
+      opts.framework = next();
+      if (!opts.framework || opts.framework.startsWith("--")) throw new Error("--framework needs a framework name");
+    }
     else if (arg === "--json") opts.json = true;
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: airprompter-conformance (--adapter <module.mjs> | --adapter-command \"<cmd>\") [--vectors <protocol dir>] [--only <section,…>] [--allow-skips] [--json]\nsections: " + Object.keys(SECTIONS).join(", "));
+      console.log("usage: airprompter-conformance (--adapter <module.mjs> | --adapter-command \"<cmd>\") [--vectors <protocol dir>] [--only <section,…>] [--allow-skips] [--json] [--compare <report.json>] [--write-golden] [--framework <name>]\nsections: " + Object.keys(SECTIONS).join(", "));
       return 0;
     } else throw new Error(`unknown argument ${arg}`);
   }
@@ -357,7 +438,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const adapter = opts.command ? await commandAdapter(opts.command) : await moduleAdapter(opts.adapter);
   try {
-    const report = await runHarness({ adapter, vectors: vectorsDir(opts.vectors), only: opts.only, allowSkips: opts.allowSkips, log: opts.json ? () => {} : console.log });
+    const report = await runHarness({ adapter, vectors: vectorsDir(opts.vectors), only: opts.only, allowSkips: opts.allowSkips, compare: opts.compare, writeGolden: opts.writeGolden, framework: opts.framework, log: opts.json ? () => {} : console.log });
     // The report can pass 64 KiB: written and flushed before the exit, or a pipe reader sees it cut short.
     if (opts.json) await new Promise((resolve) => process.stdout.write(`${JSON.stringify(report)}\n`, resolve));
     return report.ok ? 0 : 1;

@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { spawn, type ChildProcess } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,48 +20,44 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AirPrompterAgent } from "../../sdk-typescript/packages/sdk/src/agent.js";
-import { generateX25519KeyPair } from "../../sdk-typescript/packages/core/src/bundle/hpke.js";
-import { SyncClient } from "../../sdk-typescript/packages/core/src/control/client.js";
-import { nodeFs } from "../../sdk-typescript/packages/core/src/ports/node.js";
-import { publicJwkOf, trustedRootFromPinnedKey } from "../../sdk-typescript/packages/core/src/protocol/trust.js";
-import { SlotStore } from "../../sdk-typescript/packages/sync/src/store/slotStore.js";
-import { MemoryReleaseDatastore } from "../../sdk-typescript/packages/sync/src/store/releaseDatastore.js";
-import { pullToDatastore } from "../../sdk-typescript/packages/sync/src/sync/pullToDatastore.js";
-import { manifestNameOf, writeDaemonDiscovery, writeSegmentManifest } from "../../sdk-typescript/packages/telemetry/src/spool/manifest.js";
-import { epochMinute, segmentName } from "../../sdk-typescript/packages/telemetry/src/spool/writer.js";
-import type { RootMetadata } from "../../sdk-typescript/packages/core/src/protocol/types.js";
+import { generateX25519KeyPair } from "../../sdk-typescript/packages/sdk/src/core/bundle/hpke.js";
+import { SyncClient } from "../../sdk-typescript/packages/sdk/src/core/control/client.js";
+import { nodeFs } from "../../sdk-typescript/packages/sdk/src/core/ports/node.js";
+import { publicJwkOf, trustedRootFromPinnedKey } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { SlotStore } from "../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
+import { MemoryReleaseDatastore } from "../../sdk-typescript/packages/sdk/src/sync/store/releaseDatastore.js";
+import { pullToDatastore } from "../../sdk-typescript/packages/sdk/src/sync/sync/pullToDatastore.js";
+import { manifestNameOf, writeDaemonDiscovery, writeSegmentManifest } from "../../sdk-typescript/packages/sdk/src/telemetry/spool/manifest.js";
+import { epochMinute, segmentName } from "../../sdk-typescript/packages/sdk/src/telemetry/spool/writer.js";
+import type { RootMetadata } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane, serveOverHttp } from "../../sdk-typescript/test/helpers/controlPlane.js";
+import { minimalReport } from "../src/commands/daemon.js";
 import { run } from "../src/cli.js";
 import { EXIT, type Context } from "../src/io.js";
+import { childLines, jsonLines } from "./helpers/child.js";
+import { until } from "./helpers/wait.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
 const cliRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const skip = process.platform === "win32" ? "signals and file modes differ on Windows; the ubuntu lane covers this" : false;
 
-const until = async (check: () => boolean | Promise<boolean>, what: string | (() => string), timeoutMs = 15_000): Promise<void> => {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-};
-
 interface Daemon {
   child: ChildProcess;
   stderr: string[];
   exited: Promise<number | null>;
+  /** SIGTERM, then SIGKILL after `graceMs`; the exit code (null when it had to be killed). */
+  stop: (graceMs?: number) => Promise<number | null>;
 }
 
 function startDaemon(args: string[], env: Record<string, string>): Daemon {
   const child = spawn(process.execPath, ["--import", "tsx", join(cliRoot, "src", "main.ts"), "daemon", ...args, "--json"], { cwd: cliRoot, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
-  const stderr: string[] = [];
-  child.stderr!.setEncoding("utf8");
-  child.stderr!.on("data", (chunk: string) => stderr.push(...chunk.split("\n").filter(Boolean)));
-  const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
-  return { child, stderr, exited };
+  // Whole lines, and the exit once stderr is drained: a `final_upload` written just before exit is in by then.
+  const { stderr, closed: exited, stop } = childLines(child);
+  return { child, stderr, exited, stop };
 }
 
-const events = (daemon: Daemon) => daemon.stderr.map((line) => JSON.parse(line) as Record<string, unknown>);
+// A line that is not JSON (a runtime warning) is skipped here and stays in `stderr` for the failure messages.
+const events = (daemon: Daemon) => jsonLines(daemon.stderr);
 
 function capture(work: string, env: Record<string, string> = {}): { ctx: Context; lines: string[]; errors: string[] } {
   const lines: string[] = [];
@@ -70,7 +67,7 @@ function capture(work: string, env: Record<string, string> = {}): { ctx: Context
 
 function windowLine(instanceId: string, minuteMs: number): string {
   const minute = new Date(Math.floor(minuteMs / 60_000) * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  return `${JSON.stringify({ type: "window", v: 1, minute, instanceId, instanceClass: "resident", tag: "support.reply", versionId: "ver_1", arm: "none", model: "gpt-5", status: "ok", errorClass: null, usageSource: "reported", count: 1, latencyMs: { buckets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], sum: 812 }, tokens: { input: 4, output: 2 }, sdk: "agent-sdk-ts/0.3.0" })}\n`;
+  return `${JSON.stringify({ type: "window", v: 5, artifactId: "art_1", minute, instanceId, instanceClass: "resident", tag: "support.reply", versionId: "ver_1", arm: "none", model: "gpt-5", status: "ok", errorClass: null, usageSource: "reported", toolsReported: false, count: 1, modelCalls: 1, agentRun: 1, tools: { calls: 0, errors: 0 }, tokensSq: { input: 0, cachedInput: 0, output: 0, inputOutput: 0, inputCached: 0, cachedOutput: 0 }, latencyMs: { buckets: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], sum: 812 }, tokens: { input: 4, output: 2 }, sdk: "agent-sdk-ts/0.3.0" })}\n`;
 }
 
 test("the telemetry daemon: publishes daemon.json and no store; ships two writers' segments under their own grants and reports; quarantines a mismatch; a clean stop hands the upload back", { skip }, async () => {
@@ -112,7 +109,7 @@ test("the telemetry daemon: publishes daemon.json and no store; ships two writer
 
     for (const sdk of [a, b]) {
       const r = sdk.prompt("support.reply").render({ name: "Ada" });
-      sdk.report({ tag: r.tag, versionId: r.versionId, arm: r.arm, model: r.model, status: "ok", latencyMs: 12 });
+      sdk.report({ tag: r.tag, artifactId: r.artifactId, versionId: r.versionId, arm: r.arm, model: r.model, status: "ok", latencyMs: 12 });
       sdk.spool.closeWindows(Date.now());
     }
     // Two strangers: a segment that no longer matches its manifest, and another agent's. (A segment lands before its
@@ -151,15 +148,14 @@ test("the telemetry daemon: publishes daemon.json and no store; ships two writer
     assert.deepEqual({ store: doc.store, spoolDir: doc.spoolDir, live: doc.daemon.live, pid: doc.daemon.pid }, { store: storeDir, spoolDir, live: true, pid: daemon.child.pid }, "A's store is on this host too; status reads it without the daemon");
 
     // A clean stop deletes the file; A takes its upload back within a minute (here: now).
-    daemon.child.kill("SIGTERM");
-    assert.equal(await daemon.exited, 0);
+    assert.equal(await daemon.stop(), 0, `a clean stop on SIGTERM (daemon: ${daemon.stderr.slice(-4).join(" | ")})`);
     assert.ok(events(daemon).some((e) => e.event === "final_upload"));
     assert.equal(existsSync(discoveryPath), false, "a clean stop takes daemon.json with it");
     const placement = await a.checkTelemetryDaemon();
     assert.deepEqual({ uploadedBy: placement.uploadedBy, daemon: placement.daemon }, { uploadedBy: "self", daemon: null });
   } finally {
     for (const sdk of sdks) await sdk.stop();
-    if (daemon.child.exitCode === null) daemon.child.kill("SIGKILL");
+    await daemon.stop(2_000);
     await http.close();
     rmSync(work, { recursive: true, force: true });
   }
@@ -204,4 +200,24 @@ test("the release-serving flags are refused by name: --root, --edge-pointer-url,
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
+
+test("the fallback report for a segment with no manifest passes the heartbeat schema, and a manifest's report requires what the heartbeat does, minus spool", () => {
+  // The conformance package's own ajv: CI installs it before this suite (test/dev.test.ts).
+  const require = createRequire(join(cliRoot, "..", "conformance", "package.json"));
+  const { Ajv2020 } = require("ajv/dist/2020.js");
+  const addFormats = require("ajv-formats").default ?? require("ajv-formats");
+  const ajv = new Ajv2020({ strict: false, allErrors: true });
+  addFormats(ajv);
+  const schemas = join(cliRoot, "..", "protocol", "schemas");
+  const documents = Object.fromEntries(readdirSync(schemas).filter((name) => name.endsWith(".schema.json")).map((name) => [name.replace(".schema.json", ""), JSON.parse(readFileSync(join(schemas, name), "utf8"))]));
+  for (const document of Object.values(documents)) ajv.addSchema(document);
+  const request = ajv.getSchema(`${documents.heartbeat.$id}#/$defs/request`);
+  const spool = { depthSegments: 1, depthBytes: 10, droppedSegments: 0, quarantinedSegments: 0 };
+  assert.equal(request({ ...minimalReport("i-reclaimedAAAAAA", Date.now()), spool }), true, JSON.stringify(request.errors));
+  const heartbeatRequired: string[] = documents.heartbeat.$defs.request.required;
+  const reportRequired: string[] = documents["spool-manifest"].properties.report.required;
+  assert.deepEqual([...reportRequired].sort(), heartbeatRequired.filter((name) => name !== "spool").sort());
+  const report = ajv.getSchema(`${documents["spool-manifest"].$id}#/properties/report`);
+  assert.equal(report(minimalReport("i-reclaimedAAAAAA", Date.now())), true, JSON.stringify(report.errors));
 });

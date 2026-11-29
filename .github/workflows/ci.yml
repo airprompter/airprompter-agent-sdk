@@ -39,46 +39,40 @@ jobs:
         run: node docs/check-links.mjs
       - name: Every source file opens with a header and a usage example (CONTRIBUTING.md › File headers)
         run: node scripts/check-headers.mjs
-      - name: Legacy 0.3.4 vectors and examples are byte-for-byte generated
-        # Legacy fixtures keep their original wire version while VERSION names the audience contract.
+      - name: Fork tracking rules (forks/forks.json, scripts/forks)
+        run: node --test scripts/forks/lib.test.mjs scripts/forks/sync.test.mjs
+      - name: Vectors and examples are byte-for-byte generated
         run: |
-          mkdir -p /tmp/legacy-check
-          cp -R protocol /tmp/legacy-check/protocol
-          ln -s "$GITHUB_WORKSPACE/conformance" /tmp/legacy-check/conformance
-          printf '0.3.4\n' > /tmp/legacy-check/protocol/VERSION
-          python3 /tmp/legacy-check/protocol/tools/gen_assignment_vectors.py /tmp/assignment.json
+          python3 protocol/tools/gen_assignment_vectors.py /tmp/assignment.json
           diff -u protocol/vectors/assignment.json /tmp/assignment.json
-          python3 /tmp/legacy-check/protocol/tools/gen_examples.py /tmp/examples >/dev/null
-          cp -R protocol/examples /tmp/examples-expected
-          rm /tmp/examples-expected/manifest.audiences.json /tmp/examples-expected/heartbeat.request.audiences.json /tmp/examples-expected/heartbeat.response.audiences.json
-          rm /tmp/examples-expected/refused/manifest.audience-without-capability.json /tmp/examples-expected/refused/manifest.audience-empty-conditions.json /tmp/examples-expected/refused/heartbeat.request.audience-values.json
-          rm /tmp/examples-expected/refused/heartbeat.request.protocol2-without-capability.json /tmp/examples-expected/refused/manifest.major0-top-level-audience.json /tmp/examples-expected/refused/manifest.protocol2-without-audience.json
-          diff -ru /tmp/examples /tmp/examples-expected
-          node /tmp/legacy-check/protocol/tools/gen_datastore_vectors.mjs /tmp/datastore.json >/dev/null
-          diff -u protocol/vectors/datastore.json /tmp/datastore.json
-          python3 /tmp/legacy-check/protocol/tools/gen_spool_vectors.py /tmp/spool >/dev/null
+          python3 protocol/tools/gen_ramp_vectors.py /tmp/ramp.json
+          diff -u protocol/vectors/ramp.json /tmp/ramp.json
+          python3 protocol/tools/gen_live_step_vectors.py /tmp/live-step.json
+          diff -u protocol/vectors/live-step.json /tmp/live-step.json
+          python3 protocol/tools/gen_heartbeat_reader_vectors.py /tmp/heartbeat-readers.json
+          diff -u protocol/vectors/heartbeat-readers.json /tmp/heartbeat-readers.json
+          python3 protocol/tools/gen_otel_vectors.py /tmp/otel-mapping.json
+          diff -u protocol/vectors/otel-mapping.json /tmp/otel-mapping.json
+          python3 protocol/tools/gen_spool_vectors.py /tmp/spool >/dev/null
           diff -u protocol/vectors/spool.json /tmp/spool/spool.json
           diff -u protocol/vectors/feedback.json /tmp/spool/feedback.json
-      - name: Legacy trust-chain vectors verify with fresh signatures too
-        # ECDSA signatures are randomised; generate legacy signatures independently and verify them.
+          python3 protocol/tools/gen_examples.py /tmp/examples >/dev/null
+          diff -ru protocol/examples /tmp/examples
+          node protocol/tools/gen_datastore_vectors.mjs /tmp/datastore.json >/dev/null
+          diff -u protocol/vectors/datastore.json /tmp/datastore.json
+          node protocol/tools/gen_check_vectors.mjs /tmp/checks.json >/dev/null
+          diff -u protocol/vectors/checks.json /tmp/checks.json
+      - name: Trust-chain vectors verify with fresh signatures too
+        # ECDSA signatures are randomised; generate fresh ones and verify them.
         run: |
-          node /tmp/legacy-check/protocol/tools/gen_trust_vectors.mjs /tmp/manifest-verify.json
+          node protocol/tools/gen_trust_vectors.mjs /tmp/manifest-verify.json
           TRUST_VECTORS=/tmp/manifest-verify.json npm test --prefix conformance
-      - name: Audience fixtures and vectors use their intentional protocol versions
-        run: |
-          node --input-type=module -e 'import fs from "node:fs"; const current=["protocol/examples/manifest.audiences.json","protocol/examples/heartbeat.request.audiences.json","protocol/examples/heartbeat.response.audiences.json","protocol/examples/refused/manifest.audience-empty-conditions.json","protocol/examples/refused/heartbeat.request.audience-values.json"]; for (const path of current) { const x=JSON.parse(fs.readFileSync(path,"utf8")); const version=x.payload?.protocol ?? x.protocol ?? x.document?.payload?.protocol ?? x.document?.protocol; if (version!=="2.0.0") throw new Error(`${path}: ${version}`); } for (const path of ["protocol/examples/heartbeat.request.audiences.json","protocol/examples/refused/heartbeat.request.audience-values.json","protocol/examples/refused/heartbeat.request.protocol2-without-capability.json"]) { const x=JSON.parse(fs.readFileSync(path,"utf8")); const sdk=x.sdk ?? x.document?.sdk; if(sdk?.version!=="0.5.0") throw new Error(`${path}: SDK ${sdk?.version}`); } const refused="protocol/examples/refused/manifest.audience-without-capability.json"; const x=JSON.parse(fs.readFileSync(refused,"utf8")); if(x.document?.payload?.protocol!=="2.0.0") throw new Error(`${refused}: ${x.document?.payload?.protocol}`); const v=JSON.parse(fs.readFileSync("protocol/vectors/audiences.json","utf8")); if(v.protocol!=="2.0.0") throw new Error(`audiences.json: ${v.protocol}`);'
       - name: A protocol tag names the version in protocol/VERSION
         if: startsWith(github.ref, 'refs/tags/protocol/v')
         run: test "protocol/v$(cat protocol/VERSION)" = "$GITHUB_REF_NAME"
-      - name: Legacy fixtures and OpenAPI retain protocol 0.3.4
+      - name: openapi.yaml info.version equals protocol/VERSION
         run: |
-          v=0.3.4
-          test "$(node -p "require('./protocol/examples/manifest.json').payload.protocol")" = "$v"
-          test "$(node -p "require('./protocol/vectors/assignment.json').protocol")" = "$v"
-          test "$(node -p "require('./protocol/vectors/manifest-verify.json').protocol")" = "$v"
-          test "$(node -p "require('./protocol/vectors/spool.json').protocol")" = "$v"
-          test "$(node -p "require('./protocol/vectors/feedback.json').protocol")" = "$v"
-          grep -q "^  version: $v$" protocol/openapi.yaml
+          test "$(sed -n 's/^  version: //p' protocol/openapi.yaml | head -n 1)" = "$(cat protocol/VERSION)"
       - name: Every protocol change carries a CHANGELOG entry
         if: github.event_name == 'pull_request'
         env:
@@ -123,12 +117,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # The version release.yml publishes with, so a change in npm shows up here and not on a tag.
+      - run: npm install -g npm@11.21.2
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: sdk-typescript
-      # S10: nine packages in lockstep. Build in dependency order first — the
+      # Five packages in lockstep. Build the SDK, then the satellites — the
       # two-copies vector loads the built dist beside the source — then the
-      # whole tree as one program, the import direction, the suites, the size
-      # budgets, and the compatibility table's freshness.
+      # whole tree as one program, the import direction, the suites, and the
+      # size budgets.
       - run: npm run build
         working-directory: sdk-typescript
       - run: npm run typecheck
@@ -137,16 +133,72 @@ jobs:
         working-directory: sdk-typescript
       - run: npm run size
         working-directory: sdk-typescript
-      - name: The compatibility table is what the conformance run produces
-        run: node scripts/compat-table.mjs --check
-        working-directory: sdk-typescript
-      - name: Every package installs on its own (a fresh project, one sibling at a time)
+      - name: The packed SDK imports alone, subpath by subpath, and one copy resolves beside each satellite
         shell: bash
         run: node scripts/install-alone.mjs
         working-directory: sdk-typescript
-      - name: The built packages pass the conformance harness through the published adapter contract (S14)
+      # AIR-2233: the framework sections validate fixtures and vectors with the runner's own deps.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: conformance
+      # AIR-2559: the Zapier and n8n fixtures run each integration, compiled, on the SDK its own package pins.
+      - name: The integrations the framework fixtures drive, installed and compiled
+        shell: bash
+        run: |
+          (cd integrations/zapier && npm ci --ignore-scripts --no-audit --no-fund && npx tsc -p tsconfig.json)
+          (cd integrations/n8n && npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps && npx tsc -p tsconfig.json)
+      - name: The built packages pass the conformance harness through the published adapter contract (S14), the run-session vectors and the framework fixtures (AIR-2233)
         run: node harness.mjs --adapter adapters/agent-sdk.mjs
         working-directory: conformance
+
+  frameworks:
+    # AIR-2233: every framework adapter and the run session, both languages, on every PR (not only when a package
+    # changed), the Steps core and the Zapier and n8n integrations included (AIR-2559): the run-session vectors held to
+    # their recorded rows, each framework's fixtures on the version they were recorded from, TypeScript's report
+    # compared with Python's, and the host's own HTTP client (a userland undici as the global dispatcher, as n8n
+    # installs) carrying the telemetry upload.
+    name: Framework conformance (TypeScript and Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk-typescript
+      - run: npm run build
+        working-directory: sdk-typescript
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: conformance
+      # AIR-2559: the Steps core's, Zapier's and n8n's fixtures; each integration runs compiled, on the SDK it pins.
+      - name: The integrations the framework fixtures drive, installed and compiled
+        run: |
+          (cd integrations/zapier && npm ci --ignore-scripts --no-audit --no-fund && npx tsc -p tsconfig.json)
+          (cd integrations/n8n && npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps && npx tsc -p tsconfig.json)
+      - run: python tools/install_dev.py
+        working-directory: sdk-python
+      - name: Install the frameworks the Python fixtures were recorded from
+        run: python -m pip install $(node conformance/frameworks/pins.mjs py)
+      - name: TypeScript, run-session and frameworks
+        run: node harness.mjs --adapter adapters/agent-sdk.mjs --only run-session,frameworks --json > "$RUNNER_TEMP/ts.json" || { node harness.mjs --adapter adapters/agent-sdk.mjs --only run-session,frameworks; exit 1; }
+        working-directory: conformance
+      - name: Python, run-session and frameworks, its rows compared with TypeScript's
+        run: node harness.mjs --adapter-command "python ../examples/conformance-adapter/python/adapter.py" --only run-session,frameworks --compare "$RUNNER_TEMP/ts.json"
+        working-directory: conformance
+      - name: The live wrapper suites on the pinned Python frameworks (the SDK job's pytest runs before they are installed)
+        run: WRAP_LIVE=1 python -m pytest -rs tests/test_frameworks_live.py tests/test_framework_langchain.py tests/test_framework_langgraph.py
+        working-directory: sdk-python
+      - name: The telemetry upload under a host's userland undici (7 and 8) as the global dispatcher, no case skipped
+        run: |
+          node --import tsx --test test/hostHttpClient.test.ts 2>&1 | tee "$RUNNER_TEMP/undici.log"
+          ! grep -E "^(#|ℹ) (skipped|todo) [1-9]" "$RUNNER_TEMP/undici.log"
+        shell: bash
+        working-directory: sdk-typescript
+      - run: python -m pytest -rs tests/test_host_http_client.py
+        working-directory: sdk-python
 
   sdk-python:
     name: SDK (Python ${{ matrix.python }})
@@ -169,7 +221,7 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: sdk-typescript
-      # S10: eight distributions in lockstep, installed editable in dependency order; the import direction is linted.
+      # Five distributions in lockstep, installed editable; the import direction is linted.
       - run: python tools/install_dev.py pyflakes build
         working-directory: sdk-python
       - run: python -m pyflakes packages/*/src tests tools
@@ -186,7 +238,12 @@ jobs:
       - name: The interop test ran (not skipped)
         run: python -m pytest tests/test_interop.py -rs 2>&1 | tee /tmp/interop.log && ! grep -q SKIPPED /tmp/interop.log
         working-directory: sdk-python
-      - name: The Python SDK passes the conformance harness over JSON lines (S14)
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: conformance
+      # AIR-2233: the framework fixtures run the real clients at the versions they were recorded from (the fixtures pin them).
+      - name: Install the frameworks the Python fixtures were recorded from
+        run: python -m pip install $(node conformance/frameworks/pins.mjs py)
+      - name: The Python SDK passes the conformance harness over JSON lines (S14), the run-session vectors and the framework fixtures (AIR-2233)
         run: node harness.mjs --adapter-command "python ../examples/conformance-adapter/python/adapter.py"
         working-directory: conformance
 
@@ -316,6 +373,91 @@ jobs:
           name: ${{ matrix.artifact }}
           path: cli/dist/${{ matrix.artifact }}
           retention-days: 7
+
+  examples:
+    # Every framework example in examples/, run unchanged on the SDK and the CLI built from this commit: a local
+    # registry (`airprompter dev examples/prompts`) and a fake provider that plays one recorded tool loop. No provider
+    # key, no AirPrompter account. examples/ci/run.mjs says what it checks.
+    name: Examples (Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor the example READMEs state, and the version the other jobs use.
+        node: [20, 22]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # The npm release.yml publishes with, so the packed SDK is the one a release would ship.
+      - run: npm install -g npm@11.21.2
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk-typescript
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: cli
+      - name: Every example pins the SDK at this commit's version
+        run: npm run version:lockstep
+        working-directory: sdk-typescript
+      - name: Each example against the fake provider
+        run: node examples/ci/run.mjs
+
+  integration-zapier:
+    # The Zapier app is a thin client of the SDK in this repository (a file: dependency), so the SDK is built first.
+    # Its tests run against `airprompter dev`'s own code from cli/src; no Zapier account or login is involved.
+    name: Zapier integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk-typescript
+      - run: npm run build
+        working-directory: sdk-typescript
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: integrations/zapier
+      - run: npm run typecheck
+        working-directory: integrations/zapier
+      - run: npm test
+        working-directory: integrations/zapier
+        env:
+          TSX_DISABLE_CACHE: "1"
+      - name: The app loads as zapier-platform build would load it
+        run: npm run build && node -e 'import("./index.js").then((m) => { if (!m.default.creates.get_prompt || !m.default.triggers.rollout_changed) process.exit(1); })'
+        working-directory: integrations/zapier
+
+  integration-n8n:
+    # The n8n nodes are a thin client of the SDK in this repository (a file: dependency), so the SDK is built first.
+    # The tests run against `airprompter dev`'s own code from cli/src and mocked n8n contexts; no n8n instance is needed.
+    name: n8n integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk-typescript
+      - run: npm run build
+        working-directory: sdk-typescript
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: cli
+      - run: npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps
+        working-directory: integrations/n8n
+      - run: npm run typecheck
+        working-directory: integrations/n8n
+      - run: npm run lint
+        working-directory: integrations/n8n
+      - run: npm test
+        working-directory: integrations/n8n
+      - name: The nodes load as n8n loads them
+        run: npm run build && node -e 'const p=require("./package.json"); for (const f of [...p.n8n.nodes, ...p.n8n.credentials]) { const m=require("./"+f); if (!Object.keys(m).length) process.exit(1); }'
+        working-directory: integrations/n8n
 
   deploy-manifests:
     name: Deploy manifests

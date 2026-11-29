@@ -37,11 +37,12 @@ const SDK_SUBPATHS = {
   "@airprompter/agent-sdk/runtime": ["ReleaseResolver", "observeCall"],
   "@airprompter/agent-sdk/telemetry": ["SpoolWriter", "DirectorySink", "SpoolUploader"],
   "@airprompter/agent-sdk/testing": ["FakeControlPlane", "MemoryFs"],
-  // The contract and the direct-client and AI SDK adapters: no peer is needed to import them.
+  // The contract and the direct-client, AI SDK and Mastra adapters: no peer is needed to import them.
   "@airprompter/agent-sdk/frameworks/contract": ["chooseModel", "settingsFor", "measureCall", "instrumentClient"],
   "@airprompter/agent-sdk/frameworks/openai": ["instrument", "applyPlacement"],
   "@airprompter/agent-sdk/frameworks/anthropic": ["instrument", "applyPlacement"],
   "@airprompter/agent-sdk/frameworks/ai-sdk": ["airprompterMiddleware"],
+  "@airprompter/agent-sdk/frameworks/mastra": ["airprompterProcessor"],
   // No peers: the Steps core uses Node built-ins only, so it imports with the SDK alone.
   "@airprompter/agent-sdk/frameworks/steps": ["createAutomationClient", "usageFrom"],
 };

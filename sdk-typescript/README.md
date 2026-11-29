@@ -39,6 +39,7 @@ may still change before 1.0.0. rc.5 removes the wrapped clients of rc.4 (see
 | `@airprompter/agent-sdk/telemetry` | Your own instrumentation writes the content-free spool (`SpoolWriter`, `DirectorySink` / `MemorySink`) and ships it under a grant (`SpoolUploader`, or to any `UploadSink`). |
 | `@airprompter/agent-sdk/testing` | The kit a customer's CI imports: `FakeControlPlane`, `MemoryFs`, `FakeClock`. Never loaded by the runtime. |
 | `@airprompter/agent-sdk/frameworks/openai`, `/frameworks/anthropic`, `/frameworks/ai-sdk` | The OpenAI and Anthropic clients and the Vercel AI SDK as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). Their frameworks are optional peers, and these subpaths import nothing of them at run time. |
+| `@airprompter/agent-sdk/frameworks/mastra` | One processor for a Mastra agent's `inputProcessors` and `outputProcessors` ([Mastra](#mastra)). `@mastra/core` is an optional peer, and this subpath imports nothing of it at run time. |
 | `@airprompter/agent-sdk/frameworks/langchain` | Middleware for LangChain's `createAgent`. `langchain`, `@langchain/core` and `zod` are optional peers: install them to use this subpath, and no other subpath loads them. |
 | `@airprompter/agent-sdk/frameworks/langgraph` | A chat model for a LangGraph graph wired by hand. `@langchain/core` is an optional peer, and `langchain` too when the release's model must be built (`initChatModel`). |
 | `@airprompter/agent-sdk/frameworks/contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
@@ -431,6 +432,7 @@ subpath, and no other subpath loads it.
 | Vercel AI SDK (`ai`) | `@airprompter/agent-sdk/frameworks/ai-sdk` | `wrapLanguageModel({ model, middleware: airprompterMiddleware(ap, { slot: "support.reply" }) })` |
 | LangChain (`langchain`) | `@airprompter/agent-sdk/frameworks/langchain` | `createAgent({ model, tools, middleware: [airprompter(ap, { slots: "support-reply" })] })` (below) |
 | LangGraph, a hand-built graph (`@langchain/langgraph`) | `@airprompter/agent-sdk/frameworks/langgraph` | `const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5" }))` (below) |
+| Mastra (`@mastra/core`) | `@airprompter/agent-sdk/frameworks/mastra` | `new Agent({ ..., inputProcessors: [p], outputProcessors: [p] })` with `p = airprompterProcessor(ap, { slots: "support.reply" })` (below) |
 
 ```ts
 import OpenAI from "openai";
@@ -582,6 +584,34 @@ const out = await ap.run({ subject: userId }, () => graph.invoke({ messages }));
 - **Interrupts.** A graph that interrupts owns its run: `const run = ap.openRun(input)`, `await ap.withRun(run, () => graph.invoke(state, config))`, then `run.end()`, or on `__interrupt__` `run.end({ interrupted: true })` to park it. Resume with `ap.openRun({ ...input, resume: run.runRef })` around `new Command({ resume })` and end that run: in the same process, before the idle sweep, it is the same run. After a sweep or on another host it is a new run on the same subject.
 - **Graph state.** AirPrompter writes nothing into it. Your node returns the model's reply as it always did, and the system message goes to the provider only.
 
+### Mastra
+
+One processor, in both of the lists your agent already has. `@mastra/core` is an optional peer; this subpath imports nothing of it.
+
+```ts
+import { Agent } from "@mastra/core/agent";
+import { RequestContext } from "@mastra/core/request-context";
+import { airprompterProcessor } from "@airprompter/agent-sdk/frameworks/mastra";
+
+const p = airprompterProcessor(ap, { slots: "support.reply" }); // or { triage: "support.triage", reply: "support.reply" } by agent id
+const agent = new Agent({ id: "support", name: "support", instructions, model, tools, inputProcessors: [p], outputProcessors: [p] });
+
+const requestContext = new RequestContext([["airprompter.subject", userId], ["airprompter.tags", { plan }], ["airprompter.variables", { team }]]);
+await agent.generate(question, { requestContext }); // or agent.stream(...)
+requestContext.get("airprompter.runRef"); // the run reference, for ap.feedback
+```
+
+- **What it does.** Each step's system text, model and sealed temperature, top-p, output cap and stop sequences are the release's (a reasoning effort goes in OpenAI's provider options, and is reported and not sent for other providers). One `generate` or `stream` is one run, however many steps, tools and delegated sub-agents it used. Each step's own usage is recorded once; the result's summed usage is never added on top. Tool calls come from each step's results, counted as the next step starts (the last step's at the end), and a tool that threw counts as a failed call while the run goes on, as Mastra feeds the error to the model.
+- **Use the same object in both lists.** Mastra shares one `state` per request only within one processor object, and the run lives there. Listed in `inputProcessors` alone, the run is never ended by a hook and the idle sweep ends it. Two different processors on one agent need different `id`s.
+- **List it first in `inputProcessors`.** It replaces the untagged system messages: your agent's `instructions`, a call-site `instructions`, and the call-site `system` option. A processor listed before it that adds an untagged system message (Mastra's tool search and skills guidance are untagged) would lose it; one listed after it keeps it. Tagged messages, such as memory's, always stay.
+- **A sub-agent joins the run.** Give it the same processor. It reads `airprompter.active` from the `requestContext` Mastra copies to it, and adds its own slot to the parent's run: one run, one reference with an entry per slot. So does an agent a tool calls with the tool's own `requestContext`. The agent id is the slot map's key (else its name) and the run's step name. An agent the map does not name runs on its own prompt, unmeasured, and logs once.
+- **A failed model call** ends the run with its class (`provider_rate_limited` for a 429, and so on), in `generate` and `stream`, with no extra list. A step Mastra retries counts once. `errorProcessors: [p]` is optional and gives the same class; Mastra then logs a warning about `maxProcessorRetries`, and this hook never asks for a retry.
+- **A tool waiting for approval** (`requireApproval`) parks the run: the reference moves from `airprompter.active` to `airprompter.resume`. Resume it (`approveToolCall`, `resumeStream`) and the same run continues: Mastra restores the request's `requestContext` from its snapshot, and since it does not call `processInput` on a resume, whichever hook comes first picks the run up. Tools that ran before the pause are counted even if nobody resumes. Left alone, the idle sweep ends it as interrupted, not as an error. After a sweep, or on another host, the resume is a new run with the same run id and arm, and counts again.
+- **What is stored.** AirPrompter writes only run references into `requestContext`. A `requestContext` reused for the next request opens a new run, even after a stream nobody read; give requests that run at the same time a `requestContext` each. When a run suspends, Mastra saves the message list in your own Mastra storage, and that snapshot holds the approved system text: the framework stores it, this adapter does not own that code path, and nothing crosses to AirPrompter.
+- **The release's model wins.** The agent's model runs when its id is the release's (`gpt-5`, or `openai/gpt-5` for a model whose provider is `openai`). A release id with a provider (`openai/gpt-5`) goes to Mastra's model router, which resolves it at call time, so a missing key there fails as a model error. Otherwise pass `modelFor: (id) => model` (a model object or a router id; `undefined` declines), or the slot declines for the run (`model_unresolved`, one error row) and your own prompt and model run.
+- **Streams.** A stream you break out of early still finishes the run. A stream you never read, or a request you abort, never reaches the result hook, so the idle sweep ends that run. Inside `ap.run(...)`, consume the stream inside the function: the processor joins that run and `ap.run` ends it.
+- **No shadow mode.** A processor has no seam around the model call, so the adapter never makes a second call.
+
 ## Runs
 
 A run is one user request, across every model call, tool, step and prompt it uses. Each slot it uses stays on one approved version for the whole run, chosen at that slot's first `place`. The run counts once per slot, and once for the agent.
@@ -626,7 +656,7 @@ ap.explain(answer.runRef);                                   // which version, a
 | `packages/sdk/src/sync/sync/`, `apply/` | `syncOnce` (root → pointer → manifest → only the changed payloads → verify → stage → policy), `pullToDatastore`, the apply policy's update windows |
 | `packages/sdk/src/runtime/release/` | `ReleaseResolver`: which slot a subject gets under which arm (the plan walked on this host's clock, a retreat honoured), the rendered text with its run reference — over any `LoadedRelease` |
 | `packages/sdk/src/runtime/wrap/`, `adapter/`, `observe.ts` | What the adapters share, behind the internal barrel `runtime/adapter/` that only `frameworks/contract` imports: the client proxy and stream taps (`proxy.ts`), placement and measurement for a direct client (`instrument.ts`), `acquireRun` / `chooseModel` / `settingsFor` / `measureCall` / `beginMeasure` (`adapt.ts`), the log events (`events.ts`); the `ap.attribute` scope (`attribution.ts`) and the settings table (`inference.ts`) are on `/runtime`; `observeCall` (usage off the provider's answer, the closed error set) |
-| `packages/sdk/src/frameworks/` | The adapters, one file each, translation only: `contract.ts` (re-exports what they may use), `openai.ts`, `anthropic.ts`, `ai-sdk.ts`, `langchain.ts`, `langgraph.ts`; `steps/` (the no-code automation core) |
+| `packages/sdk/src/frameworks/` | The adapters, one file each, translation only: `contract.ts` (re-exports what they may use), `openai.ts`, `anthropic.ts`, `ai-sdk.ts`, `langchain.ts`, `langgraph.ts`, `mastra.ts`; `steps/` (the no-code automation core) |
 | `packages/sdk/src/telemetry/spool/`, `uploader.ts` | Minute windows per dimension set, segment naming and rotation (`SegmentPlanner`), `DirectorySink` (0600, `.open` until fsync + rename, crash recovery, a manifest per closed segment) and `MemorySink`; `SpoolUploader` (grant, budget, quarantine, manifests, the marker); `spool/manifest.ts` (the daemon's `daemon.json` and the segment manifest) |
 
 Every file in `protocol/vectors/` runs through these modules in `test/`;

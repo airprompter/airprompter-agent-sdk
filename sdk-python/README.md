@@ -383,6 +383,36 @@ host as a finding instead of hiding it.
 `SlotStore.rotate_key(provider)` re-wraps the DEK under a new provider
 without re-encrypting a payload.
 
+## Automatic dial-up
+
+A rollout in AirPrompter waits at each step until it is cleared: by a
+person's click on the Rollout page, or by AirPrompter's evidence check
+when the agent opted in to automatic dial-up. The signed plan rides the
+manifest once; what clears a step is a small unsigned **hold** per
+experiment, the highest plan step a host may serve. It reaches this
+process three ways: the edge pointer, the manifest answer's
+`x-agent-holds` header, and the datastore edge record the puller writes.
+The SDK keeps the newest read from any of them, and moves to step k+1
+only on a read made after step k+1's start whose hold allows it. A
+silent, late or unreachable registry keeps the host on its current step,
+serving; nothing a hold says moves a host past its signed plan, and a
+run already in progress keeps its version until it ends. The rule is
+[`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-420).
+
+Automatic walking is on by default. To keep a host from walking any plan
+further on its own, switch it off in your code, at start or while running:
+
+```python
+ap = AirPrompterAgent.start(**options, auto_advance="off")
+ap.set_auto_advance("on")  # or flip it later
+```
+
+Off, each experiment stays on the step this process was serving and never
+walks further; switching off never drops a host to a lower step. An
+experiment it never served serves the arm weights its signed manifest
+states (the step AirPrompter sealed). A retreat (`disable`) still lands. `ap.status().ramps[i]` shows the
+step served (`-1`: the arms' own weights) and `holdGated`.
+
 ## Use with your framework
 
 Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every adapter does the same job: it asks the

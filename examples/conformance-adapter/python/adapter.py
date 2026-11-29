@@ -23,6 +23,8 @@ from typing import Any, Callable
 from airprompter_agent.core.checks import checks_refusals, evaluate_checks, pattern_refusal, project_checks
 from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, ramp_weights_at, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
+from airprompter_agent.core.protocol.live_ramp_step import held_ramp_step, live_ramp_step, parse_rollout_holds
+from airprompter_agent.core.protocol.types import HoldObservation
 from airprompter_agent.core.protocol.trust import carried_payloads, experiment_conflict, optional_payloads, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
 from airprompter_agent.core.render.run_ref import RunRefFacts, mint_run_ref, parse_run_ref, run_ref_key_from
 from airprompter_agent.core.telemetry.feedback import normalize_feedback
@@ -145,6 +147,17 @@ def op_effective_arms(a: dict) -> dict:
     return {"arms": effective_arms(arms=a["arms"], ramp=a.get("ramp"), disabled_arms=set(a.get("disabledArms") or []), now_ms=a["nowMs"])}
 
 
+def op_live_ramp_step(a: dict) -> dict:
+    return live_ramp_step(a["plan"], at=a["at"], at_step_index=a["atStepIndex"])
+
+
+def op_held_ramp_step(a: dict) -> dict:
+    read = a.get("observation")
+    observation = HoldObservation(holds=tuple(parse_rollout_holds(read["holds"]) or ()), read_at_ms=read["readAtMs"]) if read else None
+    held = held_ramp_step(experiment=a["experiment"], now_ms=a["nowMs"], observation=observation, auto_advance=a["autoAdvance"], last_index=a.get("lastIndex"))
+    return {"step": held.step, "weightBps": held.weight_bps}
+
+
 def op_verify_root_metadata(a: dict) -> dict:
     trusted = a.get("trusted") or trusted_root_from_pinned_key(purpose=a["pinned"]["purpose"], environment=a["pinned"]["environment"], pinned_root=a["pinned"]["pinnedRoot"])
     return _verdict(verify_root_metadata(candidate=a["candidate"], trusted=trusted, now=a["now"]))
@@ -239,6 +252,8 @@ OPS: dict[str, Callable[[dict], dict]] = {
     "validateRamp": op_validate_ramp,
     "rampWeightsAt": op_ramp_weights_at,
     "effectiveArms": op_effective_arms,
+    "liveRampStep": op_live_ramp_step,
+    "heldRampStep": op_held_ramp_step,
     "verifyRootMetadata": op_verify_root_metadata,
     "verifyManifest": op_verify_manifest,
     "latencyBucketIndex": op_latency_bucket_index,

@@ -14,7 +14,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SECTIONS, runHarness, vectorsDir } from "../harness.mjs";
-import { EXEMPTIONS, FIXTURES_DIR, FRAMEWORK_PACKAGES, REQUIRED_KINDS, VECTORS_DIR, coverageGaps, loadFixtures, matchRowSet, runSection, schemaErrors, shippedAdapters, subsetMatches } from "../frameworks/run.mjs";
+import { EXEMPTIONS, FIXTURES_DIR, FRAMEWORK_HOMES, FRAMEWORK_PACKAGES, REQUIRED_KINDS, VECTORS_DIR, coverageGaps, loadFixtures, matchRowSet, runSection, schemaErrors, shippedAdapters, subsetMatches } from "../frameworks/run.mjs";
 import { comparableLines } from "../frameworks/operations/sessionScenario.mjs";
 import { newSealer } from "../frameworks/release.mjs";
 
@@ -182,7 +182,8 @@ test("the coverage rule fails a framework missing a required kind, naming both, 
 test("the tree's own coverage holds for both languages, every shipped adapter is counted, and the exemptions are these", () => {
   assert.deepEqual(coverageGaps(loadFixtures()), []);
   const shipped = shippedAdapters().map((a) => `${a.framework}/${a.language}`).sort();
-  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/ts", "litellm/py", "openai/py", "openai/ts"]);
+  // AIR-2559: the Steps core and the Zapier and n8n integrations built on it are counted like any adapter.
+  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/ts", "litellm/py", "n8n/ts", "openai/py", "openai/ts", "steps/ts", "zapier/ts"]);
   // Pinned: an exemption is added or lifted here on purpose, with its ticket.
   assert.deepEqual(Object.fromEntries(Object.entries(EXEMPTIONS).map(([key, kinds]) => [key, Object.keys(kinds).sort()])), {
     "langchain/ts": ["canary-checkpoint", "handoff", "interrupted", "late-tag", "model", "node-map", "passthrough", "settings", "slot-typo", "streaming"],
@@ -264,7 +265,8 @@ test("a framework section an adapter cannot answer is skipped, never passed", as
 // and the drivers' own helpers. Never an SDK internal, a build path or the CI kit. TypeScript drivers also get `load`,
 // which refuses the same at run time (adapters/agent-sdk-run.mjs).
 
-const ALLOWED_SDK_TS = /^@airprompter\/agent-sdk(\/frameworks\/(?!contract$)[a-z0-9-]+)?$/;
+// An integration's driver also loads the integration it proves (the Zapier app's package).
+const ALLOWED_SDK_TS = /^@airprompter\/(agent-sdk(\/frameworks\/(?!contract$)[a-z0-9-]+)?|zapier)$/;
 
 /** Every import a TypeScript driver makes; a dynamic import, `require` or `load` whose argument is not a literal string is itself a violation. */
 export function tsDriverViolations(source) {
@@ -372,6 +374,21 @@ test("the driver scan refuses an SDK internal however it is spelt, and every dri
   const KNOWN = { "litellm.py": ["airprompter_agent.frameworks.contract"] };
   for (const file of pyFiles) assert.deepEqual(pyDriverViolations(readFileSync(join(pyDir, file), "utf8")), KNOWN[file] ?? [], file);
   assert.ok(pyFiles.includes("litellm.py"), "the known gap names a driver that exists: delete it with AIR-2545");
+});
+
+test("an integration's fixtures name the versions its own package pins: the SDK it depends on, and its platform package", () => {
+  // AIR-2559: an integration runs on the SDK its package pins, not this repository's build, so a pin change re-records.
+  for (const [framework, home] of Object.entries(FRAMEWORK_HOMES)) {
+    const manifest = JSON.parse(readFileSync(join(repo, home, "package.json"), "utf8"));
+    const lock = JSON.parse(readFileSync(join(repo, home, "package-lock.json"), "utf8"));
+    const fixtures = loadFixtures(FIXTURES_DIR).filter((e) => e.folder === framework);
+    assert.ok(fixtures.length > 0, `${framework} has fixtures`);
+    const platform = FRAMEWORK_PACKAGES[framework].ts;
+    for (const { file, fixture } of fixtures) {
+      assert.equal(fixture.packages?.["@airprompter/agent-sdk"], manifest.dependencies["@airprompter/agent-sdk"], `${file}: the SDK ${home} pins`);
+      assert.equal(fixture.frameworkVersion, lock.packages[`node_modules/${platform}`]?.version, `${file}: ${platform} as ${home}'s lockfile installs it`);
+    }
+  }
 });
 
 test("the fixture tree's folders are the frameworks named in their fixtures", () => {

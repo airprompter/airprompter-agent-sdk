@@ -32,7 +32,7 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
 /** Which operations each protocol section needs; a section runs only when its adapter has them all. */
 export const PROTOCOL_SECTIONS = {
@@ -43,6 +43,8 @@ export const PROTOCOL_SECTIONS = {
   // S16: which experiment decides a slot, and the shape rule (M15).
   "assignment-per-tag": ["assignArm", "experimentConflict"],
   ramp: ["validateRamp", "rampWeightsAt", "effectiveArms", "assignArm"],
+  // 4.2.0: the live step under a rollout hold, and each experiment's step from the newest read.
+  "rollout-holds": ["liveRampStep", "heldRampStep"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
   "trust-carry": ["carriedPayloads"],
@@ -273,6 +275,25 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
         else fail(c.name, verdict);
       }
       for (const r of rp.refused) await expectRefusal(`refused: ${r.name}`, "validateRamp", { ramp: r.ramp, armCount: r.arms.length }, r.reason);
+    },
+    "rollout-holds": async () => {
+      for (const c of readJson("live-step.json").cases) {
+        await expectOk(`live step: ${c.name}`, "liveRampStep", { plan: c.plan, at: c.at, atStepIndex: c.atStepIndex }, (r) => (r.index === c.expected.index && r.weightBps === c.expected.weightBps ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      }
+      for (const c of readJson("ramp.json").holds) {
+        // The merge is the facade's (the newest valid read); the step per experiment is the adapter's.
+        const nowMs = Date.parse(c.now);
+        let observation = null;
+        for (const read of c.reads) {
+          const at = Date.parse(read.readAt);
+          if (at > nowMs || (read.carrier === "datastore" && nowMs - at > c.leaseSeconds * 1000)) continue;
+          if (!observation || at >= observation.readAtMs) observation = { holds: read.holds, readAtMs: at };
+        }
+        for (const experiment of c.experiments) {
+          const expected = c.expected[experiment.experimentId];
+          await expectOk(`holds: ${c.name} (${experiment.experimentId})`, "heldRampStep", { experiment, nowMs, observation, autoAdvance: c.localAutoAdvance, lastIndex: c.lastSteps[experiment.experimentId] ?? null }, (r) => (r.step === expected.step && r.weightBps.join() === expected.weightBps.join() ? true : `got ${short(r)}, expected ${short(expected)}`));
+        }
+      }
     },
     "trust-root": async () => {
       const tv = readJson("manifest-verify.json");

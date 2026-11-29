@@ -30,6 +30,7 @@ export type {
   Experiment,
   ExperimentArm,
   GoldenSetRef,
+  HoldObservation,
   HostedEnvironment,
   Manifest,
   ManifestPayload,
@@ -39,6 +40,7 @@ export type {
   P256PublicJwk,
   RampStep,
   RefusalCode,
+  RolloutHold,
   RootKeyEntry,
   RootMetadata,
   RootMetadataSigned,
@@ -66,6 +68,9 @@ export type { CanonicalJsonRefusal } from "./index.js";
 // Arm assignment and the ramp walk (`protocol/assignment-hash.md`).
 export type { AssignmentRefusal } from "./index.js";
 export { ASSIGNMENT_MODULUS, AssignmentError, armForBucket, assignArm, bucketFromHash, effectiveArms, isAssignmentError, rampWeightsAt, subjectHash, validateArms, validateRamp } from "./index.js";
+// Rollout holds (4.2.0, `protocol/assignment-hash.md` › Rollout holds): the live step of a hold-gated plan.
+export { heldRampStep, liveRampStep, parseRolloutHolds } from "./index.js";
+export type { AutoAdvance, HeldRampStep } from "./index.js";
 
 // Rendering a template, and the reference a rendered prompt carries.
 export { MissingVariableError, UnknownVariableError, placeholdersOf, renderTemplate, xmlDelimiters } from "./index.js";

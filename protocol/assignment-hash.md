@@ -84,6 +84,113 @@ independent implementation) is the test: the walk before / at / between /
 after steps, two skewed hosts across a step, the retreat, an unknown arm,
 and every refused plan.
 
+## Rollout holds (4.2.0)
+
+A rollout stays on its current step until AirPrompter clears that step: by
+a person's click, or by its evidence check when the agent opted in to
+automatic dial-up. Both write the same value. The signed plan still rides
+the manifest once; what moves is a small unsigned **hold** per experiment:
+
+```
+hold = { experimentId, atStepIndex }        (0 ≤ atStepIndex ≤ 7)
+```
+
+An experiment opts in with two manifest fields:
+
+* `holdGated: true` — the plan is walked only as far as a hold allows.
+  Absent (`false`): the plan walks on the clock, as above.
+* `autoAdvance: false` — the plan is not walked inside a generation at
+  all: a host serves `arms[].weightBps`, and only a new generation moves
+  it. Absent: walked.
+
+A manifest lists the capability `rollout_hold` (`capabilities.md`) when any
+experiment whose plan has more than one step is `holdGated: true` or
+`autoAdvance: false`, so a reader that cannot read holds refuses the
+manifest rather than walking freely. AirPrompter writes every multi-step
+plan hold-gated.
+
+**The live step.** One function, the same in every SDK and on the service:
+
+```
+liveRampStep(plan, at, atStepIndex) = min(stepAt(plan, at), atStepIndex)
+stepAt(plan, at)                     = the last step whose notBefore ≤ at, else 0
+```
+
+`atStepIndex` null is the clock alone. `vectors/live-step.json` holds the
+cases.
+
+**Step selection, per experiment, on each host:**
+
+1. The experiment's `autoAdvance` is `false`: the arms' own weights. The
+   plan is not walked; a new generation moves the host.
+2. The local switch is `off`: the step this host last served for the
+   experiment, frozen; the arms' own weights if it never served one.
+3. Not `holdGated`: the plan walked on the clock (the rule above).
+4. `holdGated`: from the **newest hold read** (below):
+   * no usable read (none yet, or one stamped after the host's now), or a
+     read with no entry for this experiment: the step this host last
+     computed for it, else step 0;
+   * else `liveRampStep(plan, read time, atStepIndex)`.
+
+   The step is never past the clock's step now, and a step whose
+   `notBefore` is still ahead serves the arms' own weights.
+
+So a host steps from k to k+1 only on a read made **after** step k+1's
+`notBefore` whose hold for that experiment is at least k+1. A read before
+the boundary does not step, a silent or unreachable carrier keeps the host
+where it is, and nothing on the wire takes a host past its signed plan.
+A lower hold (a re-hold) brings the next run back down; a retreat is still
+`disable scope: "arm"`, which lands whatever the hold says.
+
+**The three carriers.** Holds reach a host three ways, each in the same
+JSON shape:
+
+| Carrier | Read at |
+|---|---|
+| the edge pointer's `holds` (`edge-pointer.schema.json`); a `304` re-reads the holds of the pointer last fetched | the answer's time |
+| the manifest answer's `x-agent-holds` header, on `200` and `304` (`openapi.yaml`) | the answer's time |
+| the datastore edge record's `holds` (`datastore-format.md`), written by the puller from either of the above | its `holdsFetchedAt`; ignored once older than the manifest's `leaseSeconds` |
+
+A host keeps one observation: the newest read from any carrier. An older
+read never replaces a newer one, and a read stamped after the host's now
+(a clock that stepped back) is not taken. The datastore's lease is checked
+when its read is taken: a read already taken is never lifted past what it
+allowed at its own time. Holds are unsigned, like the pointer; they can
+only hold a host back within the plan its signature allows.
+
+**What a registry writes.** A registry that serves holds puts them on
+every carrier it serves (a pointer that drops `holds` reads as holding
+nothing), and every read lists an entry for every hold-gated experiment
+on the target: a missing entry keeps a running host
+where it is and starts a fresh one at step 0, so the fleet would disagree.
+A clear or a re-hold changes the edge pointer's body, and so its ETag (a
+`304` re-reads the holds the host already has), and `x-agent-holds` is
+never served from a cache. At most 32 holds, each `atStepIndex` 0–7;
+anything else is no read at all. Datastore read times are the puller's
+clock, so a puller's skew moves its fleet's steps by as much; keep its
+clock synced. Every puller writing one datastore must speak 4.2.0 or
+later: an older puller rewrites the edge record without the holds, and
+its datastore-only hosts then hold where they are, or start at step 0.
+
+**Runs.** A run reads the step once, at each slot's first place, so a
+clear or a re-hold changes the next run, never one in flight. A disable
+still reaches a run in flight (rule 2 of the run session).
+
+**The local switch.** A customer can turn automatic walking off in their
+own code (`autoAdvance: "off"`, Python `auto_advance="off"`); the default
+is `"on"`, and a host may flip it while running. Off, each experiment
+stays on the step the host last served for it and never walks further;
+one it never served serves the arm weights its signed manifest states.
+The switch never drops a host below a step it was already serving.
+
+`vectors/ramp.json › holds` holds the selection cases: a hold at 0 past
+its boundary, a read before the boundary, a tick that never ran, two
+passed boundaries and one clear, a read with no entry, two experiments
+held independently, each carrier alone, datastore holds fetched before a
+boundary and holds older than `leaseSeconds`, the newer read winning, the
+local switch, a one-step plan, a plan capped below 10000, and a plan that
+is not hold-gated.
+
 ## Per-prompt experiments (S16)
 
 A manifest carries **one experiment per slot**: `payload.experiments[]`, each

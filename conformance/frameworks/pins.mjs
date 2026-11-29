@@ -23,7 +23,10 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { FRAMEWORK_COMPANIONS, FRAMEWORK_PACKAGES, FRAMEWORK_TRAITS, loadFixtures } from "./run.mjs";
+import { FRAMEWORK_COMPANIONS, FRAMEWORK_HOMES, FRAMEWORK_PACKAGES, FRAMEWORK_TRAITS, loadFixtures } from "./run.mjs";
+
+/** The SDK's own run API pins nothing; an integration pins in its own lockfile (FRAMEWORK_HOMES), not here. */
+const pinsNothing = (framework) => FRAMEWORK_TRAITS[framework]?.sdk || Boolean(FRAMEWORK_HOMES[framework]);
 
 /** `{ language: Map<package, { version, file }> }` from every fixture; throws on two pins for one package. */
 export function pinsOf(fixtures = loadFixtures()) {
@@ -34,7 +37,7 @@ export function pinsOf(fixtures = loadFixtures()) {
     pins[language].set(pkg, { version, file });
   };
   for (const { fixture, file } of fixtures) {
-    if (!fixture || FRAMEWORK_TRAITS[fixture.framework]?.sdk) continue;
+    if (!fixture || pinsNothing(fixture.framework)) continue;
     const pkg = FRAMEWORK_PACKAGES[fixture.framework]?.[fixture.language];
     if (pkg) take(fixture.language, pkg, fixture.frameworkVersion, file);
     for (const [name, version] of Object.entries(fixture.packages ?? {})) take(fixture.language, name, version, file);
@@ -55,7 +58,7 @@ export async function latestOf(language, pkg) {
 export async function matrixOf(fixtures = loadFixtures()) {
   const seen = new Map();
   for (const { fixture } of fixtures) {
-    if (!fixture || FRAMEWORK_TRAITS[fixture.framework]?.sdk) continue;
+    if (!fixture || pinsNothing(fixture.framework)) continue;
     const pkg = FRAMEWORK_PACKAGES[fixture.framework]?.[fixture.language];
     if (!pkg) continue;
     const key = `${fixture.framework}/${fixture.language}`;

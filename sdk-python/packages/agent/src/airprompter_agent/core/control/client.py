@@ -20,6 +20,8 @@ from typing import Any, Optional
 from urllib.parse import quote, urlencode
 
 from ..http import HttpRequest, HttpResponse, Transport, close_transport, default_transport, require_transport, send
+from ..protocol.live_ramp_step import parse_rollout_holds
+from ..protocol.types import RolloutHold
 
 
 @dataclass
@@ -32,6 +34,8 @@ class ManifestFetch:
     http_status: Optional[int] = None
     #: The edge pointer this target's answers name (``x-agent-edge-pointer-url``); None on a deployment without an edge.
     edge_pointer_url: Optional[str] = None
+    #: 4.2.0: what ``x-agent-holds`` said on a 200 or a 304; None when absent or malformed (no read at all).
+    holds: Optional[list[RolloutHold]] = None
 
 
 @dataclass
@@ -47,6 +51,16 @@ class HeartbeatResult:
     response: Optional[dict[str, Any]] = None
     http_status: Optional[int] = None
     code: Optional[str] = None
+
+
+def holds_header(value: Optional[str]) -> Optional[list[RolloutHold]]:
+    """``x-agent-holds`` as rollout holds: JSON in the edge pointer's ``holds`` shape, or None (absent, not JSON, malformed)."""
+    if value is None:
+        return None
+    try:
+        return parse_rollout_holds(json.loads(value))
+    except ValueError:
+        return None
 
 
 def _refusal_code(text: str) -> Optional[str]:
@@ -97,8 +111,10 @@ class SyncClient:
         response = self._send("GET", url, headers)
         status = response.status
         edge_pointer_url = response.header("x-agent-edge-pointer-url")
+        # 4.2.0: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
+        holds = holds_header(response.header("x-agent-holds"))
         if status == 304:
-            return ManifestFetch("not_modified", edge_pointer_url=edge_pointer_url)
+            return ManifestFetch("not_modified", edge_pointer_url=edge_pointer_url, holds=holds)
         if status == 404:
             return ManifestFetch("not_found")
         if status == 401:
@@ -108,7 +124,7 @@ class SyncClient:
         if status != 200:
             return ManifestFetch("error", http_status=status)
         generation = response.header("x-agent-generation")
-        return ManifestFetch("ok", manifest=json.loads(response.text), etag=response.header("etag"), generation=int(generation) if generation else None, edge_pointer_url=edge_pointer_url)
+        return ManifestFetch("ok", manifest=json.loads(response.text), etag=response.header("etag"), generation=int(generation) if generation else None, edge_pointer_url=edge_pointer_url, holds=holds)
 
     def heartbeat(self, body: dict[str, Any]) -> HeartbeatResult:
         """T9: the heartbeat. Content-free by schema; the response carries the cadence, the expiry and (T12) the upload grant."""

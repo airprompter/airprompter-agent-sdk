@@ -1,5 +1,5 @@
 /**
- * A typed slot variable's value, read and normalised before the render (protocol 4.4.0, `protocol/variable-values.md`).
+ * A typed slot variable's value, read and normalised before the render (protocol 4.5.0, `protocol/variable-values.md`).
  * The type governs how a value is asked for and checked, never what is sent: every value is still rendered as text.
  * A value that reads is normalised, never refused (`"150 "` → `150`, `True` → `yes`, `29 Nov 2026` → `2026-11-29`).
  * One that cannot be read fails with a message that names the variable and never repeats the value. The vectors

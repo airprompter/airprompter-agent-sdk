@@ -52,6 +52,7 @@ export type {
   SlotStep,
   SlotVariable,
   SlotVariableType,
+  SlotVariant,
   Target,
 } from "./index.js";
 export type { AudienceCondition, AudienceObservation, AudienceSelector, AudienceSnapshot } from "./index.js";
@@ -73,6 +74,9 @@ export { ASSIGNMENT_MODULUS, AssignmentError, armForBucket, assignArm, bucketFro
 // Rollout holds (4.2.0, `protocol/assignment-hash.md` › Rollout holds): the live step of a hold-gated plan.
 export { heldRampStep, liveRampStep, parseRolloutHolds } from "./index.js";
 export type { AutoAdvance, HeldRampStep } from "./index.js";
+// Variant rules (4.4.0, `protocol/audiences.md` › Variant rules): which pin a slot serves for a run's tags.
+export { resolveVariant } from "./index.js";
+export type { ResolvedVariant } from "./index.js";
 
 // Rendering a template, and the reference a rendered prompt carries.
 export { MissingVariableError, UnknownVariableError, placeholdersOf, renderTemplate, xmlDelimiters } from "./index.js";

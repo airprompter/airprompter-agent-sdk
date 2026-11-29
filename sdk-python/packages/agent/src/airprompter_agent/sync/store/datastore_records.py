@@ -12,11 +12,11 @@ Example::
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
+from airprompter_agent.core._util import parse_json
 from airprompter_agent.core import canonical_json, instant, parse_rollout_holds
 
 DATASTORE_FORMAT = 1
@@ -98,7 +98,7 @@ def _generation_ok(value: Any) -> bool:
 def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] = None) -> dict[str, Any]:
     """Decode and check a record of ``kind`` (and, for a release, the generation its key names). Never returns what it refused."""
     try:
-        record = json.loads(text)
+        record = parse_json(text)
     except (ValueError, TypeError):
         raise DatastoreRecordError("datastore_record_invalid", f"the {kind} record is not JSON") from None
     if not isinstance(record, dict):

@@ -32,9 +32,9 @@ export interface SlotVariable {
   default?: string;
   /** Who the author expects to fill it: the code that renders, or a source the application registers. A hint; a runtime does not act on it. */
   source?: "caller" | "runtime";
-  /** 4.4.0 (`variable_details`): how a value is asked for and checked (`protocol/variable-values.md`); always rendered as text. Absent: `text`. */
+  /** 4.5.0 (`variable_details`): how a value is asked for and checked (`protocol/variable-values.md`); always rendered as text. Absent: `text`. */
   type?: SlotVariableType;
-  /** 4.4.0 (`variable_details`): the values to offer, in the author's order. A hint; a value outside them is not refused. */
+  /** 4.5.0 (`variable_details`): the values to offer, in the author's order. A hint; a value outside them is not refused. */
   choices?: string[];
 }
 
@@ -90,6 +90,20 @@ export interface ManifestSlot {
   steps?: SlotStep[];
   /** Capabilities a reader needs to serve this slot (`capabilities.md`); a reader missing one treats the slot as absent. In the digest input when present. */
   requires?: string[];
+  /**
+   * 4.4.0 (`variant_rules`): rules evaluated in order on a run's first place of this slot, first match wins, no match
+   * serves this slot's own pin (`resolveVariant`, audiences.md › Variant rules). Top-level slots only: never on an arm
+   * override, never inside a variant's pin. In the digest input when present.
+   */
+  variants?: SlotVariant[];
+}
+
+/** 4.4.0: one variant rule. `pin` is a slot entry of this slot's tag and kind, with no `variants` of its own. */
+export interface SlotVariant {
+  /** `^[a-z0-9-]{1,32}$`, unique within the slot; `"default"` is reserved for "no variant". */
+  variantId: string;
+  when: import("./assignment.js").AudienceCondition;
+  pin: ManifestSlot;
 }
 
 /** T34: what the pin carries — the cases themselves are the payload under `contentHash`. */

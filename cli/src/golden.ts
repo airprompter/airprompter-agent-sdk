@@ -20,7 +20,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
 import { goldenReportsMeet, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport } from "../../sdk-typescript/packages/sdk/src/core/golden/index.js";
-import { servableExperiments, servableSlots } from "../../sdk-typescript/packages/sdk/src/core/protocol/assignment.js";
+import { servablePins } from "../../sdk-typescript/packages/sdk/src/core/protocol/assignment.js";
 import type { Manifest, ManifestSlot } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import type { OptionSpec } from "./args.js";
 import { Output, usage } from "./io.js";
@@ -62,11 +62,10 @@ export function goldenInvokeOf(input: { run: string | undefined; outputs: string
   throw usage("--golden needs --run <command> or --outputs <file>");
 }
 
-/** Every slot with a golden set — the control arm and each arm override — run in order; the reports and whether all met. */
+/** Every slot with a golden set — the control arm, each variant pin (4.4.0) and each arm override — run in order; the reports and whether all met. */
 export async function runGoldenSets(input: { manifest: Manifest; payloads: ReadonlyMap<string, Uint8Array>; invoke: GoldenInvoke; concurrency: number; out: Output }): Promise<{ reports: GoldenReport[]; met: boolean; unavailable: string[] }> {
   const payload = input.manifest.payload;
-  const targets: Array<{ slot: ManifestSlot; arm: string }> = servableSlots(payload).filter((slot) => slot.goldenSet).map((slot) => ({ slot, arm: "none" }));
-  for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) if (override.goldenSet) targets.push({ slot: override, arm: arm.arm });
+  const targets: Array<{ slot: ManifestSlot; arm: string }> = servablePins(payload).filter(({ pin }) => pin.goldenSet).map(({ pin, arm }) => ({ slot: pin, arm }));
   const reports: GoldenReport[] = [];
   const unavailable: string[] = [];
   for (const { slot, arm } of targets) {

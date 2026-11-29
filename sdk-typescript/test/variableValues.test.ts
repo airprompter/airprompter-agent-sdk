@@ -1,5 +1,5 @@
 /**
- * `protocol/vectors/variable-values.json` (4.4.0): the Steps core's `normalizeVariableValue` agrees with every case,
+ * `protocol/vectors/variable-values.json` (4.5.0): the Steps core's `normalizeVariableValue` agrees with every case,
  * and the AirPrompter service's run-start check runs the same file.
  *
  * @example

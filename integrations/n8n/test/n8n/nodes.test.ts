@@ -187,7 +187,7 @@ test("Trigger: baseline first, then one item per rollout change, deduped across 
   }
 });
 
-test("4.4.0: a variable's type picks its resource-mapper field type, its choices options; a mapped value reaches Get prompt as text", () => {
+test("4.5.0: a variable's type picks its resource-mapper field type, its choices options; a mapped value reaches Get prompt as text", () => {
   const field = (type?: string, extra: Record<string, unknown> = {}) => variableField({ name: "v", required: false, trust: "operator", ...(type ? { type } : {}), ...extra });
   const expected: Array<[string | undefined, string]> = [
     [undefined, "string"],

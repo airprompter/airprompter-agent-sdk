@@ -3,7 +3,7 @@
   "reason": "a variable's type is one of the nine in variable-values.md ",
   "document": {
     "payload": {
-      "protocol": "4.4.0",
+      "protocol": "4.5.0",
       "organizationId": "org_7d3f9a2b",
       "agentId": "agt_4e8c1b6d",
       "target": "prod",

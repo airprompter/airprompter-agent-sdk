@@ -180,7 +180,7 @@ class FakeControlPlane:
             "model": model,
             "variables": variables or [],
         }
-        # 4.4.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
+        # 4.5.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
         if any("type" in v or "choices" in v for v in variables or []):
             slot["requires"] = ["variable_details"]
         if steps:

@@ -306,7 +306,7 @@ test("Report run waits out a slow first heartbeat (a new agent on a cold service
   assert.match(uploaded, /4243/, "the report landed on the first try");
 });
 
-test("4.4.0: slotVariables carries each variable's type and choices; getPrompt checks and normalises typed values, still as text", async () => {
+test("4.5.0: slotVariables carries each variable's type and choices; getPrompt checks and normalises typed values, still as text", async () => {
   const h = harness();
   const text = "Plan {{count}} seats for {{launch}} (beta: {{beta}}), reply to {{contact}} in a {{tone}} tone. Notes: {{notes}}";
   const slot = h.plane.slot({

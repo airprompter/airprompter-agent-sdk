@@ -176,7 +176,7 @@ test("the SDK this app pins carries AirPrompter's prod and dev roots, not stagin
   assert.equal(HOSTED_ROOTS.staging, undefined, "Staging still needs its root pasted into the advanced field");
 });
 
-test("4.4.0: a variable's type picks its Zapier field type, its choices a dropdown; no type is a one-line string", () => {
+test("4.5.0: a variable's type picks its Zapier field type, its choices a dropdown; no type is a one-line string", () => {
   const field = (type?: string, extra: Record<string, unknown> = {}) => variableField({ name: "v", required: false, trust: "operator", ...(type ? { type } : {}), ...extra });
   const expected: Array<[string | undefined, string]> = [
     [undefined, "string"],

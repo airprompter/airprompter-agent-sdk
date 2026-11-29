@@ -22,7 +22,7 @@ import { clientFor, withClient, zapierError } from "./connection.js";
 export const VARIABLE_PREFIX = "var__";
 
 /**
- * A slot variable as the SDK serves it from protocol 4.4.0: `type` and `choices` are optional, and an SDK before 4.4.0
+ * A slot variable as the SDK serves it from protocol 4.5.0: `type` and `choices` are optional, and an SDK before 4.5.0
  * serves neither, so every field is then a plain text field.
  */
 export type TypedVariable = VariableInfo & { type?: string; choices?: string[] };

@@ -118,7 +118,8 @@ def test_the_walk_reaches_a_pin_no_reader_of_this_release_knows_and_a_top_level_
     plane = FakeControlPlane(SCOPE)
     base, future = release(plane)
     pin = plane.slot(tag="support.variant", text="A variant nobody here can read.")
-    open_slot = {**future, "variants": [{"name": "b", "pin": {"contentHash": pin["contentHash"], "byteLength": pin["byteLength"]}}]}
+    # A member no reader of this release knows (``laterRules``): the pull walk carries the pair under it all the same.
+    open_slot = {**future, "laterRules": [{"name": "b", "pin": {"contentHash": pin["contentHash"], "byteLength": pin["byteLength"]}}]}
     manifest = plane.promote([base, open_slot], required_capabilities=[FUTURE])
     assert sorted(carried_payloads(manifest["payload"])) == sorted([base["contentHash"], future["contentHash"], pin["contentHash"]])
     key = generate_x25519_key_pair()
@@ -226,7 +227,7 @@ def test_a_pull_refuses_a_missing_payload_unless_it_is_named_only_under_requires
     plane = FakeControlPlane(SCOPE)
     base = plane.slot(tag="support.reply", text="Reply politely.")
     pin = plane.slot(tag="support.pin", text="A pin outside any requires.")
-    plane.promote([{**base, "variants": [{"pin": {"contentHash": pin["contentHash"], "byteLength": pin["byteLength"]}}]}])
+    plane.promote([{**base, "laterRules": [{"pin": {"contentHash": pin["contentHash"], "byteLength": pin["byteLength"]}}]}])
     key = generate_x25519_key_pair()
     del plane.payloads[pin["contentHash"]]
     missing = pull_of(plane, key.public_raw)

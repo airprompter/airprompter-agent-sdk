@@ -32,6 +32,7 @@ import {
   liveRampStep,
   heldRampStep,
   newestHoldRead,
+  resolveVariant,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
 import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName } from "./spool.mjs";
@@ -305,6 +306,16 @@ for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
   });
   if (wrong.length === 0) ok(`holds: ${c.name}`);
   else fail(`holds: ${c.name}`, wrong.join("; "));
+}
+
+section("vectors: variant rules (4.4.0)");
+const variantVectors = readJson(join(protocolDir, "vectors", "variants.json"));
+if (variantVectors.cases.length >= 30) ok(`variants.json carries ${variantVectors.cases.length} cases (at least 30)`);
+else fail("variants.json", `${variantVectors.cases.length} cases, fewer than 30`);
+for (const c of variantVectors.cases) {
+  const got = resolveVariant(c.slot, c.tags, c.capabilities ?? []);
+  if (got.variantId === c.expect.variantId && got.pin.versionId === c.expect.versionId) ok(`variant: ${c.name}`);
+  else fail(`variant: ${c.name}`, `${got.variantId} ${got.pin.versionId} ≠ ${c.expect.variantId} ${c.expect.versionId}`);
 }
 
 section("vectors: ramp plan (S9)");

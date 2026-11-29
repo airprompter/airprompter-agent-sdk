@@ -117,8 +117,8 @@ export function rampWeightsAt(arms: readonly Pick<ExperimentArm, "weightBps">[],
  * The arms as they stand at `nowMs`: the plan's weights, then any disabled arm's share handed to the first arm in manifest
  * order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (null).
  */
-export function effectiveArms<A extends Pick<ExperimentArm, "arm" | "weightBps">>(input: { arms: readonly A[]; ramp?: readonly RampStep[] | undefined; disabledArms?: ReadonlySet<string> | undefined; nowMs: number }): A[] | null {
-  const weights = rampWeightsAt(input.arms, input.ramp, input.nowMs);
+export function effectiveArms<A extends Pick<ExperimentArm, "arm" | "weightBps">>(input: { arms: readonly A[]; ramp?: readonly RampStep[] | undefined; disabledArms?: ReadonlySet<string> | undefined; nowMs: number; /** 4.2.0: the step's weights already chosen (`heldRampStep`), instead of the clock's walk. */ weightBps?: readonly number[] }): A[] | null {
+  const weights = input.weightBps ? [...input.weightBps] : rampWeightsAt(input.arms, input.ramp, input.nowMs);
   const disabled = input.disabledArms ?? new Set<string>();
   const firstLive = input.arms.findIndex((arm) => !disabled.has(arm.arm));
   if (firstLive === -1) return null;

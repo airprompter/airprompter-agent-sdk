@@ -15,8 +15,15 @@
  * ```
  */
 
-import type { EdgePointer, Manifest } from "../protocol/types.js";
+import { parseRolloutHolds } from "../protocol/liveRampStep.js";
+import type { EdgePointer, Manifest, RolloutHold } from "../protocol/types.js";
 
+/**
+ * Any WHATWG-compatible fetch: the host's own (a userland undici, a patched fetch) is welcome. A body is always a string
+ * or a Uint8Array of known length, and the SDK sends only end-to-end headers (such as authorization, user-agent,
+ * content-type, if-none-match, plus any you configure, e.g. OTLP exporter headers), never framing headers
+ * (content-length, host, transfer-encoding, connection…): the fetch derives them.
+ */
 export type FetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; redirect?: "follow"; body?: string | Uint8Array; signal?: AbortSignal }) => Promise<{
   status: number;
   headers: { get(name: string): string | null };
@@ -34,8 +41,8 @@ export interface SyncClientOptions {
 }
 
 export type ManifestFetch =
-  | { status: "ok"; manifest: Manifest; etag: string | null; generation: number | null; edgePointerUrl: string | null }
-  | { status: "not_modified"; edgePointerUrl: string | null }
+  | { status: "ok"; manifest: Manifest; etag: string | null; generation: number | null; edgePointerUrl: string | null; /** 4.2.0: what `x-agent-holds` said; null when absent or malformed (no read at all). */ holds: RolloutHold[] | null }
+  | { status: "not_modified"; edgePointerUrl: string | null; /** 4.2.0: what `x-agent-holds` said; null when absent or malformed (no read at all). */ holds: RolloutHold[] | null }
   | { status: "not_found" }
   | { status: "unauthorized" }
   | { status: "forbidden"; code: string | null }
@@ -67,6 +74,16 @@ export async function readControlPlaneRefusal(response: { text(): Promise<string
   }
 }
 
+/** `x-agent-holds` as rollout holds: JSON in the edge pointer's `holds` shape, or null (absent, not JSON, malformed). */
+export function holdsHeader(value: string | null): RolloutHold[] | null {
+  if (value === null) return null;
+  try {
+    return parseRolloutHolds(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
 export class SyncClient {
   private readonly fetchImpl: FetchLike;
 
@@ -93,13 +110,15 @@ export class SyncClient {
     // The answer names the edge pointer for this target (`x-agent-edge-pointer-url`): the few hundred bytes an idle
     // puller polls at the CDN instead of here. Null on a deployment without an edge.
     const edgePointerUrl = response.headers.get("x-agent-edge-pointer-url");
-    if (response.status === 304) return { status: "not_modified", edgePointerUrl };
+    // 4.2.0: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
+    const holds = holdsHeader(response.headers.get("x-agent-holds"));
+    if (response.status === 304) return { status: "not_modified", edgePointerUrl, holds };
     if (response.status === 404) return { status: "not_found" };
     if (response.status === 401) return { status: "unauthorized" };
     if (response.status === 403) return { status: "forbidden", code: (await readControlPlaneRefusal(response)).code };
     if (response.status !== 200) return { status: "error", httpStatus: response.status };
     const generation = response.headers.get("x-agent-generation");
-    return { status: "ok", manifest: JSON.parse(await response.text()) as Manifest, etag: response.headers.get("etag"), generation: generation ? Number(generation) : null, edgePointerUrl };
+    return { status: "ok", manifest: JSON.parse(await response.text()) as Manifest, etag: response.headers.get("etag"), generation: generation ? Number(generation) : null, edgePointerUrl, holds };
   }
 
   /** T9: the heartbeat. Content-free by schema; the response carries the cadence, the expiry and (T12) the upload grant. */

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+from dataclasses import replace
 import shutil
 import tempfile
 import types
@@ -145,6 +146,46 @@ def test_litellm_params_are_the_release_model_and_settings():
     assert litellm_params(Passthrough(slot="s", reason="no_slot")) == {}
 
 
+def test_litellm_params_send_a_claude_model_one_sampling_parameter():
+    # AIR-2567: the Messages API takes temperature or top_p, not both; an OpenAI model takes both.
+    both = {"temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800}
+    for model in ("claude-haiku-4-5", "anthropic/claude-sonnet-4-5", "bedrock/us.anthropic.claude-haiku-4-5-v1:0", "vertex_ai/claude-opus-4-1", "anthropic/my-alias"):
+        assert litellm_params(Approved(slot="s", instructions="x", model=model, settings=both)) == {"model": model, "temperature": 0.2, "max_completion_tokens": 800}, model
+    assert litellm_params(Approved(slot="s", instructions="x", model="claude-haiku-4-5", settings={"topPBps": 9000})) == {"model": "claude-haiku-4-5", "top_p": 0.9}, "top-p alone is one"
+    assert litellm_params(Approved(slot="s", instructions="x", model="gpt-5", settings=both)) == {"model": "gpt-5", "temperature": 0.2, "top_p": 0.9, "max_completion_tokens": 800}
+
+
+def test_the_claude_top_p_drop_is_logged_once_per_slot_and_model_through_the_logger_or_the_registered_callback(monkeypatch):
+    both = {"temperatureMilli": 200, "topPBps": 9000}
+    logged: list = []
+
+    class Agent:
+        def log(self, event):
+            logged.append(event)
+
+    agent = Agent()
+    for slot, model in (("s", "claude-haiku-4-5"), ("s", "claude-haiku-4-5"), ("s", "anthropic/claude-sonnet-4-5"), ("t", "claude-haiku-4-5"), ("s", "gpt-5")):
+        litellm_params(Approved(slot=slot, instructions="x", model=model, settings=both), logger=agent.log)  # a new bound method each time: one agent
+    litellm_params(Approved(slot="s", instructions="x", model="claude-haiku-4-5", settings={"temperatureMilli": 200}), logger=agent.log)  # nothing left off
+    dropped = {"event": "adapter_inference_unsupported", "adapter": "litellm", "method": "completion", "settings": [{"setting": "topPBps", "reason": "one_sampling_parameter"}]}
+    assert logged == [{**dropped, "slot": "s", "model": "claude-haiku-4-5"}, {**dropped, "slot": "s", "model": "anthropic/claude-sonnet-4-5"}, {**dropped, "slot": "t", "model": "claude-haiku-4-5"}]
+
+    def raises(event):
+        raise RuntimeError("the customer's logger")
+
+    assert litellm_params(Approved(slot="r", instructions="x", model="claude-haiku-4-5", settings=both), logger=raises) == {"model": "claude-haiku-4-5", "temperature": 0.2}, "a logger that raises never fails the call"
+
+    # The documented setup, ``litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]``: logged with nothing at the call site.
+    registered = Agent()
+    monkeypatch.setitem(__import__("sys").modules, "litellm", types.SimpleNamespace(callbacks=[object(), AirPrompterLiteLLMCallback(registered)]))
+    logged.clear()
+    for _ in range(2):
+        litellm_params(Approved(slot="u", instructions="x", model="claude-haiku-4-5", settings=both))
+    assert logged == [{**dropped, "slot": "u", "model": "claude-haiku-4-5"}]
+    monkeypatch.setitem(__import__("sys").modules, "litellm", types.SimpleNamespace(callbacks=[]))
+    assert litellm_params(Approved(slot="v", instructions="x", model="claude-haiku-4-5", settings=both)) == {"model": "claude-haiku-4-5", "temperature": 0.2}, "no logger, no callback: not logged, still one parameter"
+
+
 def _success(callback, metadata, model="gpt-5"):
     start = dt.datetime(2026, 9, 12, 14, 3, 10)
     callback.log_success_event({"model": model, "litellm_params": {"metadata": metadata}}, {"usage": {"prompt_tokens": 3, "completion_tokens": 2}}, start, start + dt.timedelta(milliseconds=5))
@@ -233,7 +274,9 @@ def test_a_prompt_rendered_inside_a_run_is_marked_as_the_runs_so_a_late_record_i
     with agent.run(variables={"team": "Billing", "ticket": "refund"}):
         inside = agent.prompt("support.triage").render(team="Billing", ticket="refund")
     outside = agent.prompt("support.triage").render(team="Billing", ticket="refund")
-    assert inside.run_bound and not outside.run_bound
+    assert inside._run_bound and not outside._run_bound
+    # Internal: not in the repr, and not in equality (`Rendered` is promised, its `_run_bound` is not).
+    assert "_run_bound" not in repr(inside) and inside == replace(inside, _run_bound=False)
     assert litellm_metadata(inside)["airprompter"].get("run") is True and "run" not in litellm_metadata(outside)["airprompter"]
     _success(callback, litellm_metadata(inside))  # LiteLLM logged it after the run ended
     windows = _windows(agent)
@@ -249,13 +292,117 @@ def test_a_workflow_step_inside_a_run_is_that_runs_in_context_and_a_late_record_
         callback = AirPrompterLiteLLMCallback(ap)
         with ap.run(subject="u1"):
             step = ap.workflow("docs.flow").steps[0]
-            assert step.run_bound
+            assert step._run_bound
             _success(callback, litellm_metadata(step), model=step.model)  # in context: the open run takes it
         _success(callback, litellm_metadata(step), model=step.model)  # late: dropped
-        assert not ap.workflow("docs.flow").steps[0].run_bound
+        assert not ap.workflow("docs.flow").steps[0]._run_bound
         ap.spool.close_windows(ap._now_ms())
         rows = [row for row in ap.drain_memory_sink() if row["type"] == "window"]
         assert (sum(r["count"] for r in rows), sum(r.get("modelCalls", 0) for r in rows)) == (1, 1), "one run with its one in-context call; the late one is no second row"
+    finally:
+        ap.stop()
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------------------------- protocol 4.1.0: the pre-call hook (AIR-2547)
+
+
+def _call(metadata, call_id, model="gpt-5"):
+    """What LiteLLM hands both hooks of one call: the same ``litellm_call_id``, the caller's metadata."""
+    return {"model": model, "litellm_call_id": call_id, "litellm_params": {"metadata": metadata}}
+
+
+def _settle(callback, kwargs):
+    start = dt.datetime(2026, 9, 12, 14, 3, 10)
+    callback.log_success_event(kwargs, {"usage": {"prompt_tokens": 3, "completion_tokens": 2}}, start, start + dt.timedelta(milliseconds=5))
+
+
+def test_a_call_whose_log_lands_after_the_run_ended_writes_calls_not_reported(agent):
+    callback = AirPrompterLiteLLMCallback(agent)
+    logged: list = []
+    callback._ap = type("Spy", (), {"__getattr__": lambda self, name: getattr(agent, name), "log": lambda self, event: logged.append(event)})()
+    with agent.run(variables={"team": "Billing", "ticket": "refund"}) as run:
+        run.place("support.triage")
+        kwargs = _call(litellm_metadata((run, "support.triage")), "call-1")
+        callback.log_pre_api_call("gpt-5", [], kwargs)  # in the caller's context, before the request
+    _settle(callback, kwargs)  # the logger fired after the block ended: dropped
+    [row] = _windows(agent)
+    assert (row["count"], row["modelCalls"], row["usageSource"], row["callsReportedRuns"]) == (1, 0, "unavailable", 0), "the row says the call was not measured, never that none was made"
+    assert not callback._open, "the late record closes what the pre-call hook opened"
+    assert [e["event"] for e in logged] == ["adapter_late_record"], "one log for the late record"
+
+
+def test_a_call_logged_in_time_is_measured_and_a_retry_opens_it_once(agent):
+    callback = AirPrompterLiteLLMCallback(agent)
+    with agent.run(variables={"team": "Billing", "ticket": "refund"}) as run:
+        run.place("support.triage")
+        kwargs = _call(litellm_metadata((run, "support.triage")), "call-1")
+        callback.log_pre_api_call("gpt-5", [], kwargs)
+        callback.log_pre_api_call("gpt-5", [], kwargs)  # LiteLLM's retry of the same call
+        _settle(callback, kwargs)
+    [row] = _windows(agent)
+    assert (row["modelCalls"], row["usageSource"], row["callsReportedRuns"]) == (1, "reported", 1)
+
+
+def test_the_pre_call_hook_opens_nothing_for_a_call_it_would_not_count(agent):
+    callback = AirPrompterLiteLLMCallback(agent)
+    with agent.run(variables={"team": "Billing", "ticket": "refund"}) as run:
+        run.place("support.triage")
+        metadata = litellm_metadata((run, "support.triage"))
+        callback.log_pre_api_call("gpt-4o", [], _call(metadata, "other-model", model="gpt-4o"))  # another model's call
+        callback.log_pre_api_call("gpt-5", [], _call({"other": 1}, "no-attribution"))
+        callback.log_pre_api_call("gpt-5", [], {"model": "gpt-5", "litellm_params": {"metadata": metadata}})  # no call id
+    [row] = _windows(agent)
+    assert (row["modelCalls"], row["callsReportedRuns"]) == (0, 1), "a run whose only calls were not its own made no model call"
+    assert not callback._open
+
+
+def test_open_calls_are_bounded_and_an_ended_runs_calls_go_first(agent, monkeypatch):
+    from airprompter_agent.frameworks import litellm as module
+
+    monkeypatch.setattr(module, "OPEN_CALLS_MAX", 2)
+    callback = AirPrompterLiteLLMCallback(agent)
+    live = agent.open_run(variables={"team": "Billing", "ticket": "refund"})
+    live.place("support.triage")
+    metadata = litellm_metadata((live, "support.triage"))
+    callback.log_pre_api_call("gpt-5", [], _call(metadata, "call-0"))  # the oldest, on a live run
+    with agent.run(variables={"team": "Billing", "ticket": "refund"}) as ended:
+        ended.place("support.triage")
+        callback.log_pre_api_call("gpt-5", [], _call(litellm_metadata((ended, "support.triage")), "never-logged"))  # an abandoned stream
+    callback.log_pre_api_call("gpt-5", [], _call(metadata, "call-1"))
+    assert list(callback._open) == ["call-0", "call-1"], "the ended run's call went first, though call-0 is older"
+    callback.log_pre_api_call("gpt-5", [], _call(metadata, "call-2"))
+    assert list(callback._open) == ["call-1", "call-2"], "past the cap with every run live, the oldest goes"
+    live.end()
+    rows = _windows(agent)
+    assert [row["callsReportedRuns"] for row in rows] == [0], "both runs share one row; neither is measured"
+    assert sum(row["count"] for row in rows) == 2
+
+
+def test_a_log_on_a_thread_without_the_callers_context_settles_the_call_the_pre_call_hook_opened():
+    """A workflow step inside ``ap.run``: its own reference names no run, so the pre-call hook finds the run in the
+    caller's context; a sync stream's log fires on a thread without it, and still settles the call on that run."""
+    import threading
+
+    state_dir = tempfile.mkdtemp(prefix="ap-integrations-")
+    plane = FakeControlPlane({"organizationId": "org_1", "agentId": "agt_1", "target": "prod"})
+    plane.promote([plane.slot(tag="docs.flow", text="flow", steps=[{"text": "Step one"}])])
+    ap = AirPrompterAgent.start(organization_id="org_1", agent_id="agt_1", target="prod", api_key=plane.api_key, base_url="https://api.test", state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="on_invoke", root_url="https://edge.test/roots/prod/root.json"), transport=plane.transport(), telemetry={"sink": "memory"})
+    try:
+        callback = AirPrompterLiteLLMCallback(ap)
+        logged: list = []
+        callback._ap = type("Spy", (), {"__getattr__": lambda self, name: getattr(ap, name), "log": lambda self, event: logged.append(event)})()
+        with ap.run(subject="u1"):
+            step = ap.workflow("docs.flow").steps[0]
+            kwargs = _call(litellm_metadata(step), "step-call", model=step.model)
+            callback.log_pre_api_call(step.model, [], kwargs)
+            worker = threading.Thread(target=_settle, args=(callback, kwargs))
+            worker.start()
+            worker.join()
+        ap.spool.close_windows(ap._now_ms())
+        rows = [row for row in ap.drain_memory_sink() if row["type"] == "window" and row["count"] > 0]
+        assert [(r["count"], r["modelCalls"], r["usageSource"], r["callsReportedRuns"]) for r in rows] == [(1, 1, "reported", 1)], rows
+        assert not [e for e in logged if e["event"] == "adapter_late_record"], "in time: not a late record"
     finally:
         ap.stop()
         shutil.rmtree(state_dir, ignore_errors=True)

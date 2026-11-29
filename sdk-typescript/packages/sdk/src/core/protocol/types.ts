@@ -123,7 +123,19 @@ export interface Experiment {
    * strictly increasing and at least an hour apart; each carries one weight per arm summing to 10000.
    */
   ramp?: RampStep[];
+  /** 4.2.0: `false`: the plan is never walked inside a generation; a host serves `arms[].weightBps`. Absent: walked. */
+  autoAdvance?: boolean;
+  /** 4.2.0: the plan is walked only as far as the newest rollout hold read allows (assignment-hash.md › Rollout holds). */
+  holdGated?: boolean;
 }
+
+/** 4.2.0: one experiment's rollout hold — the highest index into its signed `ramp` a host may serve. */
+export type RolloutHold = { experimentId: string; atStepIndex: number };
+/**
+ * 4.2.0: one read of the holds: what a carrier (the edge pointer, the manifest answer's `x-agent-holds`, the datastore
+ * edge record) said, and when. `readAtMs` is the answer's time; for datastore holds it is their `holdsFetchedAt`.
+ */
+export type HoldObservation = { holds: readonly RolloutHold[]; readAtMs: number };
 
 export type Directive =
   | { kind: "request_unlock"; releaseDigest: Sha256; requestedBy: string; requestedAt: string; expiresAt: string; note?: string }
@@ -246,6 +258,8 @@ export interface EdgePointer {
   releaseDigest: Sha256;
   leaseSeconds: number;
   issuedAt?: string;
+  /** 4.2.0: the rollout holds, unsigned like the rest of the pointer: a host never serves past its signed plan. */
+  holds?: RolloutHold[];
 }
 
 export interface BundleContents {
@@ -292,3 +306,6 @@ export type RefusalCode =
   | "experiment_conflict"
   /** The chain verified; a slot's required model is not in this runtime's declared catalog (T15). */
   | "model_unavailable";
+
+/** The refusals of a root document (R1–R5): what a heartbeat's `rootRefusal` names (4.3.0). */
+export type RootRefusalCode = "root_scope_mismatch" | "key_id_mismatch" | "root_rollback" | "root_signature_invalid" | "root_expired";

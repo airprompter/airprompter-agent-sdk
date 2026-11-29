@@ -1,0 +1,108 @@
+{
+  "framework": "litellm",
+  "language": "py",
+  "frameworkVersion": "1.111.0",
+  "kind": "settings",
+  "note": "AIR-2567: a Claude model through LiteLLM gets one sampling parameter, as the Messages API takes: litellm_params(placed) sends the sealed temperature and never top_p beside it. The drop is logged once as adapter_inference_unsupported through the AirPrompterLiteLLMCallback registered in litellm.callbacks, with nothing more at the call site.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "claude-haiku-4-5",
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 800,
+          "topPBps": 9000,
+          "stopSequences": [
+            "END"
+          ]
+        }
+      }
+    ]
+  },
+  "agent": {
+    "clients": [
+      {
+        "slot": "support.reply"
+      }
+    ],
+    "steps": [
+      {
+        "client": 0,
+        "model": "claude-haiku-4-5",
+        "system": "The caller's own prompt.",
+        "params": {
+          "temperature": 1
+        }
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks for writing in.",
+        "usage": {
+          "input": 42,
+          "cachedInput": 12,
+          "output": 8
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "claude-haiku-4-5",
+        "settings": {
+          "temperature": 0.2,
+          "max_completion_tokens": 800,
+          "stop": [
+            "END"
+          ]
+        }
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "model": "claude-haiku-4-5",
+        "versionId": "ver_a",
+        "count": 1,
+        "status": "ok"
+      }
+    ],
+    "events": {
+      "adapter_inference_unsupported": {
+        "count": 1,
+        "fields": {
+          "adapter": "litellm",
+          "slot": "support.reply",
+          "method": "completion",
+          "model": "claude-haiku-4-5",
+          "settings": [
+            {
+              "setting": "topPBps",
+              "reason": "one_sampling_parameter"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

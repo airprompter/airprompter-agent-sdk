@@ -20,8 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -47,6 +47,8 @@ jobs:
           diff -u protocol/vectors/assignment.json /tmp/assignment.json
           python3 protocol/tools/gen_ramp_vectors.py /tmp/ramp.json
           diff -u protocol/vectors/ramp.json /tmp/ramp.json
+          python3 protocol/tools/gen_live_step_vectors.py /tmp/live-step.json
+          diff -u protocol/vectors/live-step.json /tmp/live-step.json
           python3 protocol/tools/gen_heartbeat_reader_vectors.py /tmp/heartbeat-readers.json
           diff -u protocol/vectors/heartbeat-readers.json /tmp/heartbeat-readers.json
           python3 protocol/tools/gen_otel_vectors.py /tmp/otel-mapping.json
@@ -93,7 +95,7 @@ jobs:
       python: ${{ steps.detect.outputs.python }}
       cli: ${{ steps.detect.outputs.cli }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: detect
         run: |
           echo "typescript=$([ -f sdk-typescript/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -111,8 +113,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # The version release.yml publishes with, so a change in npm shows up here and not on a tag.
@@ -135,9 +137,68 @@ jobs:
         shell: bash
         run: node scripts/install-alone.mjs
         working-directory: sdk-typescript
-      - name: The built packages pass the conformance harness through the published adapter contract (S14)
+      # AIR-2233: the framework sections validate fixtures and vectors with the runner's own deps.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: conformance
+      # AIR-2559: the Zapier and n8n fixtures run each integration, compiled, on the SDK its own package pins.
+      - name: The integrations the framework fixtures drive, installed and compiled
+        shell: bash
+        run: |
+          (cd integrations/zapier && npm ci --ignore-scripts --no-audit --no-fund && npx tsc -p tsconfig.json)
+          (cd integrations/n8n && npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps && npx tsc -p tsconfig.json)
+      - name: The built packages pass the conformance harness through the published adapter contract (S14), the run-session vectors and the framework fixtures (AIR-2233)
         run: node harness.mjs --adapter adapters/agent-sdk.mjs
         working-directory: conformance
+
+  frameworks:
+    # AIR-2233: every framework adapter and the run session, both languages, on every PR (not only when a package
+    # changed), the Steps core and the Zapier and n8n integrations included (AIR-2559): the run-session vectors held to
+    # their recorded rows, each framework's fixtures on the version they were recorded from, TypeScript's report
+    # compared with Python's, and the host's own HTTP client (a userland undici as the global dispatcher, as n8n
+    # installs) carrying the telemetry upload.
+    name: Framework conformance (TypeScript and Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk-typescript
+      - run: npm run build
+        working-directory: sdk-typescript
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: conformance
+      # AIR-2559: the Steps core's, Zapier's and n8n's fixtures; each integration runs compiled, on the SDK it pins.
+      - name: The integrations the framework fixtures drive, installed and compiled
+        run: |
+          (cd integrations/zapier && npm ci --ignore-scripts --no-audit --no-fund && npx tsc -p tsconfig.json)
+          (cd integrations/n8n && npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps && npx tsc -p tsconfig.json)
+      - run: python tools/install_dev.py
+        working-directory: sdk-python
+      - name: Install the frameworks the Python fixtures were recorded from
+        run: python -m pip install $(node conformance/frameworks/pins.mjs py)
+      - name: TypeScript, run-session and frameworks
+        run: node harness.mjs --adapter adapters/agent-sdk.mjs --only run-session,frameworks --json > "$RUNNER_TEMP/ts.json" || { node harness.mjs --adapter adapters/agent-sdk.mjs --only run-session,frameworks; exit 1; }
+        working-directory: conformance
+      - name: Python, run-session and frameworks, its rows compared with TypeScript's
+        run: node harness.mjs --adapter-command "python ../examples/conformance-adapter/python/adapter.py" --only run-session,frameworks --compare "$RUNNER_TEMP/ts.json"
+        working-directory: conformance
+      - name: The live wrapper suites on the pinned Python frameworks (the SDK job's pytest runs before they are installed)
+        run: WRAP_LIVE=1 python -m pytest -rs tests/test_frameworks_live.py tests/test_framework_langchain.py tests/test_framework_langgraph.py
+        working-directory: sdk-python
+      - name: The telemetry upload under a host's userland undici (7 and 8) as the global dispatcher, no case skipped
+        run: |
+          node --import tsx --test test/hostHttpClient.test.ts 2>&1 | tee "$RUNNER_TEMP/undici.log"
+          ! grep -E "^(#|ℹ) (skipped|todo) [1-9]" "$RUNNER_TEMP/undici.log"
+        shell: bash
+        working-directory: sdk-typescript
+      - run: python -m pytest -rs tests/test_host_http_client.py
+        working-directory: sdk-python
 
   sdk-python:
     name: SDK (Python ${{ matrix.python }})
@@ -150,12 +211,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       # The cross-language interop test has the TypeScript SDK write a store this SDK must open.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -177,7 +238,12 @@ jobs:
       - name: The interop test ran (not skipped)
         run: python -m pytest tests/test_interop.py -rs 2>&1 | tee /tmp/interop.log && ! grep -q SKIPPED /tmp/interop.log
         working-directory: sdk-python
-      - name: The Python SDK passes the conformance harness over JSON lines (S14)
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: conformance
+      # AIR-2233: the framework fixtures run the real clients at the versions they were recorded from (the fixtures pin them).
+      - name: Install the frameworks the Python fixtures were recorded from
+        run: python -m pip install $(node conformance/frameworks/pins.mjs py)
+      - name: The Python SDK passes the conformance harness over JSON lines (S14), the run-session vectors and the framework fixtures (AIR-2233)
         run: node harness.mjs --adapter-command "python ../examples/conformance-adapter/python/adapter.py"
         working-directory: conformance
 
@@ -213,11 +279,11 @@ jobs:
       AWS_SECRET_ACCESS_KEY: test
       AWS_REGION: us-east-1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -253,8 +319,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24  # current LTS; the executable embeds this runtime
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -302,7 +368,7 @@ jobs:
       - name: Size
         shell: bash
         run: ls -l "cli/dist/${{ matrix.artifact }}" | awk '{ printf "%s %.1f MiB\n", $NF, $5/1048576 }'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact }}
           path: cli/dist/${{ matrix.artifact }}
@@ -321,8 +387,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       # The npm release.yml publishes with, so the packed SDK is the one a release would ship.
@@ -344,8 +410,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -371,8 +437,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -398,7 +464,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: systemd unit
         # verify checks that ExecStart exists and the env file is readable: stand both in as the install steps would.
         run: |
@@ -429,5 +495,5 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: plutil -lint deploy/launchd/com.airprompter.airprompterd.plist

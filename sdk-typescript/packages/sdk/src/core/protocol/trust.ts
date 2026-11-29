@@ -13,7 +13,7 @@
  * ```
  */
 
-import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, type JsonWebKeyInput } from "node:crypto";
 
 import { capabilitiesImplemented, isAssignmentError, servableExperiments, servableSlots, validateRamp, validAudienceManifest } from "./assignment.js";
 import { canonicalBytes, canonicalJson, sha256Prefixed } from "./canonicalJson.js";
@@ -33,7 +33,7 @@ export function publicJwkOf(jwk: P256PublicJwk | P256PrivateJwk): P256PublicJwk 
 
 /** ES256, P1363 r‖s, base64url without padding. Local keys only (the platform signs in KMS). */
 export function signBytes(bytes: Uint8Array, privateJwk: P256PrivateJwk): string {
-  const key = createPrivateKey({ key: privateJwk as unknown as import("node:crypto").JsonWebKey, format: "jwk" });
+  const key = createPrivateKey({ key: privateJwk as unknown as JsonWebKeyInput["key"], format: "jwk" });
   return cryptoSign("sha256", bytes, { key, dsaEncoding: "ieee-p1363" }).toString("base64url");
 }
 
@@ -41,7 +41,7 @@ export function verifyBytes(bytes: Uint8Array, signature: string, publicJwk: P25
   // P1363 r‖s is 64 bytes, exactly 86 base64url characters unpadded; any other length is not an ES256 signature and never reaches the verifier.
   if (!/^[A-Za-z0-9_-]{86}$/.test(signature)) return false;
   try {
-    const key = createPublicKey({ key: publicJwk as unknown as import("node:crypto").JsonWebKey, format: "jwk" });
+    const key = createPublicKey({ key: publicJwk as unknown as JsonWebKeyInput["key"], format: "jwk" });
     return cryptoVerify("sha256", bytes, { key, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url"));
   } catch {
     return false;

@@ -16,7 +16,7 @@
  * const ap = await AirPrompterAgent.start({
  *   organizationId, agentId, target: "prod",
  *   apiKey: process.env.AIRPROMPTER_AGENT_KEY, // omit to run fully offline from the store or a vendored bundle
- *   root: { pinned: PINNED_ROOT_JWK }, // AirPrompter's root key for the public service; never your app's target
+ *   root: { pinned: PINNED_ROOT_JWK }, // AirPrompter's production root key, from the README; its root.json is read from api.airprompter.com
  *   sync: { mode: "resident", pollSeconds: 30 },
  * });
  * const r = ap.prompt("support.triage", { subject: userId }).render({ team: "Billing", ticket: userMessage });
@@ -33,9 +33,9 @@ import { realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
-import { rampWeightsAt } from "./core/index.js";
-import { instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
-import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, SlotVariable, Target, UploadSink } from "./core/index.js";
+import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
+import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
+import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback } from "./core/index.js";
@@ -66,6 +66,8 @@ export const SDK_NAME = "agent-sdk-ts";
 export { PROTOCOL_VERSION, SDK_VERSION };
 /** A vendored bundle this close to its notAfter logs `vendored_bundle_expiring_soon` at start (the platform warns at the same distance). */
 export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30;
+/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (4.3.0). */
+const ROOT_REFUSALS: readonly RootRefusalCode[] = ["root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"];
 
 export type SyncMode = "resident" | "on_invoke" | "offline";
 
@@ -112,7 +114,14 @@ export interface StartOptions {
   /** The customer's countersign root, when the target requires countersign. */
   countersignRoot?: RootMetadata;
   requireCountersign?: boolean;
-  /** How this process syncs releases. */
+  /**
+   * How this process syncs releases. `rootUrl` is where the root document (the signing keys under the pinned root) is
+   * read. With `root.pinned` set to one of AirPrompter's hosted roots it defaults to that environment's
+   * (`https://api.airprompter.com/roots/prod/root.json`, `https://api.airprompter.dev/roots/dev/root.json`); any other
+   * pinned root has no default: a syncing runtime refuses to start without one (with a vendored bundle or datastore it
+   * logs `root_url_missing`). What it serves is trusted only if it verifies against the pinned key; the URL is read
+   * with its ETag. The start refusal and `root_url_missing` name `baseUrl` back without its user:password.
+   */
   sync?: { mode?: SyncMode; pollSeconds?: number; edgePointerUrl?: string; rootUrl?: string };
   /** Tier 3: a vendored `.apbundle` (path or object) and, for an encrypted one, the distribution key. */
   vendoredBundle?: { bundle: Bundle | string; distributionKey?: DistributionKey };
@@ -219,6 +228,15 @@ export interface StartOptions {
    * unlocks it deliberately. Without it, golden sets ride the release unrun (`ap.golden()` runs them on demand).
    */
   golden?: { invoke: GoldenInvoke; concurrency?: number };
+  /**
+   * 4.2.0, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
+   * default) walks a hold-gated plan only as far as the rollout hold AirPrompter clears (by a person's click or its
+   * evidence check), and any other plan on the clock. `"off"` never walks further: each experiment stays on the step
+   * this process last served for it, or serves the arm weights its signed manifest states (the step AirPrompter sealed)
+   * when it never served one, so only a new generation moves it on. `ap.setAutoAdvance()` flips it while running; a
+   * retreat (`disable`) still lands either way.
+   */
+  autoAdvance?: AutoAdvance;
 }
 
 export type HeartbeatSdkName = NonNullable<StartOptions["sdk"]>["name"];
@@ -263,9 +281,13 @@ export interface AgentRampStatus {
   tag: string;
   weightBps: number[];
   arms: string[];
+  /** The plan step this host serves; -1 for the arms' own weights (before the plan's first step, or the plan not walked). */
   step: number;
+  /** The next step's earliest start. A hold-gated plan (`holdGated`) moves then only once a hold read after it allows. */
   nextStepAt: string | null;
   plan: Array<{ notBefore: string; weightBps: number[] }>;
+  /** 4.2.0: the plan walks only as far as the newest rollout hold allows. */
+  holdGated: boolean;
 }
 
 export interface AgentStatus {
@@ -273,7 +295,13 @@ export interface AgentStatus {
   generation: number;
   stagedGeneration: number | null;
   applyState: "active" | "staged" | "awaiting_unlock" | "refused" | "vendored_fallback";
+  /** The last release this host refused (a manifest or bundle that failed the chain, or `model_unavailable`); null once one activates. Never a root document. */
   lastRefusal: string | null;
+  /**
+   * 4.3.0: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
+   * that reason was first refused). The release in hand keeps serving: it never makes `applyState` "refused".
+   */
+  rootRefusal: { reason: RootRefusalCode; at: string } | null;
   storageProtection: StorageProtection;
   signingKeyId: string | null;
   /** When the lease runs out: last successful contact + leaseSeconds (a vendored bundle's notAfter when nothing ever synced). */
@@ -439,7 +467,7 @@ function anySignal(a: AbortSignal, b: AbortSignal): AbortSignal {
   return both.signal;
 }
 
-type FlushOutcome = { status: "uploaded"; segment: string; rows: number } | { status: "nothing" } | { status: "held"; reason: string; rows: number };
+export type FlushOutcome = { status: "uploaded"; segment: string; rows: number } | { status: "nothing" } | { status: "held"; reason: string; rows: number };
 
 /** `render()` refused by the control plane's standing instructions: a disable directive. */
 export class RenderRefusedError extends Error {
@@ -454,8 +482,8 @@ export class RenderRefusedError extends Error {
 }
 
 /** The reporters the heartbeat schema admits (`protocol/schemas/heartbeat.schema.json`, `sdk.name`). */
-export const HEARTBEAT_REPORTER_NAMES = ["agent-sdk-typescript", "agent-sdk-python", "airprompter-cli", "airprompterd"] as const;
-export type HeartbeatReporterName = (typeof HEARTBEAT_REPORTER_NAMES)[number];
+export type HeartbeatReporterName = "agent-sdk-typescript" | "agent-sdk-python" | "airprompter-cli" | "airprompterd";
+export const HEARTBEAT_REPORTER_NAMES = ["agent-sdk-typescript", "agent-sdk-python", "airprompter-cli", "airprompterd"] as const satisfies readonly HeartbeatReporterName[];
 
 /** What `applyBundle()` (and the vendored bundle at boot) did with a bundle, and why when it did nothing. */
 export type BundleOutcome =
@@ -505,6 +533,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private syncing: Promise<void> | null = null;
   private lastRefusal: string | null = null;
+  /** 4.3.0: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
+  private rootRefusal: { reason: RootRefusalCode; at: string } | null = null;
   /** T15: the required models the last `model_unavailable` refusal named; empty once a release activates. */
   private unavailableModels: string[] = [];
   private stagedManifest: Manifest | null = null;
@@ -522,6 +552,18 @@ export class AirPrompterAgent implements AgentRuntime {
    */
   private standingDirectives: { generation: number; directives: Directive[] } | null = null;
   private strandedTried: number | null = null;
+  /**
+   * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
+   * (read at the answer's time), the datastore edge record (read at its `holdsFetchedAt`). `observeHolds` is the one
+   * place it changes; the resolver only reads it.
+   */
+  private holdObservation: HoldObservation | null = null;
+  /** The holds of the edge pointer last fetched: a pointer 304 re-reads them. */
+  private edgeHolds: RolloutHold[] | null = null;
+  /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
+  private readonly rampSteps = new Map<string, number>();
+  /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
+  private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
   /** S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged. */
   private manifestApplyPolicy: { generation: number; value: ApplyPolicy } | null = null;
@@ -571,6 +613,10 @@ export class AirPrompterAgent implements AgentRuntime {
   private readonly sink: SpoolSink;
   private readonly directorySink: DirectorySink | null;
   private readonly client: SyncClient | null;
+  private rootUrl: string | null = null;
+  /** The ETag of the last ACCEPTED root document only. */
+  private rootEtag: string | null = null;
+  private rootFetched: { root: RootMetadata; etag: string | null } | null = null;
 
   private constructor(
     private readonly options: StartOptions,
@@ -583,6 +629,7 @@ export class AirPrompterAgent implements AgentRuntime {
     /** The fallback when no secret is set: the store's id, shared by every process on this host and nowhere else. */
     runRefSeed: string = ownInstanceId,
   ) {
+    this.autoAdvanceMode = options.autoAdvance ?? "on";
     this.spoolDir = placement.dir;
     this.spoolDirFrom = placement.from;
     this.discovery = placement.discovery;
@@ -649,6 +696,10 @@ export class AirPrompterAgent implements AgentRuntime {
     if (typeof options.agentId !== "string" || !AGENT_ID.test(options.agentId)) {
       throw new AgentStartError("invalid_options", "options.agentId must be an agent id: a letter or digit, then up to 127 letters, digits, dots, underscores, colons or hyphens");
     }
+    if (options.autoAdvance !== undefined && options.autoAdvance !== "on" && options.autoAdvance !== "off") {
+      throw new AgentStartError("invalid_options", `options.autoAdvance is "on" or "off" (got ${JSON.stringify(options.autoAdvance)})`);
+    }
+    const rootUrl = rootUrlFor(options);
     const stateDir = options.stateDir ?? defaultStateDir();
     const pinnedRoot = "pinned" in options.root ? trustedRootFromPinnedKey({ purpose: "platform", environment: options.root.hostedEnvironment ?? "prod", pinnedRoot: options.root.pinned }) : options.root;
     const keyProvider = options.keyProvider ?? fileKey(join(SlotStore.path({ stateDir, agentId: options.agentId, target: options.target }), "store.key"), options.fs ?? nodeFs);
@@ -667,6 +718,9 @@ export class AirPrompterAgent implements AgentRuntime {
     // S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
     // their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
     const agent = new AirPrompterAgent(options, store, trusted, AirPrompterAgent.newInstanceId(), spoolPlacement(options, store.dir, options.now?.() ?? Date.now()), store.instanceId);
+    agent.rootUrl = rootUrl.url;
+    if (rootUrl.defaultFor) agent.log({ event: "root_url_default", environment: rootUrl.defaultFor, rootUrl: rootUrl.url });
+    if (rootUrl.missing) agent.log({ event: "root_url_missing", hint: rootUrl.missing });
     await agent.boot();
     return agent;
   }
@@ -735,6 +789,8 @@ export class AirPrompterAgent implements AgentRuntime {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -954,6 +1010,8 @@ export class AirPrompterAgent implements AgentRuntime {
       this.log({ event: "datastore_row_unusable", region: key.region, generation: plan.row.generation, reason: (error as Error).message });
       return record(plan, { outcome: "refused", generation: plan.row.generation, reason: "unusable", detail: (error as Error).message });
     }
+    // 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+    this.observeHolds(datastoreHoldObservation(plan.edge, { nowMs: this.nowMs(), leaseSeconds: contents.manifest.payload.leaseSeconds }));
     const control = plan.control;
     if (!control) {
       const heldBackBelow = store.state.heldBackBelow;
@@ -989,6 +1047,8 @@ export class AirPrompterAgent implements AgentRuntime {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -1204,7 +1264,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const pinned = "pinned" in this.options.root;
     const environment = pinned ? ((this.options.root as { hostedEnvironment?: HostedEnvironment }).hostedEnvironment ?? "prod") : null;
     const service = this.options.baseUrl ?? "https://api.airprompter.com";
-    return `The trusted root (keys: ${this.trustedRootKeyIds.join(", ") || "none"}) does not name the manifest's signing key. Check that ${pinned ? `root.pinned is the root of the service at ${service} and root.hostedEnvironment ("${environment}") is its environment (dev needs the dev root)` : `root belongs to the service at ${service}`}, that sync.rootUrl${this.options.sync?.rootUrl ? ` (${this.options.sync.rootUrl})` : ", if set,"} serves that environment's root.json, and that the agent key belongs to it.`;
+    return `The trusted root (keys: ${this.trustedRootKeyIds.join(", ") || "none"}) does not name the manifest's signing key. Check that ${pinned ? `root.pinned is the root of the service at ${service} and root.hostedEnvironment ("${environment}") is its environment (dev needs the dev root)` : `root belongs to the service at ${service}`}, that sync.rootUrl${this.rootUrl ? ` (${this.rootUrl}${this.options.sync?.rootUrl ? "" : ", the default for that root"})` : ", if set,"} serves that environment's root.json, and that the agent key belongs to it.`;
   }
 
   private nowMs(): number {
@@ -1331,12 +1391,14 @@ export class AirPrompterAgent implements AgentRuntime {
         now: () => this.nowIso(),
         scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target },
         trustedRoot: this.trustedRoot,
-        ...(this.options.sync?.rootUrl ? { fetchRoot: () => this.fetchRoot(this.options.sync!.rootUrl!) } : {}),
+        ...(this.rootUrl ? { fetchRoot: ((url: string) => () => this.fetchRoot(url))(this.rootUrl) } : {}),
         active: this.active,
         etag: this.etag,
         strandedTried: this.strandedTried,
         edgePointerUrl: this.options.sync?.edgePointerUrl ?? null,
         edgeEtag: this.edgeEtag,
+        edgeHolds: this.edgeHolds,
+        onHolds: (observation) => this.observeHolds(observation),
         skipPointer: this.pointerBehind,
         ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}),
         countersignRoot: this.options.countersignRoot ?? null,
@@ -1347,8 +1409,13 @@ export class AirPrompterAgent implements AgentRuntime {
           this.spool.refusal({ at: this.nowIso(), reason: "model_unavailable", generation, tag: null }, this.nowMs());
         },
         onRefusal: (reason, generation) => {
-          this.lastRefusal = reason;
+          // Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
+          if (generation !== null) this.lastRefusal = reason;
           this.log({ event: "sync_refused", reason, generation });
+        },
+        onRootRefusal: (reason) => this.refuseRoot(reason),
+        onRootAccepted: () => {
+          this.rootRefusal = null;
         },
         onDirectives: (payload, options) => {
           if (options?.reduceOnly) return this.takeDisables(payload);
@@ -1359,6 +1426,9 @@ export class AirPrompterAgent implements AgentRuntime {
       this.etag = result.etag;
       this.strandedTried = result.strandedTried;
       this.edgeEtag = result.edgeEtag;
+      this.edgeHolds = result.edgeHolds;
+      if (this.rootFetched) this.rootEtag = result.trustedRoot === this.rootFetched.root ? this.rootFetched.etag : null;
+      this.rootFetched = null;
       this.trustedRoot = result.trustedRoot;
       this.lastSyncMs = this.nowMs();
       this.lastSyncOutcome = result.outcome;
@@ -1433,6 +1503,15 @@ export class AirPrompterAgent implements AgentRuntime {
    * hand; `auto` loosens it, and a later manifest that says `unlock_required` tightens it again (a manifest may always
    * tighten). Logged, and host-wide through the store (every process sharing it reads the pin). Never called by sync.
    */
+  /**
+   * 4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
+   * never walks further (the signed arm weights for one never served); on walks again from there.
+   */
+  setAutoAdvance(mode: AutoAdvance): void {
+    if (mode !== "on" && mode !== "off") throw new AgentStartError("invalid_options", `autoAdvance is "on" or "off" (got ${JSON.stringify(mode)})`);
+    this.autoAdvanceMode = mode;
+  }
+
   async setApplyPolicy(value: ApplyPolicy, input: { by?: string } = {}): Promise<AgentStatus["applyPolicy"]> {
     const store = this.store;
     if (!store) throw new AgentStartError("no_verified_release", "no store to record the policy in");
@@ -1480,6 +1559,14 @@ export class AirPrompterAgent implements AgentRuntime {
     return { agent: detail.agent, slots: detail.slots, arms: Object.values(detail.armsByExperiment).flat() };
   }
 
+  /**
+   * 4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept and
+   * an older one never replaces it (`newerHoldObservation`). The resolver reads the result at each slot's first place.
+   */
+  private observeHolds(observation: HoldObservation | null): void {
+    this.holdObservation = newerHoldObservation(this.holdObservation, observation, this.nowMs());
+  }
+
   /** S10: the runtime over the active release — resolution, the ramp walk and rendering live in `@airprompter/agent-sdk/runtime`. */
   private resolver(): ReleaseResolver {
     const release = this.active;
@@ -1495,6 +1582,9 @@ export class AirPrompterAgent implements AgentRuntime {
       tags: () => this.audienceTags,
       ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}),
       standingDirectives: this.standingDirectives,
+      holdObservation: () => this.holdObservation,
+      autoAdvance: () => this.autoAdvanceMode,
+      rampSteps: this.rampSteps,
     });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
     return resolver;
@@ -1532,6 +1622,14 @@ export class AirPrompterAgent implements AgentRuntime {
     }
   }
 
+  /** A candidate root document failed R1–R5: logged, and reported as `rootRefusal` (its first time for this reason kept). */
+  private refuseRoot(reason: RefusalCode): void {
+    // R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature, as an unreadable body does.
+    const code: RootRefusalCode = (ROOT_REFUSALS as readonly string[]).includes(reason) ? (reason as RootRefusalCode) : "root_signature_invalid";
+    if (this.rootRefusal?.reason !== code) this.rootRefusal = { reason: code, at: this.nowIso() };
+    this.log({ event: "root_refused", reason: code });
+  }
+
   heartbeatBody(): Record<string, unknown> {
     const status = this.status();
     const store = this.store?.state ?? null;
@@ -1558,6 +1656,8 @@ export class AirPrompterAgent implements AgentRuntime {
       applyState,
       ...(status.applyState === "refused" && status.lastRefusal && /^[a-z_]+$/.test(status.lastRefusal) ? { refusal: status.lastRefusal } : {}),
       ...(status.applyState === "refused" && status.lastRefusal === "model_unavailable" && this.unavailableModels.length > 0 ? { unavailableModels: this.unavailableModels.slice(0, 16) } : {}),
+      // 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+      ...(status.rootRefusal ? { rootRefusal: status.rootRefusal } : {}),
       ...(status.signingKeyId ? { signingKeyId: status.signingKeyId } : {}),
       storageProtection: status.storageProtection,
       // The variable names this application can fill from its own sources, names and never values, so the seal can warn
@@ -1732,9 +1832,11 @@ export class AirPrompterAgent implements AgentRuntime {
 
   private async fetchRoot(url: string): Promise<RootMetadata | null> {
     try {
-      const response = await this.fetchImpl(url, { headers: { "user-agent": `${SDK_NAME}/${SDK_VERSION}` } });
+      const response = await this.fetchImpl(url, { headers: { "user-agent": `${SDK_NAME}/${SDK_VERSION}`, ...(this.rootEtag ? { "if-none-match": this.rootEtag } : {}) } });
       if (response.status !== 200) return null;
-      return JSON.parse(await response.text()) as RootMetadata;
+      const root = JSON.parse(await response.text()) as RootMetadata;
+      this.rootFetched = { root, etag: response.headers.get("etag") };
+      return root;
     } catch {
       return null;
     }
@@ -2275,12 +2377,11 @@ export class AirPrompterAgent implements AgentRuntime {
     const ramps: AgentRampStatus[] = manifest
       ? servableExperiments(manifest).map((experiment) => {
           const arms = this.resolver().arms(experiment);
-          const nowMs = this.nowMs();
           const plan = experiment.ramp ?? [];
-          let step = -1;
-          for (let i = 0; i < plan.length; i += 1) if (instant(plan[i]!.notBefore) <= nowMs) step = i;
-          const next = plan[step + 1] ?? null;
-          return { experimentId: experiment.experimentId, tag: experiment.tag, weightBps: arms ? arms.map((arm) => arm.weightBps) : rampWeightsAt(experiment.arms, experiment.ramp, nowMs), arms: experiment.arms.map((arm) => arm.arm), step, nextStepAt: next ? next.notBefore : null, plan: plan.map((entry) => ({ notBefore: entry.notBefore, weightBps: [...entry.weightBps] })) };
+          const held = this.resolver().rampStep(experiment);
+          // The next step only when this host walks the plan at all.
+          const next = experiment.autoAdvance === false || this.autoAdvanceMode === "off" ? null : (plan[held.step + 1] ?? null);
+          return { experimentId: experiment.experimentId, tag: experiment.tag, weightBps: arms ? arms.map((arm) => arm.weightBps) : held.weightBps, arms: experiment.arms.map((arm) => arm.arm), step: held.step, nextStepAt: next ? next.notBefore : null, plan: plan.map((entry) => ({ notBefore: entry.notBefore, weightBps: [...entry.weightBps] })), holdGated: experiment.holdGated === true };
         })
       : [];
     return {
@@ -2289,6 +2390,7 @@ export class AirPrompterAgent implements AgentRuntime {
       stagedGeneration: this.stagedManifest?.payload.generation ?? null,
       applyState: this.stagedManifest ? "awaiting_unlock" : this.lastRefusal ? "refused" : this.source === "vendored_bundle" ? "vendored_fallback" : "active",
       lastRefusal: this.lastRefusal,
+      rootRefusal: this.rootRefusal ? { ...this.rootRefusal } : null,
       storageProtection: this.store?.storageProtection ?? "custom",
       signingKeyId: this.active?.signingKeyId ?? null,
       leaseExpiresAt,
@@ -2444,6 +2546,24 @@ function samePath(a: string, b: string): boolean {
     }
   };
   return resolvePath(a) === resolvePath(b) || real(a) === real(b);
+}
+
+const HOSTED_ROOT_URLS: Readonly<Partial<Record<HostedEnvironment, string>>> = { dev: "https://api.airprompter.dev/roots/dev/root.json", prod: "https://api.airprompter.com/roots/prod/root.json" };
+
+/** Where the root document is read (see `sync.rootUrl`); only ever where to look, never what is trusted. */
+function rootUrlFor(options: StartOptions): { url: string | null; defaultFor?: HostedEnvironment; missing?: string } {
+  if (options.sync?.rootUrl) return { url: options.sync.rootUrl };
+  if (!("pinned" in options.root) || !options.apiKey || options.sync?.mode === "offline") return { url: null };
+  const environment = options.root.hostedEnvironment ?? "prod";
+  const named = hostedEnvironmentOfRoot(options.root.pinned);
+  const url = named === environment ? HOSTED_ROOT_URLS[named] : undefined;
+  if (url) return { url, defaultFor: environment };
+  if (named !== null) throw new AgentStartError("invalid_options", `root.pinned is AirPrompter's ${named} root, but root.hostedEnvironment is "${environment}"${options.root.hostedEnvironment === undefined ? " (the default)" : ""}. Add hostedEnvironment: "${named}" to root, or pin the ${environment} root.`);
+  const base = options.baseUrl?.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1").replace(/\/+$/, "");
+  const service = base ? ` For the service at ${base} that is usually ${base}/roots/${environment}/root.json.` : "";
+  const missing = `root.pinned is not one of AirPrompter's hosted roots, so the SDK cannot know where its root document is, and without it this runtime cannot learn the keys that sign your releases. Add sync: { rootUrl: "https://<your service>/roots/${environment}/root.json" }, the root document of the service that signs them.${service}`;
+  if (options.vendoredBundle || options.datastore) return { url: null, missing: `${missing} Until then only the keys this host's bundle or datastore carries verify: a release signed after a key rotation is refused.` };
+  throw new AgentStartError("invalid_options", missing);
 }
 
 function defaultStateDir(): string {

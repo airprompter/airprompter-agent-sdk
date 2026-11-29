@@ -1,5 +1,5 @@
 """The runtime over a verified release (S10): which slot a subject gets, under which arm — the signed ramp plan walked
-on this host's clock (S9), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
+on this host's clock (S9), or only as far as the newest rollout hold allows (4.2.0), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
 rendered text with its run reference. Pure over a ``LoadedRelease``: the slot store, a daemon, and a bundle the
 customer loaded all look the same from here, and nothing here touches a file, a socket or a clock it was not handed.
 
@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
 from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_slots
+from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
 from airprompter_agent.core import slot_hashes
 from airprompter_agent.core import minute_of
@@ -58,8 +59,8 @@ class Rendered:
     inference: Optional[Mapping[str, Any]] = None
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
-    #: True when rendered inside an open run: ``run_ref`` is that run's, so a call measured later belongs to it.
-    run_bound: bool = False
+    #: Internal (the LiteLLM adapter reads it; in no promise): rendered inside an open run, so ``run_ref`` is that run's.
+    _run_bound: bool = field(default=False, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ class WorkflowStep:
     run_minute: Optional[str] = None
     #: True when the workflow was resolved inside an open run: a call measured later for this step belongs to that run,
     #: although ``run_ref`` (each step keeps its own) does not name it.
-    run_bound: bool = False
+    _run_bound: bool = field(default=False, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,9 @@ class ReleaseResolver:
         delimiters: Any = None,
         standing_directives: Optional[tuple[int, Sequence[Mapping[str, Any]]]] = None,
         tags: Optional[Callable[[], Mapping[str,str]]] = None,
+        hold_observation: Optional[Callable[[], Optional[HoldObservation]]] = None,
+        auto_advance: "str | Callable[[], str]" = "on",
+        ramp_steps: Optional[dict[str, int]] = None,
     ):
         self._tags = tags or (lambda: {})
         self.release = release
@@ -170,6 +174,13 @@ class ReleaseResolver:
         #: Directives that outrank the release's own: (generation, directives) — the facade keeps the latest verified
         #: manifest's directives standing across a downgrade.
         self._standing = standing_directives
+        #: 4.2.0: the newest rollout-hold read, kept by the facade's one merge point; a hold-gated plan walks only as far as
+        #: it allows. None: no read (a hold-gated plan serves step 0).
+        self._hold_observation = hold_observation or (lambda: None)
+        #: 4.2.0: the local switch. ``"off"`` serves every experiment's own arm weights and never walks a plan.
+        self._auto_advance = auto_advance
+        #: 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
+        self._ramp_steps = ramp_steps
 
     @property
     def _payload(self) -> Mapping[str, Any]:
@@ -210,7 +221,19 @@ class ReleaseResolver:
         if not experiment:
             return None
         disabled = self.disabled().arms_for(experiment.get("experimentId"))
-        return effective_arms(arms=experiment["arms"], ramp=experiment.get("ramp"), disabled_arms=disabled, now_ms=self._now_ms())
+        step = self.ramp_step(experiment)
+        return effective_arms(arms=experiment["arms"], ramp=experiment.get("ramp"), disabled_arms=disabled, now_ms=self._now_ms(), weight_bps=step.weight_bps)
+
+    def ramp_step(self, experiment: Mapping[str, Any]) -> HeldRampStep:
+        """4.2.0: the plan step this host serves for an experiment now (``held_ramp_step``): the clock's walk, a hold-gated
+        plan's step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once
+        per slot, at its first place, so a clear or a re-hold changes the next run, never one in flight."""
+        memory = self._ramp_steps
+        experiment_id = experiment.get("experimentId")
+        step = held_ramp_step(experiment=experiment, now_ms=self._now_ms(), observation=self._hold_observation(), auto_advance=self._auto_advance() if callable(self._auto_advance) else self._auto_advance, last_index=memory.get(experiment_id) if memory is not None else None)
+        if memory is not None and step.index is not None:
+            memory[experiment_id] = step.index
+        return step
 
     def has_slot(self, tag: str) -> bool:
         """Whether this release holds a servable slot with this tag. Reads no disable and assigns nothing."""

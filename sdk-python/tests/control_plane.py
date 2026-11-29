@@ -1,6 +1,6 @@
 """A fake control plane for SDK tests: an offline root ceremony, a signing
 key, sealed manifests per generation, payloads by hash, an edge pointer —
-served through an ``httpx.MockTransport`` the SDK takes as an option. Signs
+served through the SDK's ``Transport`` (``transport_of`` turns an httpx-style handler into one). Signs
 exactly as the hosted service does (canonical payload bytes, ES256, P1363).
 """
 
@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional
 
 import httpx
 
+from airprompter_agent.core import HttpRequest, HttpResponse, Transport
 from airprompter_agent.core._util import instant, iso_ms, now_ms
 from airprompter_agent.core.protocol.canonical_json import canonical_bytes, sha256_prefixed
 from airprompter_agent.core.protocol import PROTOCOL_VERSION
@@ -21,6 +22,25 @@ from airprompter_agent.core.protocol.trust import generate_p256_jwk, key_thumbpr
 PROTOCOL = PROTOCOL_VERSION
 
 new_key = generate_p256_jwk
+
+
+def transport_of(handler: Any) -> Transport:
+    """The SDK's ``Transport`` over a handler the tests write httpx-style (``httpx.Request -> httpx.Response``, or an
+    ``httpx.BaseTransport``): a timeout raises ``TimeoutError``, any other failure ``ConnectionError``. A redirect is
+    returned as it is: the SDK follows it."""
+    inner = handler if isinstance(handler, httpx.BaseTransport) else httpx.MockTransport(handler)
+
+    def send(request: HttpRequest) -> HttpResponse:
+        try:
+            response = inner.handle_request(httpx.Request(request.method, request.url, headers=dict(request.headers), content=request.content))
+            response.read()
+        except httpx.TimeoutException as error:
+            raise TimeoutError(str(error)) from error
+        except httpx.HTTPError as error:
+            raise ConnectionError(str(error)) from error
+        return HttpResponse(response.status_code, dict(response.headers), response.content)
+
+    return send
 
 
 def root_document(*, root_key: dict, signing_keys: list[dict], environment: str, version: int = 1, expires: str = "2027-12-11T00:00:00Z", purpose: str = "platform") -> dict[str, Any]:
@@ -65,6 +85,10 @@ class FakeControlPlane:
         self.heartbeats: list[dict[str, Any]] = []
         #: S3: the generation a pinned pointer keeps answering with (None: the pointer follows promotions).
         self.pinned_pointer: Optional[int] = None
+        #: 4.2.0: the rollout holds this registry serves (None: none, as a registry before 4.2.0); change them with ``set_holds``.
+        self.holds: Optional[list[dict[str, Any]]] = None
+        #: 4.2.0: which carriers say the holds: the edge pointer's ``holds``, the manifest answer's ``x-agent-holds``.
+        self.holds_carriers: dict[str, bool] = {"pointer": True, "header": True}
         #: S3: whether the heartbeat answer names the origin's generation (an older service does not).
         self.heartbeat_latest_generation = True
         self.heartbeat_interval_seconds = 300
@@ -196,12 +220,21 @@ class FakeControlPlane:
         self.edge_etag += 1
         return manifest
 
+    def set_holds(self, holds: Optional[list[dict[str, Any]]]) -> None:
+        """4.2.0: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves."""
+        self.holds = [dict(hold) for hold in holds] if holds is not None else None
+        self.edge_etag += 1
+
     @property
     def manifest(self) -> Optional[dict[str, Any]]:
         return self._current["manifest"] if self._current else None
 
-    def transport(self) -> httpx.MockTransport:
+    def transport(self) -> Transport:
         """The transport the SDK sees."""
+        return transport_of(self.httpx_transport())
+
+    def httpx_transport(self) -> httpx.MockTransport:
+        """The same plane for a test's own httpx client (an edge fetch the test makes itself)."""
 
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -223,7 +256,8 @@ class FakeControlPlane:
                 etag = f'"edge-{self.edge_etag}"'
                 if request.headers.get("if-none-match") == etag:
                     return httpx.Response(304)
-                return httpx.Response(200, json={"generation": payload["generation"], "releaseDigest": payload["releaseDigest"], "leaseSeconds": payload["leaseSeconds"]}, headers={"etag": etag})
+                pointer_holds = {"holds": self.holds} if self.holds is not None and self.holds_carriers["pointer"] else {}
+                return httpx.Response(200, json={"generation": payload["generation"], "releaseDigest": payload["releaseDigest"], "leaseSeconds": payload["leaseSeconds"], **pointer_holds}, headers={"etag": etag})
             if path.endswith("/root.json"):
                 return httpx.Response(200, json=self.root)
             if auth != f"Bearer {self.api_key}":
@@ -238,7 +272,7 @@ class FakeControlPlane:
                 for key in ("protocol", "instanceId", "sdk", "syncMode", "generation", "applyState", "storageProtection", "catalog", "lease", "spool"):
                     if key not in body:
                         return httpx.Response(400, json={"error": f"heartbeat: missing {key}"})
-                allowed = {"protocol", "capabilities", "registration", "runCounters", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"}
+                allowed = {"protocol", "capabilities", "registration", "runCounters", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "rootRefusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"}
                 for key in body:
                     if key not in allowed:
                         return httpx.Response(400, json={"error": f"heartbeat: unknown {key}"})
@@ -263,6 +297,8 @@ class FakeControlPlane:
                     return httpx.Response(404, json={"error": "Not found"})
                 # The answer names the edge pointer, as the service does (a deployment without an edge omits the header).
                 pointer_header = {"x-agent-edge-pointer-url": self.edge_pointer_url} if self.edge_pointer_url else {}
+                if self.holds is not None and self.holds_carriers["header"]:
+                    pointer_header["x-agent-holds"] = json.dumps(self.holds)
                 if request.headers.get("if-none-match") == self._current["etag"]:
                     return httpx.Response(304, headers={"etag": self._current["etag"], **pointer_header})
                 return httpx.Response(200, content=self._current["bytes"], headers={"etag": self._current["etag"], "x-agent-generation": str(self._current["manifest"]["payload"]["generation"]), "content-type": "application/json", **pointer_header})

@@ -66,7 +66,7 @@ test("the capability registry has one source: capabilities.md equals SUPPORTED_C
   const rows = readFileSync(protocolPath("capabilities.md"), "utf8").split("## Registry")[1]!.split("\n").filter((line) => line.startsWith("|")).slice(2);
   const names = rows.map((row) => row.split("|")[1]!.trim().replaceAll("`", ""));
   assert.deepEqual(names.sort(), [...SUPPORTED_CAPABILITIES].sort());
-  assert.equal(SUPPORTED_CAPABILITIES.size, 0, "3.0.0 ships the registry empty");
+  assert.deepEqual([...SUPPORTED_CAPABILITIES].sort(), ["rollout_hold"], "4.2.0 registers rollout_hold");
 });
 
 const addFormats = createRequire(import.meta.url)("ajv-formats").default as (ajv: Ajv2020) => void;
@@ -114,12 +114,19 @@ test("a live heartbeat is the one schema: the fields older runtimes left out are
   const plane = new FakeControlPlane(scope);
   plane.promote([plane.slot({ tag: "support.reply", text: "Reply" })]);
   const stateDir = mkdtempSync(join(tmpdir(), "ap-wire-"));
-  const ap = await AirPrompterAgent.start({ ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir, root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600 }, fetch: plane.fetch(), tags: { region: "eu" } });
+  const ap = await AirPrompterAgent.start({ ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir, root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" }, fetch: plane.fetch(), tags: { region: "eu" } });
   try {
     const body = ap.heartbeatBody();
     assert.equal(heartbeat(body), true, JSON.stringify(heartbeat.errors));
     assert.deepEqual(body.capabilities, [...SUPPORTED_CAPABILITIES]);
     assert.deepEqual(body.runCounters, { passthrough: {} });
+    // 4.3.0: a root document turned down rides its own member, and the body still validates.
+    plane.root.signed.version = 0;
+    await ap.syncNow();
+    const refused = ap.heartbeatBody();
+    assert.equal((refused.rootRefusal as { reason: string }).reason, "root_rollback");
+    assert.equal(refused.applyState, "active");
+    assert.equal(heartbeat(refused), true, JSON.stringify(heartbeat.errors));
   } finally {
     await ap.stop();
     rmSync(stateDir, { recursive: true, force: true });

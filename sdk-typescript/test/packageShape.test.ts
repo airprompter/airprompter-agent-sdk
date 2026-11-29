@@ -9,8 +9,9 @@
  *      sink from copy A are recognised by copy B (S1's discriminant rule).
  *   3. `/runtime` alone renders and assigns over a bundle the customer loads:
  *      no store, no daemon, no network.
- *   4. The exports map and the root's names are exactly what is pinned here,
- *      and the tarball carries each declared subpath and nothing past it.
+ *   4. The exports map is exactly what is pinned here, each layer's subpath is
+ *      its curated entry (the names: `test/publicSurface.test.ts`), and the
+ *      tarball carries each declared subpath and nothing past it.
  *   5. Every package publishes under its size budget, the packages carry one
  *      version with the SDK as an exact-pinned peer, and `SDK_VERSION` is that
  *      version. No removed package name is left anywhere in the repository.
@@ -18,7 +19,8 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
@@ -37,14 +39,15 @@ const root = process.cwd();
 const scope = { organizationId: "org_1", agentId: "agt_split", target: "prod" as const };
 const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"] as const;
 const PACKAGES = ["sdk", ...SATELLITES] as const;
-const SUBPATHS = [".", "./core", "./sync", "./runtime", "./telemetry", "./testing", "./frameworks/contract", "./frameworks/openai", "./frameworks/anthropic", "./frameworks/ai-sdk", "./frameworks/langchain", "./frameworks/steps"];
+const SUBPATHS = [".", "./core", "./sync", "./runtime", "./telemetry", "./testing", "./frameworks/contract", "./frameworks/openai", "./frameworks/anthropic", "./frameworks/ai-sdk", "./frameworks/langchain", "./frameworks/langgraph", "./frameworks/mastra", "./frameworks/steps"];
 /** Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this number on purpose. */
-const AGENT_TS_LINES = 2461;
-type Manifest = { name: string; version: string; private?: boolean; dependencies?: Record<string, string>; peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, { optional?: boolean }>; devDependencies?: Record<string, string>; exports: Record<string, { types: string; import: string; require: string }>; typesVersions: Record<string, Record<string, string[]>>; airprompter: { sizeBudgetBytes: number | Record<string, number> } };
+const AGENT_TS_LINES = 2581;
+type Manifest = { name: string; version: string; private?: boolean; dependencies?: Record<string, string>; peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, { optional?: boolean }>; devDependencies?: Record<string, string>; exports: Record<string, { import: { types: string; default: string }; require: { types: string; default: string } }>; typesVersions: Record<string, Record<string, string[]>>; airprompter: { sizeBudgetBytes: number | Record<string, number> } };
 const manifestOf = (name: string): Manifest => JSON.parse(readFileSync(join(root, "packages", name, "package.json"), "utf8")) as Manifest;
 
 function ensureBuilt(): void {
-  if (!existsSync(join(root, "packages", "sdk", "dist", "esm", "index.js"))) execFileSync(process.execPath, [join(root, "scripts", "build.mjs")], { stdio: "ignore" });
+  // The last file the build writes, the same sentinel as test/publicSurface.test.ts: a half-built dist rebuilds.
+  if (!existsSync(join(root, "packages", "datastore-redis", "dist", "cjs", "index.d.ts"))) execFileSync(process.execPath, [join(root, "scripts", "build.mjs")], { stdio: "ignore" });
 }
 
 function lint(args: string[] = []): { status: number | null; stdout: string; stderr: string } {
@@ -272,29 +275,25 @@ test("the runtime walks the protocol's ramp vectors over a bundle release — ev
   }
 });
 
-test("the exports map, the type map and the root's names are exactly these; nothing past a subpath resolves", async () => {
+test("the exports map and the type map are exactly these, each layer's subpath is its curated entry, and nothing past a subpath resolves", () => {
   const sdk = manifestOf("sdk");
   assert.deepEqual(Object.keys(sdk.exports), SUBPATHS, "the SDK's exports map");
   for (const [subpath, entry] of Object.entries(sdk.exports)) {
-    assert.deepEqual(Object.keys(entry), ["types", "import", "require"], `${subpath}: types first, then both module systems`);
-    if (subpath !== ".") assert.deepEqual(sdk.typesVersions["*"]![subpath.slice(2)], [entry.types.slice(2)], `${subpath}: a consumer that reads no exports map still finds the types`);
+    assert.deepEqual(Object.keys(entry), ["import", "require"], `${subpath}: one entry per module system`);
+    for (const condition of [entry.import, entry.require]) assert.deepEqual(Object.keys(condition), ["types", "default"], `${subpath}: types first, then the module`);
+    if (subpath !== ".") assert.deepEqual(sdk.typesVersions["*"]![subpath.slice(2)], [entry.import.types.slice(2)], `${subpath}: a consumer that reads no exports map still finds the types`);
   }
   assert.deepEqual(Object.keys(sdk.typesVersions["*"]!).sort(), SUBPATHS.slice(1).map((subpath) => subpath.slice(2)).sort());
+  // A layer's subpath is its curated entry, never the barrel the other layers import (test/publicSurface.test.ts pins the names).
+  for (const layer of ["core", "sync", "runtime", "telemetry"]) assert.equal(sdk.exports[`./${layer}`]!.import.default, `./dist/esm/${layer}/public.js`, `./${layer} is the curated entry`);
   assert.deepEqual(Object.keys(manifestOf("agent-otel").exports), ["./exporter"], "the exporter is the first subpath; a processor or baggage subpath adds to it");
-  const surface = (await import("../packages/sdk/src/index.js")) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(surface).sort(), ["AgentStartError", "AirPrompterAgent", "PROTOCOL_VERSION", "RenderRefusedError", "SDK_NAME", "SDK_VERSION", "VENDORED_BUNDLE_EXPIRY_WARNING_DAYS", "healthzOf", "healthzResponse", "isAgentStartError"], "the root is the agent and its results; everything else is a subpath");
-  const index = readFileSync(join(root, "packages", "sdk", "src", "index.ts"), "utf8");
-  assert.doesNotMatch(index, /^export \*/m, "no star export: a layer's new name is not public by accident");
-  assert.doesNotMatch(index, /^export \{[^}]*\btype\s/m, "no inline `export { type X }`: the type pin below reads `export type { … }` only");
-  const typeNames = [...index.matchAll(/^export type \{([^}]*)\}/gm)].flatMap((match) => match[1]!.split(",").map((name) => name.trim())).filter(Boolean).sort();
-  // The run types are on the root too (AIR-2242): an adapter and `ap.run` need them beside the agent.
-  assert.deepEqual(typeNames, ["AgentRampStatus", "AgentRuntime", "AgentStatus", "BundleOutcome", "DatastoreStatus", "Healthz", "HeartbeatSdkName", "HydrateOutcome", "ModelCallRecord", "ModelResolver", "Placement", "ReleaseChange", "ReleaseSource", "Rendered", "RunInput", "RunRefEntry", "RunReport", "RunSession", "SpoolReport", "StartOptions", "SyncMode", "TelemetryPlacement", "TokenUsage", "ToolCallRecord", "UnavailableReason"], "the root's type names are a promise too");
   ensureBuilt();
   const resolve = (spec: string) => spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(spec)});`], { cwd: root, encoding: "utf8" });
   assert.equal(resolve("@airprompter/agent-sdk/core").status, 0, "a declared subpath resolves");
   const past = resolve("@airprompter/agent-sdk/dist/esm/core/protocol/trust.js");
   assert.notEqual(past.status, 0, "a path past the exports map does not resolve");
   assert.match(past.stderr, /ERR_PACKAGE_PATH_NOT_EXPORTED/);
+  assert.match(resolve("@airprompter/agent-sdk/core/index.js").stderr, /ERR_PACKAGE_PATH_NOT_EXPORTED/, "the layer's barrel is no subpath");
 });
 
 test("the tarball carries every declared subpath in both module systems, and speaks the protocol this repository is at", () => {
@@ -303,7 +302,7 @@ test("the tarball carries every declared subpath in both module systems, and spe
   const packed = JSON.parse(execFileSync(npm, ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: join(root, "packages", "sdk"), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], shell: process.platform === "win32" })) as Record<string, { files: Array<{ path: string }> }>;
   // npm 11 prints an array of one; npm 12 prints an object keyed by package name.
   const files = new Set(Object.values(packed)[0]!.files.map((file) => file.path));
-  for (const [subpath, entry] of Object.entries(manifestOf("sdk").exports)) for (const target of Object.values(entry)) assert.ok(files.has(target.slice(2)), `${subpath}: the tarball carries ${target}`);
+  for (const [subpath, entry] of Object.entries(manifestOf("sdk").exports)) for (const target of [entry.import.types, entry.import.default, entry.require.types, entry.require.default]) assert.ok(files.has(target.slice(2)), `${subpath}: the tarball carries ${target}`);
   assert.ok(files.has("LICENSE") && files.has("README.md"), "the tarball carries its licence and README");
   const stray = [...files].filter((path) => !/^(dist\/|LICENSE$|README\.md$|package\.json$)/.test(path));
   assert.deepEqual(stray, [], "only the build, the licence and the README");
@@ -311,7 +310,7 @@ test("the tarball carries every declared subpath in both module systems, and spe
   assert.ok(version.includes(`PROTOCOL_VERSION = "${readFileSync(join(root, "..", "protocol", "VERSION"), "utf8").trim()}"`), "the build carries protocol/VERSION");
 });
 
-test("every package carries one version and SDK_VERSION is it; satellites peer on the SDK, exact-pinned; every subpath publishes under its budget", () => {
+test("every package carries one version and SDK_VERSION is it; satellites peer on the SDK (exactly on a candidate, ^ after); every subpath publishes under its budget", () => {
   const manifests = Object.fromEntries(PACKAGES.map((name) => [name, manifestOf(name)]));
   const versions = new Set(PACKAGES.map((name) => manifests[name]!.version));
   assert.equal(versions.size, 1, "one version");
@@ -321,23 +320,25 @@ test("every package carries one version and SDK_VERSION is it; satellites peer o
   assert.equal(SDK_VERSION, version, "SDK_VERSION is written from packages/sdk/package.json");
   assert.equal(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, version, "the workspace root moves with the packages");
   const cli = JSON.parse(readFileSync(join(root, "..", "cli", "package.json"), "utf8")) as Manifest;
-  assert.equal(cli.version, version, "the CLI is on the release candidate too");
+  // A candidate moves the CLI with it; from 1.0.0 the CLI may ship a patch of its own, so only a candidate pins it.
+  if (version.includes("-")) assert.equal(cli.version, version, "the CLI is on the release candidate too");
+  else assert.ok(!cli.version.includes("-"), "a final SDK leaves no CLI on a candidate (version-lockstep --set moved it)");
   assert.equal(cli.private, true, "the CLI ships as signed executables, never on npm");
   assert.deepEqual(manifests.sdk!.dependencies ?? {}, {}, "the SDK has no runtime dependency");
   const peers = manifests.sdk!.peerDependencies ?? {};
-  assert.deepEqual(Object.keys(peers).sort(), ["@anthropic-ai/sdk", "@langchain/core", "ai", "langchain", "openai", "zod"]);
+  assert.deepEqual(Object.keys(peers).sort(), ["@anthropic-ai/sdk", "@langchain/core", "@mastra/core", "ai", "langchain", "openai", "zod"]);
   for (const peer of Object.keys(peers)) assert.equal(manifests.sdk!.peerDependenciesMeta?.[peer]?.optional, true, `${peer} is an optional peer`);
   for (const name of SATELLITES) {
     const manifest = manifests[name]!;
     assert.equal(manifest.name, `@airprompter/${name}`);
     assert.deepEqual(manifest.dependencies ?? {}, {}, `${name} has no dependency: an app never installs a second SDK copy`);
-    assert.equal(manifest.peerDependencies?.["@airprompter/agent-sdk"], version, `${name} peers on the SDK at the lockstep version`);
+    assert.equal(manifest.peerDependencies?.["@airprompter/agent-sdk"], version.includes("-") ? version : `^${version}`, `${name} peers on the SDK: exactly on a candidate, from the version on after (a 1.1.0 SDK beside a 1.0.0 datastore)`);
     assert.equal(manifest.devDependencies?.["@airprompter/agent-sdk"], version, `${name} builds against the workspace SDK`);
     assert.deepEqual(Object.keys(manifest.peerDependencies ?? {}).sort(), name === "datastore-s3" ? ["@airprompter/agent-sdk", "@aws-sdk/client-s3"] : ["@airprompter/agent-sdk"], `${name}: the client library is the application's`);
   }
   ensureBuilt();
   const sizes = JSON.parse(execFileSync(process.execPath, [join(root, "scripts", "size-budget.mjs"), "--json"], { encoding: "utf8" })) as Record<string, { bytes: number; budget: number }>;
-  assert.deepEqual(Object.keys(sizes).sort(), ["agent-otel", "datastore-postgres", "datastore-redis", "datastore-s3", "sdk", "sdk/core", "sdk/frameworks/ai-sdk", "sdk/frameworks/anthropic", "sdk/frameworks/contract", "sdk/frameworks/langchain", "sdk/frameworks/openai", "sdk/frameworks/steps", "sdk/runtime", "sdk/sync", "sdk/telemetry", "sdk/testing"]);
+  assert.deepEqual(Object.keys(sizes).sort(), ["agent-otel", "datastore-postgres", "datastore-redis", "datastore-s3", "sdk", "sdk/core", "sdk/frameworks/ai-sdk", "sdk/frameworks/anthropic", "sdk/frameworks/contract", "sdk/frameworks/langchain", "sdk/frameworks/langgraph", "sdk/frameworks/mastra", "sdk/frameworks/openai", "sdk/frameworks/steps", "sdk/runtime", "sdk/sync", "sdk/telemetry", "sdk/testing"]);
   for (const [name, { bytes, budget }] of Object.entries(sizes)) {
     assert.ok(bytes > 0, `${name} built`);
     assert.ok(bytes <= budget, `${name}: ${bytes} bytes over its ${budget}-byte budget`);
@@ -351,13 +352,81 @@ test("every package carries one version and SDK_VERSION is it; satellites peer o
   for (const name of ["sdk", "agent-otel"]) assert.ok(dockerfile.includes(`COPY sdk-typescript/packages/${name}/src sdk-typescript/packages/${name}/src`), `deploy/docker/Dockerfile copies packages/${name}/src`);
 });
 
-test("every install line in the README pins the current version, so a version bump fails here until the docs follow", () => {
+test("every install line in the READMEs pins the current version, the npm pages included, so a version bump fails here until the docs follow", () => {
   const version = manifestOf("sdk").version;
-  const lines = readFileSync(join(root, "README.md"), "utf8").split("\n").filter((line) => /\bnpm install\b/.test(line) && line.includes("@airprompter/"));
-  assert.ok(lines.some((line) => line.includes(`@airprompter/agent-sdk@${version}`)), `the README installs @airprompter/agent-sdk@${version}`);
-  for (const line of lines) {
-    assert.match(line, /--save-exact/, `an exact pin: npm's default range matches later candidates: ${line}`);
-    for (const [spec] of line.matchAll(/@airprompter\/[a-z0-9-]+(@[^\s`]*)?/g)) assert.ok(spec.endsWith(`@${version}`), `${spec} is not pinned to ${version}`);
+  for (const page of [join(root, "README.md"), ...PACKAGES.map((name) => join(root, "packages", name, "README.md"))]) {
+    const lines = readFileSync(page, "utf8").split("\n").filter((line) => /\bnpm install\b/.test(line) && line.includes("@airprompter/"));
+    assert.ok(lines.some((line) => line.includes(`@airprompter/agent-sdk@${version}`)), `${page} installs @airprompter/agent-sdk@${version}`);
+    for (const line of lines) {
+      assert.match(line, /--save-exact/, `an exact pin: npm's default range matches later candidates: ${line}`);
+      for (const [spec] of line.matchAll(/@airprompter\/[a-z0-9-]+(@[^\s`]*)?/g)) assert.ok(spec.endsWith(`@${version}`), `${page}: ${spec} is not pinned to ${version}`);
+    }
+  }
+});
+
+test("version-lockstep --set: a candidate pins exactly and keeps its advice; a final version peers with ^, drops the advice, and frees the CLI", () => {
+  // A copy of what the tool reads and writes, so the test changes nothing here, whatever version this tree is at.
+  const scratch = mkdtempSync(join(tmpdir(), "ap-lockstep-"));
+  const copy = (path: string) => {
+    mkdirSync(dirname(join(scratch, path)), { recursive: true });
+    writeFileSync(join(scratch, path), readFileSync(join(root, "..", path)));
+  };
+  try {
+    for (const path of ["README.md", "protocol/VERSION", "cli/package.json", "cli/package-lock.json", "sdk-typescript/package.json", "sdk-typescript/README.md", "sdk-typescript/scripts/version-lockstep.mjs", "sdk-typescript/scripts/build.mjs", "sdk-typescript/packages/sdk/src/core/protocol/version.ts"]) copy(path);
+    for (const name of PACKAGES) for (const file of ["package.json", "README.md"]) copy(`sdk-typescript/packages/${name}/${file}`);
+    for (const example of readdirSync(join(root, "..", "examples"))) if (existsSync(join(root, "..", "examples", example, "package.json"))) copy(`examples/${example}/package.json`);
+    const lockstep = (...args: string[]) => spawnSync(process.execPath, [join(scratch, "sdk-typescript", "scripts", "version-lockstep.mjs"), ...args], { encoding: "utf8" });
+    const at = (path: string) => readFileSync(join(scratch, path), "utf8");
+    const pages = ["README.md", "sdk-typescript/README.md", ...PACKAGES.map((name) => `sdk-typescript/packages/${name}/README.md`)];
+    const peerOf = (name: string) => (JSON.parse(at(`sdk-typescript/packages/${name}/package.json`)) as Manifest).peerDependencies?.["@airprompter/agent-sdk"];
+    const cliVersion = () => (JSON.parse(at("cli/package.json")) as Manifest).version;
+    // From whatever this tree is, to a candidate: the advice stays, the peers are exact, the CLI moves with it.
+    writeFileSync(join(scratch, "cli", "package.json"), JSON.stringify({ ...JSON.parse(at("cli/package.json")), version: manifestOf("sdk").version }));
+    const blocks = (page: string) => at(page).split("<!-- release-candidate -->").length - 1;
+    const before = pages.map(blocks);
+    assert.equal(lockstep("--set", "1.0.0-rc.99").status, 0);
+    // On a candidate tree (every rc) the advice is there and stays; a final tree has none to keep.
+    assert.deepEqual(pages.map(blocks), before, "a candidate keeps the advice it has");
+    writeFileSync(join(scratch, "README.md"), at("README.md") + "\nNeighbours: 1.0.0-rc.990, 11.0.0-rc.99, 1.0.0-rc.99.1\n");
+    if (manifestOf("sdk").version.includes("-")) assert.ok(before.every((count) => count > 0), "every README on a candidate carries the candidate's advice");
+    for (const page of pages) assert.ok(at(page).includes("1.0.0-rc.99"), `${page} names the candidate`);
+    for (const name of SATELLITES) assert.equal(peerOf(name), "1.0.0-rc.99", `${name}: exact on a candidate`);
+    assert.equal(cliVersion(), "1.0.0-rc.99", "the CLI moves with a candidate");
+    // To 1.0.0: what AIR-2245 runs.
+    const set = lockstep("--set", "1.0.0");
+    assert.equal(set.status, 0, set.stderr);
+    for (const name of SATELLITES) {
+      assert.equal(peerOf(name), "^1.0.0", `${name}: a final version peers from itself on`);
+      assert.equal((JSON.parse(at(`sdk-typescript/packages/${name}/package.json`)) as Manifest).devDependencies?.["@airprompter/agent-sdk"], "1.0.0", `${name}: the workspace link stays exact`);
+    }
+    for (const page of pages) {
+      const text = at(page).replace("Neighbours: 1.0.0-rc.990, 11.0.0-rc.99, 1.0.0-rc.99.1", "");
+      assert.ok(!text.includes("release-candidate") && text.includes("1.0.0") && !text.includes("rc.99"), `${page}: 1.0.0, without the candidate's advice`);
+    }
+    assert.equal(cliVersion(), "1.0.0");
+    const lock = JSON.parse(at("cli/package-lock.json")) as { version: string; packages: Record<string, { version?: string }> };
+    assert.deepEqual([lock.version, lock.packages[""]?.version], ["1.0.0", "1.0.0"], "the CLI's lockfile moves with it, both fields");
+    assert.equal(lockstep().status, 0, "the check passes on what --set wrote");
+    assert.ok(at("README.md").includes("Neighbours: 1.0.0-rc.990, 11.0.0-rc.99, 1.0.0-rc.99.1"), "--set moves the version as a whole token only");
+    // A page --set missed still says the candidate, and "1.0.0" inside "1.0.0-rc.99" does not count as naming 1.0.0.
+    const missed = "sdk-typescript/packages/datastore-s3/README.md";
+    const good = at(missed);
+    writeFileSync(join(scratch, missed), good.split("@1.0.0").join("@1.0.0-rc.99"));
+    assert.match(lockstep().stderr, /datastore-s3[\\/]README\.md does not name 1\.0\.0/);
+    writeFileSync(join(scratch, missed), good);
+    // After 1.0.0 the CLI is released on its own: an SDK patch leaves it where it is, even at the same version.
+    assert.equal(lockstep("--set", "1.0.2").status, 0);
+    assert.equal(cliVersion(), "1.0.0", "--set leaves a CLI released on its own");
+    // A CLI patch of its own, then the next candidate: the candidate ties them again.
+    writeFileSync(join(scratch, "cli", "package.json"), JSON.stringify({ ...JSON.parse(at("cli/package.json")), version: "1.0.3" }));
+    assert.equal(lockstep("--set", "1.1.0-rc.0").status, 0);
+    assert.equal(cliVersion(), "1.1.0-rc.0", "a candidate moves the CLI with it");
+    assert.equal(lockstep("--set", "1.0.2").status, 0);
+    assert.equal(peerOf("datastore-s3"), "^1.0.2");
+    writeFileSync(join(scratch, "sdk-typescript", "README.md"), at("sdk-typescript/README.md") + "<!-- release-candidate -->x<!-- /release-candidate -->\n");
+    assert.match(lockstep().stderr, /a release-candidate block on 1\.0\.2/, "a final version refuses a candidate's advice");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 

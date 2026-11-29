@@ -1,5 +1,5 @@
 /**
- * `@airprompter/agent-sdk/core`: the pure half of the SDK: the protocol
+ * The core layer's barrel, what the layers above import (the subpath `@airprompter/agent-sdk/core` is the curated `./public.ts`): the pure half of the SDK: the protocol
  * (types, trust chain, canonical JSON, arm assignment and the ramp walk),
  * rendering, output checks, golden sets, the judge, bundle reading, the
  * telemetry row schemas, the control-plane HTTP client, the port
@@ -29,8 +29,13 @@ export { fsFailureCode } from "./protocol/ports.js";
 export { nodeFs, systemClock } from "./ports/node.js";
 export { canonicalJson, canonicalBytes, sha256Prefixed, CanonicalJsonError } from "./protocol/canonicalJson.js";
 export { assignArm, subjectHash, bucketFromHash, armForBucket, validateArms, validateRamp, rampWeightsAt, effectiveArms, isAssignmentError, orderedSteps, capabilitiesImplemented, servableExperiments, servableOverrides, frozenExperiment, servableSlots, AssignmentError, StepError, ASSIGNMENT_MODULUS, RAMP_MIN_STEP_MS, RAMP_MAX_STEPS } from "./protocol/assignment.js";
+export { liveRampStep, heldRampStep, parseRolloutHolds, newerHoldObservation, datastoreHoldObservation } from "./protocol/liveRampStep.js";
+export type { AutoAdvance, HeldRampStep } from "./protocol/liveRampStep.js";
 export { keyThumbprint, publicJwkOf, signBytes, verifyBytes, trustedRootFromPinnedKey, verifyRootMetadata, verifyManifest, referencedPayloads, slotHashes, optionalPayloads, carriedPayloads, releaseDigest, releaseDigestInput, instant } from "./protocol/trust.js";
 export type { Verdict, VerifyManifestInput } from "./protocol/trust.js";
+export { HOSTED_ROOTS, hostedEnvironmentOfRoot } from "./protocol/hostedRoots.js";
+export type { AssignmentRefusal } from "./protocol/assignment.js";
+export type { CanonicalJsonRefusal } from "./protocol/canonicalJson.js";
 
 export { renderTemplate, placeholdersOf, defaultOf, xmlDelimiters, MissingVariableError, UnknownVariableError } from "./render/template.js";
 export type { Delimiters, RenderInput } from "./render/template.js";
@@ -50,7 +55,7 @@ export type { BundleReleaseInput, BundleReleaseRefusal } from "./release/bundleR
 export { diffReleases } from "./release/diff.js";
 export type { ReleaseSlotDiff, ReleaseSnapshot, SlotReleaseChange, SlotReleaseState } from "./release/diff.js";
 
-export { SyncClient } from "./control/client.js";
+export { SyncClient, holdsHeader } from "./control/client.js";
 export type { ControlPlaneRefusal, FetchLike, ManifestFetch, SyncClientOptions } from "./control/client.js";
 
 export { LATENCY_BUCKET_EDGES_MS, STEP_BOUNDS, SLOT_TAG, WINDOW_STATUSES, STEP_STATUSES, USAGE_SOURCES, ERROR_CLASSES, countOf, latencyBucketIndex, minuteOf, epochMinute, stepName, validStepName } from "./telemetry/rows.js";

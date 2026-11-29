@@ -15,7 +15,7 @@ coroutine-function sources. Neither holds the agent's lock while a source runs.
 Example::
 
     ap = AirPrompterAgent.start(organization_id="org_…", agent_id="agt_…", target="prod", api_key=os.environ["AIRPROMPTER_AGENT_KEY"],
-                                root={"pinned": PINNED_ROOT_JWK},
+                                root={"pinned": PINNED_ROOT_JWK},   # AirPrompter's production root: its root.json is read from api.airprompter.com
                                 variables={"customer_tier": {"resolve": lambda ctx: crm.tier_of(ctx.subject), "trust": "operator"}})
     rendered = ap.prompt("support.triage", subject=customer_id).render(ticket=ticket_text)   # customer_tier looked up only if this version uses it
     ap.status().variables                                                                    # {"sources": ["customer_tier"], "unsourced": []}
@@ -42,15 +42,13 @@ import threading
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, TypeVar, Union
 
-import httpx
-
-from airprompter_agent.core import instant
+from airprompter_agent.core import ERROR_CLASSES, instant
 from airprompter_agent.core._util import iso_ms, now_ms, random_id
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
-from airprompter_agent.core import ramp_weights_at, servable_experiments, servable_slots
+from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_slots
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
-from airprompter_agent.core import AGENT_ID, TARGET_SLUG, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
+from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
 from airprompter_agent.core import RunRefFacts, mint_run_ref, parse_run_ref, run_ref_key_from
@@ -64,11 +62,12 @@ from airprompter_agent.sync import HydrationPlan, ReleaseDatastore, ReleaseKey, 
 from airprompter_agent.sync import required_models_missing
 from airprompter_agent.telemetry import GrantDecision, SpoolUploader, UploadGrant, post_segment
 from airprompter_agent.core import SyncClient
+from airprompter_agent.core import HttpRequest, Transport, require_transport, send_once
 from airprompter_agent.sync import jittered_delay_ms, sync_once
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
 from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_prompt
-from airprompter_agent.runtime import PendingObservation, ObserveTarget, observe_call, observe_call_async
+from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
 from airprompter_agent.runtime import DEFAULT_RUN_IDLE_TIMEOUT_MS, Run, RunInput, RunRegistry, RunScope, RunSession, new_subject
@@ -84,6 +83,8 @@ from airprompter_agent.core import PROTOCOL_VERSION  # noqa: E402
 VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30
 _USER_AGENT = f"{SDK_NAME}/{SDK_VERSION}"
 _REFUSAL_WORD = re.compile(r"^[a-z_]+$")
+#: R1–R5's refusals, the only codes a heartbeat's ``rootRefusal`` carries (4.3.0).
+_ROOT_REFUSALS = frozenset({"root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"})
 
 T = TypeVar("T")
 
@@ -97,12 +98,53 @@ class SyncOptions:
     mode: str = "resident"
     poll_seconds: float = 30
     edge_pointer_url: Optional[str] = None
+    #: Where the root document (the signing keys under the pinned root) is read. With ``root["pinned"]`` one of
+    #: AirPrompter's hosted roots it defaults to that environment's (``https://api.airprompter.com/roots/prod/root.json``,
+    #: ``https://api.airprompter.dev/roots/dev/root.json``); any other pinned root has no default, and a runtime that
+    #: syncs refuses to start without one. What it serves is trusted only if it verifies against the pinned key.
     root_url: Optional[str] = None
 
 
 #: The environment variable that names the spool folder when ``telemetry.spool_dir`` does not (``protocol/daemon.md``).
 SPOOL_DIR_ENV = "AIRPROMPTER_SPOOL_DIR"
 
+
+#: Where each hosted environment's API serves its root document (``GET <api>/roots/<environment>/root.json``).
+_HOSTED_ROOT_URLS = {"dev": "https://api.airprompter.dev/roots/dev/root.json", "prod": "https://api.airprompter.com/roots/prod/root.json"}
+
+
+def _hosted_environment(root: Mapping[str, Any]) -> str:
+    """The hosted environment a pinned root is scoped to: ``root["hosted_environment"]``, default ``prod``."""
+    named = root.get("hosted_environment")
+    return named if named is not None else "prod"
+
+
+def _root_url_for(root: Mapping[str, Any], sync: SyncOptions, *, api_key: Optional[str], base_url: Optional[str], vendored: bool) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Where this runtime reads its root document (the signing keys under the pinned root), decided at start before
+    anything opens: ``(url, default_for, missing)``. An explicit ``sync.root_url`` wins. A runtime that never syncs, or
+    holds a full root document, needs none. A pin that is AirPrompter's root for the environment named reads that
+    environment's. Any other pin has no default: a syncing runtime refuses to start, unless a vendored bundle or the
+    datastore hands it the keys (then ``missing`` says so). The URL only says where to look: what it serves is used only
+    if it verifies against the pin."""
+    if sync.root_url:
+        return (sync.root_url, None, None)
+    if "pinned" not in root or not api_key or sync.mode == "offline":
+        return (None, None, None)
+    environment = _hosted_environment(root)
+    named = hosted_environment_of_root(root["pinned"])
+    url = _HOSTED_ROOT_URLS.get(environment) if named == environment else None
+    if url:
+        return (url, environment, None)
+    if named is not None:
+        default = " (the default)" if root.get("hosted_environment") is None else ""
+        raise AgentStartError("invalid_options", f'root["pinned"] is AirPrompter\'s {named} root, but root["hosted_environment"] is "{environment}"{default}. Add "hosted_environment": "{named}" to root, or pin the {environment} root.')
+    # Named back without any user:password the caller put in it: this sentence reaches logs.
+    base = re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", r"\1", base_url, flags=re.I).rstrip("/") if base_url else ""
+    service = f" For the service at {base} that is usually {base}/roots/{environment}/root.json." if base else ""
+    missing = f'root["pinned"] is not one of AirPrompter\'s hosted roots, so the SDK cannot know where its root document is, and without it this runtime cannot learn the keys that sign your releases. Add sync={{"root_url": "https://<your service>/roots/{environment}/root.json"}}, the root document of the service that signs them.{service}'
+    if vendored:
+        return (None, None, f"{missing} Until then only the keys this host's bundle or datastore carries verify: a release signed after a key rotation is refused.")
+    raise AgentStartError("invalid_options", missing)
 
 @dataclass
 class StagedRelease:
@@ -217,6 +259,10 @@ class AgentStatus:
     next_sync_at: Optional[str]
     #: T34: the last golden-set run before activation — counts only; None until one ran.
     golden: Optional[dict[str, Any]] = None
+    #: 4.3.0: a root document this host turned down since it last accepted one or started — ``{"reason", "at"}``, the
+    #: reason the latest, ``at`` when that reason was first refused. The release in hand keeps serving: it never makes
+    #: ``apply_state`` "refused", and ``last_refusal`` is only ever a release's.
+    root_refusal: Optional[dict[str, str]] = None
     #: S4: the apply policy in force and where it comes from — {"effective", "source": local|pinned|operator|manifest, "manifestSaid"}.
     apply_policy: dict[str, Any] = field(default_factory=lambda: {"effective": "auto", "source": "manifest", "manifestSaid": None})
     #: S5: this process's own uploader; None when a live telemetry daemon, a memory sink or ``upload=False`` owns the spool.
@@ -524,10 +570,20 @@ class AirPrompterAgent:
         self._change_listeners: list[Callable[[ReleaseChange], None]] = []
         self._etag: Optional[str] = None
         self._edge_etag: Optional[str] = None
+        #: 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's
+        #: ``x-agent-holds`` (read at the answer's time), the datastore edge record (read at its ``holdsFetchedAt``).
+        #: ``_observe_holds`` is the one place it changes; the resolver only reads it.
+        self._hold_observation: Optional[HoldObservation] = None
+        #: The holds of the edge pointer last fetched: a pointer 304 re-reads them.
+        self._edge_holds: Optional[list[RolloutHold]] = None
+        #: 4.2.0: the step last computed per hold-gated experiment; outlives each resolver.
+        self._ramp_steps: dict[str, int] = {}
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
         self._last_refusal: Optional[str] = None
+        #: 4.3.0: the root document refusal the heartbeat reports as ``rootRefusal``; cleared when a root is accepted.
+        self._root_refusal: Optional[dict[str, str]] = None
         # T15: the required models the last model_unavailable refusal named; empty once a release activates.
         self._unavailable_models: list[str] = []
         self._staged_manifest: Optional[Mapping[str, Any]] = None
@@ -598,6 +654,11 @@ class AirPrompterAgent:
         self._sink: SpoolSink = self._directory_sink if self._directory_sink is not None else MemorySink({"instanceId": own_instance_id}, self._telemetry.buffer_bytes or 256 * 1024)
         self.spool = SpoolWriter(self._sink, WriterIdentity(own_instance_id, self._telemetry.instance_class or ("ephemeral" if serverless else "resident"), _USER_AGENT))
         self._client: Optional[SyncClient] = None
+        #: Where the root document is read: sync.root_url, else the hosted default for the pinned root, else nowhere. Set once, at start.
+        self._root_url: Optional[str] = None
+        #: The ETag of the root document last ACCEPTED: a refused one is read again in full on the next pass, never 304'd away.
+        self._root_etag: Optional[str] = None
+        self._root_fetched: Optional[tuple[Any, Optional[str]]] = None
         if options.get("api_key") and self._sync_options.mode != "offline":
             self._client = SyncClient(base_url=options.get("base_url") or "https://api.airprompter.com", agent_id=options["agent_id"], target=options["target"], api_key=options["api_key"], transport=options.get("transport"), user_agent=_USER_AGENT)
 
@@ -630,13 +691,14 @@ class AirPrompterAgent:
         delimiters: Optional[Delimiters] = None,
         telemetry: Optional[Union[TelemetryOptions, Mapping[str, Any]]] = None,
         now: Optional[Callable[[], float]] = None,
-        transport: Optional[httpx.BaseTransport] = None,
+        transport: Optional[Transport] = None,
         random: Optional[Callable[[], float]] = None,
         logger: Optional[Callable[[dict[str, Any]], None]] = None,
         variables: Optional[Mapping[str, VariableSourceInput]] = None,
         tags: Optional[Mapping[str,str]] = None,
         prompt_labels: Optional[Mapping[str,str]] = None,
         run_idle_timeout_ms: Optional[float] = None,
+        auto_advance: str = "on",
     ) -> "AirPrompterAgent":
         """``root`` is ``{"pinned": <P-256 public JWK>}`` for this environment, or a full root document (from the bundle or a previous accept).
         ``api_key`` absent means offline: serve the store or the vendored bundle, never call home.
@@ -650,6 +712,11 @@ class AirPrompterAgent:
         version's text uses and the call site did not pass. ``ap.variables.provide()`` adds more after start.
         ``run_idle_timeout_ms`` (default 15 minutes) ends a run with no ``place`` or record for that long. A run resumed
         after that, or on another host, counts as a second run on the same arm.
+        ``auto_advance`` (4.2.0, automatic dial-up): ``"on"`` (the default) walks a hold-gated plan only as far as the
+        rollout hold AirPrompter clears (by a person's click or its evidence check), and any other plan on the clock.
+        ``"off"`` never walks further: each experiment stays on the step this process last served for it, or serves the
+        arm weights its signed manifest states (the step AirPrompter sealed) when it never served one, so only a new
+        generation moves it on. ``ap.set_auto_advance()`` flips it while running; a retreat (``disable``) still lands.
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -657,6 +724,8 @@ class AirPrompterAgent:
             raise AgentStartError("invalid_options", "target must be a lowercase slug: a letter, then up to 31 letters, digits or hyphens")
         if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
             raise AgentStartError("invalid_options", "agent_id must be an agent id: a letter or digit, then up to 127 letters, digits, dots, underscores, colons or hyphens")
+        if auto_advance not in ("on", "off"):
+            raise AgentStartError("invalid_options", f'auto_advance is "on" or "off" (got {auto_advance!r})')
         sync_options = _coerce(SyncOptions, sync)
         options: dict[str, Any] = {
             "tags": tags,
@@ -684,15 +753,18 @@ class AirPrompterAgent:
             "delimiters": delimiters,
             "telemetry": _coerce(TelemetryOptions, telemetry),
             "now": now,
-            "transport": transport,
+            "transport": require_transport(transport),
             "random": random,
             "logger": logger,
             "variables": variables,
             "run_idle_timeout_ms": run_idle_timeout_ms,
+            "auto_advance": auto_advance,
         }
+        # Where the signing keys are learned, before anything opens: a syncing runtime that could never verify refuses here.
+        root_url, default_for, missing = _root_url_for(root, sync_options, api_key=api_key, base_url=base_url, vendored=vendored_bundle is not None or datastore is not None)
         resolved_state_dir = state_dir or default_state_dir()
         # The root is scoped to the HOSTED environment (the public service is "prod"), never to this app's target.
-        pinned_root = trusted_root_from_pinned_key(purpose="platform", environment=root.get("hosted_environment", "prod"), pinned_root=root["pinned"]) if "pinned" in root else root
+        pinned_root = trusted_root_from_pinned_key(purpose="platform", environment=_hosted_environment(root), pinned_root=root["pinned"]) if "pinned" in root else root
         provider = key_provider or file_key(os.path.join(SlotStore.path(state_dir=resolved_state_dir, agent_id=agent_id, target=target), "store.key"))
         try:
             # S8: store.json records who wrote it — this SDK by default.
@@ -708,6 +780,11 @@ class AirPrompterAgent:
         # S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
         # their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
         agent = cls(options, store, trusted, cls.new_instance_id(), _spool_placement(options, store.dir, now() if now else now_ms()), store.instance_id)
+        agent._root_url = root_url
+        if default_for:
+            agent._log({"event": "root_url_default", "environment": default_for, "rootUrl": root_url})
+        if missing:
+            agent._log({"event": "root_url_missing", "hint": missing})
         agent._boot()
         return agent
 
@@ -769,6 +846,9 @@ class AirPrompterAgent:
         try:
             verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
             if verdict.ok:
+                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
+                    self._root_refusal = None
                 self._trusted_root = contents["keySet"]
                 store.accept_root(contents["keySet"])
             payloads = bundle_payload_bytes(contents)
@@ -1000,6 +1080,9 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001
             self._log({"event": "datastore_row_unusable", "region": key.region, "generation": plan.row.generation, "reason": str(error)})
             return record(plan, {"outcome": "refused", "generation": plan.row.generation, "reason": "unusable", "detail": str(error)})
+        # 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+        edge = plan.edge
+        self._observe_holds(datastore_hold_observation({"holds": edge.holds, "holdsFetchedAt": edge.holds_fetched_at} if edge is not None else None, now_ms=self._now_ms(), lease_seconds=float(contents["manifest"]["payload"]["leaseSeconds"])))
         generation = int(contents["manifest"]["payload"]["generation"])
         control = plan.control
         if control is None:
@@ -1032,6 +1115,9 @@ class AirPrompterAgent:
         try:
             verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
             if verdict.ok:
+                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
+                    self._root_refusal = None
                 self._trusted_root = contents["keySet"]
                 store.accept_root(contents["keySet"])
             payloads = bundle_payload_bytes(contents)
@@ -1218,12 +1304,13 @@ class AirPrompterAgent:
         pinned = isinstance(root, Mapping) and "pinned" in root
         service = self._o.get("base_url") or "https://api.airprompter.com"
         keys = ", ".join(sorted((self._trusted_root.get("signed") or {}).get("keys") or {})) or "none"
-        root_url = self._sync_options.root_url
+        root_url = self._root_url
+        default = "" if self._sync_options.root_url else ", the default for that root"
         return " ".join([
             f"The manifest is signed by a key the trusted root does not name (root keys: {keys}).",
-            (f"Check that root[\"pinned\"] is AirPrompter's root for the service at {service}, and that root[\"hosted_environment\"] (\"{root.get('hosted_environment', 'prod')}\") is that service's environment: a dev service needs the dev root and hosted_environment \"dev\"."
+            (f"Check that root[\"pinned\"] is AirPrompter's root for the service at {service}, and that root[\"hosted_environment\"] (\"{_hosted_environment(root)}\") is that service's environment: a dev service needs the dev root and hosted_environment \"dev\"."
              if pinned else f"Check that the root document passed as root belongs to the service at {service}."),
-            (f"sync.root_url ({root_url}) must serve that same environment's root.json." if root_url else "Pass sync.root_url (the edge's roots/{environment}/root.json) so a signing-key rotation under the pinned root is picked up."),
+            (f"sync.root_url ({root_url}{default}) must serve that same environment's root.json." if root_url else "Pass sync.root_url (the edge's roots/{environment}/root.json) so a signing-key rotation under the pinned root is picked up."),
             "Then check that the agent key belongs to that environment.",
         ])
 
@@ -1362,11 +1449,25 @@ class AirPrompterAgent:
         if self._client is None or self._store is None:
             return
         with self._sync_lock:
-            root_url = self._sync_options.root_url
+            root_url = self._root_url
 
             def on_refusal(reason: str, generation: Optional[int]) -> None:
-                self._last_refusal = reason
+                # Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
+                if generation is not None:
+                    self._last_refusal = reason
                 self._log({"event": "sync_refused", "reason": reason, "generation": generation})
+
+            def on_root_refusal(reason: str) -> None:
+                # R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature.
+                code = reason if reason in _ROOT_REFUSALS else "root_signature_invalid"
+                with self._lock:
+                    if self._root_refusal is None or self._root_refusal["reason"] != code:
+                        self._root_refusal = {"reason": code, "at": self._now_iso()}
+                self._log({"event": "root_refused", "reason": code})
+
+            def on_root_accepted() -> None:
+                with self._lock:
+                    self._root_refusal = None
 
             def on_model_unavailable(models: list[str], generation: int) -> None:
                 self._unavailable_models = list(models)
@@ -1384,11 +1485,15 @@ class AirPrompterAgent:
                 stranded_tried=self._stranded_tried,
                 edge_pointer_url=self._sync_options.edge_pointer_url,
                 edge_etag=self._edge_etag,
+                edge_holds=self._edge_holds,
+                on_holds=self._observe_holds,
                 skip_pointer=self._pointer_behind,
                 require_countersign=self._o.get("require_countersign"),
                 countersign_root=self._o.get("countersign_root"),
                 apply_policy=self._apply_policy,
                 on_refusal=on_refusal,
+                on_root_refusal=on_root_refusal,
+                on_root_accepted=on_root_accepted,
                 on_directives=self._take_verified,
                 catalog=self._declared_models(),
                 on_model_unavailable=on_model_unavailable,
@@ -1397,6 +1502,10 @@ class AirPrompterAgent:
                 self._etag = result.etag
                 self._stranded_tried = result.stranded_tried
                 self._edge_etag = result.edge_etag
+                self._edge_holds = result.edge_holds
+                if self._root_fetched is not None:
+                    self._root_etag = self._root_fetched[1] if result.trusted_root is self._root_fetched[0] else None
+                    self._root_fetched = None
                 self._trusted_root = result.trusted_root
                 self._last_sync_ms = self._now_ms()
                 self._last_sync_outcome = result.outcome
@@ -1471,6 +1580,13 @@ class AirPrompterAgent:
             return {"effective": pin["value"], "source": "operator" if pin.get("source") == "operator" else "pinned", "manifestSaid": manifest_said}
         return {"effective": local or manifest_said or "auto", "source": "local" if local else "manifest", "manifestSaid": manifest_said}
 
+    def set_auto_advance(self, mode: str) -> None:
+        """4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now
+        and never walks further (the signed arm weights for one never served); on walks again from there."""
+        if mode not in ("on", "off"):
+            raise AgentStartError("invalid_options", f'auto_advance is "on" or "off" (got {mode!r})')
+        self._o["auto_advance"] = mode
+
     def set_apply_policy(self, value: str, *, by: Optional[str] = None) -> dict[str, Any]:
         """S4: an operator's act on this host — the one way a pinned policy loosens. ``unlock_required`` tightens the pin by
         hand; ``auto`` loosens it, and a later manifest that says ``unlock_required`` tightens it again. Logged; host-wide
@@ -1527,21 +1643,20 @@ class AirPrompterAgent:
 
     def _ramp_status_of(self, experiment: Mapping[str, Any]) -> dict[str, Any]:
         arms = self._resolver().arms(experiment)
-        now_ms = self._now_ms()
         plan = list(experiment.get("ramp") or [])
-        step = -1
-        for index, entry in enumerate(plan):
-            if instant(entry["notBefore"]) <= now_ms:
-                step = index
-        nxt = plan[step + 1] if step + 1 < len(plan) else None
+        held = self._resolver().ramp_step(experiment)
+        # The next step only when this host walks the plan at all.
+        walks = not (experiment.get("autoAdvance") is False or self._o.get("auto_advance") == "off")
+        nxt = plan[held.step + 1] if walks and held.step + 1 < len(plan) else None
         return {
             "experimentId": experiment["experimentId"],
             "tag": experiment["tag"],
-            "weightBps": [arm["weightBps"] for arm in arms] if arms else ramp_weights_at(experiment["arms"], experiment.get("ramp"), now_ms),
+            "weightBps": [arm["weightBps"] for arm in arms] if arms else list(held.weight_bps),
             "arms": [arm["arm"] for arm in experiment["arms"]],
-            "step": step,
+            "step": held.step,
             "nextStepAt": nxt["notBefore"] if nxt else None,
             "plan": [{"notBefore": entry["notBefore"], "weightBps": list(entry["weightBps"])} for entry in plan],
+            "holdGated": experiment.get("holdGated") is True,
         }
 
     def _disabled_now(self) -> dict[str, Any]:
@@ -1550,6 +1665,12 @@ class AirPrompterAgent:
             standing = self._standing_directives
             return disabled_from(standing[1]).as_dict() if standing else {"agent": False, "slots": [], "arms": []}
         return self._resolver().disabled().as_dict()
+
+    def _observe_holds(self, observation: Optional[HoldObservation]) -> None:
+        """4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept
+        and an older one never replaces it (``newer_hold_observation``). The resolver reads it at each slot's first place."""
+        with self._lock:
+            self._hold_observation = newer_hold_observation(self._hold_observation, observation, self._now_ms())
 
     def _resolver(self) -> ReleaseResolver:
         """S10: the runtime over the active release — resolution, the ramp walk and rendering live in ``airprompter_agent.runtime``."""
@@ -1571,17 +1692,23 @@ class AirPrompterAgent:
             now_ms=self._now_ms,
             delimiters=self._o.get("delimiters"),
             standing_directives=self._standing_directives,
+            hold_observation=lambda: self._hold_observation,
+            auto_advance=lambda: self._o.get("auto_advance") or "on",
+            ramp_steps=self._ramp_steps,
         )
         self._resolver_for = (release, self._standing_directives, resolver)
         return resolver
 
     def _fetch_root(self, url: str) -> Optional[dict[str, Any]]:
         try:
-            with httpx.Client(transport=self._o.get("transport"), timeout=30.0) as http:
-                response = http.get(url, headers={"user-agent": _USER_AGENT})
-            if response.status_code != 200:
+            # Conditional: an unchanged root is one 304, and the trusted root stays as it is.
+            headers = {"user-agent": _USER_AGENT, **({"if-none-match": self._root_etag} if self._root_etag else {})}
+            response = send_once(self._o.get("transport"), HttpRequest("GET", url, headers, timeout=30.0))
+            if response.status != 200:
                 return None
-            return json.loads(response.text)
+            root = json.loads(response.text)
+            self._root_fetched = (root, response.header("etag"))
+            return root
         except Exception:  # noqa: BLE001
             return None
 
@@ -1640,6 +1767,9 @@ class AirPrompterAgent:
             body["refusal"] = status.last_refusal
             if status.last_refusal == "model_unavailable" and self._unavailable_models:
                 body["unavailableModels"] = list(self._unavailable_models)[:16]
+        # 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+        if status.root_refusal:
+            body["rootRefusal"] = dict(status.root_refusal)
         if status.signing_key_id:
             body["signingKeyId"] = status.signing_key_id
         if store_state is not None:
@@ -1953,7 +2083,7 @@ class AirPrompterAgent:
         self._say_stricter(rendered.tag, prepared.resolved.slot, filled)
         # The run's reference, which names every slot the run used, replaces the one-slot ref.
         run = prepared.run
-        return replace(rendered, run_ref=run.run_ref, run_bound=True) if run is not None and not run.is_ended else rendered
+        return replace(rendered, run_ref=run.run_ref, _run_bound=True) if run is not None and not run.is_ended else rendered
 
     def _context(self, prepared: "AirPrompterAgent._Prepared", tag: str, subject: Optional[str]) -> VariableSourceContext:
         return VariableSourceContext(tag=tag, name="", subject=subject, version_id=prepared.resolved.slot["versionId"], arm=prepared.resolved.arm)
@@ -2065,7 +2195,7 @@ class AirPrompterAgent:
             plan = plan_fill(tag=step.step_id, variables=declared, text=step.text, values=values, registry=self.variables)
             return finish(step, await self._fill_observed_async(lambda: fill_async(plan, context(step), self.variables), step.step_id, row))
 
-        steps = tuple(replace(step, run_bound=True) for step in workflow.steps) if _run is not None and not _run.is_ended else workflow.steps
+        steps = tuple(replace(step, _run_bound=True) for step in workflow.steps) if _run is not None and not _run.is_ended else workflow.steps
         return WorkflowHandle(model=workflow.model, arm=workflow.arm, steps=steps, variables=workflow.variables, _render_step=render_step, _render_step_async=render_step_async)
 
     def _variables_status(self) -> dict[str, Any]:
@@ -2196,8 +2326,8 @@ class AirPrompterAgent:
         """The attribution an enclosing ``attribute()`` block set, if any: how an instrumented client with no slot finds its render."""
         return current_attribution()
 
-    def begin_observation(self, attribution: Attribution, model: str) -> PendingObservation:
-        """An observation whose clock starts now and that settles later (``.settle(result)`` / ``.fail(error)``), as a
+    def _begin_observation(self, attribution: Attribution, model: str) -> PendingObservation:
+        """Internal: the adapters reach it through the contract (``runtime.instrument``), and it is in no promise. An observation whose clock starts now and that settles later (``.settle(result)`` / ``.fail(error)``), as a
         stream does. Inside a run that pinned this slot it folds into the run: one request counts once."""
         target = ObserveTarget(attribution.tag, attribution.version_id, attribution.arm, attribution.model, attribution.artifact_id, attribution.audience_ids, attribution.run_minute, attribution.step)
         return PendingObservation(target, self._record_observation(None), model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
@@ -2307,6 +2437,67 @@ class AirPrompterAgent:
             self.spool.outcomes(tag=entry["tag"], artifact_id=entry["artifactId"], version_id=entry["versionId"], arm=entry["arm"], model=model or entry["model"], outcomes=normalized.outcomes, at_ms=self._now_ms(), audience_ids=entry.get("audienceIds"), outcome_run_minute=entry["runMinute"])
         return True
 
+    def report_run(self, run_ref: str, *, input_tokens: Optional[int] = None, cached_input_tokens: Optional[int] = None, output_tokens: Optional[int] = None, error: Any = None, latency_ms: Optional[float] = None, model: Optional[str] = None, slot: Optional[str] = None) -> bool:
+        """What a separate step reports for a prompt rendered earlier, by its ``run_ref``: TypeScript's ``ap.reportRun``,
+        the same rules (AIR-2233 parity). Counts and a class only, no prompt, output or error message is ever written.
+        ``input_tokens`` counts cached ones too, ``cached_input_tokens`` says how many; with ``output_tokens`` as well,
+        the usage is ``reported``. ``error`` is an error class by name, else classified like a thrown error.
+        ``latency_ms`` defaults to the time since the render minute. ``model`` names the provider model that answered
+        when it was another; ``slot``, the entry when the reference names several. One one-call run on the entry's
+        own version, arm and minute; False, with one log, when the report is refused."""
+        def refuse(reason: str) -> bool:
+            self._log({"event": "run_report_rejected", "reason": reason})
+            return False
+
+        fields: dict[str, Any] = {"inputTokens": input_tokens, "cachedInputTokens": cached_input_tokens, "outputTokens": output_tokens, "error": error, "latencyMs": latency_ms, "model": model, "slot": slot}
+        if not isinstance(run_ref, str):
+            return refuse("invalid_input")
+        facts = parse_run_ref(run_ref, self._run_ref_keys)
+        if facts is None or not facts.entries:
+            return refuse("run_ref_invalid")
+        entries = list(facts.entries) if fields.get("slot") is None else [e for e in facts.entries if e["tag"] == fields["slot"]]
+        if not entries:
+            return refuse("slot_not_in_run")
+        # Usage belongs to one model step, and one step ran one slot: it is never split across a reference's entries.
+        if len(entries) > 1:
+            return refuse("slot_required")
+        entry = entries[0]
+        model = fields.get("model") if fields.get("model") is not None else entry["model"]
+        if not isinstance(model, str) or not 1 <= len(model) <= 128 or re.search(r"[\x00-\x1f\x7f]", model):
+            return refuse("invalid_model")
+
+        def is_count(value: Any) -> bool:
+            return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**53 - 1
+
+        for name in ("inputTokens", "cachedInputTokens", "outputTokens"):
+            if fields.get(name) is not None and not is_count(fields[name]):
+                return refuse(f"invalid_{name}")
+        latency = fields.get("latencyMs")
+        if latency is not None and not (isinstance(latency, (int, float)) and not isinstance(latency, bool) and math.isfinite(latency) and latency >= 0):
+            return refuse("invalid_latencyMs")
+        cached = fields.get("cachedInputTokens") or 0
+        if fields.get("inputTokens") is not None and cached > fields["inputTokens"]:
+            return refuse("invalid_cachedInputTokens")
+        # ``reported`` needs both sides: half a usage would read as a cheap run on the gate's tokens per run.
+        reported = fields.get("inputTokens") is not None and fields.get("outputTokens") is not None
+        failed = error is not None and error is not False and error != ""
+        error_class = None if not failed else (error if isinstance(error, str) and error in ERROR_CLASSES else classify_error({"message": error} if isinstance(error, str) else error))
+        now = self._now_ms()
+        try:
+            self.spool.observe(Observation(
+                tag=entry["tag"], artifact_id=entry["artifactId"], version_id=entry["versionId"], arm=entry["arm"], model=model,
+                audience_ids=tuple(entry["audienceIds"]) if entry.get("audienceIds") else None, run_minute=entry["runMinute"],
+                status="error" if error_class else "ok", error_class=error_class,
+                # The reference keeps its render minute and no finer time, so with no measured duration this is an upper bound.
+                latency_ms=latency if latency is not None else max(0, now - instant(entry["runMinute"])),
+                tokens={"input": fields["inputTokens"] - cached, "cachedInput": cached, "output": fields["outputTokens"]} if reported else None,
+                usage_source="reported" if reported else "unavailable",
+            ), now)
+        except Exception as error_:  # noqa: BLE001 — telemetry never fails the caller
+            self._log({"event": "observation_dropped", "reason": str(error_)})
+            return False
+        return True
+
     def explain(self, run_ref: str) -> Optional[list[Mapping[str, Any]]]:
         """Why a run got the versions it did: the reference's entries, or None when it does not verify. Reads no release, writes nothing."""
         if not isinstance(run_ref, str):
@@ -2409,6 +2600,7 @@ class AirPrompterAgent:
             consecutive_sync_failures=self._consecutive_sync_failures,
             next_sync_at=None if self._next_sync_ms is None or not self._timer.armed else iso_ms(self._next_sync_ms),
             golden=self._last_golden,
+            root_refusal=dict(self._root_refusal) if self._root_refusal else None,
             apply_policy=self._effective_apply_policy(),
             upload=self._uploader.status() if self._uploader is not None else None,
             telemetry=self._telemetry_placement(),

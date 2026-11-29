@@ -136,6 +136,16 @@ class HydrationPlan:
     control_scope: Optional[str] = None  # "region" | "global"
     rows_from: Optional[str] = None  # "region" | "global"
     missing_rollback_generation: Optional[int] = None
+    #: 4.2.0: the edge state beside the rows served (its ``holds`` and ``holds_fetched_at`` are a hold read); None when
+    #: there is none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
+    edge: Optional[PullEdgeState] = None
+
+
+def _edge_or_none(datastore: ReleaseDatastore, key: ReleaseKey) -> Optional[PullEdgeState]:
+    try:
+        return datastore.edge(key)
+    except Exception:  # noqa: BLE001 — the rows still serve
+        return None
 
 
 def resolve_hydration(datastore: ReleaseDatastore, key: ReleaseKey) -> HydrationPlan:
@@ -149,17 +159,18 @@ def resolve_hydration(datastore: ReleaseDatastore, key: ReleaseKey) -> Hydration
         newest_row = datastore.latest(rows_key)
     if newest_row is None:
         return HydrationPlan(row=None, newest=0)
+    edge = _edge_or_none(datastore, rows_key)
     control, scope = datastore.control(key), ("region" if regional else "global")
     if control is None and regional:
         control, scope = datastore.control(key.global_key()), "global"
     if control is None or newest_row.generation > control.held_back_below:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, edge=edge)
     if control.generation == newest_row.generation:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge)
     target = datastore.get(rows_key, control.generation)
     if target is None:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, missing_rollback_generation=control.generation)
-    return HydrationPlan(row=target, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, missing_rollback_generation=control.generation, edge=edge)
+    return HydrationPlan(row=target, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge)
 
 
 @dataclass
@@ -282,17 +293,23 @@ class KvReleaseDatastore:
         if entry is None:
             return None
         record = decode_datastore_record(entry.value, "edge")
-        return PullEdgeState(record["pointerUrl"], record["pointerEtag"], record["manifestEtag"], record["lastOriginAt"])
+        return PullEdgeState(record["pointerUrl"], record["pointerEtag"], record["manifestEtag"], record["lastOriginAt"], record.get("holds"), record.get("holdsFetchedAt"))
 
     def put_edge(self, key: ReleaseKey, edge: PullEdgeState) -> None:
         edge_key = self._keys(key).edge
-        text = encode_datastore_record({"kind": "edge", "pointerUrl": edge.pointer_url, "pointerEtag": edge.pointer_etag, "manifestEtag": edge.manifest_etag, "lastOriginAt": edge.last_origin_at})
+        fields: dict[str, Any] = {"kind": "edge", "pointerUrl": edge.pointer_url, "pointerEtag": edge.pointer_etag, "manifestEtag": edge.manifest_etag, "lastOriginAt": edge.last_origin_at}
+        if edge.holds is not None and edge.holds_fetched_at is not None:
+            fields.update(holds=edge.holds, holdsFetchedAt=edge.holds_fetched_at)
+        text = encode_datastore_record(fields)
         for _ in range(_MAX_CAS_ATTEMPTS):
             current = self.kv.get(edge_key)
             if current is not None:
                 held = decode_datastore_record(current.value, "edge")
-                # Another puller already recorded a later answer from the origin: this state is older, not newer.
+                # Another puller already recorded a later answer from the origin: this state is older, not newer. Holds read
+                # later than the ones held still land on the same answer (a pointer poll reads holds without the origin).
                 if (held["lastOriginAt"] or "") > (edge.last_origin_at or "") or current.value == text:
+                    return
+                if (held["lastOriginAt"] or "") == (edge.last_origin_at or "") and (held.get("holdsFetchedAt") or "") > (edge.holds_fetched_at or ""):
                     return
             if self.kv.put(edge_key, text, **({"if_version": current.version} if current is not None else {"if_absent": True})):
                 return

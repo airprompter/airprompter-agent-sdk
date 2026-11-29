@@ -1,5 +1,5 @@
 /**
- * `@airprompter/agent-sdk/runtime`: serving a verified release: which slot a
+ * The runtime layer's barrel, what the layers above import (the subpath `@airprompter/agent-sdk/runtime` is the curated `./public.ts`): serving a verified release: which slot a
  * subject gets under which arm (the ramp walked on this host's clock, a
  * retreat honoured), the rendered text with its run reference, the run
  * session, and the `ap.attribute` scope. What the framework adapters share
@@ -25,7 +25,7 @@
 
 export { ReleaseResolver, disabledFrom, newSubject } from "./release/resolver.js";
 export { RunRegistry, DEFAULT_RUN_IDLE_TIMEOUT_MS } from "./run/index.js";
-export { MAX_OPEN_RUNS, pinVerdict, type PinVerdict } from "./run/index.js";
+export { MAX_OPEN_RUNS, pinVerdict, UNAVAILABLE_REASONS, type PinVerdict } from "./run/index.js";
 export type { AgentRuntime, ModelCallRecord, ModelResolver, Placement, RunHost, RunInput, RunRecorder, RunSession, TokenUsage, ToolCallRecord, UnavailableReason } from "./run/index.js";
 export { VariableSourceRegistry, VariableSourceError, VariableSourceRequiredError, isVariableSourceError, isVariableSourceRequiredError, DEFAULT_SOURCE_TIMEOUT_MS, DEFAULT_SOURCE_MAX_BYTES } from "./variables/sources.js";
 export type { VariableSource, VariableSourceInput, VariableSourceContext, RegisteredSource } from "./variables/sources.js";
@@ -33,7 +33,7 @@ export { planFill, fillSync, fillAsync, unsourced, supplied } from "./variables/
 export type { FillPlan, FilledRender, RenderValues } from "./variables/fill.js";
 export type { Rendered, Disabled, ResolverInput, ResolveOutcome } from "./release/resolver.js";
 export { applyInference, temperatureOf, topPOf, INFERENCE_KEYS } from "./wrap/inference.js";
-export type { AppliedInference, InferenceUnsupportedReason, RequestKind } from "./wrap/inference.js";
+export type { AppliedInference, ApplyInferenceOptions, InferenceUnsupportedReason, RequestKind } from "./wrap/inference.js";
 
 export { classifyError, classifyResult, normalizeUsage, observeCall, type ObserveOptions, type ObserveTarget, type UsageNormalized } from "./observe.js";
 export { withAttribution, currentAttribution } from "./wrap/attribution.js";

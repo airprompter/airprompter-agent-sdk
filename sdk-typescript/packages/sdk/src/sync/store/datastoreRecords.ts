@@ -13,7 +13,7 @@
  * ```
  */
 
-import { canonicalJson, errorNamed } from "../../core/index.js";
+import { canonicalJson, errorNamed, parseRolloutHolds, validAudienceInstant } from "../../core/index.js";
 import type { ReleaseKey } from "./releaseDatastore.js";
 
 export const DATASTORE_FORMAT = 1 as const;
@@ -77,7 +77,7 @@ export function generationOfReleaseKey(releasesPrefix: string, key: string): num
 export type DatastoreRecord =
   | { kind: "release"; generation: number; releaseDigest: string; createdAt: string; notAfter: string; bundle: Record<string, unknown>; rollout: Record<string, unknown> }
   | { kind: "latest"; generation: number }
-  | { kind: "edge"; pointerUrl: string | null; pointerEtag: string | null; manifestEtag: string | null; lastOriginAt: string | null }
+  | { kind: "edge"; pointerUrl: string | null; pointerEtag: string | null; manifestEtag: string | null; lastOriginAt: string | null; holds?: Array<{ experimentId: string; atStepIndex: number }>; holdsFetchedAt?: string }
   | { kind: "control"; generation: number; heldBackBelow: number; setAt: string; reason?: string; setBy?: string };
 
 const FIELDS: Record<DatastoreRecord["kind"], readonly string[]> = {
@@ -86,7 +86,7 @@ const FIELDS: Record<DatastoreRecord["kind"], readonly string[]> = {
   edge: ["pointerUrl", "pointerEtag", "manifestEtag", "lastOriginAt"],
   control: ["generation", "heldBackBelow", "setAt"],
 };
-const OPTIONAL: Partial<Record<DatastoreRecord["kind"], readonly string[]>> = { control: ["reason", "setBy"] };
+const OPTIONAL: Partial<Record<DatastoreRecord["kind"], readonly string[]>> = { edge: ["holds", "holdsFetchedAt"], control: ["reason", "setBy"] };
 
 /** The canonical text of a record: `format`, `kind`, the kind's fields (and its optional ones when set). */
 export function encodeDatastoreRecord(fields: DatastoreRecord): string {
@@ -118,6 +118,11 @@ export function decodeDatastoreRecord<K extends DatastoreRecord["kind"]>(text: s
   if (kind === "release") {
     if (typeof record.bundle !== "object" || record.bundle === null || typeof record.rollout !== "object" || record.rollout === null) throw new DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout");
     if (keyGeneration !== undefined && record.generation !== keyGeneration) throw new DatastoreRecordError("datastore_record_invalid", `a generation ${String(record.generation)} release under the key of generation ${keyGeneration}`);
+  }
+  // 4.2.0: the rollout holds the puller last read, and when: together or not at all.
+  if (kind === "edge" && ("holds" in record || "holdsFetchedAt" in record)) {
+    if (parseRolloutHolds(record.holds) === null || !Array.isArray(record.holds) || record.holds.some((hold) => Object.keys(hold as object).length !== 2)) throw new DatastoreRecordError("datastore_record_invalid", "the edge record's holds are not a list of { experimentId, atStepIndex }");
+    if (!validAudienceInstant(record.holdsFetchedAt)) throw new DatastoreRecordError("datastore_record_invalid", "the edge record's holds have no holdsFetchedAt");
   }
   const { format: _format, ...rest } = record;
   return rest as unknown as Extract<DatastoreRecord, { kind: K }>;

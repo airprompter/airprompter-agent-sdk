@@ -93,8 +93,21 @@
         "pointerUrl": { "$ref": "#/$defs/nullableString" },
         "pointerEtag": { "$ref": "#/$defs/nullableString" },
         "manifestEtag": { "$ref": "#/$defs/nullableString" },
-        "lastOriginAt": { "type": ["string", "null"], "format": "date-time" }
-      }
+        "lastOriginAt": { "type": ["string", "null"], "format": "date-time" },
+        "holds": {
+          "description": "4.2.0: the rollout holds the puller last read from the edge pointer or the manifest answer's x-agent-holds, as they carry them. A runtime counts them read at holdsFetchedAt and ignores them once older than the manifest's leaseSeconds.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["experimentId", "atStepIndex"],
+            "properties": { "experimentId": { "type": "string", "minLength": 1 }, "atStepIndex": { "type": "integer", "minimum": 0, "maximum": 7 } }
+          }
+        },
+        "holdsFetchedAt": { "description": "4.2.0: when the puller read holds (the answer's time).", "$ref": "#/$defs/timestamp" }
+      },
+      "dependentRequired": { "holds": ["holdsFetchedAt"], "holdsFetchedAt": ["holds"] }
     },
     "control": {
       "type": "object",

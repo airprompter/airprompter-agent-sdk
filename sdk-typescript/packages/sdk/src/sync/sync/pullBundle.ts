@@ -26,8 +26,8 @@
  * ```
  */
 
-import { carriedPayloads, createEncryptedBundle, createPlaintextBundle, optionalPayloads, verifyManifest, verifyRootMetadata } from "../../core/index.js";
-import type { Bundle, BundleContents, Manifest, RefusalCode, RootMetadata, SyncClient, Target } from "../../core/index.js";
+import { carriedPayloads, createEncryptedBundle, createPlaintextBundle, optionalPayloads, parseRolloutHolds, verifyManifest, verifyRootMetadata } from "../../core/index.js";
+import type { Bundle, BundleContents, Manifest, RefusalCode, RolloutHold, RootMetadata, SyncClient, Target } from "../../core/index.js";
 
 export interface PullBundleInput {
   client: SyncClient;
@@ -82,6 +82,13 @@ export interface PullEdgeState {
   manifestEtag: string | null;
   /** When the origin last answered (ISO); the pointer is trusted to say "nothing moved" only for `maxPointerAgeMs` after it. */
   lastOriginAt: string | null;
+  /**
+   * 4.2.0: the rollout holds this puller last read — from the edge pointer's `holds` or the manifest answer's
+   * `x-agent-holds` — and when (`holdsFetchedAt`, the answer's time). A runtime hydrating from the datastore counts
+   * them read then and ignores them once older than the manifest's `leaseSeconds`. Both absent until a carrier sent holds.
+   */
+  holds?: RolloutHold[];
+  holdsFetchedAt?: string;
 }
 
 const NO_EDGE: PullEdgeState = { pointerUrl: null, pointerEtag: null, manifestEtag: null, lastOriginAt: null };
@@ -111,8 +118,16 @@ export async function pullBundle(input: PullBundleInput): Promise<PullBundleResu
   const now = input.now();
   // What the caller handed back is returned unchanged on every failure: an ETag advanced past an answer the origin
   // never confirmed would make the next pull a 304 and hide the promotion until the one after it.
-  const given: PullEdgeState = { ...NO_EDGE, ...(input.edge ?? {}) };
+  let given: PullEdgeState = { ...NO_EDGE, ...(input.edge ?? {}) };
   const edge: PullEdgeState = { ...given };
+  // 4.2.0: a read of the holds moves no ETag, so it is kept on every answer, the failures' included.
+  const heard = (holds: RolloutHold[] | null) => {
+    if (!holds) return;
+    const fetchedAt = input.now();
+    given = { ...given, holds, holdsFetchedAt: fetchedAt };
+    edge.holds = holds;
+    edge.holdsFetchedAt = fetchedAt;
+  };
   if (input.distributionPublicKey === null && input.scope.target !== "dev") return { status: "refused", reason: "plaintext_not_allowed", edge };
   const days = input.notAfterDays ?? 90;
   if (!Number.isFinite(days) || days <= 0 || days > 365) throw new Error("notAfterDays must be a positive number of days, 365 at most");
@@ -130,10 +145,19 @@ export async function pullBundle(input: PullBundleInput): Promise<PullBundleResu
     if (given.pointerUrl && !input.skipPointer && pointerTrusted) {
       try {
         const pointer = await input.client.edgePointer(given.pointerUrl, given.pointerEtag);
-        if (pointer.status === "not_modified") return { status: "unchanged", via: "pointer", edge: given };
+        if (pointer.status === "not_modified") {
+          // The pointer last fetched still stands, so do the holds it carried: read again now.
+          heard(given.holds ?? null);
+          return { status: "unchanged", via: "pointer", edge: given };
+        }
         if (pointer.status === "ok") {
           const generation = pointer.pointer?.generation;
           pointerEtag = pointer.etag;
+          // A pointer with holds this reader cannot read, or none after it carried some, holds nothing: an empty read, so
+          // the record moves past the old holds and a later 304 never re-reads them. A registry that never served holds
+          // leaves the edge state as it was.
+          if (pointer.pointer?.holds !== undefined) heard(parseRolloutHolds(pointer.pointer.holds) ?? []);
+          else if (given.holds !== undefined) heard([]);
           if (held > 0 && typeof generation === "number" && Number.isFinite(generation) && generation <= held) return { status: "unchanged", via: "pointer", edge: { ...given, pointerEtag: pointer.etag } };
         }
       } catch {
@@ -151,6 +175,7 @@ export async function pullBundle(input: PullBundleInput): Promise<PullBundleResu
     }
     // Conditional: the origin answers 304 to the ETag it last gave, and names the pointer either way.
     const fetched = await input.client.manifest({ ifNoneMatch: given.manifestEtag });
+    if (fetched.status === "ok" || fetched.status === "not_modified") heard(fetched.holds);
     if (fetched.status === "not_found") return { status: "nothing_promoted", edge: given };
     if (fetched.status === "unauthorized") return { status: "unavailable", reason: "unauthorized", edge: given };
     if (fetched.status === "forbidden") return { status: "unavailable", reason: "forbidden", ...(fetched.code ? { detail: fetched.code } : {}), edge: given };

@@ -158,6 +158,11 @@ export interface HydrationPlan {
   rowsFrom: "region" | "global" | null;
   /** A rollback named a generation the datastore does not hold: the newest row serves and this says why. */
   missingRollbackGeneration?: number;
+  /**
+   * 4.2.0: the edge state beside the rows served (its `holds` and `holdsFetchedAt` are a hold read); null when there is
+   * none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
+   */
+  edge?: PullEdgeState | null;
 }
 
 /**
@@ -176,6 +181,7 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
     newestRow = await datastore.latest(rowsKey);
   }
   if (!newestRow) return { row: null, newest: 0, control: null, rowsFrom: null };
+  const edge = await datastore.edge(rowsKey).catch(() => null);
   let control: HydrationPlan["control"] = null;
   const own = await datastore.control(key);
   if (own) control = { ...own, scope: regional ? "region" : "global" };
@@ -183,11 +189,11 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
     const global = await datastore.control(globalKeyOf(key));
     if (global) control = { ...global, scope: "global" };
   }
-  if (!control || newestRow.generation > control.heldBackBelow) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom };
-  if (control.generation === newestRow.generation) return { row: newestRow, newest: newestRow.generation, control, rowsFrom };
+  if (!control || newestRow.generation > control.heldBackBelow) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, edge };
+  if (control.generation === newestRow.generation) return { row: newestRow, newest: newestRow.generation, control, rowsFrom, edge };
   const target = await datastore.get(rowsKey, control.generation);
-  if (!target) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, missingRollbackGeneration: control.generation };
-  return { row: target, newest: newestRow.generation, control, rowsFrom };
+  if (!target) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, missingRollbackGeneration: control.generation, edge };
+  return { row: target, newest: newestRow.generation, control, rowsFrom, edge };
 }
 
 export type DatastoreRollbackResult = { ok: true; control: ReleaseControl } | { ok: false; reason: "no_release" | "no_previous_release" | "generation_missing" | "not_a_rollback" | "conflict" };
@@ -325,13 +331,15 @@ export class KvReleaseDatastore implements ReleaseDatastore {
 
   async putEdge(key: ReleaseKey, edge: PullEdgeState): Promise<void> {
     const edgeKey = this.keys(key).edge;
-    const text = encodeDatastoreRecord({ kind: "edge", pointerUrl: edge.pointerUrl, pointerEtag: edge.pointerEtag, manifestEtag: edge.manifestEtag, lastOriginAt: edge.lastOriginAt });
+    const text = encodeDatastoreRecord({ kind: "edge", pointerUrl: edge.pointerUrl, pointerEtag: edge.pointerEtag, manifestEtag: edge.manifestEtag, lastOriginAt: edge.lastOriginAt, ...(edge.holds !== undefined && edge.holdsFetchedAt !== undefined ? { holds: edge.holds, holdsFetchedAt: edge.holdsFetchedAt } : {}) });
     for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
       const current = await this.kv.get(edgeKey);
       if (current) {
         const held = decodeDatastoreRecord(current.value, "edge");
-        // Another puller already recorded a later answer from the origin: this state is older, not newer.
+        // Another puller already recorded a later answer from the origin: this state is older, not newer. Holds read
+        // later than the ones held still land on the same answer (a pointer poll reads holds without the origin).
         if ((held.lastOriginAt ?? "") > (edge.lastOriginAt ?? "")) return;
+        if ((held.lastOriginAt ?? "") === (edge.lastOriginAt ?? "") && (held.holdsFetchedAt ?? "") > (edge.holdsFetchedAt ?? "")) return;
         if (current.value === text) return;
       }
       if (await this.kv.put(edgeKey, text, current ? { ifVersion: current.version } : { ifAbsent: true })) return;

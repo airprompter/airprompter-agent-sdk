@@ -22,13 +22,13 @@ Example::
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional
 
 from airprompter_agent.core import create_encrypted_bundle, create_plaintext_bundle
 from airprompter_agent.core import SyncClient
-from airprompter_agent.core import carried_payloads, optional_payloads, verify_manifest, verify_root_metadata
+from airprompter_agent.core import RolloutHold, carried_payloads, optional_payloads, parse_rollout_holds, verify_manifest, verify_root_metadata
 
 
 DEFAULT_MAX_POINTER_AGE_MS = 60 * 60 * 1000
@@ -45,6 +45,11 @@ class PullEdgeState:
     manifest_etag: Optional[str] = None
     #: When the origin last answered (ISO); the pointer is trusted to say "nothing moved" only for ``max_pointer_age_ms`` after it.
     last_origin_at: Optional[str] = None
+    #: 4.2.0: the rollout holds this puller last read — the edge pointer's ``holds`` or the manifest answer's
+    #: ``x-agent-holds`` — and when (the answer's time). A runtime hydrating from the datastore counts them read then and
+    #: ignores them once older than the manifest's ``leaseSeconds``. Both None until a carrier sent holds.
+    holds: Optional[list[RolloutHold]] = None
+    holds_fetched_at: Optional[str] = None
 
 
 def next_pull_delay_ms(*, outcome: str, unchanged_streak: int, interval_ms: int, cap_ms: int = 5 * 60 * 1000) -> int:
@@ -118,8 +123,17 @@ def pull_bundle(
     at = now()
     # What the caller handed back is returned unchanged on every failure: an ETag advanced past an answer the origin
     # never confirmed would make the next pull a 304 and hide the promotion until the one after it.
-    given = PullEdgeState(edge.pointer_url, edge.pointer_etag, edge.manifest_etag, edge.last_origin_at) if edge else PullEdgeState()
-    state = PullEdgeState(given.pointer_url, given.pointer_etag, given.manifest_etag, given.last_origin_at)
+    given = replace(edge) if edge else PullEdgeState()
+    state = replace(given)
+
+    def heard(holds: Optional[list[RolloutHold]]) -> None:
+        # 4.2.0: a read of the holds moves no ETag, so it is kept on every answer, the failures' included.
+        nonlocal given
+        if holds is None:
+            return
+        fetched_at = now()
+        given = replace(given, holds=holds, holds_fetched_at=fetched_at)
+        state.holds, state.holds_fetched_at = holds, fetched_at
     if distribution_public_key is None and scope["target"] != "dev":
         return PullBundleResult(status="refused", reason="plaintext_not_allowed", edge=given)
     if not (0 < not_after_days <= 365):
@@ -137,12 +151,21 @@ def pull_bundle(
             try:
                 pointer = client.edge_pointer(given.pointer_url, given.pointer_etag)
                 if pointer.status == "not_modified":
+                    # The pointer last fetched still stands, so do the holds it carried: read again now.
+                    heard(given.holds)
                     return PullBundleResult(status="unchanged", via="pointer", edge=given)
                 if pointer.status == "ok":
                     pointer_etag, pointer_answered = pointer.etag, True
                     generation = (pointer.pointer or {}).get("generation") if isinstance(pointer.pointer, Mapping) else None
+                    # A pointer with holds this reader cannot read, or none after it carried some, holds nothing: an empty
+                    # read, so the record moves past the old holds and a later 304 never re-reads them. A registry that
+                    # never served holds leaves the edge state as it was.
+                    if isinstance(pointer.pointer, Mapping) and "holds" in pointer.pointer:
+                        heard(parse_rollout_holds(pointer.pointer["holds"]) or [])
+                    elif given.holds is not None:
+                        heard([])
                     if minimum_generation > 0 and isinstance(generation, int) and generation <= minimum_generation:
-                        return PullBundleResult(status="unchanged", via="pointer", edge=PullEdgeState(given.pointer_url, pointer.etag, given.manifest_etag, given.last_origin_at))
+                        return PullBundleResult(status="unchanged", via="pointer", edge=replace(given, pointer_etag=pointer.etag))
             except Exception:  # noqa: BLE001 — a CDN outage or a malformed pointer is not an answer: the origin is asked
                 pass
         if fetch_root is not None:
@@ -155,6 +178,8 @@ def pull_bundle(
                 root = candidate
         # Conditional: the origin answers 304 to the ETag it last gave, and names the pointer either way.
         fetched = client.manifest(if_none_match=given.manifest_etag)
+        if fetched.status in ("ok", "not_modified"):
+            heard(fetched.holds)
         if fetched.status == "not_found":
             return PullBundleResult(status="nothing_promoted", edge=given)
         if fetched.status == "unauthorized":

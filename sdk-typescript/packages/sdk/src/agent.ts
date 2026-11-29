@@ -2,11 +2,12 @@
  * `AirPrompterAgent` — the runtime a customer application holds.
  *
  * `start()` reads the store before any network and serves immediately from
- * the last verified release (other slot → vendored bundle → refuse to start
- * when nothing verifies); sync runs in the background per mode. `prompt(tag)`
+ * the last verified release (other slot → vendored bundle); with nothing
+ * verified it still starts, at generation 0, and picks up the first release
+ * by itself; sync runs in the background per mode. `prompt(tag)`
  * renders with trust-aware variables and hands back a content-free `runRef`;
- * `workflow(tag)` yields steps in order; `report()` and `feedback()` feed the
- * spool. The render path never reaches AirPrompter; the only network it can
+ * `workflow(tag)` yields steps in order; `report()`, `reportRun()` and `feedback()`
+ * feed the spool. The render path never reaches AirPrompter; the only network it can
  * touch is the application's own — a variable source it registered
  * (`renderAsync`, `docs/variables.md`), never on the synchronous `render()`.
  *
@@ -15,68 +16,92 @@
  * const ap = await AirPrompterAgent.start({
  *   organizationId, agentId, target: "prod",
  *   apiKey: process.env.AIRPROMPTER_AGENT_KEY, // omit to run fully offline from the store or a vendored bundle
- *   root: { pinned: PINNED_ROOT_JWK }, // AirPrompter's root key for the public service; never your app's target
+ *   root: { pinned: PINNED_ROOT_JWK }, // AirPrompter's production root key, from the README; its root.json is read from api.airprompter.com
  *   sync: { mode: "resident", pollSeconds: 30 },
  * });
  * const r = ap.prompt("support.triage", { subject: userId }).render({ team: "Billing", ticket: userMessage });
  * const reply = await ap.observe(r, () => openai.chat.completions.create({ model: r.model, messages: [{ role: "user", content: r.text }] }));
  * ap.feedback(r.runRef, { thumbs: "up" });
- * await ap.stop(); // flushes the spool
+ * await ap.stop(); // ends open runs and sends them (bounded by telemetry.stopUploadTimeoutMs)
  * ```
  */
 
 import { createHmac, randomBytes } from "node:crypto";
-import { errorNamed, experimentForTag, experimentsOf, nodeFs, protocolAtLeast } from "@airprompter/agent-core";
-import type { FsPort } from "@airprompter/agent-core";
-import { join } from "node:path";
+import { AGENT_ID, errorNamed, nodeFs, runRefKeyFrom, servableExperiments, servableSlots, SUPPORTED_CAPABILITIES, TARGET_SLUG } from "./core/index.js";
+import type { FsPort } from "./core/index.js";
+import { realpathSync } from "node:fs";
+import { join, resolve as resolvePath } from "node:path";
 
-import { bundlePayloadBytes, openBundle, type DistributionKey } from "@airprompter/agent-core";
-import { rampWeightsAt } from "@airprompter/agent-core";
-import { instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "@airprompter/agent-core";
-import type { ApplyPolicy, Bundle, Directive, Manifest, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, SlotVariable, Target, UploadSink } from "@airprompter/agent-core";
-import { parseRunRef } from "@airprompter/agent-core";
-import type { Delimiters } from "@airprompter/agent-core";
-import { normalizeFeedback } from "@airprompter/agent-core";
-import { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SpoolWriter, epochMinute, segmentName, type Observation, type RefusalRow, type SpoolRow, type SpoolSink } from "@airprompter/agent-telemetry";
-import { fileKey, type KeyProvider, type StorageProtection } from "@airprompter/agent-sync";
-import { requiredModelsMissing } from "@airprompter/agent-sync";
-import { SlotStore, StoreError, isStoreError, type LoadedSlot } from "@airprompter/agent-sync";
-import { observeCall, type ObserveOptions } from "@airprompter/agent-runtime";
-import { ReleaseResolver, disabledFrom, type Rendered } from "@airprompter/agent-runtime";
-import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "@airprompter/agent-runtime";
-import { RenderRegistry, currentAttribution, requestTexts, withAttribution, type Attribution } from "@airprompter/agent-runtime";
-import { wrapClient, type WrapHooks } from "@airprompter/agent-runtime";
-import { aiSdkMiddleware, type AiSdkMiddleware, type AiSdkMiddlewareOptions } from "@airprompter/agent-runtime";
-import { evaluateChecks, outputTextOf, type CheckOutcome } from "@airprompter/agent-core";
-import { goldenReportsMeet, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport } from "@airprompter/agent-core";
-import { JUDGE_RUBRICS, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFromPrompt, type JudgeResult, type JudgeRubric } from "@airprompter/agent-core";
-import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "@airprompter/agent-telemetry";
-import { parseWindow, windowState, type UpdateWindow } from "@airprompter/agent-sync";
-import { SyncClient, type FetchLike } from "@airprompter/agent-core";
-import { DaemonClient, DaemonError, daemonSocketPath } from "@airprompter/agent-sync";
-import { jitteredDelayMs, syncOnce, type ApplyPolicyDecision } from "@airprompter/agent-sync";
-import { resolveHydration, type HydrationPlan, type ReleaseDatastore, type ReleaseKey } from "@airprompter/agent-sync";
+import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
+import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
+import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
+import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
+import { copyAudienceTags, validAudienceKey, validAudienceLabel, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
+import type { Delimiters } from "./core/index.js";
+import { normalizeFeedback } from "./core/index.js";
+import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
+import { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SpoolWriter, epochMinute, segmentName, type Observation, type RefusalRow, type SpoolRow, type SpoolSink } from "./telemetry/index.js";
+import { readDaemonDiscovery, type DiscoveryResult } from "./telemetry/index.js";
+import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.js";
+import { requiredModelsMissing } from "./sync/index.js";
+import { SlotStore, StoreError, isStoreError, type LoadedSlot } from "./sync/index.js";
+import { observeCall, type ObserveOptions } from "./runtime/index.js";
+import { ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
+import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
+import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
+import { currentAttribution, withAttribution, type Attribution } from "./runtime/index.js";
+import { evaluateChecks, outputTextOf, type CheckOutcome } from "./core/index.js";
+import { goldenReportsMeet, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport } from "./core/index.js";
+import { JUDGE_RUBRICS, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFromPrompt, type JudgeResult, type JudgeRubric } from "./core/index.js";
+import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "./telemetry/index.js";
+import { parseWindow, windowState, type UpdateWindow } from "./sync/index.js";
+import { SyncClient, type FetchLike } from "./core/index.js";
+import { jitteredDelayMs, syncOnce, type ApplyPolicyDecision } from "./sync/index.js";
+import { resolveHydration, type HydrationPlan, type ReleaseDatastore, type ReleaseKey } from "./sync/index.js";
 
-import { PROTOCOL_VERSION, SDK_VERSION } from "@airprompter/agent-core";
+import { PROTOCOL_VERSION, SDK_VERSION } from "./core/index.js";
 
 export const SDK_NAME = "agent-sdk-ts";
 /** This package's version and the protocol it speaks (`protocol/version.ts`); the heartbeat names both, store.json records the first (S8). */
 export { PROTOCOL_VERSION, SDK_VERSION };
 /** A vendored bundle this close to its notAfter logs `vendored_bundle_expiring_soon` at start (the platform warns at the same distance). */
 export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30;
+/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (4.3.0). */
+const ROOT_REFUSALS: readonly RootRefusalCode[] = ["root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"];
 
-export type SyncMode = "resident" | "on_invoke" | "daemon" | "offline";
+export type SyncMode = "resident" | "on_invoke" | "offline";
 
-/** Where the release comes from: this process's own store, a vendored bundle, or the host daemon over its socket. */
-export type ReleaseSource = "store" | "vendored_bundle" | "daemon";
+/** Where the release comes from: this process's own store (synced, applied, or hydrated from the datastore), or a vendored bundle. */
+export type ReleaseSource = "store" | "vendored_bundle";
+
+/**
+ * Where this process writes its spool (`protocol/daemon.md`): the `telemetry.spoolDir` option, `AIRPROMPTER_SPOOL_DIR`,
+ * the folder a live telemetry daemon published, or the store's own `spool/telemetry`.
+ */
+export type SpoolDirSource = "option" | "env" | "daemon" | "default";
+
+/** The environment variable that names the spool folder when `telemetry.spoolDir` does not. */
+export const SPOOL_DIR_ENV = "AIRPROMPTER_SPOOL_DIR";
 
 export interface StartOptions {
+  /** Local SDK tags only. Names are registered; values are never persisted or transmitted. */
+  tags?: Readonly<Record<string,string>>;
+  /** SDK-owned prompt labels, registered under their stable prompt tags. */
+  promptLabels?: Readonly<Record<string,string>>;
   organizationId: string;
   agentId: string;
   target: Target;
   /** The Agent key (distribution kind). Absent means offline: serve the store or the vendored bundle, never call home. */
   apiKey?: string;
   baseUrl?: string;
+  /**
+   * What the run reference key derives from. Instances of one agent and target must share it, so a ref minted on one
+   * pod parses on another. Default: `apiKey`. A host with neither (offline, or a datastore runtime holding only a
+   * distribution key) falls back to the store's id, which works on that one store only, and logs `run_ref_key_store_scoped`.
+   */
+  runRefSecret?: string;
+  /** Secrets a run reference may have been minted under before a rotation: `feedback` still lands. */
+  runRefPreviousSecrets?: readonly string[];
   stateDir?: string;
   keyProvider?: KeyProvider;
   /** The pinned root for this environment, or a full root document (from the bundle or a previous accept). */
@@ -85,11 +110,19 @@ export interface StartOptions {
    * service is `prod`; `dev` / `staging` are AirPrompter's own stages), or an already-trusted root document. The root is
    * scoped to the HOSTED environment, never to this app's `target` — one platform key signs every target's manifests.
    */
-  root: { pinned: P256PublicJwk; hostedEnvironment?: Target } | RootMetadata;
+  root: { pinned: P256PublicJwk; hostedEnvironment?: HostedEnvironment } | RootMetadata;
   /** The customer's countersign root, when the target requires countersign. */
   countersignRoot?: RootMetadata;
   requireCountersign?: boolean;
-  sync?: { mode?: SyncMode; pollSeconds?: number; edgePointerUrl?: string; rootUrl?: string; daemonSocketPath?: string };
+  /**
+   * How this process syncs releases. `rootUrl` is where the root document (the signing keys under the pinned root) is
+   * read. With `root.pinned` set to one of AirPrompter's hosted roots it defaults to that environment's
+   * (`https://api.airprompter.com/roots/prod/root.json`, `https://api.airprompter.dev/roots/dev/root.json`); any other
+   * pinned root has no default: a syncing runtime refuses to start without one (with a vendored bundle or datastore it
+   * logs `root_url_missing`). What it serves is trusted only if it verifies against the pinned key; the URL is read
+   * with its ETag. The start refusal and `root_url_missing` name `baseUrl` back without its user:password.
+   */
+  sync?: { mode?: SyncMode; pollSeconds?: number; edgePointerUrl?: string; rootUrl?: string };
   /** Tier 3: a vendored `.apbundle` (path or object) and, for an encrypted one, the distribution key. */
   vendoredBundle?: { bundle: Bundle | string; distributionKey?: DistributionKey };
   /**
@@ -145,14 +178,22 @@ export interface StartOptions {
     /** Hosts: the closed-segment budget (default 100 MiB); the oldest unsent segments go past it and a `dropped` row says so. */
     spoolBudgetBytes?: number;
     /**
-     * S5: a resident host with no daemon uploads its own spool — the same `SpoolUploader` the daemon runs, in-process,
-     * on a timer off the request path, under this runtime's own grant. `false` leaves the spool for a daemon or an
-     * operator's `airprompter export-telemetry`; the budget still holds and `dropped` rows still count.
+     * The folder this process writes its spool to. Absent: `AIRPROMPTER_SPOOL_DIR`, else the folder a live telemetry
+     * daemon for this agent and target published (`<storeDir>/daemon.json`), else `<storeDir>/spool/telemetry`. An
+     * explicit folder never moves; a discovered one is re-read once a minute.
+     */
+    spoolDir?: string;
+    /**
+     * S5: a resident host whose spool no live telemetry daemon ships uploads it itself — the same `SpoolUploader` the
+     * daemon runs, in-process, on a timer off the request path, under this runtime's own grant. When a live daemon
+     * names this process's folder the daemon uploads and this process does not (re-checked once a minute, both ways).
+     * `false` leaves the spool for the daemon or an operator's `airprompter export-telemetry`; the budget still holds
+     * and `dropped` rows still count.
      */
     upload?: boolean;
     /**
      * S13: where the uploader ships validated segments. Absent: AirPrompter's sink (a grant per writer, a PUT to your
-     * prefix). `otlpUploadSink(...)` from `@airprompter/otel-bridge` sends the windows to your OpenTelemetry collector
+     * prefix). `otlpUploadSink(...)` from `@airprompter/agent-otel/exporter` sends the windows to your OpenTelemetry collector
      * instead — no grant is ever requested — and a customer's own sink takes the same segments.
      */
     uploadSink?: UploadSink;
@@ -163,6 +204,8 @@ export interface StartOptions {
      * (Lambda), rows in flight are lost with no `dropped` row possible.
      */
     flush?: "await" | "background";
+    /** How long `stop()` may spend sending the runs it ended (default 2000 ms; `0`: no pass). What did not go stays for the next start. */
+    stopUploadTimeoutMs?: number;
   };
   now?: () => number;
   fetch?: FetchLike;
@@ -170,9 +213,11 @@ export interface StartOptions {
   fs?: FsPort;
   random?: () => number;
   logger?: (event: Record<string, unknown>) => void;
+  /** A run with no activity for this long ends by itself. Default 15 minutes. */
+  runIdleTimeoutMs?: number;
   /**
-   * T26: who reports on the heartbeat — this SDK by default; the daemon names itself `airprompterd`, the CLI
-   * `airprompter-cli`. It names the *reporting software*, never the customer's app (the heartbeat schema is an enum,
+   * T26: who reports on the heartbeat — this SDK by default; the telemetry daemon names itself `airprompterd`, the CLI
+   * `airprompter-cli`. It names the *reporting software*, never the customer's app (the SDK keeps it to the four reporters,
    * so any other name is refused by the control plane); `start()` refuses it up front with `invalid_options`.
    */
   sdk?: { name: HeartbeatReporterName; version: string };
@@ -183,6 +228,15 @@ export interface StartOptions {
    * unlocks it deliberately. Without it, golden sets ride the release unrun (`ap.golden()` runs them on demand).
    */
   golden?: { invoke: GoldenInvoke; concurrency?: number };
+  /**
+   * 4.2.0, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
+   * default) walks a hold-gated plan only as far as the rollout hold AirPrompter clears (by a person's click or its
+   * evidence check), and any other plan on the clock. `"off"` never walks further: each experiment stays on the step
+   * this process last served for it, or serves the arm weights its signed manifest states (the step AirPrompter sealed)
+   * when it never served one, so only a new generation moves it on. `ap.setAutoAdvance()` flips it while running; a
+   * retreat (`disable`) still lands either way.
+   */
+  autoAdvance?: AutoAdvance;
 }
 
 export type HeartbeatSdkName = NonNullable<StartOptions["sdk"]>["name"];
@@ -197,16 +251,43 @@ export interface SpoolReport {
 
 export type { Rendered };
 
+/**
+ * What a separate step reports for a prompt rendered earlier, by its `runRef` (`ap.reportRun`). Counts and a class
+ * only: no prompt, output or error message is ever written.
+ */
+export interface RunReport {
+  /** Prompt tokens as the provider counts them, cached ones included. With `outputTokens`, the run's usage is `reported`. */
+  inputTokens?: number;
+  /** The part of `inputTokens` served from the provider's cache. */
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  /**
+   * The model step failed. An `ErrorClass` name is taken as is; anything else (an error object, a code, a message) is
+   * classified like a thrown error, and only the class is written. `undefined`, `null`, `false` and `""` mean it did not fail.
+   */
+  error?: unknown;
+  /** The model step's own duration. Absent: the time since the minute the prompt rendered, which is coarse. */
+  latencyMs?: number;
+  /** The provider model that answered, when the platform's model step used another than the release names. */
+  model?: string;
+  /** The slot to report on, when the reference names several. */
+  slot?: string;
+}
+
 /** S9/S16: a ramp plan as this host walks it — one per experiment. */
 export interface AgentRampStatus {
   experimentId: string;
-  /** S16: the slot the experiment splits; null on the legacy single experiment. */
-  tag: string | null;
+  /** S16: the slot the experiment splits. */
+  tag: string;
   weightBps: number[];
   arms: string[];
+  /** The plan step this host serves; -1 for the arms' own weights (before the plan's first step, or the plan not walked). */
   step: number;
+  /** The next step's earliest start. A hold-gated plan (`holdGated`) moves then only once a hold read after it allows. */
   nextStepAt: string | null;
   plan: Array<{ notBefore: string; weightBps: number[] }>;
+  /** 4.2.0: the plan walks only as far as the newest rollout hold allows. */
+  holdGated: boolean;
 }
 
 export interface AgentStatus {
@@ -214,13 +295,18 @@ export interface AgentStatus {
   generation: number;
   stagedGeneration: number | null;
   applyState: "active" | "staged" | "awaiting_unlock" | "refused" | "vendored_fallback";
+  /** The last release this host refused (a manifest or bundle that failed the chain, or `model_unavailable`); null once one activates. Never a root document. */
   lastRefusal: string | null;
-  storageProtection: StorageProtection | "daemon";
+  /**
+   * 4.3.0: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
+   * that reason was first refused). The release in hand keeps serving: it never makes `applyState` "refused".
+   */
+  rootRefusal: { reason: RootRefusalCode; at: string } | null;
+  storageProtection: StorageProtection;
   signingKeyId: string | null;
   /** When the lease runs out: last successful contact + leaseSeconds (a vendored bundle's notAfter when nothing ever synced). */
   leaseExpiresAt: string | null;
   leaseExpired: boolean;
-  onLeaseExpiry: "degrade" | "halt" | null;
   lastContactAt: string | null;
   forcedDowngrade: boolean;
   /** Emergency disable from the manifest (§6.5): the whole agent, named slots, or (S9) named arms whose share went back to the control. */
@@ -247,9 +333,9 @@ export interface AgentStatus {
   heartbeat: { lastAt: string | null; nextAt: string | null; intervalSeconds: number; lastRefusal: string | null };
   spool: { depthSegments: number; depthBytes: number };
   source: ReleaseSource;
-  /** Attached to the host daemon (`sync.mode: "daemon"`), and whether that attachment is currently live. */
-  daemon: { attached: boolean; socketPath: string | null } | null;
-  /** The last sync pass this process ran (resident / on_invoke), for hosts and daemons that report it. */
+  /** Where the spool goes and who ships it (`protocol/daemon.md`). */
+  telemetry: TelemetryPlacement;
+  /** The last sync pass this process ran (resident / on_invoke). */
   lastSyncAt: string | null;
   /** T34: the last golden-set run before activation — counts only; null until one ran. */
   golden: { generation: number; met: boolean; reports: Array<{ tag: string; arm: string; cases: number; passed: number; minPassBps: number }> } | null;
@@ -262,11 +348,24 @@ export interface AgentStatus {
    * site) and a version this application cannot render is found there, not on the first request. Names only.
    */
   variables: { sources: string[]; unsourced: Array<{ tag: string; arm: string; names: string[] }> };
-  /** S5: this process's own uploader (a resident host with no daemon); null when a daemon, a memory sink or `telemetry.upload: false` owns the spool. */
+  /** S5: this process's own uploader; null when a live telemetry daemon, a memory sink or `telemetry.upload: false` owns the spool. */
   upload: UploaderStatus | null;
   lastSyncOutcome: string | null;
   consecutiveSyncFailures: number;
   nextSyncAt: string | null;
+}
+
+/** Where this process's spool goes and who ships it (`protocol/daemon.md`). */
+export interface TelemetryPlacement {
+  /** `directory` (segments in `spoolDir`) or `memory` (serverless; flushed at invocation end). */
+  sink: "directory" | "memory";
+  /** The folder segments are written to; null on the memory sink. */
+  spoolDir: string | null;
+  spoolDirFrom: SpoolDirSource | null;
+  /** `daemon`: a live telemetry daemon ships this folder. `self`: this process's own uploader. `none`: nobody here does. */
+  uploadedBy: "daemon" | "self" | "none";
+  /** The telemetry daemon for this agent and target, as its discovery file says; null when there is none. */
+  daemon: { live: boolean; pid: number; version: string; heartbeatAt: string; spoolDir: string } | null;
 }
 
 /** T40: what the last hydration from the customer's datastore found. */
@@ -287,18 +386,17 @@ export interface ReleaseChange {
 }
 
 /**
- * S14: what a probe asks. `ok` is the liveness answer (serve this process traffic?); `status` adds the one degraded
- * middle. The rules, each a vector (`test/healthz.test.ts`, `sdk-python/tests/test_healthz.py`):
- * - `failing` (ok: false): nothing verified to serve (generation 0); the lease lapsed under `onLeaseExpiry: "halt"`
- *   (every render refuses).
- * - `degraded` (ok: true): the lease lapsed under `degrade` (serving the last verified release); three or more
- *   consecutive sync failures; the uploader backing off; a forced downgrade in force; the daemon this process
- *   attached to is gone (serving what it holds); the spool at 80 % of its budget or more.
+ * S14: what a probe asks. Nothing AirPrompter does stops an agent from serving, so `ok` stays true and `status` says
+ * whether anything needs a look. The rules, each a vector (`test/healthz.test.ts`, `sdk-python/tests/test_healthz.py`):
+ * - `degraded` (ok: true): nothing verified to serve (generation 0); the lease lapsed (serving the last verified
+ *   release); three or more consecutive sync failures; the uploader backing off; a forced downgrade in force; the
+ *   telemetry daemon's file has gone stale and nothing here uploads instead (`upload_daemon_stale`); the spool at
+ *   80 % of its budget or more.
  * - `ok` otherwise. `reasons` names every rule that fired, in that order.
  */
 export interface Healthz {
-  ok: boolean;
-  status: "ok" | "degraded" | "failing";
+  ok: true;
+  status: "ok" | "degraded";
   reasons: string[];
   generation: number;
   stagedGeneration: number | null;
@@ -306,42 +404,34 @@ export interface Healthz {
   source: ReleaseSource;
   leaseExpiresAt: string | null;
   leaseExpired: boolean;
-  onLeaseExpiry: "degrade" | "halt" | null;
   lastSyncAt: string | null;
   lastSyncOutcome: string | null;
   consecutiveSyncFailures: number;
   forcedDowngrade: boolean;
-  daemon: { attached: boolean } | null;
+  telemetry: { uploadedBy: TelemetryPlacement["uploadedBy"]; daemon: "live" | "stale" | null };
   spool: { depthSegments: number; depthBytes: number; budgetBytes: number | null };
   lastUploadAt: string | null;
   backoffUntil: string | null;
 }
 
-/** The same rules on any status document — the daemon's healthz and a host's share it. */
+/** The same rules on any status document. */
 export function healthzOf(status: AgentStatus, input: { spoolBudgetBytes?: number | null; nowMs: number }): Healthz {
   const reasons: string[] = [];
-  const levels = { ok: 0, degraded: 1, failing: 2 } as const;
-  let level: Healthz["status"] = "ok";
-  const raise = (to: Healthz["status"], reason: string) => {
-    reasons.push(reason);
-    if (levels[to] > levels[level]) level = to;
-  };
-  const failing = (reason: string) => raise("failing", reason);
-  const degraded = (reason: string) => raise("degraded", reason);
-  if (status.generation <= 0) failing("no_verified_release");
-  if (status.leaseExpired && status.onLeaseExpiry === "halt") failing("lease_expired_halt");
-  if (status.leaseExpired && status.onLeaseExpiry === "degrade") degraded("lease_expired_degrade");
+  const degraded = (reason: string) => void reasons.push(reason);
+  // Generation 0 serves the agent's own prompt.
+  if (status.generation <= 0) degraded("no_verified_release");
+  if (status.leaseExpired) degraded("lease_expired");
   if (status.consecutiveSyncFailures >= 3) degraded("sync_failing");
   const backoffUntil = status.upload?.backoffUntil ?? null;
   if (backoffUntil && instant(backoffUntil) > input.nowMs) degraded("upload_backing_off");
   if (status.forcedDowngrade) degraded("forced_downgrade");
-  if (status.daemon && !status.daemon.attached) degraded("daemon_detached");
+  const telemetry = status.telemetry ?? null;
+  if (telemetry?.daemon && !telemetry.daemon.live && telemetry.uploadedBy === "none") degraded("upload_daemon_stale");
   const budgetBytes = input.spoolBudgetBytes ?? null;
   if (budgetBytes !== null && budgetBytes > 0 && status.spool.depthBytes >= budgetBytes * 0.8) degraded("spool_near_budget");
-  const status_: Healthz["status"] = level;
   return {
-    ok: levels[status_] < levels.failing,
-    status: status_,
+    ok: true,
+    status: reasons.length > 0 ? "degraded" : "ok",
     reasons,
     generation: status.generation,
     stagedGeneration: status.stagedGeneration,
@@ -349,28 +439,40 @@ export function healthzOf(status: AgentStatus, input: { spoolBudgetBytes?: numbe
     source: status.source,
     leaseExpiresAt: status.leaseExpiresAt,
     leaseExpired: status.leaseExpired,
-    onLeaseExpiry: status.onLeaseExpiry,
     lastSyncAt: status.lastSyncAt,
     lastSyncOutcome: status.lastSyncOutcome,
     consecutiveSyncFailures: status.consecutiveSyncFailures,
     forcedDowngrade: status.forcedDowngrade,
-    daemon: status.daemon ? { attached: status.daemon.attached } : null,
+    telemetry: { uploadedBy: telemetry?.uploadedBy ?? "none", daemon: telemetry?.daemon ? (telemetry.daemon.live ? "live" : "stale") : null },
     spool: { depthSegments: status.spool.depthSegments, depthBytes: status.spool.depthBytes, budgetBytes },
     lastUploadAt: status.upload?.lastUploadAt ?? null,
     backoffUntil,
   };
 }
 
-/** An HTTP answer for any framework: 200 with the document when `ok`, 503 otherwise. */
-export function healthzResponse(healthz: Healthz): { status: 200 | 503; headers: Record<string, string>; body: string } {
-  const body = JSON.stringify(healthz);
-  return { status: healthz.ok ? 200 : 503, headers: { "content-type": "application/json", "cache-control": "no-store" }, body };
+/** An HTTP answer for any framework: 200 with the document. */
+export function healthzResponse(healthz: Healthz): { status: 200; headers: Record<string, string>; body: string } {
+  return { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" }, body: JSON.stringify(healthz) };
 }
 
-/** `render()` refused by the control plane's standing instructions: a disable directive, or a lapsed lease on a `halt` target. */
+/** Aborts when either does (`AbortSignal.any` where the runtime has it). */
+function anySignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([a, b]);
+  const both = new AbortController();
+  const fire = (s: AbortSignal) => () => both.abort(s.reason);
+  for (const s of [a, b]) {
+    if (s.aborted) return s;
+    s.addEventListener("abort", fire(s), { once: true });
+  }
+  return both.signal;
+}
+
+export type FlushOutcome = { status: "uploaded"; segment: string; rows: number } | { status: "nothing" } | { status: "held"; reason: string; rows: number };
+
+/** `render()` refused by the control plane's standing instructions: a disable directive. */
 export class RenderRefusedError extends Error {
   constructor(
-    readonly reason: "disabled" | "lease_expired",
+    readonly reason: "disabled",
     readonly tag: string,
     readonly generation: number,
   ) {
@@ -380,8 +482,8 @@ export class RenderRefusedError extends Error {
 }
 
 /** The reporters the heartbeat schema admits (`protocol/schemas/heartbeat.schema.json`, `sdk.name`). */
-export const HEARTBEAT_REPORTER_NAMES = ["agent-sdk-typescript", "agent-sdk-python", "airprompter-cli", "airprompterd"] as const;
-export type HeartbeatReporterName = (typeof HEARTBEAT_REPORTER_NAMES)[number];
+export type HeartbeatReporterName = "agent-sdk-typescript" | "agent-sdk-python" | "airprompter-cli" | "airprompterd";
+export const HEARTBEAT_REPORTER_NAMES = ["agent-sdk-typescript", "agent-sdk-python", "airprompter-cli", "airprompterd"] as const satisfies readonly HeartbeatReporterName[];
 
 /** What `applyBundle()` (and the vendored bundle at boot) did with a bundle, and why when it did nothing. */
 export type BundleOutcome =
@@ -389,7 +491,7 @@ export type BundleOutcome =
   | { outcome: "staged"; generation: number }
   | { outcome: "unchanged"; generation: number }
   | { outcome: "held_back"; generation: number; heldBackBelow: number }
-  | { outcome: "refused"; generation: number | null; reason: RefusalCode | "generation_rollback" | "expired" | "model_unavailable" | "unusable" | "daemon_attached" | "no_store" | "no_datastore"; held?: number; detail?: string };
+  | { outcome: "refused"; generation: number | null; reason: RefusalCode | "generation_rollback" | "expired" | "model_unavailable" | "unusable" | "no_store" | "no_datastore"; held?: number; detail?: string };
 
 /**
  * T40: what `hydrate()` did — a `BundleOutcome` for the row it read, `rolled_back` when the datastore's rollback moved
@@ -416,13 +518,9 @@ export function isAgentStartError(error: unknown): error is AgentStartError {
   return errorNamed<AgentStartError["code"]>(error, "AgentStartError");
 }
 
-export class AirPrompterAgent {
+export class AirPrompterAgent implements AgentRuntime {
   private active: LoadedSlot | null = null;
   private source: ReleaseSource = "store";
-  private daemon: DaemonClient | null = null;
-  private daemonSocket: string | null = null;
-  private daemonStagedGeneration: number | null = null;
-  private daemonRefreshing: Promise<void> | null = null;
   private lastSyncMs: number | null = null;
   private lastSyncOutcome: string | null = null;
   /** The reason and detail behind the last sync outcome (`unavailable`/`refused`), for the boot error and the log. */
@@ -435,6 +533,8 @@ export class AirPrompterAgent {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private syncing: Promise<void> | null = null;
   private lastRefusal: string | null = null;
+  /** 4.3.0: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
+  private rootRefusal: { reason: RootRefusalCode; at: string } | null = null;
   /** T15: the required models the last `model_unavailable` refusal named; empty once a release activates. */
   private unavailableModels: string[] = [];
   private stagedManifest: Manifest | null = null;
@@ -442,8 +542,6 @@ export class AirPrompterAgent {
   private lastContactMs: number | null = null;
   /** S3: the heartbeat named a generation the pointer has not shown; the next pass goes to the signed manifest. */
   private pointerBehind = false;
-  /** S3: attached to a daemon, the lease is the daemon's — its `slot` answer and `lease` events carry it. */
-  private daemonLeaseExpiresAt: string | null = null;
   private readonly contactListeners = new Set<(contact: { expiresAt: string | null; lastContactAt: string }) => void>();
   private bundleNotAfter: string | null = null;
   private datastoreStatus: DatastoreStatus | null = null;
@@ -453,12 +551,23 @@ export class AirPrompterAgent {
    * held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
    */
   private standingDirectives: { generation: number; directives: Directive[] } | null = null;
+  private strandedTried: number | null = null;
+  /**
+   * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
+   * (read at the answer's time), the datastore edge record (read at its `holdsFetchedAt`). `observeHolds` is the one
+   * place it changes; the resolver only reads it.
+   */
+  private holdObservation: HoldObservation | null = null;
+  /** The holds of the edge pointer last fetched: a pointer 304 re-reads them. */
+  private edgeHolds: RolloutHold[] | null = null;
+  /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
+  private readonly rampSteps = new Map<string, number>();
+  /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
+  private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
   /** S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged. */
   private manifestApplyPolicy: { generation: number; value: ApplyPolicy } | null = null;
   private applyPolicyAdvisoryLogged = 0;
-  /** S4: an attached SDK reports the daemon's policy (its `status` answer and `policy` events carry it). */
-  private daemonApplyPolicy: AgentStatus["applyPolicy"] | null = null;
   private windowTimer: ReturnType<typeof setTimeout> | null = null;
   /** S6: closes the windows of a minute that has passed, so an idle writer never parks a burst's last minute in an `.open` file. */
   private spoolTimer: ReturnType<typeof setInterval> | null = null;
@@ -468,7 +577,6 @@ export class AirPrompterAgent {
   private nextHeartbeatMs: number | null = null;
   private lastHeartbeatRefusal: string | null = null;
   private heartbeating: Promise<void> | null = null;
-  private haltWithoutContactWarned = false;
   private readonly localWindow: UpdateWindow | null;
   private readonly stampedRefusals = new Set<string>();
   /** T26: the runtime's own upload grant (serverless flushes under it) and the cadence the last heartbeat asked for. */
@@ -476,48 +584,97 @@ export class AirPrompterAgent {
   private uploadIntervalSeconds = 300;
   private uploadRetryAfterMs: number | null = null;
   private spoolReporter: (() => SpoolReport) | null = null;
-  /** S5: the in-process uploader of a resident host with no daemon; null when a daemon, a memory sink, or `telemetry.upload: false` owns the spool. */
+  /** S5: the in-process uploader; null when a live telemetry daemon, a memory sink, or `telemetry.upload: false` owns the spool. */
   private uploader: SpoolUploader | null = null;
+  /** `protocol/daemon.md`: the folder, where it came from, and the daemon's discovery file as last read. */
+  private spoolDir: string;
+  private spoolDirFrom: SpoolDirSource;
+  private discovery: DiscoveryResult | null;
+  private placing: Promise<void> | null = null;
   private flushSegmentN = 0;
   private lastFlushMinute: number | null = null;
   private trustedRoot: RootMetadata;
+  /** The key a new run reference is minted under. */
   private readonly runRefKey: Buffer;
-  /** T33: the last renders by text hash, so a wrapped client can tell which slot a call is. */
-  private readonly renders = new RenderRegistry();
+  /** Every key a run reference may parse under: the current one, then a rotation's previous ones. */
+  private readonly runRefKeys: readonly Buffer[];
+  private audienceTags: Readonly<Record<string,string>> = {};
+  /** Bounded, names-only registration; active keys are kept ahead of recent stale names. */
+  private readonly audienceTagKeys = new Set<string>();
+  private readonly audiencePromptLabels = new Map<string,string>();
   /** The application's variable sources (`start({ variables })`, `ap.variables.provide()`). */
   readonly variables: VariableSourceRegistry;
+  private readonly runs: RunRegistry;
+  /** `runCounters.passthrough`: cumulative since start and never reset on read, because a retried heartbeat must not double count. */
+  private readonly passthroughCounts: Record<string, number> = {};
   /** Slot × variable pairs whose stricter-trust line was logged; bounded by declared names, never cleared. */
   private readonly stricterSaid = new Set<string>();
   readonly spool: SpoolWriter;
   private readonly sink: SpoolSink;
+  private readonly directorySink: DirectorySink | null;
   private readonly client: SyncClient | null;
+  private rootUrl: string | null = null;
+  /** The ETag of the last ACCEPTED root document only. */
+  private rootEtag: string | null = null;
+  private rootFetched: { root: RootMetadata; etag: string | null } | null = null;
 
   private constructor(
     private readonly options: StartOptions,
-    /** This process's own store; null when attached to the host daemon, which holds the store and its key. */
+    /** This process's own store. */
     private readonly store: SlotStore | null,
     trustedRoot: RootMetadata,
     /** The writer identity (S6): this PROCESS's own id, fresh at every start; never a hostname, never the store's. */
     private readonly ownInstanceId: string,
-    private readonly spoolDir: string,
-    /**
-     * S6: what the runRef key is derived from — the STORE's id (store.json), which every process on the host shares, so a
-     * runRef minted by one worker parses in another (feedback lands wherever the request lands). In daemon mode the daemon's
-     * `hello` names it.
-     */
+    placement: { dir: string; from: SpoolDirSource; discovery: DiscoveryResult | null },
+    /** The fallback when no secret is set: the store's id, shared by every process on this host and nowhere else. */
     runRefSeed: string = ownInstanceId,
   ) {
+    this.autoAdvanceMode = options.autoAdvance ?? "on";
+    this.spoolDir = placement.dir;
+    this.spoolDirFrom = placement.from;
+    this.discovery = placement.discovery;
     this.trustedRoot = trustedRoot;
-    this.runRefKey = createHmac("sha256", Buffer.from(runRefSeed, "utf8")).update("runRef").digest();
+    this.setTags(options.tags ?? {});
+    for (const [tag,label] of Object.entries(options.promptLabels ?? {})) this.registerPromptLabel(tag,label);
+    const runRefSecret = options.runRefSecret || options.apiKey;
+    this.runRefKey = runRefSecret ? Buffer.from(runRefKeyFrom(runRefSecret, options.agentId, options.target)) : createHmac("sha256", Buffer.from(runRefSeed, "utf8")).update("runRef").digest();
+    this.runRefKeys = [this.runRefKey, ...(options.runRefPreviousSecrets ?? []).map((secret) => Buffer.from(runRefKeyFrom(secret, options.agentId, options.target)))];
+    if (!runRefSecret) this.log({ event: "run_ref_key_store_scoped" });
     this.localWindow = options.apply?.window ? parseWindow(options.apply.window) : null;
     this.heartbeatIntervalSeconds = Math.min(3600, Math.max(30, Math.round(options.heartbeatSeconds ?? 300)));
     const serverless = (options.sync?.mode ?? "resident") === "on_invoke";
-    this.sink = options.telemetry?.sink === "memory" || (options.telemetry?.sink === undefined && serverless) ? new MemorySink({ instanceId: ownInstanceId }, options.telemetry?.bufferBytes) : new DirectorySink(spoolDir, ownInstanceId, options.telemetry?.spoolBudgetBytes, options.fs);
+    const memory = options.telemetry?.sink === "memory" || (options.telemetry?.sink === undefined && serverless);
+    // Every closed segment gets its manifest: the writer's scope and its heartbeat report, for the telemetry daemon.
+    this.directorySink = memory ? null : new DirectorySink(placement.dir, ownInstanceId, options.telemetry?.spoolBudgetBytes, options.fs, { manifest: () => this.manifestContext(), now: () => this.nowMs() });
+    this.sink = this.directorySink ?? new MemorySink({ instanceId: ownInstanceId }, options.telemetry?.bufferBytes);
     this.spool = new SpoolWriter(this.sink, { instanceId: ownInstanceId, instanceClass: options.telemetry?.instanceClass ?? (serverless ? "ephemeral" : "resident"), sdk: `${SDK_NAME}/${SDK_VERSION}` });
     this.variables = new VariableSourceRegistry(options.variables);
+    this.runs = new RunRegistry({
+      release: () => (this.active ? { resolver: this.resolver() } : { unavailable: this.stagedManifest ? "awaiting_unlock" : "no_verified_release" }),
+      tagsFor: (overrides) => {
+        const tags = overrides ? copyAudienceTags({ ...this.audienceTags, ...overrides }) : this.audienceTags;
+        this.rememberAudienceTagKeys(Object.keys(tags));
+        return tags;
+      },
+      registerLabel: (tag) => this.registerPromptLabel(tag, this.audiencePromptLabels.get(tag) ?? tag),
+      variables: this.variables,
+      stampLease: () => this.guardLease(),
+      stampDisabled: (generation, tag) => this.stampRefusal("disabled", generation, tag),
+      checksFor: (tag, arm) => this.declaredChecksFor(tag, arm),
+      mintRunRef: (runId, entries) => mintRunRef({ agentId: this.options.agentId, target: this.options.target, runId, entries }, this.runRefKey),
+      parseRunRef: (runRef) => parseRunRef(runRef, this.runRefKeys),
+      log: (event) => this.log(event),
+      now: () => this.nowMs(),
+      idleTimeoutMs: options.runIdleTimeoutMs ?? DEFAULT_RUN_IDLE_TIMEOUT_MS,
+    }, {
+      // The spool validates every row: one it refuses is logged and dropped by the session, never thrown at the caller.
+      recordRun: (totals, nowMs) => this.spool.recordRun(totals, nowMs),
+      recordStep: (totals, nowMs) => this.spool.recordStep(totals, nowMs),
+      countPassthrough: (reason) => void (this.passthroughCounts[reason] = (this.passthroughCounts[reason] ?? 0) + 1),
+    });
     this.client =
-      options.apiKey && options.sync?.mode !== "offline" && options.sync?.mode !== "daemon"
-        ? new SyncClient({ baseUrl: options.baseUrl ?? "https://api.airprompter.com", agentId: options.agentId, target: options.target, apiKey: options.apiKey, ...(options.fetch ? { fetch: options.fetch } : {}), userAgent: `${SDK_NAME}/${SDK_VERSION}` })
+      options.apiKey && options.sync?.mode !== "offline"
+        ? new SyncClient({ baseUrl: options.baseUrl ?? "https://api.airprompter.com", agentId: options.agentId, target: options.target, apiKey: options.apiKey, fetch: this.fetchImpl, userAgent: `${SDK_NAME}/${SDK_VERSION}` })
         : null;
   }
 
@@ -532,28 +689,23 @@ export class AirPrompterAgent {
         );
       }
     }
+    // The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
+    if (typeof options.target !== "string" || !TARGET_SLUG.test(options.target)) {
+      throw new AgentStartError("invalid_options", "options.target must be a lowercase slug: a letter, then up to 31 letters, digits or hyphens");
+    }
+    if (typeof options.agentId !== "string" || !AGENT_ID.test(options.agentId)) {
+      throw new AgentStartError("invalid_options", "options.agentId must be an agent id: a letter or digit, then up to 127 letters, digits, dots, underscores, colons or hyphens");
+    }
+    if (options.autoAdvance !== undefined && options.autoAdvance !== "on" && options.autoAdvance !== "off") {
+      throw new AgentStartError("invalid_options", `options.autoAdvance is "on" or "off" (got ${JSON.stringify(options.autoAdvance)})`);
+    }
+    const rootUrl = rootUrlFor(options);
     const stateDir = options.stateDir ?? defaultStateDir();
     const pinnedRoot = "pinned" in options.root ? trustedRootFromPinnedKey({ purpose: "platform", environment: options.root.hostedEnvironment ?? "prod", pinnedRoot: options.root.pinned }) : options.root;
-    if (options.sync?.mode === "daemon") {
-      // The host daemon holds the store and its key; this process attaches and never touches store files.
-      const socketPath = options.sync.daemonSocketPath ?? daemonSocketPath({ stateDir, agentId: options.agentId, target: options.target });
-      const client = await DaemonClient.connect({ socketPath, agentId: options.agentId, target: options.target, sdk: `${SDK_NAME}/${SDK_VERSION}` });
-      if (client) {
-        const storeDir = SlotStore.path({ stateDir, agentId: options.agentId, target: options.target });
-        const agent = new AirPrompterAgent(options, null, pinnedRoot, AirPrompterAgent.newInstanceId(), join(storeDir, "spool", "telemetry"), client.hello.storeId ?? client.hello.instanceId);
-        agent.daemonSocket = socketPath;
-        await agent.attachDaemon(client);
-        agent.startSpoolTimer();
-        return agent;
-      }
-      options.logger?.({ sdk: SDK_NAME, agentId: options.agentId, target: options.target, event: "daemon_absent", socketPath });
-      // No daemon on this host: in-process sync from this process's own store, exactly as resident mode.
-      options = { ...options, sync: { ...options.sync, mode: "resident" } };
-    }
     const keyProvider = options.keyProvider ?? fileKey(join(SlotStore.path({ stateDir, agentId: options.agentId, target: options.target }), "store.key"), options.fs ?? nodeFs);
     let store: SlotStore;
     try {
-      // S8: store.json records who wrote it — this SDK, or the daemon naming itself through `sdk`.
+      // S8: store.json records who wrote it — this SDK, or the CLI naming itself through `sdk`.
       store = await SlotStore.open({ stateDir, agentId: options.agentId, target: options.target, keyProvider, hooks: { writer: options.sdk ? { name: options.sdk.name, version: options.sdk.version } : { name: "agent-sdk-typescript", version: SDK_VERSION } }, ...(options.fs ? { fs: options.fs } : {}) });
     } catch (error) {
       if (isStoreError(error) && (error.code === "kek_unavailable" || error.code === "store_corrupt" || error.code === "store_newer")) throw new AgentStartError(error.code, error.message);
@@ -565,80 +717,12 @@ export class AirPrompterAgent {
     const trusted = stored && verifyRootMetadata({ candidate: stored, trusted: pinned, now: new Date(options.now?.() ?? Date.now()).toISOString() }).ok ? stored : pinned;
     // S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
     // their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
-    const agent = new AirPrompterAgent(options, store, trusted, AirPrompterAgent.newInstanceId(), join(store.dir, "spool", "telemetry"), store.instanceId);
+    const agent = new AirPrompterAgent(options, store, trusted, AirPrompterAgent.newInstanceId(), spoolPlacement(options, store.dir, options.now?.() ?? Date.now()), store.instanceId);
+    agent.rootUrl = rootUrl.url;
+    if (rootUrl.defaultFor) agent.log({ event: "root_url_default", environment: rootUrl.defaultFor, rootUrl: rootUrl.url });
+    if (rootUrl.missing) agent.log({ event: "root_url_missing", hint: rootUrl.missing });
     await agent.boot();
     return agent;
-  }
-
-  /** Daemon mode: the active release comes over the socket; `generation` events refresh it; a lost daemon keeps what is held and reconnects. */
-  private async attachDaemon(client: DaemonClient): Promise<void> {
-    this.daemon = client;
-    this.daemonStagedGeneration = client.hello.stagedGeneration;
-    const { leaseExpiresAt, applyPolicy, ...slot } = await client.slot();
-    this.active = slot;
-    this.source = "daemon";
-    this.daemonLeaseExpiresAt = leaseExpiresAt;
-    this.daemonApplyPolicy = applyPolicy;
-    this.log({ event: "daemon_attached", generation: this.active.generation, daemon: client.hello.daemon });
-    client.onEvent((event) => {
-      if (event.event === "generation") {
-        this.daemonStagedGeneration = typeof event.stagedGeneration === "number" ? event.stagedGeneration : null;
-        void this.refreshFromDaemon();
-      }
-      // S3: the daemon is the process that talks to the origin; its contact is the fleet's lease.
-      if (event.event === "lease") this.daemonLeaseExpiresAt = typeof event.expiresAt === "string" ? event.expiresAt : null;
-      // S4: the host's policy is the daemon's store; an operator's `policy set` reaches every attached SDK at once.
-      if (event.event === "policy" && event.applyPolicy && typeof event.applyPolicy === "object") this.daemonApplyPolicy = event.applyPolicy as AgentStatus["applyPolicy"];
-      if (event.event === "shutdown") this.log({ event: "daemon_shutdown" });
-    });
-    client.onClose(() => {
-      if (this.daemon !== client) return;
-      this.daemon = null;
-      this.log({ event: "daemon_lost", socketPath: this.daemonSocket });
-      this.scheduleDaemonReconnect();
-    });
-  }
-
-  private async refreshFromDaemon(): Promise<void> {
-    if (!this.daemon) return;
-    if (this.daemonRefreshing) return this.daemonRefreshing;
-    this.daemonRefreshing = (async () => {
-      try {
-        const { leaseExpiresAt, applyPolicy, ...slot } = await this.daemon!.slot();
-        const changed = slot.generation !== this.active?.generation;
-        this.active = slot;
-        this.source = "daemon";
-        this.daemonLeaseExpiresAt = leaseExpiresAt ?? this.daemonLeaseExpiresAt;
-        this.daemonApplyPolicy = applyPolicy ?? this.daemonApplyPolicy;
-        this.lastRefusal = null;
-        if (changed) this.emitChange();
-      } catch (error) {
-        this.log({ event: "daemon_slot_unavailable", reason: (error as Error).message });
-      }
-    })().finally(() => {
-      this.daemonRefreshing = null;
-    });
-    return this.daemonRefreshing;
-  }
-
-  private scheduleDaemonReconnect(): void {
-    if (this.timer) clearTimeout(this.timer);
-    if (this.stopped) return;
-    this.timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const client = await DaemonClient.connect({ socketPath: this.daemonSocket!, agentId: this.options.agentId, target: this.options.target, sdk: `${SDK_NAME}/${SDK_VERSION}` });
-          if (client) {
-            await this.attachDaemon(client);
-            return;
-          }
-        } catch (error) {
-          this.log({ event: "daemon_reconnect_failed", reason: (error as Error).message });
-        }
-        this.scheduleDaemonReconnect();
-      })();
-    }, jitteredDelayMs(this.options.sync?.pollSeconds ?? 30, this.options.random));
-    this.timer.unref?.();
   }
 
   /**
@@ -705,6 +789,8 @@ export class AirPrompterAgent {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -714,6 +800,7 @@ export class AirPrompterAgent {
       // fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
       const verdict = verifyManifest({ manifest: contents.manifest, root: this.trustedRoot, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: updating ? store.state.generation : 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
       if (!verdict.ok) {
+        if (verdict.directivesStand) this.takeDisables(contents.manifest.payload);
         this.log({ event: `${source}_refused`, reason: verdict.reason, bundleGeneration: generation });
         this.lastRefusal = verdict.reason;
         return { outcome: "refused", generation, reason: verdict.reason };
@@ -771,11 +858,9 @@ export class AirPrompterAgent {
    * a database, every runtime reads the newest row and hands it here when the generation rises. The same chain and
    * the same rules as a vendored bundle — verified before a byte is staged, the apply policy decides, never below the
    * held generation (a restored backup or a stale replica cannot move a host backwards) — and the swap is atomic:
-   * renders in flight finish on the release they resolved against. Attached to a daemon the host's store is the
-   * daemon's, and this refuses. Never throws on a bad bundle; the outcome says why.
+   * renders in flight finish on the release they resolved against. Never throws on a bad bundle; the outcome says why.
    */
   async applyBundle(bundle: Bundle | string, options: { distributionKey?: DistributionKey } = {}): Promise<BundleOutcome> {
-    if (this.daemon) return { outcome: "refused", generation: null, reason: "daemon_attached" };
     if (!this.store) return { outcome: "refused", generation: null, reason: "no_store" };
     const now = this.nowIso();
     let contents: ReturnType<typeof openBundle>;
@@ -839,18 +924,17 @@ export class AirPrompterAgent {
       // host with nothing to serve yet — not a host that cannot run. T9 makes the unlock the customer's to give, and a
       // process that refuses to start can never give it: so it starts, heartbeats as generation 0 with the staged
       // generation beside it, keeps syncing, and answers `unlock()`, the window, or the hook. `prompt()` refuses until then.
-      if (!this.stagedManifest) throw new AgentStartError("no_verified_release", `no verified release in the store, no usable vendored bundle, and ${this.describeFetchFailure()}`);
-      this.log({ event: "awaiting_first_unlock", generation: this.stagedManifest.payload.generation });
+      if (this.stagedManifest) this.log({ event: "awaiting_first_unlock", generation: this.stagedManifest.payload.generation });
+      else this.log({ event: "started_without_release", reason: `no verified release in the store, no usable vendored bundle, and ${this.describeFetchFailure()}` });
     }
     if (this.client && (this.options.sync?.mode ?? "resident") === "resident") {
       this.schedule();
       // The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
       void this.heartbeatNow().finally(() => this.scheduleHeartbeat());
-      this.startUploader();
-    } else if (this.options.telemetry?.uploadSink && (this.options.sync?.mode ?? "resident") === "resident") {
-      // S13: a resident host with no client (offline, a vendored bundle) still ships its spool to the customer's own sink.
-      this.startUploader();
     }
+    // Who ships the spool: a live telemetry daemon naming this folder, else this process (with a client, or — S13 — a
+    // sink of the customer's own, offline too), else nobody until one appears. Re-checked by the spool timer.
+    await this.checkTelemetryDaemon();
     this.startSpoolTimer();
     this.scheduleWindowUnlock();
     this.startDatastorePoll();
@@ -870,7 +954,6 @@ export class AirPrompterAgent {
    */
   async hydrate(): Promise<HydrateOutcome> {
     if (!this.options.datastore) return { outcome: "refused", generation: null, reason: "no_datastore" };
-    if (this.daemon) return { outcome: "refused", generation: null, reason: "daemon_attached" };
     if (!this.store) return { outcome: "refused", generation: null, reason: "no_store" };
     const now = this.nowIso();
     const verifyOptions = { now, root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) };
@@ -927,6 +1010,8 @@ export class AirPrompterAgent {
       this.log({ event: "datastore_row_unusable", region: key.region, generation: plan.row.generation, reason: (error as Error).message });
       return record(plan, { outcome: "refused", generation: plan.row.generation, reason: "unusable", detail: (error as Error).message });
     }
+    // 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+    this.observeHolds(datastoreHoldObservation(plan.edge, { nowMs: this.nowMs(), leaseSeconds: contents.manifest.payload.leaseSeconds }));
     const control = plan.control;
     if (!control) {
       const heldBackBelow = store.state.heldBackBelow;
@@ -962,6 +1047,8 @@ export class AirPrompterAgent {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -1000,32 +1087,108 @@ export class AirPrompterAgent {
   /** S6: once a minute, the windows of the minute that passed are written and the open segment closed — off the request path, never the current minute. */
   private startSpoolTimer(): void {
     if (this.spoolTimer || (this.options.sync?.mode ?? "resident") === "on_invoke") return;
-    this.spoolTimer = setInterval(() => this.spool.closeStaleWindows(this.nowMs()), 60_000);
+    this.spoolTimer = setInterval(() => {
+      this.runs.sweep();
+      this.spool.closeStaleWindows(this.nowMs());
+      void this.checkTelemetryDaemon();
+    }, 60_000);
     this.spoolTimer.unref?.();
   }
 
   /**
-   * S5: the daemon is an optimisation, never a requirement — a resident host with no daemon uploads its own spool. The
+   * `protocol/daemon.md`, once a minute and at boot: where to write (an explicit folder never moves; a discovered one
+   * follows the daemon's `daemon.json`) and who uploads — a live daemon naming this folder does, and this process's own
+   * uploader stops; when the daemon goes (its file stale or gone) the uploader starts again. Never throws.
+   */
+  async checkTelemetryDaemon(): Promise<TelemetryPlacement> {
+    if (this.placing) await this.placing;
+    else {
+      this.placing = this.placeTelemetry().finally(() => {
+        this.placing = null;
+      });
+      await this.placing;
+    }
+    return this.telemetryPlacement();
+  }
+
+  private async placeTelemetry(): Promise<void> {
+    try {
+      const sink = this.directorySink;
+      if (!sink || !this.store || this.stopped) return;
+      const placement = spoolPlacement(this.options, this.store.dir, this.nowMs());
+      this.discovery = placement.discovery;
+      const moved = placement.dir !== this.spoolDir;
+      if (moved) {
+        // The daemon published another folder (or went away and the store's is back): new segments go there.
+        sink.moveTo(placement.dir, this.nowMs());
+        this.log({ event: "spool_moved", from: this.spoolDir, to: placement.dir, source: placement.from });
+        this.spoolDir = placement.dir;
+      }
+      this.spoolDirFrom = placement.from;
+      // An uploader sweeps the folder it was started on: a move stops it, and a new one starts below if it is still ours.
+      const daemonShips = this.daemonShipsSpool();
+      if (this.uploader && (moved || daemonShips)) await this.stopUploader(daemonShips ? "upload_handed_to_daemon" : "uploader_restarted");
+      if (daemonShips) {
+        // The daemon ships this folder; nothing more to do here.
+      } else if ((this.options.sync?.mode ?? "resident") === "resident" && !this.uploader) {
+        this.startUploader();
+        if (this.uploader && this.discovery?.discovery) this.log({ event: "upload_taken_back", reason: this.discovery.live ? "daemon_ships_another_folder" : this.discovery.reason });
+      }
+    } catch (error) {
+      this.log({ event: "telemetry_placement_failed", reason: (error as Error).message });
+    }
+  }
+
+  /** A live daemon for this agent and target that ships somewhere (`sink` is not `none`) names the folder this process writes (the same path, symlinks resolved). */
+  private daemonShipsSpool(): boolean {
+    const found = this.discovery;
+    return !!found && found.live && found.discovery.sink !== "none" && samePath(found.discovery.spoolDir, this.spoolDir);
+  }
+
+  private async stopUploader(event: string): Promise<void> {
+    const uploader = this.uploader;
+    this.uploader = null;
+    this.spoolReporter = null;
+    if (uploader) await uploader.stop();
+    this.log({ event });
+  }
+
+  private telemetryPlacement(): TelemetryPlacement {
+    const found = this.discovery?.discovery ?? null;
+    const daemon = found && (this.discovery!.live || this.discovery!.reason === "stale") ? { live: this.discovery!.live, pid: found.pid, version: found.daemon?.version ?? "", heartbeatAt: found.heartbeatAt, spoolDir: found.spoolDir } : null;
+    if (!this.directorySink) return { sink: "memory", spoolDir: null, spoolDirFrom: null, uploadedBy: "none", daemon };
+    return { sink: "directory", spoolDir: this.spoolDir, spoolDirFrom: this.spoolDirFrom, uploadedBy: this.uploader ? "self" : this.daemonShipsSpool() ? "daemon" : "none", daemon };
+  }
+
+  /** What each closed segment's manifest carries: this writer's scope and its heartbeat report as it stands. */
+  private manifestContext(): { organizationId: string; agentId: string; target: string; report: Record<string, unknown> } {
+    return { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target, report: this.heartbeatBody() };
+  }
+
+  /**
+   * S5: the telemetry daemon is an optimisation, never a requirement — a resident host with no live daemon uploads its own spool. The
    * same uploader the daemon runs, in-process, on a timer off the request path: closed segments go out under this
    * runtime's own grant (its heartbeat's), a failed pass backs off and the next one retries, and past the budget the
    * oldest unsent segments are dropped and counted (`dropped` rows, the heartbeat's `spool.droppedSegments`). Nothing
    * here ever blocks a render.
    */
   private startUploader(): void {
-    // S13: a sink of the customer's own (the OpenTelemetry bridge) needs no client and no grant: it runs offline too.
+    // S13: a sink of the customer's own (the OpenTelemetry exporter) needs no client and no grant: it runs offline too.
     const customSink = this.options.telemetry?.uploadSink;
-    if (this.uploader || (!customSink && !this.client) || !this.store) return;
+    if (this.uploader || (!customSink && !this.client) || !this.store || this.stopped) return;
     if (this.options.telemetry?.upload === false) return;
     // A memory sink has no directory to sweep; `flushTelemetry()` is its path.
-    if (typeof this.sink.drain === "function") return;
+    if (!this.directorySink) return;
     const uploader = new SpoolUploader({
       dir: this.spoolDir,
       instanceId: this.ownInstanceId,
+      // A shared folder: another agent's or target's segments are left for its own uploader.
+      scope: { agentId: this.options.agentId, target: this.options.target },
       ...(customSink
         ? { sink: customSink }
         : {
-            grantFor: (instanceId: string) => this.requestUploadGrant({ instanceId, instanceClass: this.options.telemetry?.instanceClass ?? "resident" }),
-            fetch: this.options.fetch ?? (globalThis.fetch as unknown as FetchLike),
+            grantFor: (instanceId: string, report?: Record<string, unknown>) => this.requestUploadGrant({ instanceId, instanceClass: this.options.telemetry?.instanceClass ?? "resident", ...(report ? { report } : {}) }),
+            fetch: this.fetchImpl,
           }),
       now: () => this.nowMs(),
       ...(this.options.fs ? { fs: this.options.fs } : {}),
@@ -1050,7 +1213,7 @@ export class AirPrompterAgent {
     return { uploaded: result.uploaded.length, quarantined: result.quarantined.length, dropped: result.dropped, held: result.held };
   }
 
-  /** S3: contact with the origin — a signed manifest or an authenticated answer. Renews the lease and tells the daemon's clients. */
+  /** S3: contact with the origin — a signed manifest or an authenticated answer. Renews the lease and tells `onContact` listeners. */
   private markContact(): void {
     this.lastContactMs = this.nowMs();
     const contact = { expiresAt: this.leaseExpiresAt(), lastContactAt: new Date(this.lastContactMs).toISOString() };
@@ -1070,13 +1233,13 @@ export class AirPrompterAgent {
     }
   }
 
-  /** S3: the daemon subscribes to broadcast its lease to attached SDKs. */
+  /** S3: told at every contact with the origin, with the lease it renewed. */
   onContact(listener: (contact: { expiresAt: string | null; lastContactAt: string }) => void): () => void {
     this.contactListeners.add(listener);
     return () => void this.contactListeners.delete(listener);
   }
 
-  /** Called whenever the active or staged generation changes (sync, unlock, rollback, daemon event). */
+  /** Called whenever the active or staged generation changes (sync, unlock, rollback, applyBundle, hydrate). */
   onChange(listener: (change: ReleaseChange) => void): () => void {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
@@ -1092,8 +1255,16 @@ export class AirPrompterAgent {
     return this.active;
   }
 
-  private log(event: Record<string, unknown>): void {
-    this.options.logger?.({ sdk: SDK_NAME, agentId: this.options.agentId, target: this.options.target, ...event });
+  log(event: Record<string, unknown>): void {
+    const hint = event.reason === "unknown_signing_key" && event.hint === undefined ? { hint: this.signingKeyHint() } : {};
+    this.options.logger?.({ sdk: SDK_NAME, agentId: this.options.agentId, target: this.options.target, ...event, ...hint });
+  }
+
+  private signingKeyHint(): string {
+    const pinned = "pinned" in this.options.root;
+    const environment = pinned ? ((this.options.root as { hostedEnvironment?: HostedEnvironment }).hostedEnvironment ?? "prod") : null;
+    const service = this.options.baseUrl ?? "https://api.airprompter.com";
+    return `The trusted root (keys: ${this.trustedRootKeyIds.join(", ") || "none"}) does not name the manifest's signing key. Check that ${pinned ? `root.pinned is the root of the service at ${service} and root.hostedEnvironment ("${environment}") is its environment (dev needs the dev root)` : `root belongs to the service at ${service}`}, that sync.rootUrl${this.rootUrl ? ` (${this.rootUrl}${this.options.sync?.rootUrl ? "" : ", the default for that root"})` : ", if set,"} serves that environment's root.json, and that the agent key belongs to it.`;
   }
 
   private nowMs(): number {
@@ -1209,15 +1380,6 @@ export class AirPrompterAgent {
 
   /** One sync pass now (resident timers call this; on_invoke hosts call it from `invoke`). Never throws. */
   async syncNow(): Promise<void> {
-    if (this.daemon) {
-      try {
-        await this.daemon.request("sync");
-        await this.refreshFromDaemon();
-      } catch (error) {
-        this.log({ event: "daemon_sync_failed", reason: (error as Error).message });
-      }
-      return;
-    }
     if (!this.client || !this.store) return;
     // One pass over the store at a time. A pass already in flight — a sync, or an `applyBundle` — is the answer: this
     // call resolves when it ends and runs no sync of its own (the resident timer's next tick catches up).
@@ -1229,11 +1391,14 @@ export class AirPrompterAgent {
         now: () => this.nowIso(),
         scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target },
         trustedRoot: this.trustedRoot,
-        ...(this.options.sync?.rootUrl ? { fetchRoot: () => this.fetchRoot(this.options.sync!.rootUrl!) } : {}),
+        ...(this.rootUrl ? { fetchRoot: ((url: string) => () => this.fetchRoot(url))(this.rootUrl) } : {}),
         active: this.active,
         etag: this.etag,
+        strandedTried: this.strandedTried,
         edgePointerUrl: this.options.sync?.edgePointerUrl ?? null,
         edgeEtag: this.edgeEtag,
+        edgeHolds: this.edgeHolds,
+        onHolds: (observation) => this.observeHolds(observation),
         skipPointer: this.pointerBehind,
         ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}),
         countersignRoot: this.options.countersignRoot ?? null,
@@ -1244,16 +1409,26 @@ export class AirPrompterAgent {
           this.spool.refusal({ at: this.nowIso(), reason: "model_unavailable", generation, tag: null }, this.nowMs());
         },
         onRefusal: (reason, generation) => {
-          this.lastRefusal = reason;
+          // Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
+          if (generation !== null) this.lastRefusal = reason;
           this.log({ event: "sync_refused", reason, generation });
         },
-        onDirectives: (payload) => {
+        onRootRefusal: (reason) => this.refuseRoot(reason),
+        onRootAccepted: () => {
+          this.rootRefusal = null;
+        },
+        onDirectives: (payload, options) => {
+          if (options?.reduceOnly) return this.takeDisables(payload);
           this.takeApplyPolicy(payload);
           this.takeDirectives(payload);
         },
       });
       this.etag = result.etag;
+      this.strandedTried = result.strandedTried;
       this.edgeEtag = result.edgeEtag;
+      this.edgeHolds = result.edgeHolds;
+      if (this.rootFetched) this.rootEtag = result.trustedRoot === this.rootFetched.root ? this.rootFetched.etag : null;
+      this.rootFetched = null;
       this.trustedRoot = result.trustedRoot;
       this.lastSyncMs = this.nowMs();
       this.lastSyncOutcome = result.outcome;
@@ -1314,7 +1489,6 @@ export class AirPrompterAgent {
 
   /** S4: the policy in force on this host and where it comes from (see `AgentStatus.applyPolicy`). */
   private effectiveApplyPolicy(): AgentStatus["applyPolicy"] {
-    if (this.daemonSocket) return this.daemonApplyPolicy ?? { effective: this.options.apply?.policy ?? "auto", source: this.options.apply?.policy ? "local" : "manifest", manifestSaid: null };
     const local = this.options.apply?.policy;
     const pin = this.store?.state.applyPolicyPin ?? null;
     const manifestSaid = this.manifestApplyPolicy?.value ?? null;
@@ -1327,14 +1501,18 @@ export class AirPrompterAgent {
   /**
    * S4: an operator's act on this host — the one way a pinned policy loosens. `unlock_required` tightens the pin by
    * hand; `auto` loosens it, and a later manifest that says `unlock_required` tightens it again (a manifest may always
-   * tighten). Logged, and host-wide through the daemon when attached. Never called by sync.
+   * tighten). Logged, and host-wide through the store (every process sharing it reads the pin). Never called by sync.
    */
+  /**
+   * 4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
+   * never walks further (the signed arm weights for one never served); on walks again from there.
+   */
+  setAutoAdvance(mode: AutoAdvance): void {
+    if (mode !== "on" && mode !== "off") throw new AgentStartError("invalid_options", `autoAdvance is "on" or "off" (got ${JSON.stringify(mode)})`);
+    this.autoAdvanceMode = mode;
+  }
+
   async setApplyPolicy(value: ApplyPolicy, input: { by?: string } = {}): Promise<AgentStatus["applyPolicy"]> {
-    if (this.daemon) {
-      const result = (await this.daemon.request("policy", { value, ...(input.by ? { by: input.by } : {}) })) as { applyPolicy: AgentStatus["applyPolicy"] };
-      this.daemonApplyPolicy = result.applyPolicy;
-      return this.effectiveApplyPolicy();
-    }
     const store = this.store;
     if (!store) throw new AgentStartError("no_verified_release", "no store to record the policy in");
     const before = store.state.applyPolicyPin ?? null;
@@ -1355,15 +1533,41 @@ export class AirPrompterAgent {
     if (requests.length) this.log({ event: "unlock_requested", generation: payload.generation, requests: requests.map((r) => ({ releaseDigest: r.releaseDigest, expiresAt: r.expiresAt, requestedBy: r.requestedBy })) });
   }
 
+  /**
+   * A manifest refused for a capability this SDK lacks, whose signature, scope and generation verified: its disables
+   * join what is in force and nothing else moves, so an emergency disable reaches a host that cannot read the release.
+   * Only reductions: a disable lifted there stays in force here until a manifest this SDK can read lifts it.
+   */
+  private takeDisables(payload: Manifest["payload"]): void {
+    if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
+    const before = this.disabledNow();
+    // The active release's own directives plus this manifest's disables: each refused manifest replaces the last, so a
+    // lift undoes what a refused generation added and never what the active release says.
+    const own = this.active?.manifest.payload.directives ?? [];
+    const disables = (Array.isArray(payload.directives) ? payload.directives : []).filter((directive) => directive?.kind === "disable");
+    const seen = new Set(own.map((directive) => JSON.stringify(directive)));
+    this.standingDirectives = { generation: payload.generation, directives: [...own, ...disables.filter((directive) => !seen.has(JSON.stringify(directive)))] };
+    const after = this.disabledNow();
+    if (JSON.stringify(before) !== JSON.stringify(after)) this.log({ event: "disabled_by_directive", generation: payload.generation, ...after });
+  }
+
   /** What is disabled right now: the standing directives when they are as new as the active manifest, else the active manifest's own. */
   private disabledNow(): { agent: boolean; slots: string[]; arms: string[] } {
     // The public shape (status, heartbeat) is agent / slots / arms; the per-experiment detail stays in the resolver.
     const detail = !this.active ? (this.standingDirectives ? disabledFrom(this.standingDirectives.directives) : null) : this.resolver().disabled();
     if (!detail) return { agent: false, slots: [], arms: [] };
-    return { agent: detail.agent, slots: detail.slots, arms: [...detail.arms, ...Object.values(detail.armsByExperiment).flat()] };
+    return { agent: detail.agent, slots: detail.slots, arms: Object.values(detail.armsByExperiment).flat() };
   }
 
-  /** S10: the runtime over the active release — resolution, the ramp walk and rendering live in `@airprompter/agent-runtime`. */
+  /**
+   * 4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept and
+   * an older one never replaces it (`newerHoldObservation`). The resolver reads the result at each slot's first place.
+   */
+  private observeHolds(observation: HoldObservation | null): void {
+    this.holdObservation = newerHoldObservation(this.holdObservation, observation, this.nowMs());
+  }
+
+  /** S10: the runtime over the active release — resolution, the ramp walk and rendering live in `@airprompter/agent-sdk/runtime`. */
   private resolver(): ReleaseResolver {
     const release = this.active;
     if (!release) throw new AgentStartError("no_verified_release", this.stagedManifest ? `no active release: generation ${this.stagedManifest.payload.generation} is staged under unlock_required and waiting for an unlock` : "no active release");
@@ -1375,8 +1579,12 @@ export class AirPrompterAgent {
       target: this.options.target,
       instanceId: this.ownInstanceId,
       nowMs: () => this.nowMs(),
+      tags: () => this.audienceTags,
       ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}),
       standingDirectives: this.standingDirectives,
+      holdObservation: () => this.holdObservation,
+      autoAdvance: () => this.autoAdvanceMode,
+      rampSteps: this.rampSteps,
     });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
     return resolver;
@@ -1392,12 +1600,7 @@ export class AirPrompterAgent {
     return Array.isArray(this.options.models) ? [...this.options.models] : Object.keys(this.options.models);
   }
 
-  /** The protocol's heartbeat body, built from what this process knows about itself. Content-free by construction. */
-  /**
-   * Why the boot sync brought nothing, in the control plane's own terms — the sentence a customer reads first, so it
-   * names the fix: a 404 is "nothing promoted to this environment" (or a key bound elsewhere), a 401 is the key, a 403
-   * carries the server's code, and a transport failure carries its message.
-   */
+  /** Explain a failed boot sync with an actionable, content-free message. */
   private describeFetchFailure(): string {
     const scope = `${this.options.agentId} on ${this.options.target}`;
     const { reason, detail } = this.lastSyncDetail;
@@ -1419,6 +1622,14 @@ export class AirPrompterAgent {
     }
   }
 
+  /** A candidate root document failed R1–R5: logged, and reported as `rootRefusal` (its first time for this reason kept). */
+  private refuseRoot(reason: RefusalCode): void {
+    // R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature, as an unreadable body does.
+    const code: RootRefusalCode = (ROOT_REFUSALS as readonly string[]).includes(reason) ? (reason as RootRefusalCode) : "root_signature_invalid";
+    if (this.rootRefusal?.reason !== code) this.rootRefusal = { reason: code, at: this.nowIso() };
+    this.log({ event: "root_refused", reason: code });
+  }
+
   heartbeatBody(): Record<string, unknown> {
     const status = this.status();
     const store = this.store?.state ?? null;
@@ -1429,6 +1640,10 @@ export class AirPrompterAgent {
     const report = this.spoolReporter?.() ?? null;
     return {
       protocol: PROTOCOL_VERSION,
+      capabilities: [...SUPPORTED_CAPABILITIES],
+      registration: {tagKeys: [...this.audienceTagKeys].sort(), prompts: [...this.audiencePromptLabels].sort(([a],[b])=>a < b ? -1 : a > b ? 1 : 0).map(([tag,displayName])=>({tag,displayName}))},
+      // Cumulative since this process started, so a retried heartbeat cannot double count.
+      runCounters: { passthrough: { ...this.passthroughCounts } },
       instanceId: this.ownInstanceId,
       instanceClass: this.options.telemetry?.instanceClass ?? ((this.options.sync?.mode ?? "resident") === "on_invoke" ? "ephemeral" : "resident"),
       sdk: this.options.sdk ?? { name: "agent-sdk-typescript", version: SDK_VERSION },
@@ -1441,14 +1656,14 @@ export class AirPrompterAgent {
       applyState,
       ...(status.applyState === "refused" && status.lastRefusal && /^[a-z_]+$/.test(status.lastRefusal) ? { refusal: status.lastRefusal } : {}),
       ...(status.applyState === "refused" && status.lastRefusal === "model_unavailable" && this.unavailableModels.length > 0 ? { unavailableModels: this.unavailableModels.slice(0, 16) } : {}),
+      // 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+      ...(status.rootRefusal ? { rootRefusal: status.rootRefusal } : {}),
       ...(status.signingKeyId ? { signingKeyId: status.signingKeyId } : {}),
-      storageProtection: status.storageProtection === "daemon" ? "custom" : status.storageProtection,
-      // 0.3.4: the variable names this application can fill from its own sources — names, never values — so the seal
-      // can warn about a `source: runtime` variable no live instance fills before the promotion, not after. Sent only
-      // once the control plane has shown it speaks 0.3.4 (the active manifest's protocol): an older service refuses
-      // the whole heartbeat over an unknown key, and a refused heartbeat is worse than an unreported name. Past that
-      // gate the key is always sent — an empty list says "I fill nothing", which is a report; absence says nothing.
-      catalog: { models: [...new Set(models)].slice(0, 256), ...(protocolAtLeast(this.active?.manifest.payload.protocol ?? "0.0.0", "0.3.4") ? { variables: this.variables.names().slice(0, 256) } : {}), reportedAt: this.nowIso() },
+      storageProtection: status.storageProtection,
+      // The variable names this application can fill from its own sources, names and never values, so the seal can warn
+      // about a `source: runtime` variable no live instance fills before the promotion, not after. An empty list says
+      // "I fill nothing".
+      catalog: { models: [...new Set(models)].slice(0, 256), variables: this.variables.names().slice(0, 256), reportedAt: this.nowIso() },
       lease: { ...(status.leaseExpiresAt ? { expiresAt: status.leaseExpiresAt } : {}), expired: status.leaseExpired },
       ...(store ? { localRollback: { active: store.heldBackBelow !== undefined, forced: store.forcedDowngrade === true } } : {}),
       spool: {
@@ -1468,7 +1683,7 @@ export class AirPrompterAgent {
 
   /** One heartbeat now (resident timers call this; on_invoke hosts send one when the interval has elapsed). Never throws. */
   async heartbeatNow(): Promise<void> {
-    if (!this.client || this.daemon) return;
+    if (!this.client) return;
     if (this.heartbeating) return this.heartbeating;
     this.heartbeating = (async () => {
       try {
@@ -1499,7 +1714,7 @@ export class AirPrompterAgent {
 
   private scheduleHeartbeat(): void {
     if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
-    if (this.stopped || !this.client || this.daemon) return;
+    if (this.stopped || !this.client) return;
     const delay = jitteredDelayMs(this.heartbeatIntervalSeconds, this.options.random);
     this.nextHeartbeatMs = this.nowMs() + delay;
     this.heartbeatTimer = setTimeout(() => {
@@ -1523,17 +1738,18 @@ export class AirPrompterAgent {
     }
   }
 
-  /** T26: the daemon's uploader tells the heartbeat what it knows about the spool (drops, quarantine, last upload, backoff). */
+  /** T26: an uploader other than this process's own tells the heartbeat what it knows about the spool (drops, quarantine, last upload, backoff). */
   setSpoolReporter(reporter: (() => SpoolReport) | null): void {
     this.spoolReporter = reporter;
   }
 
   /**
    * T26: an upload grant for one writer's prefix — a heartbeat carrying that writer's instance id (this runtime's own
-   * by default). A daemon uploading for the processes attached to it calls this once per writer; the answer is cached by
-   * the uploader until a minute before it lapses. Never throws.
+   * by default). The uploader asks once per writer whose segments sit in this folder (a sibling that exited, a
+   * reclaimed segment); `report` is that writer's own heartbeat report from its manifest, sent with this process's
+   * `spool` block. The answer is cached by the uploader until a minute before it lapses. Never throws.
    */
-  async requestUploadGrant(input: { instanceId?: string; instanceClass?: "resident" | "ephemeral" } = {}): Promise<GrantDecision> {
+  async requestUploadGrant(input: { instanceId?: string; instanceClass?: "resident" | "ephemeral"; report?: Record<string, unknown> } = {}): Promise<GrantDecision> {
     if (!this.client) return { kind: "unavailable", reason: "offline" };
     const own = input.instanceId === undefined || input.instanceId === this.ownInstanceId;
     if (own) {
@@ -1543,7 +1759,8 @@ export class AirPrompterAgent {
       return { kind: "unavailable", reason: this.lastHeartbeatRefusal ?? "heartbeat_failed" };
     }
     try {
-      const body = { ...this.heartbeatBody(), instanceId: input.instanceId, ...(input.instanceClass ? { instanceClass: input.instanceClass } : {}) };
+      const own = this.heartbeatBody();
+      const body = input.report ? { ...input.report, instanceId: input.instanceId, spool: own.spool } : { ...own, instanceId: input.instanceId, ...(input.instanceClass ? { instanceClass: input.instanceClass } : {}) };
       const result = await this.client.heartbeat(body);
       if (result.status === "ok") {
         const interval = Number(result.response.uploadIntervalSeconds);
@@ -1569,7 +1786,21 @@ export class AirPrompterAgent {
    * grant. Rows that cannot go (no grant, a hold, a refused POST) are put back so the next flush carries them; past the
    * buffer the sink's own eviction reports the loss. Never throws; returns what happened.
    */
-  async flushTelemetry(): Promise<{ status: "uploaded"; segment: string; rows: number } | { status: "nothing" } | { status: "held"; reason: string; rows: number }> {
+  async flushTelemetry(options: { signal?: AbortSignal } = {}): Promise<FlushOutcome> {
+    // After the flush `stop()` stopped waiting for has put its rows back; flushes on the request path never wait on each other.
+    if (this.stopFlush) await this.stopFlush;
+    return this.flushOnce(options);
+  }
+
+  private stopFlush: Promise<unknown> | null = null;
+  /** Aborted at `stop()`'s bound: every request this runtime makes carries it, so none holds the process's exit. */
+  private readonly closing = new AbortController();
+  private readonly fetchImpl: FetchLike = (url, init) => {
+    const base = this.options.fetch ?? (globalThis.fetch as unknown as FetchLike);
+    return base(url, { ...init, signal: init?.signal ? anySignal(init.signal, this.closing.signal) : this.closing.signal });
+  };
+
+  private async flushOnce(options: { signal?: AbortSignal }): Promise<FlushOutcome> {
     // Capability, not class: a buffered sink is one that can hand its rows back (another copy of this package counts too).
     if (typeof this.sink.drain !== "function") return { status: "nothing" };
     const rows = this.sink.drain(this.nowMs());
@@ -1587,7 +1818,7 @@ export class AirPrompterAgent {
     this.lastFlushMinute = minute;
     const segment = segmentName(this.ownInstanceId, minute, this.flushSegmentN);
     const bytes = Buffer.from(rows.map((row) => JSON.stringify(row)).join("\n") + "\n", "utf8");
-    const outcome = await postSegment({ grant: decision.grant, segment, bytes, fetch: this.options.fetch ?? (globalThis.fetch as unknown as FetchLike), now: () => this.nowMs() });
+    const outcome = await postSegment({ grant: decision.grant, segment, bytes, fetch: this.fetchImpl, now: () => this.nowMs(), ...(options.signal ? { signal: options.signal } : {}) });
     if (outcome.status === "ok") {
       this.log({ event: "telemetry_flushed", segment, rows: rows.length });
       return { status: "uploaded", segment, rows: rows.length };
@@ -1601,9 +1832,11 @@ export class AirPrompterAgent {
 
   private async fetchRoot(url: string): Promise<RootMetadata | null> {
     try {
-      const response = await (this.options.fetch ?? (globalThis.fetch as unknown as FetchLike))(url, { headers: { "user-agent": `${SDK_NAME}/${SDK_VERSION}` } });
+      const response = await this.fetchImpl(url, { headers: { "user-agent": `${SDK_NAME}/${SDK_VERSION}`, ...(this.rootEtag ? { "if-none-match": this.rootEtag } : {}) } });
       if (response.status !== 200) return null;
-      return JSON.parse(await response.text()) as RootMetadata;
+      const root = JSON.parse(await response.text()) as RootMetadata;
+      this.rootFetched = { root, etag: response.headers.get("etag") };
+      return root;
     } catch {
       return null;
     }
@@ -1616,11 +1849,14 @@ export class AirPrompterAgent {
    * documented opt-out for hosts that keep running after the response.
    */
   async invoke<T>(handler: () => Promise<T>): Promise<T> {
+    // A serverless host has no spool timer, so a run idle past its timeout ends at an invocation's edges.
+    this.runs.sweep();
     await this.syncNow();
     if (this.lastHeartbeatMs === null || this.nowMs() - this.lastHeartbeatMs >= this.heartbeatIntervalSeconds * 1000) void this.heartbeatNow();
     try {
       return await handler();
     } finally {
+      this.runs.sweep();
       this.spool.closeWindows(this.nowMs());
       void this.syncNow();
       // D25 on serverless: the invocation's rows go out under the runtime's own grant; a failure keeps them for the next one.
@@ -1631,13 +1867,8 @@ export class AirPrompterAgent {
     }
   }
 
-  /** Make a staged release live (an operator's `airprompter unlock`, an update window, or the change-control hook). Host-wide when attached to a daemon. */
+  /** Make a staged release live (an operator's `airprompter unlock`, an update window, or the change-control hook). */
   async unlock(): Promise<{ generation: number } | null> {
-    if (this.daemon) {
-      const result = (await this.daemon.request("unlock")) as { generation: number | null };
-      await this.refreshFromDaemon();
-      return result.generation === null ? null : { generation: result.generation };
-    }
     const store = this.store!;
     if (!store.state.staged) return null;
     if (this.windowTimer) clearTimeout(this.windowTimer);
@@ -1652,15 +1883,10 @@ export class AirPrompterAgent {
 
   /**
    * Instant local rollback to the other slot. Forced when it goes below the stored generation; stamped on evidence.
-   * Host-wide when attached to a daemon. Throws `StoreError` `release_staged` while a release is staged (a rollback
-   * is never a quiet unlock) and `no_previous_release` when this host has held one release only.
+   * Throws `StoreError` `release_staged` while a release is staged (a rollback is never a quiet unlock) and
+   * `no_previous_release` when this host has held one release only.
    */
   async rollback(): Promise<{ generation: number; forced: boolean }> {
-    if (this.daemon) {
-      const result = (await this.daemon.request("rollback")) as { generation: number; forced: boolean };
-      await this.refreshFromDaemon();
-      return { generation: result.generation, forced: result.forced };
-    }
     const store = this.store!;
     const before = store.state.generation;
     const slot = store.rollbackLocal();
@@ -1682,64 +1908,82 @@ export class AirPrompterAgent {
   private leaseExpiresAt(): string | null {
     const manifest = this.active?.manifest.payload;
     if (!manifest) return null;
-    // S3: attached to a daemon, the daemon's contact with the origin is the lease; a local socket answer is not contact.
-    if (this.source === "daemon" || this.daemon) return this.daemonLeaseExpiresAt;
     if (this.lastContactMs !== null) return new Date(this.lastContactMs + manifest.leaseSeconds * 1000).toISOString();
     if (this.bundleNotAfter && this.source === "vendored_bundle") return new Date(instant(this.bundleNotAfter)).toISOString();
     return new Date(instant(manifest.issuedAt) + manifest.leaseSeconds * 1000).toISOString();
   }
 
-  /** The lease: the facade's rule (it knows the daemon and the origin); the runtime knows nothing of contact. */
-  private guardLease(tag: string): void {
+  /** The lease: the facade's rule (it knows the origin); the runtime knows nothing of contact. A lapsed lease is staleness: the spool carries one row and rendering goes on. */
+  private guardLease(): void {
     const active = this.active!;
-    const payload = active.manifest.payload;
     const expiresAt = this.leaseExpiresAt();
-    if (expiresAt && instant(expiresAt) <= this.nowMs()) {
-      // §6.4: degrade keeps serving and reports it; halt stops rendering. Either way the spool carries one row.
-      this.stampRefusal("lease_expired", active.generation, null);
-      if (payload.onLeaseExpiry === "halt") {
-        // A runtime with no way to call home (no key, offline sync) can never renew: halt there is a self-inflicted
-        // outage, so it degrades and says so once. The console refuses to save halt on an offline environment too.
-        if (!this.client) {
-          if (!this.haltWithoutContactWarned) {
-            this.haltWithoutContactWarned = true;
-            this.log({ event: "halt_without_contact_degraded", generation: active.generation });
-          }
-        } else throw new RenderRefusedError("lease_expired", tag, active.generation);
-      }
-    }
+    if (expiresAt && instant(expiresAt) <= this.nowMs()) this.stampRefusal("lease_expired", active.generation, null);
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined): { slot: ManifestSlot; arm: string; bucket: number | null } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string } {
     const resolver = this.resolver();
     const active = this.active!;
-    const outcome = resolver.resolve(tag, subject);
+    const outcome = resolver.resolve(tag, subject, tags);
     if (!outcome.ok) {
       if (outcome.reason === "no_slot") throw new Error(`no slot ${tag} on generation ${active.generation}`);
       this.stampRefusal("disabled", active.generation, outcome.tag);
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
-    this.guardLease(tag);
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket };
+    this.guardLease();
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute! };
   }
 
-  prompt(tag: string, options: { subject?: string } = {}) {
+  /** Replace process tags locally. Registration remembers key names, never their values. */
+  setTags(tags: Readonly<Record<string,string>>): void {
+    const copied = copyAudienceTags(tags);
+    this.audienceTags = copied;
+    this.rememberAudienceTagKeys(Object.keys(copied));
+  }
+
+  private rememberAudienceTagKeys(activeKeys: Iterable<string>): void {
+    const active = [...new Set(activeKeys)];
+    const activeSet = new Set(active);
+    const stale = [...this.audienceTagKeys].filter((key) => !activeSet.has(key));
+    this.audienceTagKeys.clear();
+    for (const key of [...active, ...stale].slice(0, 64)) this.audienceTagKeys.add(key);
+  }
+
+  private registerPromptLabel(tag: string, label: string): void {
+    if (!/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(tag) || tag.length > 128 || !validAudienceLabel(label)) throw new Error("prompt_label_invalid");
+    if (!this.audiencePromptLabels.has(tag) && this.audiencePromptLabels.size >= 32) {
+      const oldest = this.audiencePromptLabels.keys().next().value;
+      if (oldest !== undefined) this.audiencePromptLabels.delete(oldest);
+    }
+    this.audiencePromptLabels.set(tag,label);
+  }
+
+  prompt(tag: string, options: { subject?: string; tags?: Readonly<Record<string,string>>; displayName?: string } = {}) {
+    this.registerPromptLabel(tag, options.displayName ?? this.audiencePromptLabels.get(tag) ?? tag);
+    // One id for the whole prompt() call, so needs(), variables() and render() read the same arm. A variable source
+    // still gets the caller's own subject.
+    const subject = options.subject ?? newSubject();
+    // Snapshot caller-owned selectors now; process tags from setTags() remain live per render.
+    const tagOverride = options.tags ? copyAudienceTags(options.tags) : undefined;
+
     // Every path captures the resolver and the resolved slot FIRST: a release that activates while a source is being
     // awaited must not mix generation N+1's text with generation N's run reference. The payload is decoded once here
     // and handed to the resolver's render.
     const prepare = (values: RenderValues) => {
       const resolver = this.resolver();
-      const resolved = this.resolveSlot(tag, options.subject);
+      const localTags = tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
+      this.rememberAudienceTagKeys(Object.keys(localTags));
+      // Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
+      const { resolved, run } = this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags), { entry: true });
       const text = resolver.textOf(resolved.slot);
       const plan = planFill({ tag, variables: resolved.slot.variables, text, values, registry: this.variables });
-      return { resolver, resolved, text, plan };
+      return { resolver, resolved, text, plan, run };
     };
     const finish = (prepared: ReturnType<typeof prepare>, filled: FilledRender): Rendered => {
-      const rendered = this.renderObserved(() => prepared.resolver.render(prepared.resolved, filled.values, { fenced: filled.fenced, text: prepared.text }), { tag, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model });
-      this.renders.register(rendered.text, { tag, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model, ...(rendered.inference ? { inference: rendered.inference } : {}) });
+      const rendered = this.renderObserved(() => prepared.resolver.render(prepared.resolved, filled.values, { fenced: filled.fenced, text: prepared.text }), { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) });
       this.sayStricter(tag, prepared.resolved.slot, filled);
-      return rendered;
+      // The run's reference, which names every slot the run used, replaces the one-slot ref.
+      return prepared.run && !prepared.run.isEnded ? { ...rendered, runRef: prepared.run.runRef } : rendered;
     };
     /** Synchronous: the call site's values and literal sources. A callable source in the way is `VariableSourceRequiredError`. */
     const render = (values: RenderValues = {}): Rendered => {
@@ -1749,40 +1993,35 @@ export class AirPrompterAgent {
     /** The same render, with callable sources awaited (each under its own timeout), values fenced by the stricter trust. */
     const renderAsync = async (values: RenderValues = {}): Promise<Rendered> => {
       const prepared = prepare(values);
-      const filled = await this.fillObserved(prepared.plan, { tag, subject: options.subject, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm }, { tag, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model });
+      const filled = await this.fillObserved(prepared.plan, { tag, subject: options.subject, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm }, { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) });
       return finish(prepared, filled);
     };
     /** The required names a render would still lack after these values and the registered sources — check it at start-up. */
-    const needs = (values: RenderValues = {}): string[] => unsourced({ variables: this.resolveSlot(tag, options.subject).slot.variables, values, registry: this.variables });
-    return { render, renderAsync, needs, variables: () => this.resolveSlot(tag, options.subject).slot.variables };
+    const localTags = () => tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
+    // Inside a run, the version the run serves: the arm render() will use, not a fresh assignment.
+    const served = () => this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags()), { entry: true }).resolved;
+    const needs = (values: RenderValues = {}): string[] => unsourced({ variables: served().slot.variables, values, registry: this.variables });
+    return { render, renderAsync, needs, variables: () => served().slot.variables };
   }
 
-  /**
-   * A render, observed: a `MissingVariableError` is also one content-free error row (`render_missing_variable`),
-   * so the board sees a version this host cannot render. The row names the slot, never a step (a step id is not a
-   * spool tag) and never a variable.
-   */
-  private renderObserved<T>(render: () => T, row: { tag: string; versionId: string; arm: string; model: string }): T {
+  /** Count a render failure against its selected artifact and audience. */
+  private renderObserved<T>(render: () => T, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }): T {
     try {
       return render();
     } catch (error) {
-      if (errorNamed(error, "MissingVariableError")) this.spool.observe({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
+      if (errorNamed(error, "MissingVariableError") && !this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
       throw error;
     }
   }
 
-  /**
-   * Sources run here. A failure is logged by name and reason only and counted as the same error row as a missing
-   * variable — the window schema has no class for "a source failed" (a protocol 0.3.4 note), and to the board the
-   * outcome is the same: this host could not render the version.
-   */
-  private async fillObserved(plan: FillPlan, context: { tag: string; subject: string | undefined; versionId: string; arm: string }, row: { tag: string; versionId: string; arm: string; model: string }): Promise<FilledRender> {
+  /** Count a variable-source failure against its selected artifact and audience. */
+  private async fillObserved(plan: FillPlan, context: { tag: string; subject: string | undefined; versionId: string; arm: string }, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }): Promise<FilledRender> {
     try {
       return await fillAsync(plan, context, this.variables);
     } catch (error) {
       if (isVariableSourceError(error)) {
         this.log({ event: "variable_source_failed", tag: context.tag, name: error.variable, reason: error.reason });
-        this.spool.observe({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
+        if (!this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
       }
       throw error;
     }
@@ -1804,46 +2043,70 @@ export class AirPrompterAgent {
 
   /** A workflow slot's steps in ordinal order, each with its prompt text. */
   workflow(tag: string, options: { subject?: string } = {}) {
-    const resolved = this.resolveSlot(tag, options.subject);
+    // Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
+    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? newSubject(), undefined, (subject, runTags) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined), { entry: false });
     const workflow = this.resolver().workflow(resolved);
-    for (const step of workflow.steps) this.renders.register(step.text, { tag: step.stepId, versionId: step.versionId, arm: workflow.arm, model: workflow.model, ...(step.inference ? { inference: step.inference } : {}) });
-    /**
-     * A step's text with its variables filled — the workflow's declarations, the same precedence and the same
-     * fencing as a prompt (the resolver renders both), each step scanned on its own: a source is called for step 3
-     * and not for step 1 when only step 3 uses it. A source sees the step id as its tag; the error row, when there
-     * is one, names the workflow slot.
-     */
+    /** Render one workflow step with the workflow's variable rules. */
     const resolver = this.resolver();
-    const row = { tag, versionId: resolved.slot.versionId, arm: workflow.arm, model: workflow.model };
+    const row = { tag, artifactId: resolved.slot.artifactId, versionId: resolved.slot.versionId, arm: workflow.arm, model: workflow.model, ...(resolved.audienceIds ? { audienceIds: resolved.audienceIds } : {}), ...(resolved.runMinute ? { runMinute: resolved.runMinute } : {}) };
     const renderStepAsync = async (stepId: string, values: RenderValues = {}): Promise<string> => {
       const step = workflow.steps.find((entry) => entry.stepId === stepId);
       if (!step) throw new Error(`no step ${stepId} on ${tag}`);
       const plan = planFill({ tag: step.stepId, variables: resolved.slot.variables, text: step.text, values, registry: this.variables });
       const filled = await this.fillObserved(plan, { tag: step.stepId, subject: options.subject, versionId: step.versionId, arm: workflow.arm }, row);
       const text = this.renderObserved(() => resolver.renderText({ tag: step.stepId, text: step.text, variables: resolved.slot.variables, values: filled.values, fenced: filled.fenced }), row);
-      this.renders.register(text, { tag: step.stepId, versionId: step.versionId, arm: workflow.arm, model: workflow.model, ...(step.inference ? { inference: step.inference } : {}) });
       this.sayStricter(step.stepId, resolved.slot, filled);
       return text;
     };
     return { ...workflow, renderStepAsync };
   }
 
-  /** Content-free measurements for one model call. */
-  report(observation: Observation): void {
-    this.spool.observe(observation, this.nowMs());
+  /** Open a run, or get the live one named by `resume`. Its slots stay on one version, and it counts once. */
+  openRun(input: RunInput = {}): RunSession {
+    return this.runs.open(input);
   }
 
-  /**
-   * Time a model call against a rendered prompt (or a workflow step) and
-   * report it: latency, `usage` read off the provider's response (OpenAI,
-   * Anthropic, Bedrock shapes), a thrown failure classified into the closed
-   * error set. The result comes back unchanged; an error is re-thrown after
-   * it is counted. Nothing of the response but its usage and finish reason
-   * is read; nothing of an error but its code and status.
-   */
-  async observe<T>(rendered: Pick<Rendered, "tag" | "versionId" | "arm" | "model">, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
-    // T29: the slot's declared output checks run on the result here, on the host, and only their counts leave.
-    const declared = this.declaredChecksFor(rendered.tag, rendered.arm);
+  /** The run this async scope is inside, if any. */
+  currentRun(): RunSession | undefined {
+    return this.runs.current();
+  }
+
+  /** Run `fn` inside a run's scope. A promise it returns holds the scope, so a long tool does not look idle. */
+  withRun<T>(run: RunSession, fn: () => T): T {
+    return this.runs.withRun(run, fn);
+  }
+
+  /** One request as one run: ended here, with the thrown error's class if `fn` rejects. */
+  async run<T>(input: RunInput, fn: (run: RunSession) => T | Promise<T>): Promise<T> {
+    const run = this.openRun(input);
+    try {
+      const result = await this.withRun(run, async () => fn(run));
+      run.end();
+      return result;
+    } catch (error) {
+      run.end({ errorClass: classifyError(error) });
+      throw error;
+    }
+  }
+
+  /** Content-free measurements for one one-call run, with `toolCalls` and a `step` when the caller has them. */
+  report(observation: Observation): void {
+    this.observeGuarded(observation, this.nowMs());
+  }
+
+  /** A row that cannot be written is logged and dropped: telemetry never replaces what the caller is doing. */
+  private observeGuarded(observation: Observation, nowMs: number): void {
+    try {
+      this.spool.observe(observation, nowMs);
+    } catch (error) {
+      this.log({ event: "observation_dropped", reason: (error as Error).message });
+    }
+  }
+
+  /** Observe a provider call without changing its return or error. */
+  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute"> & { step?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
+    // T29: the slot's declared output checks run on the result here, on the host, and only their counts leave. A step's output is not the slot's.
+    const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm) : [];
     const evaluate: ObserveOptions["evaluate"] | undefined =
       declared.length > 0
         ? (result, usage) => {
@@ -1853,79 +2116,57 @@ export class AirPrompterAgent {
             return { passed: outcome.passed, failed: outcome.failed };
           }
         : undefined;
-    return observeCall(rendered, call, (observation) => this.spool.observe(observation, this.nowMs()), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs() });
+    // Inside a run that pinned this slot, the call folds into the run's counters: one request counts once.
+    return observeCall(rendered, call, (observation) => void (this.runs.take(observation) || this.spool.observe(observation, this.nowMs())), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
   }
 
   /**
    * T29: run the slot's declared output checks on an output you already have (an app that calls the model without
    * `observe()`, or one that wants the per-check results), and count them on the window. Never throws.
    */
-  checks(rendered: Pick<Rendered, "tag" | "versionId" | "arm" | "model">, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
+  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute">, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
     const declared = this.declaredChecksFor(rendered.tag, rendered.arm);
     const text = typeof output === "string" ? output : outputTextOf(output);
     if (declared.length === 0 || text === null) return { passed: 0, failed: 0, results: [] };
     const outcome = evaluateChecks(declared, { text, outputTokens: options.outputTokens ?? null });
     if (options.record !== false && (outcome.passed > 0 || outcome.failed > 0)) {
-      this.spool.checks({ tag: rendered.tag, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model }, { passed: outcome.passed, failed: outcome.failed }, this.nowMs());
+      this.spool.checks({ tag: rendered.tag, artifactId: rendered.artifactId, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model, ...(rendered.audienceIds !== undefined ? {audienceIds:rendered.audienceIds} : {}), runMinute:rendered.runMinute! }, { passed: outcome.passed, failed: outcome.failed }, this.nowMs());
     }
     return outcome;
+  }
+
+  /** A servable slot as an arm serves it: the arm's override when it carries one. */
+  private slotOn(payload: ManifestPayload, tag: string, arm: string): ManifestSlot | undefined {
+    const override = servableExperiments(payload).find((experiment) => experiment.tag === tag)?.arms.find((entry) => entry.arm === arm)?.overrides.find((entry) => entry.tag === tag);
+    return override ?? servableSlots(payload).find((entry) => entry.tag === tag);
   }
 
   /** The active manifest's checks for a slot on an arm (the arm's override when it carries one). */
   private declaredChecksFor(tag: string, arm: string): NonNullable<ManifestSlot["outputChecks"]> {
     const payload = this.active?.manifest.payload;
     if (!payload) return [];
-    const override = experimentForTag(payload, tag)?.arms.find((entry) => entry.arm === arm)?.overrides.find((entry) => entry.tag === tag);
-    const slot = override ?? payload.slots.find((entry) => entry.tag === tag);
-    return slot?.outputChecks ?? [];
+    return this.slotOn(payload, tag, arm)?.outputChecks ?? [];
   }
 
-  // ------------------------------------------------------------------ T33: wrapped clients
+  // ------------------------------------------------------------------ the direct path's scope
 
-  /**
-   * The OpenAI or Anthropic client, observed without a change at the call site: `chat.completions.create`,
-   * `responses.create`, `messages.create` (streaming or not) and the `.stream()` helpers are timed, their usage and
-   * finish reason read, the slot's checks run on the text, and one content-free observation filed — attributed to
-   * the render whose text the request carries (or to an enclosing `attribute()` scope). A call that names no render
-   * passes through untouched; nothing the wrapper does can fail the call. Everything else on the client is its own.
-   */
-  wrap<T extends object>(client: T): T {
-    return wrapClient(client, this.wrapHooks());
+  /** Run `fn` with every instrumented call inside it (across awaits) attributed to `rendered`: the caller placed the text. */
+  attribute<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "inference" | "audienceIds" | "runMinute"> | (Pick<Rendered, "artifactId" | "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string }), fn: () => T): T {
+    // A workflow step attributes under the slot tag with its step id in `step`; its arm is the one its run reference
+    // carries (the workflow's), unless the caller names one.
+    const entry = "runRef" in rendered && rendered.runRef ? parseRunRef(rendered.runRef, this.runRefKeys)?.entries[0] : undefined;
+    const tag = "stepId" in rendered ? (entry?.tag ?? rendered.stepId.split("#")[0]!) : rendered.tag;
+    const arm = rendered.arm ?? entry?.arm ?? "none";
+    const cohort = "audienceIds" in rendered ? rendered : entry;
+    return withAttribution({ ...(cohort?.audienceIds ? {audienceIds: cohort.audienceIds} : {}), runMinute: cohort?.runMinute!, artifactId: entry?.artifactId ?? rendered.artifactId, tag, ...("stepId" in rendered ? { step: rendered.stepId } : {}), versionId: rendered.versionId, arm, model: rendered.model, ...(rendered.inference ? { inference: rendered.inference } : {}) }, fn);
   }
 
-  /** Run `fn` with every wrapped call inside it (across awaits) attributed to `rendered`, whatever text it carries. */
-  attribute<T>(rendered: Pick<Rendered, "tag" | "versionId" | "arm" | "model" | "inference"> | (Pick<Rendered, "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string }), fn: () => T): T {
-    // A workflow step attributes under its step id (`<tag>#<n>`); its arm is the one its run reference carries (the
-    // workflow's), unless the caller names one.
-    const tag = "stepId" in rendered ? rendered.stepId : rendered.tag;
-    const arm = rendered.arm ?? ("runRef" in rendered && rendered.runRef ? parseRunRef(rendered.runRef, this.runRefKey)?.arm : undefined) ?? "none";
-    return withAttribution({ tag, versionId: rendered.versionId, arm, model: rendered.model, ...(rendered.inference ? { inference: rendered.inference } : {}) }, fn);
+  /** The attribution an enclosing `attribute()` scope set, if any: how an instrumented client with no slot finds its render. */
+  currentAttribution(): Attribution | undefined {
+    return currentAttribution();
   }
 
-  /** A Vercel AI SDK middleware for `wrapLanguageModel({ model, middleware: ap.aiSdkMiddleware() })`. */
-  aiSdkMiddleware(options: AiSdkMiddlewareOptions = {}): AiSdkMiddleware {
-    return aiSdkMiddleware(this.wrapHooks(), options);
-  }
-
-  /** The render a request's parameters name: an explicit scope first, else a message whose text is a recent render. */
-  attributionFor(params: unknown): Attribution | undefined {
-    return currentAttribution() ?? this.renders.match(requestTexts(params));
-  }
-
-  private wrapHooks(): WrapHooks {
-    return {
-      attribute: (params) => this.attributionFor(params),
-      observe: (target, call, options) => this.observe(target, call, options),
-      log: (event) => this.log(event),
-    };
-  }
-
-  /**
-   * T34: run the golden sets the active (or, with `staged: true`, the staged) release carries — every slot with one,
-   * on the control arm and on each arm that overrides the slot — through the customer's model call, and record
-   * `goldenPass` per case on the arm's window. Returns the reports (counts and the names of failed expectations; never
-   * an output). `tag` narrows to one slot.
-   */
+  /** Run active or staged golden sets and record pass counts. */
   async golden(options: { invoke?: GoldenInvoke; tag?: string; staged?: boolean; concurrency?: number } = {}): Promise<GoldenReport[]> {
     const invoke = options.invoke ?? this.options.golden?.invoke;
     if (!invoke) throw new Error("golden(): no model call — pass invoke, or start with golden.invoke");
@@ -1941,8 +2182,8 @@ export class AirPrompterAgent {
 
   private async runGoldenFor(manifest: Manifest, payloads: ReadonlyMap<string, Uint8Array>, invoke: GoldenInvoke, concurrency: number | undefined, onlyTag?: string): Promise<GoldenReport[]> {
     const payload = manifest.payload;
-    const targets: Array<{ slot: ManifestSlot; arm: string }> = payload.slots.filter((slot) => slot.goldenSet && (!onlyTag || slot.tag === onlyTag)).map((slot) => ({ slot, arm: "none" }));
-    for (const experiment of experimentsOf(payload)) {
+    const targets: Array<{ slot: ManifestSlot; arm: string }> = servableSlots(payload).filter((slot) => slot.goldenSet && (!onlyTag || slot.tag === onlyTag)).map((slot) => ({ slot, arm: "none" }));
+    for (const experiment of servableExperiments(payload)) {
       for (const arm of experiment.arms) {
         for (const override of arm.overrides) if (override.goldenSet && (!onlyTag || override.tag === onlyTag)) targets.push({ slot: override, arm: arm.arm });
       }
@@ -1958,7 +2199,8 @@ export class AirPrompterAgent {
       const set = parseGoldenSet(setBytes, slot.goldenSet!);
       const report = await runGoldenSet({ slot, arm, text: Buffer.from(text).toString("utf8"), set, invoke, ...(concurrency !== undefined ? { concurrency } : {}), ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
       // One `goldenPass` per case on the arm's window: the rollout reads pass counts per arm; nothing else leaves the host.
-      for (const result of report.results) this.spool.outcomes({ tag: slot.tag, versionId: slot.versionId, arm, model: slot.model }, { goldenPass: result.ok }, this.nowMs());
+      const outcomeRunMinute = new Date(Math.floor(this.nowMs()/60_000)*60_000).toISOString();
+      for (const result of report.results) this.spool.outcomes({ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, arm, model: slot.model, outcomeRunMinute }, { goldenPass: result.ok }, this.nowMs());
       this.log({ event: "golden_set_run", generation: payload.generation, tag: slot.tag, arm, setId: set.setId, cases: report.cases, passed: report.passed, minPassBps: report.minPassBps, met: report.meetsThreshold });
       reports.push(report);
     }
@@ -1983,28 +2225,105 @@ export class AirPrompterAgent {
   }
 
   private promptRubricFor(runRef: string): JudgeRubric {
-    const facts = parseRunRef(runRef, this.runRefKey);
+    const entry = parseRunRef(runRef, this.runRefKeys)?.entries[0];
     const payload = this.active?.manifest.payload;
-    const override = facts && payload ? experimentForTag(payload, facts.tag)?.arms.find((arm) => arm.arm === facts.arm)?.overrides.find((entry) => entry.tag === facts.tag) : undefined;
-    const slot = override ?? (facts ? payload?.slots.find((entry) => entry.tag === facts.tag) : undefined);
+    const slot = entry && payload ? this.slotOn(payload, entry.tag, entry.arm) : undefined;
     const text = slot ? this.active?.payloads.get(slot.contentHash) : undefined;
     const criteria = text ? rubricFromPrompt(Buffer.from(text).toString("utf8")) : [];
     return { name: "prompt", criteria, protection: [...JUDGE_RUBRICS.protection.criteria] };
   }
 
-  /** Quality signals against a run: numbers, booleans and declared enums only; anything else is refused. */
-  feedback(runRef: string, signals: Record<string, unknown>): boolean {
-    const facts = parseRunRef(runRef, this.runRefKey);
-    if (!facts) return false;
+  /**
+   * File bounded quality signals against a run. With no `slot`, they file once per entry of the reference, each on
+   * that entry's own version, arm and minute; with `slot`, on that entry only, and false when the run did not use it.
+   * `options.model` names the provider model that actually answered when it overrode the slot, so on a reference with
+   * several entries it needs `slot`.
+   */
+  feedback(runRef: string, signals: Record<string, unknown>, options: { model?: string; slot?: string } = {}): boolean {
+    if (typeof runRef !== "string") return false;
+    const all = parseRunRef(runRef, this.runRefKeys)?.entries;
+    if (!all || all.length === 0) return false;
+    const entries = options.slot === undefined ? all : all.filter((entry) => entry.tag === options.slot);
+    if (entries.length === 0) return false;
+    if (options.model !== undefined && (typeof options.model !== "string" || options.model.length < 1 || options.model.length > 128 || /[\u0000-\u001f\u007f]/u.test(options.model))) {
+      this.log({ event: "feedback_rejected", rejected: { model: "invalid_model" } });
+      return false;
+    }
+    if (options.model !== undefined && entries.length > 1) {
+      this.log({ event: "feedback_rejected", rejected: { model: "slot_required" } });
+      return false;
+    }
     const normalized = normalizeFeedback(signals);
     if (Object.keys(normalized.rejected).length) this.log({ event: "feedback_rejected", rejected: normalized.rejected });
     if (!normalized.accepted) return false;
-    // Feedback rides on the run's window: same dimension set, no extra count (the run was already counted).
-    const payload = this.active?.manifest.payload;
-    const override = payload ? experimentForTag(payload, facts.tag)?.arms.find((arm) => arm.arm === facts.arm)?.overrides.find((entry) => entry.tag === facts.tag) : undefined;
-    const slot = override ?? payload?.slots.find((entry) => entry.tag === facts.tag);
-    this.spool.outcomes({ tag: facts.tag, versionId: facts.versionId, arm: facts.arm, model: slot?.model ?? "unknown" }, normalized.outcomes, this.nowMs());
+    // Feedback rides on each run window: same dimension set, no extra count (the run was already counted).
+    for (const facts of entries) this.spool.outcomes({ tag: facts.tag, artifactId: facts.artifactId, versionId: facts.versionId, arm: facts.arm, model: options.model ?? facts.model, ...(facts.audienceIds ? {audienceIds: facts.audienceIds} : {}), outcomeRunMinute: facts.runMinute }, normalized.outcomes, this.nowMs());
     return true;
+  }
+
+  /**
+   * Count a run whose prompt rendered in an earlier, separate invocation (`render()` outside a run, which writes no
+   * row), with what its model step returned: one run row, `count` 1, on the slot, version, arm and audience the
+   * reference carries, never on whatever release this process now holds. This call is the run's only count, so call
+   * it once per reference, with or without usage; a reference from `ap.run` / `openRun` is counted by its session and
+   * must not come here. False, with nothing written, for a reference that does not verify under this agent's keys, a
+   * `slot` it does not name, several entries and no `slot`, or a value out of range. Never throws.
+   */
+  reportRun(runRef: string, report: RunReport = {}): boolean {
+    const refuse = (reason: string): false => {
+      this.log({ event: "run_report_rejected", reason });
+      return false;
+    };
+    if (typeof runRef !== "string" || report === null || typeof report !== "object") return refuse("invalid_input");
+    const all = parseRunRef(runRef, this.runRefKeys)?.entries;
+    if (!all || all.length === 0) return refuse("run_ref_invalid");
+    const entries = report.slot === undefined ? all : all.filter((entry) => entry.tag === report.slot);
+    if (entries.length === 0) return refuse("slot_not_in_run");
+    // Usage belongs to one model step, and one step ran one slot: it is never split across a reference's entries.
+    if (entries.length > 1) return refuse("slot_required");
+    const entry = entries[0]!;
+    const model: unknown = report.model ?? entry.model;
+    if (typeof model !== "string" || model.length < 1 || model.length > 128 || /[\u0000-\u001f\u007f]/u.test(model)) return refuse("invalid_model");
+    const isCount = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+    for (const name of ["inputTokens", "cachedInputTokens", "outputTokens"] as const) if (report[name] !== undefined && !isCount(report[name])) return refuse(`invalid_${name}`);
+    if (report.latencyMs !== undefined && !(typeof report.latencyMs === "number" && Number.isFinite(report.latencyMs) && report.latencyMs >= 0)) return refuse("invalid_latencyMs");
+    const cached = report.cachedInputTokens ?? 0;
+    if (report.inputTokens !== undefined && cached > report.inputTokens) return refuse("invalid_cachedInputTokens");
+    // `reported` needs both sides: half a usage would read as a cheap run on the gate's tokens per run.
+    const reported = report.inputTokens !== undefined && report.outputTokens !== undefined;
+    const failed = report.error !== undefined && report.error !== null && report.error !== false && report.error !== "";
+    const errorClass: ErrorClass | null = !failed ? null : typeof report.error === "string" && (ERROR_CLASSES as readonly string[]).includes(report.error) ? (report.error as ErrorClass) : classifyError(typeof report.error === "string" ? { message: report.error } : report.error);
+    const nowMs = this.nowMs();
+    try {
+      this.spool.observe(
+        {
+          tag: entry.tag,
+          artifactId: entry.artifactId,
+          versionId: entry.versionId,
+          arm: entry.arm,
+          model,
+          ...(entry.audienceIds ? { audienceIds: entry.audienceIds } : {}),
+          runMinute: entry.runMinute,
+          status: errorClass ? "error" : "ok",
+          errorClass,
+          // The reference keeps its render minute and no finer time, so with no measured duration this is an upper bound.
+          latencyMs: report.latencyMs ?? Math.max(0, nowMs - Date.parse(entry.runMinute)),
+          ...(reported ? { tokens: { input: report.inputTokens! - cached, cachedInput: cached, output: report.outputTokens! } } : {}),
+          usageSource: reported ? "reported" : "unavailable",
+        },
+        nowMs,
+      );
+    } catch (error) {
+      this.log({ event: "observation_dropped", reason: (error as Error).message });
+      return false;
+    }
+    return true;
+  }
+
+  /** Why a run got the versions it did: the reference's entries, or null when it does not verify. Reads no release, writes nothing. */
+  explain(runRef: string): readonly RunRefEntry[] | null {
+    if (typeof runRef !== "string") return null;
+    return parseRunRef(runRef, this.runRefKeys)?.entries ?? null;
   }
 
   /** S14: the in-process healthz — the rules on `Healthz`, over this process's own status. Never throws. */
@@ -2013,7 +2332,7 @@ export class AirPrompterAgent {
   }
 
   /**
-   * S14: a request handler for Node's `http` (or any framework with `(req, res)`): `GET /healthz` → 200 / 503 with the
+   * S14: a request handler for Node's `http` (or any framework with `(req, res)`): `GET /healthz` → 200 with the
    * document. Mount it where your probes look; nothing else is served.
    */
   healthzHandler(): (request: { method?: string }, response: { writeHead(status: number, headers: Record<string, string>): unknown; end(body?: string): unknown }) => void {
@@ -2044,8 +2363,8 @@ export class AirPrompterAgent {
       const names = unsourced({ variables: slot.variables, values: {}, registry: this.variables });
       if (names.length > 0) seen.set(`${slot.tag}\u0000${arm}`, { tag: slot.tag, arm, names });
     };
-    for (const slot of payload.slots) consider(slot, "none");
-    for (const experiment of experimentsOf(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) consider(override, arm.arm);
+    for (const slot of servableSlots(payload)) consider(slot, "none");
+    for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) consider(override, arm.arm);
     return { sources, unsourced: [...seen.values()].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : a.arm < b.arm ? -1 : 1)) };
   }
 
@@ -2056,27 +2375,26 @@ export class AirPrompterAgent {
     const depth = this.sink.depth?.() ?? { segments: 0, bytes: 0 };
     // S9/S16: every experiment's plan as this host walks it — per slot, each on its own clock and retreat.
     const ramps: AgentRampStatus[] = manifest
-      ? experimentsOf(manifest).map((experiment) => {
+      ? servableExperiments(manifest).map((experiment) => {
           const arms = this.resolver().arms(experiment);
-          const nowMs = this.nowMs();
           const plan = experiment.ramp ?? [];
-          let step = -1;
-          for (let i = 0; i < plan.length; i += 1) if (instant(plan[i]!.notBefore) <= nowMs) step = i;
-          const next = plan[step + 1] ?? null;
-          return { experimentId: experiment.experimentId, tag: experiment.tag ?? null, weightBps: arms ? arms.map((arm) => arm.weightBps) : rampWeightsAt(experiment.arms, experiment.ramp, nowMs), arms: experiment.arms.map((arm) => arm.arm), step, nextStepAt: next ? next.notBefore : null, plan: plan.map((entry) => ({ notBefore: entry.notBefore, weightBps: [...entry.weightBps] })) };
+          const held = this.resolver().rampStep(experiment);
+          // The next step only when this host walks the plan at all.
+          const next = experiment.autoAdvance === false || this.autoAdvanceMode === "off" ? null : (plan[held.step + 1] ?? null);
+          return { experimentId: experiment.experimentId, tag: experiment.tag, weightBps: arms ? arms.map((arm) => arm.weightBps) : held.weightBps, arms: experiment.arms.map((arm) => arm.arm), step: held.step, nextStepAt: next ? next.notBefore : null, plan: plan.map((entry) => ({ notBefore: entry.notBefore, weightBps: [...entry.weightBps] })), holdGated: experiment.holdGated === true };
         })
       : [];
     return {
       instanceId: this.ownInstanceId,
       generation: this.active?.generation ?? 0,
-      stagedGeneration: this.daemonSocket ? this.daemonStagedGeneration : (this.stagedManifest?.payload.generation ?? null),
-      applyState: this.stagedManifest || (this.daemonSocket && this.daemonStagedGeneration !== null) ? "awaiting_unlock" : this.lastRefusal ? "refused" : this.source === "vendored_bundle" ? "vendored_fallback" : "active",
+      stagedGeneration: this.stagedManifest?.payload.generation ?? null,
+      applyState: this.stagedManifest ? "awaiting_unlock" : this.lastRefusal ? "refused" : this.source === "vendored_bundle" ? "vendored_fallback" : "active",
       lastRefusal: this.lastRefusal,
-      storageProtection: state ? this.store!.storageProtection : "daemon",
+      rootRefusal: this.rootRefusal ? { ...this.rootRefusal } : null,
+      storageProtection: this.store?.storageProtection ?? "custom",
       signingKeyId: this.active?.signingKeyId ?? null,
       leaseExpiresAt,
       leaseExpired: leaseExpiresAt ? instant(leaseExpiresAt) <= this.nowMs() : false,
-      onLeaseExpiry: manifest?.onLeaseExpiry ?? null,
       lastContactAt: this.lastContactMs === null ? null : new Date(this.lastContactMs).toISOString(),
       forcedDowngrade: state?.forcedDowngrade === true,
       disabled: this.disabledNow(),
@@ -2093,7 +2411,7 @@ export class AirPrompterAgent {
       heartbeat: { lastAt: this.lastHeartbeatMs === null ? null : new Date(this.lastHeartbeatMs).toISOString(), nextAt: this.nextHeartbeatMs === null || !this.heartbeatTimer ? null : new Date(this.nextHeartbeatMs).toISOString(), intervalSeconds: this.heartbeatIntervalSeconds, lastRefusal: this.lastHeartbeatRefusal },
       spool: { depthSegments: depth.segments, depthBytes: depth.bytes },
       source: this.source,
-      daemon: this.daemonSocket ? { attached: this.daemon !== null, socketPath: this.daemonSocket } : null,
+      telemetry: this.telemetryPlacement(),
       lastSyncAt: this.lastSyncMs === null ? null : new Date(this.lastSyncMs).toISOString(),
       golden: this.lastGolden,
       variables: this.variablesStatus(),
@@ -2119,7 +2437,7 @@ export class AirPrompterAgent {
 
   private stopped = false;
 
-  /** Stop timers, detach from the daemon, and close the spool. */
+  /** Stop timers and uploads, and close the spool. */
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
@@ -2132,17 +2450,48 @@ export class AirPrompterAgent {
     this.datastoreTimer = null;
     if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
     this.heartbeatTimer = null;
-    if (this.heartbeating) await this.heartbeating;
-    if (this.syncing) await this.syncing;
-    if (this.daemonRefreshing) await this.daemonRefreshing;
-    if (this.uploader) await this.uploader.stop();
-    const daemon = this.daemon;
-    this.daemon = null;
-    daemon?.close();
-    // T33: an observation settled by a wrapped client's stream helper lands a few microtasks after the customer's own
-    // await; one turn of the event loop lets everything in flight reach the spool before the windows close.
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    this.spool.closeWindows(this.nowMs());
+    // AIR-2261: one bound from here covers the waits and the last pass; at it every request in flight is aborted.
+    const telemetry = this.options.telemetry;
+    const boundMs = telemetry?.upload === false ? 0 : (telemetry?.stopUploadTimeoutMs ?? 2000);
+    let boundTimer: ReturnType<typeof setTimeout> | null = null;
+    const atBound =
+      boundMs > 0
+        ? new Promise<"bound">((resolve) => {
+            boundTimer = setTimeout(() => {
+              this.closing.abort();
+              this.log({ event: "stop_upload_bounded", boundMs });
+              resolve("bound");
+            }, boundMs);
+          })
+        : null;
+    const wait = (p: Promise<unknown> | null) => (p ? (atBound ? Promise.race([p, atBound]) : p) : undefined);
+    try {
+      await wait(this.heartbeating);
+      await wait(this.syncing);
+      await wait(this.placing);
+      // The uploader first: a pass in flight cannot see a segment closed after it began.
+      const uploader = this.uploader;
+      if (uploader) await wait(uploader.stop());
+      // an observation settled by an instrumented client's stream helper lands a few microtasks after the customer's own
+      // await; one turn of the event loop lets everything in flight reach the spool before the windows close.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      this.runs.endAll();
+      this.spool.closeWindows(this.nowMs());
+      if (atBound && !this.closing.signal.aborted) await this.lastUpload(uploader, atBound);
+    } finally {
+      if (boundTimer) clearTimeout(boundTimer);
+    }
+  }
+
+  /** AIR-2261: one upload pass at `stop()`, until the bound. Never throws. */
+  private async lastUpload(uploader: SpoolUploader | null, atBound: Promise<"bound">): Promise<void> {
+    const signal = this.closing.signal;
+    let pass: Promise<boolean> | null = null;
+    // A directory sink with no uploader of its own (a daemon's folder, or an on_invoke host's) is not this process's to ship.
+    if (uploader) pass = uploader.runOnce({ signal }).then((r) => r.held);
+    else if (!this.directorySink && this.client && typeof this.sink.drain === "function") pass = (this.stopFlush = this.flushOnce({ signal })).then((r) => r.status === "held");
+    if (!pass) return;
+    if ((await Promise.race([pass.catch(() => true), atBound])) === true) this.log({ event: "stop_upload_held" });
   }
 
   /** The runtime's own random id — this process's, fresh at every start (S6); never a hostname, never the store's. */
@@ -2150,7 +2499,7 @@ export class AirPrompterAgent {
     return this.ownInstanceId;
   }
 
-  /** S6: the store's id (store.json), shared by every process on the host; null when attached to a daemon. */
+  /** S6: the store's id (store.json), shared by every process on the host. */
   get storeInstanceId(): string | null {
     return this.store?.instanceId ?? null;
   }
@@ -2173,6 +2522,50 @@ export class AirPrompterAgent {
   }
 }
 
+/**
+ * `protocol/daemon.md` › What an SDK does: the folder this process writes — `telemetry.spoolDir`, else
+ * `AIRPROMPTER_SPOOL_DIR`, else a live daemon's published `spoolDir`, else `<storeDir>/spool/telemetry`.
+ */
+function spoolPlacement(options: StartOptions, storeDir: string, nowMs: number): { dir: string; from: SpoolDirSource; discovery: DiscoveryResult | null } {
+  const discovery = readDaemonDiscovery(options.fs ?? nodeFs, storeDir, { agentId: options.agentId, target: options.target, organizationId: options.organizationId, nowMs });
+  const explicit = options.telemetry?.spoolDir;
+  if (explicit) return { dir: resolvePath(explicit), from: "option", discovery };
+  const env = process.env[SPOOL_DIR_ENV];
+  if (env) return { dir: resolvePath(env), from: "env", discovery };
+  if (discovery.live) return { dir: resolvePath(discovery.discovery.spoolDir), from: "daemon", discovery };
+  return { dir: join(storeDir, "spool", "telemetry"), from: "default", discovery };
+}
+
+/** Two folders are one when they resolve to the same real path (a symlinked volume); a path that cannot be resolved compares as written. */
+function samePath(a: string, b: string): boolean {
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolvePath(path);
+    }
+  };
+  return resolvePath(a) === resolvePath(b) || real(a) === real(b);
+}
+
+const HOSTED_ROOT_URLS: Readonly<Partial<Record<HostedEnvironment, string>>> = { dev: "https://api.airprompter.dev/roots/dev/root.json", prod: "https://api.airprompter.com/roots/prod/root.json" };
+
+/** Where the root document is read (see `sync.rootUrl`); only ever where to look, never what is trusted. */
+function rootUrlFor(options: StartOptions): { url: string | null; defaultFor?: HostedEnvironment; missing?: string } {
+  if (options.sync?.rootUrl) return { url: options.sync.rootUrl };
+  if (!("pinned" in options.root) || !options.apiKey || options.sync?.mode === "offline") return { url: null };
+  const environment = options.root.hostedEnvironment ?? "prod";
+  const named = hostedEnvironmentOfRoot(options.root.pinned);
+  const url = named === environment ? HOSTED_ROOT_URLS[named] : undefined;
+  if (url) return { url, defaultFor: environment };
+  if (named !== null) throw new AgentStartError("invalid_options", `root.pinned is AirPrompter's ${named} root, but root.hostedEnvironment is "${environment}"${options.root.hostedEnvironment === undefined ? " (the default)" : ""}. Add hostedEnvironment: "${named}" to root, or pin the ${environment} root.`);
+  const base = options.baseUrl?.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1").replace(/\/+$/, "");
+  const service = base ? ` For the service at ${base} that is usually ${base}/roots/${environment}/root.json.` : "";
+  const missing = `root.pinned is not one of AirPrompter's hosted roots, so the SDK cannot know where its root document is, and without it this runtime cannot learn the keys that sign your releases. Add sync: { rootUrl: "https://<your service>/roots/${environment}/root.json" }, the root document of the service that signs them.${service}`;
+  if (options.vendoredBundle || options.datastore) return { url: null, missing: `${missing} Until then only the keys this host's bundle or datastore carries verify: a release signed after a key rotation is refused.` };
+  throw new AgentStartError("invalid_options", missing);
+}
+
 function defaultStateDir(): string {
   const home = process.env.HOME ?? process.env.USERPROFILE ?? ".";
   if (process.env.XDG_STATE_HOME) return process.env.XDG_STATE_HOME;
@@ -2184,5 +2577,5 @@ function defaultStateDir(): string {
 /** T34: whether any slot (or arm override) of a manifest carries a golden set. */
 function manifestHasGolden(manifest: Manifest): boolean {
   const payload = manifest.payload;
-  return payload.slots.some((slot) => !!slot.goldenSet) || experimentsOf(payload).some((experiment) => experiment.arms.some((arm) => arm.overrides.some((override) => !!override.goldenSet)));
+  return servableSlots(payload).some((slot) => !!slot.goldenSet) || servableExperiments(payload).some((experiment) => experiment.arms.some((arm) => arm.overrides.some((override) => !!override.goldenSet)));
 }

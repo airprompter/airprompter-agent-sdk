@@ -1,0 +1,184 @@
+{
+  "framework": "steps",
+  "language": "ts",
+  "frameworkVersion": "1.0.0-rc.5",
+  "kind": "passthrough",
+  "note": "Get prompt places the run (the signed A/B split: a Subject is sticky on its arm, the approved text rendered with the step's variables, the pinned model and settings), and a step has no caller's prompt to pass through, so each reason the code-first adapters pass through surfaces as the step's own error: a slot absent from the release and a workflow slot (one slot per step) are unknown_slot, a disabled slot is refused, a required variable left empty is invalid_input. None of them writes a run row: Report run is the run's one count.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ],
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 400
+        }
+      },
+      {
+        "tag": "off.slot",
+        "text": "Off",
+        "versionId": "ver_off",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "a.flow",
+        "text": "flow",
+        "versionId": "ver_flow",
+        "model": "gpt-5",
+        "steps": [
+          {
+            "text": "Step one"
+          }
+        ]
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_1",
+        "tag": "support.reply",
+        "salt": "_____________________w",
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 9000
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 1000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "You answer the {{team}} queue for Acme, kindly.",
+                "versionId": "ver_b",
+                "model": "gpt-5",
+                "variables": [
+                  {
+                    "name": "team",
+                    "required": true,
+                    "trust": "operator"
+                  }
+                ],
+                "inference": {
+                  "temperatureMilli": 200,
+                  "maxOutputTokens": 400
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "directives": [
+      {
+        "kind": "disable",
+        "scope": "slot",
+        "tag": "off.slot"
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "getPrompt",
+        "as": "b",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "absent.slot"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "off.slot"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "a.flow"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "support.reply",
+        "subject": "user-42"
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 2,
+      "entries": 1
+    },
+    "rows": [],
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "servedFrom": "network",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "servedFrom": "network",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "error": "unknown_slot"
+        },
+        {
+          "error": "refused"
+        },
+        {
+          "error": "unknown_slot"
+        },
+        {
+          "error": "invalid_input"
+        }
+      ]
+    },
+    "runCounters": {
+      "passthrough": {}
+    }
+  }
+}

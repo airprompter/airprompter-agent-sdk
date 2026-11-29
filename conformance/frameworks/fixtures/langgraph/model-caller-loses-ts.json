@@ -1,0 +1,70 @@
+{
+  "framework": "langgraph",
+  "language": "ts",
+  "frameworkVersion": "1.6.1",
+  "packages": {
+    "@langchain/core": "1.3.4",
+    "@langchain/openai": "1.8.0"
+  },
+  "kind": "model",
+  "note": "The caller built its graph on another model of the same provider: the release's model reaches the wire on the caller's own client.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "model": "gpt-4.1",
+    "systemPrompt": "The caller's own prompt."
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "count": 1,
+        "status": "ok"
+      }
+    ],
+    "runCounters": {
+      "passthrough": {}
+    }
+  }
+}

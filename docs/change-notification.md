@@ -70,7 +70,7 @@ against API Gateway + Lambda. The API sees one request per puller per
 *promotion*, which is the only number that grows with real activity.
 
 A CloudFront 304 also carries no per-organization Lambda concurrency, so a
-fleet of pullers cannot starve the long-poll gate or the run route.
+fleet of pullers cannot starve the long-poll gate.
 
 ## 3. Proposed: an optional nudge on a channel the customer owns
 
@@ -125,8 +125,11 @@ nudge" button.
   The puller's own poll loop (`pullToDatastore` with `nextPullDelayMs`,
   [datastore.md](datastore.md)) stays; the nudge is a second trigger into
   the same pass.
-- `airprompterd` gains `--nudge-sqs <queue-url>` (and later a webhook
-  listener) so a daemon-run host reacts too.
+- A resident runtime takes the same nudge in process (an SQS long-poll or
+  a webhook the application already runs calling `ap.syncNow()`), and a
+  datastore-hydrated fleet reacts through `ap.hydrate()` on the customer's
+  own `LISTEN` / bus. (The telemetry daemon serves no release, so it has
+  nothing to nudge: `../protocol/daemon.md`.)
 
 ### Open decisions
 

@@ -22,8 +22,8 @@
 //      below. `frameworks/contract.ts` imports the runtime and core barrels and
 //      the adapters' internal barrel `runtime/adapter/index.js` (which nothing
 //      else may import), and no package. A framework with no entry fails.
-//      `langchain` is exempt from the contract-only rule until AIR-2234 moves
-//      it onto the contract; `steps/` is its own layer.
+//      `steps/` is its own layer. `zod` is in LangChain's entry as part of
+//      LangChain's own peer set.
 //   2. core, sync, runtime, telemetry and the agent import no framework
 //      package (FRAMEWORK_PACKAGES).
 //   3. `runtime/run/` imports neither telemetry nor sync: held by the layer
@@ -63,9 +63,10 @@ const ADAPTERS = {
   "ai-sdk": ["ai", "@ai-sdk/*"],
   "openai-agents": ["@openai/agents"],
   langchain: ["langchain", "langchain/*", "@langchain/*", "zod"],
+  // AIR-2244: a BaseChatModel for hand-built graphs; `langchain` only for `initChatModel`, loaded when a model is built.
+  langgraph: ["@langchain/core/*", "@langchain/langgraph", "@langchain/langgraph/*", "langchain/chat_models/universal"],
+  mastra: ["@mastra/*"],
 };
-/** Not on the contract yet (AIR-2234): may still reach the runtime and core barrels. */
-const CONTRACT_EXEMPT = new Set(["langchain"]);
 /** Rule 2: no layer below the adapters imports any of these. */
 const FRAMEWORK_PACKAGES = ["openai", "openai/*", "@anthropic-ai/*", "ai", "ai/*", "@ai-sdk/*", "langchain", "langchain/*", "@langchain/*", "@openai/agents", "@openai/agents*", "@mastra/*"];
 const matches = (spec, pattern) => {
@@ -161,7 +162,6 @@ function lintAdapter(file, name) {
     offenders.push(`${shown}: frameworks/${name}.ts has no entry in ADAPTERS (scripts/lint-imports.mjs) or in tools/lint_imports.py; see CONTRIBUTING.md › Adding a framework adapter`);
     return false;
   }
-  if (CONTRACT_EXEMPT.has(name)) return false;
   const home = join(sdkSrc, "frameworks", name);
   for (const { spec, line } of specifiersOf(file)) {
     if (spec.startsWith(".")) {

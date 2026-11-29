@@ -1,0 +1,86 @@
+{
+  "framework": "langgraph",
+  "language": "ts",
+  "frameworkVersion": "1.6.1",
+  "packages": {
+    "@langchain/core": "1.3.4",
+    "@langchain/openai": "1.8.0"
+  },
+  "kind": "model",
+  "note": "A release id no provider claims, on a caller with no gateway of its own: the slot is model_unresolved, the caller's request goes out byte for byte, and one error row is written against the version.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "acme-house-model"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "model": "gpt-4.1",
+    "systemPrompt": "The caller's own prompt.",
+    "baseline": true
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "passthrough",
+        "reason": "model_unresolved",
+        "versionId": "ver_a",
+        "declined": true
+      }
+    ],
+    "calls": [
+      {
+        "untouched": true,
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      }
+    ],
+    "events": {
+      "model_unresolved": {
+        "count": 1,
+        "fields": {
+          "adapter": "langgraph",
+          "slot": "support.reply"
+        }
+      }
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "model": "acme-house-model",
+        "count": 1,
+        "agentRun": 1,
+        "status": "error",
+        "errorClass": "model_unresolved"
+      }
+    ],
+    "runCounters": {
+      "passthrough": {
+        "model_unresolved": 1
+      }
+    }
+  }
+}

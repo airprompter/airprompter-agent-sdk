@@ -12,6 +12,7 @@
 //   { op: "offline" } | { op: "online" },                      // AirPrompter stops / starts answering every request
 //   { op: "advance", ms },                                     // the fake clock moves
 //   { op: "publish", release: "<name>" },                      // AirPrompter now serves fixture.releases[name]
+//   { op: "rootDocument", serve: "foreign" | "release" },      // the root URL serves a stranger's root document, or the release's
 // ] }
 // A connection is `pinned` (the default: the harness's root passed in, as a registry this build does not pin) or
 // `hosted` (no root passed: the root this build pins for AirPrompter Production, read from the client's root URL).
@@ -83,6 +84,10 @@ export async function runSteps({ fixture, origin, call, errorOf, hostedRoot, clo
         answers.push({});
       } else if (step.op === "publish") {
         origin.publish(step.release);
+        answers.push({});
+      } else if (step.op === "rootDocument") {
+        if (!origin.serveRoot) throw new Error("this driver's AirPrompter cannot serve another root document");
+        origin.serveRoot(step.serve);
         answers.push({});
       } else throw new Error(`a step program has no ${step.op} step`);
     } catch (error) {

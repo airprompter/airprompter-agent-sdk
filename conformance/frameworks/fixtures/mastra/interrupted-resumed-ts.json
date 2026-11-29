@@ -1,0 +1,103 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.82.0",
+  "packages": {
+    "@mastra/core": "1.82.0",
+    "zod": "4.6.7"
+  },
+  "kind": "interrupted",
+  "note": "The same pause, approved with the same requestContext: Mastra skips processInput on a resume, so the first hook that fires reads airprompter.resume and picks the parked run up. One run, two model calls, the approved tool counted once.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "agents": [
+      {
+        "id": "support",
+        "model": "gpt-5",
+        "tools": [
+          {
+            "name": "approve",
+            "approval": true
+          }
+        ]
+      }
+    ],
+    "resume": {}
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "approve"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Refund sent.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "runIdStable": true,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "status": "ok",
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        }
+      }
+    ]
+  }
+}

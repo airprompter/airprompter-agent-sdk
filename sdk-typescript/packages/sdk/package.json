@@ -1,7 +1,7 @@
 {
   "name": "@airprompter/agent-sdk",
   "version": "1.0.0-rc.5",
-  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/openai-agents, /frameworks/langchain; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
+  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/openai-agents, /frameworks/langchain, /frameworks/langgraph, /frameworks/mastra; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
   "keywords": [
     "airprompter",
     "prompts",
@@ -151,6 +151,26 @@
         "default": "./dist/cjs/frameworks/langchain.js"
       }
     },
+    "./frameworks/langgraph": {
+      "import": {
+        "types": "./dist/esm/frameworks/langgraph.d.ts",
+        "default": "./dist/esm/frameworks/langgraph.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/langgraph.d.ts",
+        "default": "./dist/cjs/frameworks/langgraph.js"
+      }
+    },
+    "./frameworks/mastra": {
+      "import": {
+        "types": "./dist/esm/frameworks/mastra.d.ts",
+        "default": "./dist/esm/frameworks/mastra.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/mastra.d.ts",
+        "default": "./dist/cjs/frameworks/mastra.js"
+      }
+    },
     "./frameworks/steps": {
       "import": {
         "types": "./dist/esm/frameworks/steps/index.d.ts",
@@ -197,6 +217,12 @@
       "frameworks/langchain": [
         "dist/esm/frameworks/langchain.d.ts"
       ],
+      "frameworks/langgraph": [
+        "dist/esm/frameworks/langgraph.d.ts"
+      ],
+      "frameworks/mastra": [
+        "dist/esm/frameworks/mastra.d.ts"
+      ],
       "frameworks/steps": [
         "dist/esm/frameworks/steps/index.d.ts"
       ]
@@ -213,7 +239,7 @@
   },
   "airprompter": {
     "sizeBudgetBytes": {
-      ".": 290000,
+      ".": 295000,
       "./core": 325000,
       "./sync": 220000,
       "./runtime": 250000,
@@ -225,6 +251,8 @@
       "./frameworks/ai-sdk": 30000,
       "./frameworks/openai-agents": 40000,
       "./frameworks/langchain": 30000,
+      "./frameworks/langgraph": 40000,
+      "./frameworks/mastra": 36000,
       "./frameworks/steps": 100000
     }
   },
@@ -235,6 +263,7 @@
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.40",
     "@langchain/core": ">=1.3",
+    "@mastra/core": ">=1.82 <2",
     "@openai/agents": ">=0.21",
     "ai": ">=5",
     "langchain": ">=1.6",
@@ -246,6 +275,9 @@
       "optional": true
     },
     "@langchain/core": {
+      "optional": true
+    },
+    "@mastra/core": {
       "optional": true
     },
     "@openai/agents": {

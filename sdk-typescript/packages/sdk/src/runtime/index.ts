@@ -33,7 +33,7 @@ export { planFill, fillSync, fillAsync, unsourced, supplied } from "./variables/
 export type { FillPlan, FilledRender, RenderValues } from "./variables/fill.js";
 export type { Rendered, Disabled, ResolverInput, ResolveOutcome } from "./release/resolver.js";
 export { applyInference, temperatureOf, topPOf, INFERENCE_KEYS } from "./wrap/inference.js";
-export type { AppliedInference, InferenceUnsupportedReason, RequestKind } from "./wrap/inference.js";
+export type { AppliedInference, ApplyInferenceOptions, InferenceUnsupportedReason, RequestKind } from "./wrap/inference.js";
 
 export { classifyError, classifyResult, normalizeUsage, observeCall, type ObserveOptions, type ObserveTarget, type UsageNormalized } from "./observe.js";
 export { withAttribution, currentAttribution } from "./wrap/attribution.js";

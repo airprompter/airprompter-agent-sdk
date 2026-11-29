@@ -82,6 +82,8 @@ def sync_once(
     require_countersign: Optional[bool] = None,
     countersign_root: Optional[Mapping[str, Any]] = None,
     on_refusal: Optional[Callable[[str, Optional[int]], None]] = None,
+    on_root_refusal: Optional[Callable[[str], None]] = None,
+    on_root_accepted: Optional[Callable[[], None]] = None,
     on_directives: Optional[Callable[..., None]] = None,
     catalog: Optional[Sequence[str]] = None,
     on_model_unavailable: Optional[Callable[[list[str], int], None]] = None,
@@ -96,7 +98,13 @@ def sync_once(
     is the generation the last pass tried to complete, from its output: pass it back, one try per generation.
     ``on_holds`` (4.2.0) is called with every read of the rollout holds this pass made: the edge pointer's ``holds`` (a 304
     re-reads ``edge_holds``, the holds of the pointer last fetched) and the manifest answer's ``x-agent-holds``, each at its
-    answer's time. The caller keeps the newest; this never decides a step."""
+    answer's time. The caller keeps the newest; this never decides a step.
+    ``on_refusal`` is called for a release refused (``generation`` set) and for a pass the origin did not answer
+    (``unauthorized``, ``forbidden``, ``network:<message>``; ``generation`` None), never for a root document.
+    ``on_root_refusal`` (4.3.0) is called when a candidate root document fails R1–R5: the pass keeps the root it trusted
+    and goes on to the manifest, so it says nothing about the release (the heartbeat's ``rootRefusal``, never
+    ``applyState: refused``). ``on_root_accepted`` is called when one is accepted, an identical copy of the trusted one
+    included."""
     at = now()
     root = trusted_root
     current_edge_etag = edge_etag
@@ -134,8 +142,10 @@ def sync_once(
                 if verdict.ok:
                     root = candidate
                     store.accept_root(candidate)
-                else:
-                    refuse(verdict.reason or "root_signature_invalid", None)
+                    if on_root_accepted:
+                        on_root_accepted()
+                elif on_root_refusal:
+                    on_root_refusal(verdict.reason or "root_signature_invalid")
 
         # Idle path: the edge pointer says whether anything moved, without a Lambda on the other end. It is unsigned and
         # cacheable, so its silence is never contact (S3): the lease does not move on ``pointer_unchanged``.

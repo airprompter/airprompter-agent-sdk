@@ -5,7 +5,7 @@ The no-code step (AIR-2559, AIR-2406): `createAutomationClient` from
 node build on (`../../drivers/steps.mjs`). The first four cases, with the
 same release and step program, are in `../zapier` and `../n8n`, run through
 each platform's own step code on the SDK version each integration pins. The
-last four are the core's own (AIR-2406). They are written language-neutral so
+rest are the core's own (AIR-2406, AIR-2565). They are written language-neutral so
 a Python Steps core can run them unchanged (`../../README.md` › The Steps
 core's own vectors).
 
@@ -32,8 +32,9 @@ the steps uploaded. `results.steps` is what each step answered.
 - `root-pin-prod-ts`: with no root passed in, the client verifies against the
   Production root its build pins (`pinnedRoot`, the key id of the root minted
   on 2026-11-27). It reads that root from `<baseUrl>/roots/prod/root.json`.
-  The harness's root does not chain to it, so nothing is served. With the
-  harness's root passed in, the same URL is read and the step serves.
+  The harness's root does not chain to it, so nothing is served, and the
+  step is `refused`, not `unreachable` (AIR-2565). With the harness's root
+  passed in, the same URL is read and the step serves.
 - `stored-copy-unreachable-ts`: AirPrompter stops answering after the first
   Get prompt. The stored copy serves the same version and arm for the same
   Subject, with `servedFrom: "stored"`. A second storage (another connection,
@@ -58,3 +59,11 @@ the steps uploaded. `results.steps` is what each step answered.
   lands on the version and arm Get prompt served. A Report run while
   AirPrompter is unreachable is refused `unreachable` and recorded nowhere,
   and its retry lands once: two rows in all.
+- `root-refused-ts` (AIR-2565): the root URL serves a stranger's root
+  document (`{ "op": "rootDocument", "serve": "foreign" }`), one that does
+  not descend from the root the client trusts. With nothing stored the step
+  is `refused`, which a platform does not retry, never `unreachable`: retrying
+  cannot make the root verify. Once the release's own root is served again
+  the step serves. A refused root document never stops a verified stored
+  copy, which serves with `servedFrom: "stored"`. AirPrompter not answering at
+  all, on a connection with nothing stored, stays `unreachable`.

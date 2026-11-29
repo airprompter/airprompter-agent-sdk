@@ -40,6 +40,7 @@ export type {
   P256PublicJwk,
   RampStep,
   RefusalCode,
+  RootRefusalCode,
   RolloutHold,
   RootKeyEntry,
   RootMetadata,

@@ -49,7 +49,18 @@ accepted. A candidate root document is accepted when, in this order:
 | R5 | `expires` is after now | `root_expired` |
 
 R4 is what makes rotation safe: a new signing key is authorized by the root
-key, never by the signing key it replaces. R5 on an accepted document is
+key, never by the signing key it replaces.
+
+A refused root document changes nothing the runtime serves: it keeps the
+root it trusted and verifies the manifest against that one, so the active
+release keeps serving and a release signed under the kept root still
+activates. The heartbeat reports the refusal in its own member,
+`rootRefusal: { reason, at }` (4.3.0), never as `applyState: refused` or
+`refusal`, which speak only about releases. A stale cache serving the old
+`root.json` beside the new one at a rotation (`root_rollback`) therefore
+leaves every instance reporting the release it serves. `rootRefusal` is
+cleared when a root document is accepted, including an identical copy of
+the trusted one, so it clears once the cache has caught up. R5 on an accepted document is
 re-evaluated at every manifest check, so a root that expires while the
 runtime holds it turns into `root_expired` on the next manifest.
 

@@ -1,0 +1,120 @@
+{
+  "framework": "steps",
+  "language": "ts",
+  "frameworkVersion": "1.0.0-rc.5",
+  "kind": "root-refused",
+  "note": "AIR-2565. A root document that does not descend from the root the client trusts (a stranger's, served at the root URL) fails verification: with nothing stored the step is refused, not unreachable, so a platform stops and says so instead of retrying. Once the release's own root is served the step serves. A refused root document never stops a verified stored copy: it serves, marked servedFrom stored. AirPrompter not answering at all, on a connection with nothing stored, stays unreachable (retryable).",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "rootDocument",
+        "serve": "foreign"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        }
+      },
+      {
+        "op": "rootDocument",
+        "serve": "release"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "as": "a"
+      },
+      {
+        "op": "rootDocument",
+        "serve": "foreign"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "as": "b"
+      },
+      {
+        "op": "offline"
+      },
+      {
+        "op": "getPrompt",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "storage": "b"
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 2,
+      "entries": 1
+    },
+    "rows": [],
+    "results": {
+      "steps": [
+        {},
+        {
+          "error": "refused"
+        },
+        {},
+        {
+          "prompt": "You answer the billing queue for Acme.",
+          "model": "gpt-5",
+          "versionId": "ver_a",
+          "arm": "none",
+          "servedFrom": "network",
+          "inference": {}
+        },
+        {},
+        {
+          "prompt": "You answer the billing queue for Acme.",
+          "model": "gpt-5",
+          "versionId": "ver_a",
+          "arm": "none",
+          "servedFrom": "stored",
+          "inference": {}
+        },
+        {},
+        {
+          "error": "unreachable"
+        }
+      ]
+    }
+  }
+}

@@ -56,7 +56,8 @@
         "root-pin",
         "stored-copy",
         "lease",
-        "rollout"
+        "rollout",
+        "root-refused"
       ]
     },
     "note": {
@@ -329,7 +330,8 @@
               "root-pin",
               "stored-copy",
               "lease",
-              "rollout"
+              "rollout",
+              "root-refused"
             ]
           }
         }

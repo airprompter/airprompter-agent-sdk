@@ -19,6 +19,10 @@ cases = [
     {"name": "an unknown member in spool", "document": {**base, "spool": {**base["spool"], "laterMember": 1}}, "reader": "accepted", "writerSchema": False},
     {"name": "a later applyState", "document": {**base, "applyState": "later_state"}, "reader": "accepted", "writerSchema": False},
     {"name": "a new runCounters family", "document": {**base, "runCounters": {"passthrough": {}, "experiments": {"exp-rollout-1": 3}}}, "reader": "accepted", "writerSchema": True},
+    # 4.3.0: a root document the instance turned down is its own member; applyState and refusal stay about the release it serves.
+    {"name": "a refused root document beside an active release", "document": {**base, "applyState": "active", "rootRefusal": {"reason": "root_rollback", "at": "2026-09-12T10:02:00.000Z"}}, "reader": "accepted", "writerSchema": True},
+    {"name": "a later root refusal code", "document": {**base, "rootRefusal": {"reason": "later_root_refusal", "at": "2026-09-12T10:02:00.000Z"}}, "reader": "accepted", "writerSchema": False},
+    {"name": "an unknown member in rootRefusal", "document": {**base, "rootRefusal": {"reason": "root_expired", "at": "2026-09-12T10:02:00.000Z", "laterMember": 1}}, "reader": "accepted", "writerSchema": False},
     {"name": "a new sdk.name", "document": {**base, "sdk": {**base["sdk"], "name": "agent-sdk-rust"}}, "reader": "accepted", "writerSchema": True},
 ]
 

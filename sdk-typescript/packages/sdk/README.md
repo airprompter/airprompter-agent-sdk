@@ -42,7 +42,7 @@ Everything else is a subpath, and a subpath you do not import is not loaded:
 | `/testing` | The CI kit: `FakeControlPlane`, `MemoryFs`, `FakeClock` |
 | `/frameworks/openai`, `/frameworks/anthropic` | `instrument(client, ap, { slot })`: the approved text, model and settings on every call; the provider package is an optional peer |
 | `/frameworks/ai-sdk` | `airprompterMiddleware(ap, { slot })` for `wrapLanguageModel`; `ai` is an optional peer |
-| `/frameworks/langchain` | LangChain middleware; `langchain`, `@langchain/core` and `zod` are optional peers |
+| `/frameworks/langchain` | LangChain middleware (one slot, or a map from agent name to slot; list it last); `langchain`, `@langchain/core` and `zod` are optional peers |
 | `/frameworks/contract` | The contract every adapter follows, for writing your own; outside the 1.0 promise |
 | `/frameworks/steps` | No-code automation steps (the core of the Zapier and n8n integrations); outside the 1.0 promise for now |
 

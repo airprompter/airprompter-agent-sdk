@@ -283,6 +283,11 @@ PROMISE = {
         "apply_placement",
         "instrument",
     ],
+    "airprompter_agent.frameworks.langchain": [
+        "AirPrompterMiddleware",
+        "AirPrompterState",
+        "airprompter",
+    ],
     "airprompter_agent.frameworks.litellm": [
         "AirPrompterLiteLLMCallback",
         "LiteLLMRuntime",

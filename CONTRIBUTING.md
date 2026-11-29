@@ -93,8 +93,8 @@ release. The rules are in the header of
   subpath.
 - The subpath in `SUBPATHS` in `sdk-typescript/test/packageShape.test.ts`,
   and in `SDK_SUBPATHS` in `sdk-typescript/scripts/install-alone.mjs`: it
-  imports with no peer installed. (LangChain, until AIR-2234, instead names
-  the peer it is missing.)
+  imports with no peer installed. (LangChain imports its framework at load,
+  so without it the import names the missing peer, in both languages.)
 - Its names, one per line, in `PROMISE` in
   `sdk-typescript/test/publicSurface.test.ts`, and a row in
   [`docs/stability.md`](docs/stability.md); or the subpath in `OUTSIDE` and

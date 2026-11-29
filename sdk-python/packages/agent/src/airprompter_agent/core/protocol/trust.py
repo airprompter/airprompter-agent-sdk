@@ -423,9 +423,9 @@ def release_digest_input(slots: list[Mapping[str, Any]]) -> list[dict[str, Any]]
     for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass")):
         entry: dict[str, Any] = {key: slot[key] for key in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model") if key in slot}
         if slot.get("variables") is not None:
-            # `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
+            # `default`, `source` (0.3.4), `type` and `choices` (4.4.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
             entry["variables"] = [
-                {"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {})}
+                {"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {}), **({"type": v["type"]} if v.get("type") is not None else {}), **({"choices": list(v["choices"])} if v.get("choices") is not None else {})}
                 for v in slot["variables"]
             ]
         if slot.get("requires") is not None:

@@ -10,6 +10,25 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Typed slot variables in the Steps core, Zapier and n8n (protocol 4.4.0)
+- **Both SDKs speak protocol 4.4.0 and implement `variable_details`.**
+  - `SlotVariable` (and the Python twin) gains optional `type` and `choices`, both in the release digest when present.
+  - The heartbeat lists `variable_details`.
+  - A slot that `requires` it is absent for a 4.3 reader.
+- **Steps core** (`@airprompter/agent-sdk/frameworks/steps`):
+  - `slotVariables()` returns each variable's `type` and `choices` (the base pin's when arms disagree).
+  - `getPrompt()` checks and normalises every given value with `normalizeVariableValue` (`protocol/variable-values.md`) before rendering. A value that reads is normalised, never refused: `"150 "` is `150`, `true` is `yes`, `29/11/2026` is `2026-11-29`. One that cannot be read fails with `invalid_input` and a plain message naming the variable, never repeating the value.
+  - Values are still rendered as text.
+  - `getPrompt`'s `variables` also takes numbers and booleans.
+  - New exports: `normalizeVariableValue`, `VARIABLE_TYPES`, `VariableType`.
+- **Zapier:** Get Prompt's variable fields take their type from the variable (`string`, `text`, `number`, `integer`, `boolean`, `datetime`) and offer its choices as a dropdown.
+  - An untyped variable is now a one-line `string` field (it was `text`).
+  - Takes effect when the app's SDK pin moves to this release.
+- **n8n:** the Variables resource mapper takes each field's type (`string`, `number`, `boolean`, `dateTime`, `url`, or `options` with the choices).
+  - A mapped date, number or boolean reaches the SDK as text (a Luxon date as its ISO text, not JSON with quotes).
+  - Takes effect when the node's SDK pin moves to this release.
+- Size budget `./frameworks/steps` 100 000 → 125 000 bytes (the value reader, ESM and CommonJS).
+
 ### Mastra as an adapter (AIR-2237)
 - **New subpath `@airprompter/agent-sdk/frameworks/mastra`**: `airprompterProcessor(ap, { slots, modelFor, now })` returns one processor for a Mastra agent's `inputProcessors` and `outputProcessors` (the same object in both, first in the input list). Each step gets the approved system text, the release's model (an object, or a router id Mastra resolves) and its sealed settings; one `generate` or `stream` is one run across every step, tool call and delegated sub-agent; each step's own usage is recorded once; tool calls are counted from the steps, a thrown tool as a failed call; a model error ends the run with its class without `errorProcessors`; a tool waiting for approval parks the run, its tools so far counted, and the resume continues it; an agent a tool calls with the same `requestContext` joins the run. Run input and the run reference ride on `requestContext` (`REQUEST_CONTEXT_KEYS`). `@mastra/core` (>=1.82 <2) is an optional peer and is never imported. Recorded conformance fixtures on `@mastra/core` 1.82.0 cover every kind Mastra owes. Size budget `./frameworks/mastra` 36 000 bytes.
 

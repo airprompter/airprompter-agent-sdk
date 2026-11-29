@@ -1,5 +1,22 @@
 # Protocol changelog
 
+## 4.4.0 · A slot variable says what kind of value it takes (variable details)
+
+Additive, gated by a capability. A slot variable gains two optional members, and readers that know them check a value before rendering.
+
+- `slots[].variables[].type`: one of `text`, `long_text`, `number`, `integer`, `boolean`, `date`, `datetime`, `email`, `url`. Absent means `text`.
+  - It governs how a value is asked for and checked. Every value is still rendered as text.
+  - `variable-values.md` (NEW) defines the reading, the normalised text (`"150 "` is `150`, `True` is `yes`, `29 Nov 2026` is `2026-11-29`) and the refusals.
+- `slots[].variables[].choices`: 1–100 distinct strings, each 1–256 characters, in the author's order.
+  - Each fits the type.
+  - A hint for the asking UI: a runtime does not refuse a value outside it.
+- **Digest.** Both members are in the digest input when present (`canonical-json.md`), so a slot without them keeps its digest. Reference, TypeScript and Python agree, and a trust vector seals both.
+- **Capability `variable_details`.** A slot lists it in `requires` when any of its variables (or an arm override's for its tag) carries `type` or `choices`.
+  - A reader without it treats that slot as absent and serves the rest. It never serves a typed variable unchecked.
+  - Readers never recompute `releaseDigest`, so a 4.3 reader still verifies the manifest.
+- NEW `vectors/variable-values.json` (83 cases, `tools/gen_variable_value_vectors.py`) is the shared test for the Steps core and the service's run-start check.
+- Vectors and examples carry `4.4.0`.
+
 ## 4.3.0 · A refused root document is reported on its own, not as a refused release (AIR-2565)
 
 Additive. A heartbeat gains one optional member, so a 4.2 reader that strips unknown members reads the heartbeat as before.

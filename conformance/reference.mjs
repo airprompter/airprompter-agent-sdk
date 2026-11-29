@@ -97,7 +97,7 @@ export function releaseDigestInput(slots) {
       // 0.3.1: the inference block is digest-bound when present — its known keys, each only when set (a JSON null is unset).
       ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
       // `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
-      variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}) })),
+      variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}), ...(v.type !== undefined && v.type !== null ? { type: v.type } : {}), ...(v.choices !== undefined && v.choices !== null ? { choices: v.choices } : {}) })),
       ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
       ...(slot.steps
         ? {

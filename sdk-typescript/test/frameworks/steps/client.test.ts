@@ -305,3 +305,41 @@ test("Report run waits out a slow first heartbeat (a new agent on a cold service
   const uploaded = [...h.plane.objects.values()].map((bytes) => bytes.toString("utf8")).join("\n");
   assert.match(uploaded, /4243/, "the report landed on the first try");
 });
+
+test("4.4.0: slotVariables carries each variable's type and choices; getPrompt checks and normalises typed values, still as text", async () => {
+  const h = harness();
+  const text = "Plan {{count}} seats for {{launch}} (beta: {{beta}}), reply to {{contact}} in a {{tone}} tone. Notes: {{notes}}";
+  const slot = h.plane.slot({
+    tag: "launch.plan",
+    text,
+    versionId: "ver_typed",
+    variables: [
+      { name: "count", required: true, trust: "operator", type: "integer" },
+      { name: "launch", required: true, trust: "operator", type: "date" },
+      { name: "beta", required: false, trust: "operator", type: "boolean", default: "no" },
+      { name: "contact", required: false, trust: "operator", type: "email" },
+      { name: "tone", required: false, trust: "operator", default: "warm", choices: ["warm", "formal", "playful"] },
+      { name: "notes", required: false, trust: "end_user", type: "long_text" },
+    ],
+  });
+  assert.deepEqual(slot.requires, ["variable_details"], "the fake seals the gate as the service does");
+  h.plane.promote([slot]);
+  const c = h.client();
+  assert.deepEqual(
+    (await c.slotVariables("launch.plan")).map((v) => [v.name, v.type ?? null, v.choices ?? null]),
+    [["count", "integer", null], ["launch", "date", null], ["beta", "boolean", null], ["contact", "email", null], ["tone", null, ["warm", "formal", "playful"]], ["notes", "long_text", null]],
+  );
+  const served = await c.getPrompt({ slot: "launch.plan", variables: { count: "1,500 ", launch: "29 Nov 2026", beta: true, contact: " ada@example.com ", notes: "  keep  " } });
+  assert.match(served.prompt, /^Plan 1500 seats for 2026-11-29 \(beta: yes\), reply to ada@example\.com in a warm tone\. Notes: /);
+  assert.match(served.prompt, /  keep  /, "long text is rendered as given");
+  const numeric = await c.getPrompt({ slot: "launch.plan", variables: { count: 150, launch: "2026-11-29T23:30:00-05:00", beta: "  ", contact: "" } });
+  assert.match(numeric.prompt, /^Plan 150 seats for 2026-11-29 \(beta: no\), reply to  in/, "a blank typed optional value is not given: its default applies");
+
+  const refused = (variables: Record<string, string | number | boolean>, pattern: RegExp) =>
+    assert.rejects(c.getPrompt({ slot: "launch.plan", variables }), (error: unknown) => code("invalid_input")(error) && pattern.test((error as Error).message) && (error as { retryable: boolean }).retryable === false);
+  await refused({ count: "150.5", launch: "2026-11-29" }, /^count needs a whole number/);
+  await refused({ count: "1", launch: "03/04/2026" }, /^launch needs a date written as YYYY-MM-DD/);
+  await refused({ count: "1", launch: "2026-11-29", beta: "maybe", contact: "not an address" }, /^beta needs yes or no.* contact needs an email address/);
+  await assert.rejects(c.getPrompt({ slot: "launch.plan", variables: { count: "1", launch: "next tuesday at the private office" } }), (error: unknown) => isAutomationError(error) && !/private office/.test((error as Error).message), "the message never repeats the value");
+  await assert.rejects(c.getPrompt({ slot: "launch.plan", variables: { count: "   ", launch: "2026-11-29" } }), (error: unknown) => code("invalid_input")(error) && /required variable count/.test((error as Error).message), "a blank required typed value is missing");
+});

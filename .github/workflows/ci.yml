@@ -49,6 +49,8 @@ jobs:
           diff -u protocol/vectors/ramp.json /tmp/ramp.json
           python3 protocol/tools/gen_live_step_vectors.py /tmp/live-step.json
           diff -u protocol/vectors/live-step.json /tmp/live-step.json
+          python3 protocol/tools/gen_variable_value_vectors.py /tmp/variable-values.json
+          diff -u protocol/vectors/variable-values.json /tmp/variable-values.json
           python3 protocol/tools/gen_heartbeat_reader_vectors.py /tmp/heartbeat-readers.json
           diff -u protocol/vectors/heartbeat-readers.json /tmp/heartbeat-readers.json
           python3 protocol/tools/gen_otel_vectors.py /tmp/otel-mapping.json

@@ -18,6 +18,7 @@ import { AirPrompter } from "../../nodes/AirPrompter/AirPrompter.node";
 import { AirPrompterTrigger } from "../../nodes/AirPrompterTrigger/AirPrompterTrigger.node";
 import { abTest, harness } from "../helpers";
 import { executeContext, loadOptionsContext, pollContext, workflow } from "../n8nContext";
+import { variableField, variableText } from "../../src/n8n/variables";
 
 async function served(plane: FakeControlPlane) {
   const server = await serveOverHttp(plane, { port: 0 });
@@ -184,4 +185,37 @@ test("Trigger: baseline first, then one item per rollout change, deduped across 
   } finally {
     await server.close();
   }
+});
+
+test("4.4.0: a variable's type picks its resource-mapper field type, its choices options; a mapped value reaches Get prompt as text", () => {
+  const field = (type?: string, extra: Record<string, unknown> = {}) => variableField({ name: "v", required: false, trust: "operator", ...(type ? { type } : {}), ...extra });
+  const expected: Array<[string | undefined, string]> = [
+    [undefined, "string"],
+    ["text", "string"],
+    ["long_text", "string"],
+    ["number", "number"],
+    ["integer", "number"],
+    ["boolean", "boolean"],
+    ["date", "dateTime"],
+    ["datetime", "dateTime"],
+    ["email", "string"],
+    ["url", "url"],
+    ["a_later_type", "string"],
+  ];
+  for (const [type, n8nType] of expected) assert.equal(field(type).type, n8nType, `${type ?? "no type"} → ${n8nType}`);
+  const tone = field("text", { default: "warm", choices: ["warm", "formal"] });
+  assert.equal(tone.type, "options");
+  assert.deepEqual(tone.options, [{ name: "warm", value: "warm" }, { name: "formal", value: "formal" }]);
+  assert.equal(tone.defaultValue, "warm");
+  assert.equal(field("text", { choices: [] }).type, "string", "no empty options list");
+  assert.equal(variableField({ name: "ticket", required: true, trust: "end_user", type: "long_text" }).displayName, "ticket (end-user text)");
+
+  assert.equal(variableText("1,500"), "1,500");
+  assert.equal(variableText(150), "150");
+  assert.equal(variableText(true), "true");
+  assert.equal(variableText(new Date("2026-11-29T10:00:00Z")), "2026-11-29T10:00:00.000Z");
+  // n8n converts a dateTime field to a Luxon DateTime: its ISO text, never JSON with quotes around it.
+  const luxonLike = { toISO: () => "2026-11-29T00:00:00.000-05:00", toJSON: () => "2026-11-29T00:00:00.000-05:00" };
+  assert.equal(variableText(luxonLike), "2026-11-29T00:00:00.000-05:00");
+  assert.equal(variableText({ a: 1 }), '{"a":1}');
 });

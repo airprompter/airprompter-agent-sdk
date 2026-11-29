@@ -51,6 +51,7 @@ export type {
   SlotInference,
   SlotStep,
   SlotVariable,
+  SlotVariableType,
   Target,
 } from "./index.js";
 export type { AudienceCondition, AudienceObservation, AudienceSelector, AudienceSnapshot } from "./index.js";

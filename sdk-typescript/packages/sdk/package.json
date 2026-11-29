@@ -225,7 +225,7 @@
       "./frameworks/ai-sdk": 30000,
       "./frameworks/langchain": 30000,
       "./frameworks/mastra": 36000,
-      "./frameworks/steps": 100000
+      "./frameworks/steps": 125000
     }
   },
   "publishConfig": {

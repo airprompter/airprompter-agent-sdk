@@ -306,3 +306,6 @@ export type RefusalCode =
   | "experiment_conflict"
   /** The chain verified; a slot's required model is not in this runtime's declared catalog (T15). */
   | "model_unavailable";
+
+/** The refusals of a root document (R1–R5): what a heartbeat's `rootRefusal` names (4.3.0). */
+export type RootRefusalCode = "root_scope_mismatch" | "key_id_mismatch" | "root_rollback" | "root_signature_invalid" | "root_expired";

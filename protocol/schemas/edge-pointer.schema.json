@@ -10,6 +10,12 @@
     "generation": { "description": "The pointer is first written by the first promotion, so it is never 0.", "type": "integer", "minimum": 1 },
     "releaseDigest": { "$ref": "manifest.schema.json#/$defs/sha256" },
     "leaseSeconds": { "type": "integer", "minimum": 60, "maximum": 2592000 },
-    "issuedAt": { "$ref": "manifest.schema.json#/$defs/timestamp" }
+    "issuedAt": { "$ref": "manifest.schema.json#/$defs/timestamp" },
+    "holds": {
+      "description": "4.2.0: the rollout holds (assignment-hash.md › Rollout holds). Per hold-gated experiment, the highest step of its signed plan a host may serve. A host reads them at the time of this answer and never serves past min(the plan's step at that time, atStepIndex). A clear by a person and one by AirPrompter's evidence check write the same value. Absent from a registry that serves no holds.",
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "manifest.schema.json#/$defs/rolloutHold" }
+    }
   }
 }

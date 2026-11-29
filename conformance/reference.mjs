@@ -225,6 +225,45 @@ export function rampWeightsAt(arms, ramp, nowMs) {
   return weights;
 }
 
+// ---------------------------------------------------------------------------
+// 4.2.0: rollout holds (assignment-hash.md › Rollout holds)
+// ---------------------------------------------------------------------------
+
+const timeIndex = (plan, atMs) => plan.reduce((index, step, i) => (Date.parse(step.notBefore) <= atMs ? i : index), -1);
+
+/** min(the plan's step at `at` (else step 0), atStepIndex); atStepIndex null is the clock alone. */
+export function liveRampStep(plan, { at, atStepIndex }) {
+  const walked = Math.max(0, timeIndex(plan, Date.parse(at)));
+  const index = atStepIndex === null ? walked : Math.max(0, Math.min(walked, atStepIndex));
+  return { index, weightBps: plan[index].weightBps };
+}
+
+/** The newest valid read of a list: datastore reads count at holdsFetchedAt, and not at all past the lease. */
+export function newestHoldRead(reads, { nowMs, leaseSeconds }) {
+  let newest = null;
+  for (const read of reads) {
+    const at = Date.parse(read.readAt);
+    if (at > nowMs || (read.carrier === "datastore" && nowMs - at > leaseSeconds * 1000)) continue;
+    if (!newest || at >= newest.readAtMs) newest = { holds: read.holds, readAtMs: at };
+  }
+  return newest;
+}
+
+/** One experiment's step on a host: the arms' own (-1), the clock, or the hold-gated step from the newest read. */
+export function heldRampStep({ experiment, nowMs, observation, autoAdvance, lastIndex }) {
+  const own = experiment.arms.map((arm) => arm.weightBps);
+  const plan = experiment.ramp;
+  if (!plan || plan.length === 0 || autoAdvance === "off" || experiment.autoAdvance === false) return { step: -1, weightBps: own };
+  const walked = timeIndex(plan, nowMs);
+  if (experiment.holdGated !== true) return { step: walked, weightBps: walked >= 0 ? [...plan[walked].weightBps] : own };
+  // No usable read, or one without this experiment's entry: the step last computed, else step 0.
+  const entry = observation && observation.readAtMs <= nowMs ? observation.holds.find((hold) => hold.experimentId === experiment.experimentId) : undefined;
+  let index = entry ? liveRampStep(plan, { at: new Date(observation.readAtMs).toISOString(), atStepIndex: entry.atStepIndex }).index : (lastIndex ?? 0);
+  index = Math.max(0, Math.min(index, plan.length - 1, Math.max(walked, 0)));
+  if (Date.parse(plan[index].notBefore) > nowMs) return { step: -1, weightBps: own };
+  return { step: index, weightBps: [...plan[index].weightBps] };
+}
+
 export function effectiveArms({ arms, ramp, disabledArms, nowMs }) {
   const weights = rampWeightsAt(arms, ramp, nowMs);
   const disabled = disabledArms ?? new Set();

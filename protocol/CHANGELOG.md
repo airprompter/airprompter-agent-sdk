@@ -1,5 +1,18 @@
 # Protocol changelog
 
+## 4.2.0 · A rollout waits at each step until AirPrompter clears it (AIR-2251)
+
+Additive, gated by a capability. A hold-gated plan walks only as far as the newest rollout hold a host read, so a step is entered only after a person's click or AirPrompter's evidence check clears it (`assignment-hash.md` › Rollout holds).
+
+- Experiments gain `autoAdvance` (`false`: the plan is not walked inside a generation; a host serves `arms[].weightBps`) and `holdGated` (`true`: walked only as far as a hold allows). Both optional; absent, a plan walks on the clock as in 4.1.0.
+- A hold is `{ experimentId, atStepIndex }`: the highest step of that experiment's signed plan a host may serve. Three carriers, one shape (`$defs/rolloutHold`): the edge pointer's optional `holds`, the manifest answer's `x-agent-holds` header (JSON, on `200` and `304`), and the datastore edge record's optional `holds` with `holdsFetchedAt`. A click and a tick clear write the same value.
+- The live step: `liveRampStep(plan, at, atStepIndex) = min(the plan's step at at, atStepIndex)`; NEW `vectors/live-step.json` (17 cases) is the cross-language test, for the SDKs and the service's domain twin.
+- Step selection: local switch `off` or `autoAdvance: false` → the arms' own weights; not hold-gated → the clock; hold-gated → `liveRampStep` at the newest read's time; with no usable read, or a read without this experiment's entry, the step last computed, else step 0; never past the clock's step now. A host keeps one observation, the newest read from any carrier; an older one never replaces it, and a read stamped after the host's now is not taken. A registry lists an entry for every hold-gated experiment on the target in every read. Datastore holds count at `holdsFetchedAt` and are ignored once older than the manifest's `leaseSeconds`. A run reads the step once, at each slot's first place.
+- Capability `rollout_hold` (`capabilities.md`): a manifest lists it when any experiment whose plan has more than one step is `holdGated: true` or `autoAdvance: false`, so a reader that cannot read holds refuses the manifest (`protocol_unsupported`) instead of walking freely.
+- Datastore format stays 1: the edge record gains `holds` and `holdsFetchedAt`, together or not at all (`datastore-format.md`); a reader before 4.2.0 refuses neither a record without them nor, being lenient on extra keys, one with them. `vectors/datastore.json` gains an edge record with holds and one with an empty list, and three refusals.
+- `vectors/ramp.json` gains `holds`: 25 step-selection cases (a hold at 0 past its boundary, a read before the boundary, a tick that never ran, two passed boundaries and one clear, a read without this experiment's entry, two experiments held independently, each carrier alone, datastore holds fetched before a boundary and older than `leaseSeconds`, the newer read winning, `pointer_hold`, the local switch, `autoAdvance: false`, a one-step plan, a plan capped below 10000, a timed walk).
+- Vectors and examples carry `4.2.0`.
+
 ## 4.1.0 · A row says how many of its runs were measured (AIR-2547)
 
 Additive. Window rows stay v5 and gain one measure, so a 4.0 reader strips it and reads the row as before.

@@ -46,7 +46,7 @@ from airprompter_agent.core import ERROR_CLASSES, instant
 from airprompter_agent.core._util import iso_ms, now_ms, random_id
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
-from airprompter_agent.core import ramp_weights_at, servable_experiments, servable_slots
+from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_slots
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
 from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
@@ -564,6 +564,14 @@ class AirPrompterAgent:
         self._change_listeners: list[Callable[[ReleaseChange], None]] = []
         self._etag: Optional[str] = None
         self._edge_etag: Optional[str] = None
+        #: 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's
+        #: ``x-agent-holds`` (read at the answer's time), the datastore edge record (read at its ``holdsFetchedAt``).
+        #: ``_observe_holds`` is the one place it changes; the resolver only reads it.
+        self._hold_observation: Optional[HoldObservation] = None
+        #: The holds of the edge pointer last fetched: a pointer 304 re-reads them.
+        self._edge_holds: Optional[list[RolloutHold]] = None
+        #: 4.2.0: the step last computed per hold-gated experiment; outlives each resolver.
+        self._ramp_steps: dict[str, int] = {}
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
@@ -682,6 +690,7 @@ class AirPrompterAgent:
         tags: Optional[Mapping[str,str]] = None,
         prompt_labels: Optional[Mapping[str,str]] = None,
         run_idle_timeout_ms: Optional[float] = None,
+        auto_advance: str = "on",
     ) -> "AirPrompterAgent":
         """``root`` is ``{"pinned": <P-256 public JWK>}`` for this environment, or a full root document (from the bundle or a previous accept).
         ``api_key`` absent means offline: serve the store or the vendored bundle, never call home.
@@ -695,6 +704,11 @@ class AirPrompterAgent:
         version's text uses and the call site did not pass. ``ap.variables.provide()`` adds more after start.
         ``run_idle_timeout_ms`` (default 15 minutes) ends a run with no ``place`` or record for that long. A run resumed
         after that, or on another host, counts as a second run on the same arm.
+        ``auto_advance`` (4.2.0, automatic dial-up): ``"on"`` (the default) walks a hold-gated plan only as far as the
+        rollout hold AirPrompter clears (by a person's click or its evidence check), and any other plan on the clock.
+        ``"off"`` never walks a plan here: each experiment serves the arm weights its signed manifest states (the step
+        AirPrompter sealed, which can sit below a step a hold already cleared), so only a new generation (which waits on
+        ``unlock_required``) moves this host. A retreat (``disable``) still lands.
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -702,6 +716,8 @@ class AirPrompterAgent:
             raise AgentStartError("invalid_options", "target must be a lowercase slug: a letter, then up to 31 letters, digits or hyphens")
         if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
             raise AgentStartError("invalid_options", "agent_id must be an agent id: a letter or digit, then up to 127 letters, digits, dots, underscores, colons or hyphens")
+        if auto_advance not in ("on", "off"):
+            raise AgentStartError("invalid_options", f'auto_advance is "on" or "off" (got {auto_advance!r})')
         sync_options = _coerce(SyncOptions, sync)
         options: dict[str, Any] = {
             "tags": tags,
@@ -734,6 +750,7 @@ class AirPrompterAgent:
             "logger": logger,
             "variables": variables,
             "run_idle_timeout_ms": run_idle_timeout_ms,
+            "auto_advance": auto_advance,
         }
         # Where the signing keys are learned, before anything opens: a syncing runtime that could never verify refuses here.
         root_url, default_for, missing = _root_url_for(root, sync_options, api_key=api_key, base_url=base_url, vendored=vendored_bundle is not None or datastore is not None)
@@ -1052,6 +1069,9 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001
             self._log({"event": "datastore_row_unusable", "region": key.region, "generation": plan.row.generation, "reason": str(error)})
             return record(plan, {"outcome": "refused", "generation": plan.row.generation, "reason": "unusable", "detail": str(error)})
+        # 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+        edge = plan.edge
+        self._observe_holds(datastore_hold_observation({"holds": edge.holds, "holdsFetchedAt": edge.holds_fetched_at} if edge is not None else None, now_ms=self._now_ms(), lease_seconds=float(contents["manifest"]["payload"]["leaseSeconds"])))
         generation = int(contents["manifest"]["payload"]["generation"])
         control = plan.control
         if control is None:
@@ -1437,6 +1457,8 @@ class AirPrompterAgent:
                 stranded_tried=self._stranded_tried,
                 edge_pointer_url=self._sync_options.edge_pointer_url,
                 edge_etag=self._edge_etag,
+                edge_holds=self._edge_holds,
+                on_holds=self._observe_holds,
                 skip_pointer=self._pointer_behind,
                 require_countersign=self._o.get("require_countersign"),
                 countersign_root=self._o.get("countersign_root"),
@@ -1450,6 +1472,7 @@ class AirPrompterAgent:
                 self._etag = result.etag
                 self._stranded_tried = result.stranded_tried
                 self._edge_etag = result.edge_etag
+                self._edge_holds = result.edge_holds
                 if self._root_fetched is not None:
                     self._root_etag = self._root_fetched[1] if result.trusted_root is self._root_fetched[0] else None
                     self._root_fetched = None
@@ -1583,21 +1606,20 @@ class AirPrompterAgent:
 
     def _ramp_status_of(self, experiment: Mapping[str, Any]) -> dict[str, Any]:
         arms = self._resolver().arms(experiment)
-        now_ms = self._now_ms()
         plan = list(experiment.get("ramp") or [])
-        step = -1
-        for index, entry in enumerate(plan):
-            if instant(entry["notBefore"]) <= now_ms:
-                step = index
-        nxt = plan[step + 1] if step + 1 < len(plan) else None
+        held = self._resolver().ramp_step(experiment)
+        # The next step only when this host walks the plan at all.
+        walks = not (held.step == -1 and (experiment.get("autoAdvance") is False or self._o.get("auto_advance") == "off"))
+        nxt = plan[held.step + 1] if walks and held.step + 1 < len(plan) else None
         return {
             "experimentId": experiment["experimentId"],
             "tag": experiment["tag"],
-            "weightBps": [arm["weightBps"] for arm in arms] if arms else ramp_weights_at(experiment["arms"], experiment.get("ramp"), now_ms),
+            "weightBps": [arm["weightBps"] for arm in arms] if arms else list(held.weight_bps),
             "arms": [arm["arm"] for arm in experiment["arms"]],
-            "step": step,
+            "step": held.step,
             "nextStepAt": nxt["notBefore"] if nxt else None,
             "plan": [{"notBefore": entry["notBefore"], "weightBps": list(entry["weightBps"])} for entry in plan],
+            "holdGated": experiment.get("holdGated") is True,
         }
 
     def _disabled_now(self) -> dict[str, Any]:
@@ -1606,6 +1628,12 @@ class AirPrompterAgent:
             standing = self._standing_directives
             return disabled_from(standing[1]).as_dict() if standing else {"agent": False, "slots": [], "arms": []}
         return self._resolver().disabled().as_dict()
+
+    def _observe_holds(self, observation: Optional[HoldObservation]) -> None:
+        """4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept
+        and an older one never replaces it (``newer_hold_observation``). The resolver reads it at each slot's first place."""
+        with self._lock:
+            self._hold_observation = newer_hold_observation(self._hold_observation, observation, self._now_ms())
 
     def _resolver(self) -> ReleaseResolver:
         """S10: the runtime over the active release — resolution, the ramp walk and rendering live in ``airprompter_agent.runtime``."""
@@ -1627,6 +1655,9 @@ class AirPrompterAgent:
             now_ms=self._now_ms,
             delimiters=self._o.get("delimiters"),
             standing_directives=self._standing_directives,
+            hold_observation=lambda: self._hold_observation,
+            auto_advance=self._o.get("auto_advance") or "on",
+            ramp_steps=self._ramp_steps,
         )
         self._resolver_for = (release, self._standing_directives, resolver)
         return resolver

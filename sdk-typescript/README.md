@@ -385,6 +385,34 @@ the requests it has surfaced) and adopts the cadence the server answers
 with; a key past its 500-live-instance cap is refused and reported in
 `status().heartbeat.lastRefusal`.
 
+## Automatic dial-up
+
+A rollout in AirPrompter waits at each step until it is cleared: by a
+person's click on the Rollout page, or by AirPrompter's evidence check
+when the agent opted in to automatic dial-up. The signed plan rides the
+manifest once; what clears a step is a small unsigned **hold** per
+experiment, the highest plan step a host may serve. It reaches this
+process three ways: the edge pointer, the manifest answer's
+`x-agent-holds` header, and the datastore edge record the puller writes.
+The SDK keeps the newest read from any of them, and moves to step k+1
+only on a read made after step k+1's start whose hold allows it. A
+silent, late or unreachable registry keeps the host on its current step,
+serving; nothing a hold says moves a host past its signed plan, and a
+run already in progress keeps its version until it ends. The rule is
+[`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-420).
+
+Automatic walking is on by default. To keep a host from walking any plan
+on its own, switch it off in your code:
+
+```ts
+const ap = await AirPrompterAgent.start({ ...options, autoAdvance: "off" });
+```
+
+Off, every experiment serves the arm weights its signed manifest states,
+so only a new generation (which waits on `unlock_required`) moves this
+host. A retreat (`disable`) still lands. `ap.status().ramps[i]` shows the
+step served (`-1`: the arms' own weights) and `holdGated`.
+
 ## Use with your framework
 
 Each framework has an adapter under `@airprompter/agent-sdk/frameworks/<name>`.

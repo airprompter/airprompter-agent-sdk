@@ -1,6 +1,7 @@
 /**
  * The runtime over a verified release (S10): which slot a subject gets,
  * under which arm — the signed ramp plan walked on this host's clock (S9),
+ * or only as far as the newest rollout hold allows (4.2.0),
  * a disabled arm's share handed to the control, a disabled agent or slot
  * refused — and the rendered text with its run reference. Pure over a
  * `LoadedRelease`: the slot store, a daemon, and a bundle the customer
@@ -23,7 +24,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { frozenExperiment, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, minuteOf, assignArm, effectiveArms, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type Delimiters, type Directive, type Experiment, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type Target } from "../../core/index.js";
+import { frozenExperiment, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -69,6 +70,18 @@ export interface ResolverInput {
    * across a downgrade, so a `disable` issued on generation N still binds a host serving N-1.
    */
   standingDirectives?: { generation: number; directives: readonly Directive[] } | null;
+  /**
+   * 4.2.0: the newest rollout-hold read, kept by the facade's one merge point (`agent.ts`); a hold-gated plan walks only
+   * as far as it allows. Absent: no read (a hold-gated plan serves step 0).
+   */
+  holdObservation?: () => HoldObservation | null;
+  /** 4.2.0: the local switch. `"off"` serves every experiment's own arm weights and never walks a plan. Default `"on"`. */
+  autoAdvance?: AutoAdvance;
+  /**
+   * 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver (a read
+   * with no entry for an experiment keeps it there).
+   */
+  rampSteps?: Map<string, number>;
 }
 
 export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
@@ -125,7 +138,20 @@ export class ReleaseResolver {
   arms(experimentOrTag?: Experiment | string): ExperimentArm[] | null {
     const experiment = typeof experimentOrTag === "string" ? this.experimentFor(experimentOrTag) : (experimentOrTag ?? this.experiments()[0] ?? null);
     if (!experiment) return null;
-    return effectiveArms({ arms: experiment.arms, ramp: experiment.ramp, disabledArms: disabledArmsFor(this.disabled(), experiment.experimentId), nowMs: this.input.nowMs() });
+    const step = this.rampStep(experiment);
+    return effectiveArms({ arms: experiment.arms, ramp: experiment.ramp, disabledArms: disabledArmsFor(this.disabled(), experiment.experimentId), nowMs: this.input.nowMs(), weightBps: step.weightBps });
+  }
+
+  /**
+   * 4.2.0: the plan step this host serves for an experiment now (`heldRampStep`): the clock's walk, a hold-gated plan's
+   * step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once per slot,
+   * at its first place, so a clear or a re-hold changes the next run, never one in flight.
+   */
+  rampStep(experiment: Experiment): HeldRampStep {
+    const memory = this.input.rampSteps;
+    const step = heldRampStep({ experiment, nowMs: this.input.nowMs(), observation: this.input.holdObservation?.() ?? null, autoAdvance: this.input.autoAdvance ?? "on", lastIndex: memory?.get(experiment.experimentId) ?? null });
+    if (memory && step.index !== null) memory.set(experiment.experimentId, step.index);
+    return step;
   }
 
   /** Whether this release holds a servable slot with this tag. Reads no disable and assigns nothing. */

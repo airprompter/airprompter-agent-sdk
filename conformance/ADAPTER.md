@@ -66,6 +66,8 @@ bytes travel base64url. `→` is the arguments object, `←` the result object;
 | ramp | `validateRamp` | `{ ramp, armCount }` | `{ ok: true }`; refuses `ramp_invalid` |
 | ramp | `rampWeightsAt` | `{ arms, ramp, nowMs }` | `{ weightBps: [n…] }` |
 | ramp | `effectiveArms` | `{ arms, ramp, disabledArms: [name…], nowMs }` | `{ arms: [{ arm, weightBps }] }` — the arms in force now, a disabled arm's share back on the control |
+| rollout-holds | `liveRampStep` | `{ plan: [{ notBefore, weightBps }], at, atStepIndex }` | `{ index, weightBps }` — min(the plan's step at `at`, `atStepIndex`); `atStepIndex` null is the clock alone (4.2.0) |
+| rollout-holds | `heldRampStep` | `{ experiment, nowMs, observation: { holds, readAtMs } \| null, autoAdvance: "on" \| "off", lastIndex }` | `{ step, weightBps }` — the step served (-1: the arms' own weights) from the newest hold read the harness merged (4.2.0) |
 | trust-root | `verifyRootMetadata` | `{ candidate, now, trusted? , pinned?: { purpose, environment, pinnedRoot } }` — one of `trusted` (a root document) or `pinned` (derive the trusted root from the pinned key) | `{ ok, reason? }` |
 | trust-carry | `carriedPayloads` | `{ payload }` | `{ carried: [[contentHash, byteLength]…], optional: [contentHash…] }`, sorted by hash: every pair anywhere under the payload, and those named only under `requires` |
 | trust-manifest | `verifyManifest` | `{ manifest, root, now, scope, storedGeneration, payloads: [{ contentHash, bytes }] \| null, countersignRoot \| null, requireCountersign, carrying, absentRequires }` | `{ ok, signingKeyId?, generation?, reason? }` |

@@ -796,6 +796,33 @@
         },
         "audience": {
           "$ref": "#/$defs/audienceSnapshot"
+        },
+        "autoAdvance": {
+          "description": "4.2.0: whether this experiment walks its plan within one generation at all. `false`: a host serves `arms[].weightBps` and never walks `ramp`; only a new generation moves it. Absent: as `true` (assignment-hash.md › Rollout holds).",
+          "type": "boolean"
+        },
+        "holdGated": {
+          "description": "4.2.0: a host walks `ramp` only as far as the newest hold it read allows: min(the plan's step at the read's time, atStepIndex), step 0 before any read. A manifest with an experiment whose plan has more than one step and is hold-gated or has `autoAdvance: false` lists `rollout_hold` in `requiredCapabilities`, so a reader that cannot read holds refuses it rather than walking freely. Absent: `false`, the plan walks on the clock (assignment-hash.md › Rollout holds).",
+          "type": "boolean"
+        }
+      }
+    },
+    "rolloutHold": {
+      "description": "4.2.0: one experiment's hold, as the edge pointer, the `x-agent-holds` header and the datastore edge record carry it: the highest index into that experiment's signed `ramp` a host may serve (assignment-hash.md › Rollout holds).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "experimentId",
+        "atStepIndex"
+      ],
+      "properties": {
+        "experimentId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "atStepIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
         }
       }
     },

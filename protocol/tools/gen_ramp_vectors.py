@@ -139,12 +139,109 @@ refused = [
     {"name": "an empty plan is not a plan", "arms": [{"arm": "control", "weightBps": 10000}, {"arm": "candidate", "weightBps": 0}], "ramp": [], "reason": "ramp_invalid"},
 ]
 
+# 4.2.0, rollout holds (assignment-hash.md › Rollout holds): which step each experiment serves, from the reads a host made.
+# A read is what one carrier said at one time: the edge pointer's `holds`, the manifest answer's `x-agent-holds`, or the
+# datastore edge record (read at its `holdsFetchedAt`, ignored once older than `leaseSeconds`). The newest valid read
+# decides; an older one never replaces it.
+def time_index(plan, at_ms):
+    index = -1
+    for i, step in enumerate(plan):
+        if instant(step["notBefore"]) <= at_ms:
+            index = i
+    return index
+
+
+def held_step(experiment, now, reads, local, lease_seconds, last_steps):
+    plan = experiment.get("ramp")
+    own = [arm["weightBps"] for arm in experiment["arms"]]
+    if not plan or local == "off" or experiment.get("autoAdvance") is False:
+        return {"step": -1, "weightBps": own}
+    now_ms = instant(now)
+    walked = time_index(plan, now_ms)
+    if not experiment.get("holdGated"):
+        return {"step": walked, "weightBps": list(plan[walked]["weightBps"]) if walked >= 0 else own}
+    valid = [r for r in reads if instant(r["readAt"]) <= now_ms and (r["carrier"] != "datastore" or now_ms - instant(r["readAt"]) <= lease_seconds * 1000)]
+    newest = None
+    for r in valid:
+        if newest is None or instant(r["readAt"]) >= instant(newest["readAt"]):
+            newest = r
+    # No usable read, or one without this experiment's entry: the step this host last computed, else step 0.
+    entry = None if newest is None else next((h for h in newest["holds"] if h["experimentId"] == experiment["experimentId"]), None)
+    if entry is None:
+        index = last_steps.get(experiment["experimentId"], 0)
+    else:
+        index = min(max(time_index(plan, instant(newest["readAt"])), 0), entry["atStepIndex"])
+    index = min(index, len(plan) - 1, max(walked, 0))
+    if instant(plan[index]["notBefore"]) > now_ms:
+        return {"step": -1, "weightBps": own}
+    return {"step": index, "weightBps": list(plan[index]["weightBps"])}
+
+
+def experiment_of(experiment_id, ramp_plan, **flags):
+    return {"experimentId": experiment_id, "arms": [{"arm": a, "weightBps": w} for a, w in zip(ARMS, arms_weights)], "ramp": ramp_plan, **flags}
+
+
+GATED = experiment_of("exp_a", ramp, autoAdvance=True, holdGated=True)
+GATED_B = experiment_of("exp_b", ramp, autoAdvance=True, holdGated=True)
+ONE_STEP = experiment_of("exp_a", [{"notBefore": "2026-09-14T02:00:00Z", "weightBps": [9000, 1000]}], autoAdvance=True, holdGated=True)
+CAPPED = experiment_of("exp_a", [{"notBefore": "2026-09-14T02:00:00Z", "weightBps": [9000, 1000]}, {"notBefore": "2026-09-14T04:00:00Z", "weightBps": [5000, 5000]}], autoAdvance=True, holdGated=True)
+TIMED = experiment_of("exp_a", ramp)
+NOT_WALKED = experiment_of("exp_a", ramp, autoAdvance=False, holdGated=True)
+
+
+def read(carrier, at, *holds):
+    return {"carrier": carrier, "readAt": at, "holds": [{"experimentId": e, "atStepIndex": i} for e, i in holds]}
+
+
+hold_inputs = [
+    ("no read at all: a hold-gated plan serves step 0 however much time passed", "2026-09-15T00:00:00Z", "on", [GATED], [], {}),
+    ("hold at 0 with the boundary passed: stays on step 0", "2026-09-14T04:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T03:30:00Z", ("exp_a", 0))], {}),
+    ("the tick never ran (the hold is still 0) at the plan's end: stays on step 0", "2026-09-15T00:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T23:59:00Z", ("exp_a", 0))], {}),
+    ("cleared to 1, read before step 1's boundary and no read after: stays on step 0", "2026-09-14T04:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T02:30:00Z", ("exp_a", 1))], {}),
+    ("cleared to 1 and read after two passed boundaries: step 1, never step 2", "2026-09-14T06:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T05:30:00Z", ("exp_a", 1))], {}),
+    ("cleared to 3 and read between steps 1 and 2: the read's time decides (step 1)", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T04:00:00Z", ("exp_a", 3))], {}),
+    ("a read without this experiment's entry: stays on the step last computed", "2026-09-14T06:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T05:30:00Z", ("exp_other", 3))], {"exp_a": 1}),
+    ("a read without this experiment's entry, nothing computed before: step 0", "2026-09-14T06:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T05:30:00Z")], {}),
+    ("two hold-gated experiments on one target: one held, one cleared, each on its own", "2026-09-14T10:00:00Z", "on", [GATED, GATED_B], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 0), ("exp_b", 3))], {}),
+    ("the hold delivered only by the manifest header", "2026-09-14T06:00:00Z", "on", [GATED], [read("header", "2026-09-14T05:30:00Z", ("exp_a", 2))], {}),
+    ("the hold delivered only by the datastore edge record", "2026-09-14T06:00:00Z", "on", [GATED], [read("datastore", "2026-09-14T05:30:00Z", ("exp_a", 2))], {}),
+    ("datastore holds fetched before step 2's boundary and read from the store after it: stays on step 1", "2026-09-14T06:00:00Z", "on", [GATED], [read("datastore", "2026-09-14T04:30:00Z", ("exp_a", 2))], {}),
+    ("datastore holds older than leaseSeconds are ignored: no read, step 0", "2026-09-14T08:00:00Z", "on", [GATED], [read("datastore", "2026-09-14T05:30:00Z", ("exp_a", 2))], {}),
+    ("an older read never replaces a newer one: the newer re-hold wins whatever the order", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T09:40:00Z", ("exp_a", 1)), read("header", "2026-09-14T09:30:00Z", ("exp_a", 3))], {}),
+    ("the newest carrier decides: a fresh datastore record over an older pointer read", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T09:00:00Z", ("exp_a", 1)), read("datastore", "2026-09-14T09:45:00Z", ("exp_a", 3))], {}),
+    ("pointer_hold: a hold keeps the host serving its current step past later boundaries", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 1))], {}),
+    ("pointer_hold: no pointer field moves a host past the signed plan", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 7))], {}),
+    ("local autoAdvance off: the arms' own weights, the plan never walked", "2026-09-14T10:00:00Z", "off", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 3))], {}),
+    ("the experiment's autoAdvance false: the arms' own weights", "2026-09-14T10:00:00Z", "on", [NOT_WALKED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 3))], {}),
+    ("a one-step plan, held at 0: its one step", "2026-09-14T10:00:00Z", "on", [ONE_STEP], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 0))], {}),
+    ("a plan capped below 10000: cleared past its end, it stops at its last step", "2026-09-14T10:00:00Z", "on", [CAPPED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 7))], {}),
+    ("a plan not hold-gated walks on the clock, whatever a read says", "2026-09-14T06:00:00Z", "on", [TIMED], [read("pointer", "2026-09-14T05:30:00Z", ("exp_a", 0))], {}),
+    ("before the plan's first step: the arms' own weights, even cleared", "2026-09-14T01:30:00Z", "on", [GATED], [read("pointer", "2026-09-14T01:00:00Z", ("exp_a", 3))], {}),
+    ("a read stamped after now (the clock stepped back) is no read: the older read decides", "2026-09-14T06:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T05:30:00Z", ("exp_a", 2)), read("header", "2026-09-14T06:10:00Z", ("exp_a", 0))], {}),
+    ("no usable read at all, a step computed before: it stands", "2026-09-14T06:00:00Z", "on", [GATED], [read("header", "2026-09-14T06:10:00Z", ("exp_a", 3))], {"exp_a": 1}),
+]
+LEASE_SECONDS = 7200
+holds_cases = []
+for name, now, local, experiments, reads, last_steps in hold_inputs:
+    holds_cases.append({
+        "name": name,
+        "now": now,
+        "localAutoAdvance": local,
+        "leaseSeconds": LEASE_SECONDS,
+        "experiments": experiments,
+        "reads": reads,
+        "lastSteps": last_steps,
+        "expected": {e["experimentId"]: held_step(e, now, reads, local, LEASE_SECONDS, last_steps) for e in experiments},
+    })
+assert holds_cases[8]["expected"]["exp_a"]["step"] == 0 and holds_cases[8]["expected"]["exp_b"]["step"] == 3, "two experiments are held independently"
+
 doc = {
-    "$comment": "Generated by protocol/tools/gen_ramp_vectors.py from an independent implementation (hashlib; the walk as assignment-hash.md states it). See assignment-hash.md › The ramp plan.",
+    "$comment": "Generated by protocol/tools/gen_ramp_vectors.py from an independent implementation (hashlib; the walk as assignment-hash.md states it). See assignment-hash.md › The ramp plan and › Rollout holds.",
     "protocol": open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "VERSION"), encoding="utf-8").read().strip(),
     "modulus": MODULUS,
     "cases": cases,
     "refused": refused,
+    "holds": holds_cases,
 }
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(doc, f, indent=2)

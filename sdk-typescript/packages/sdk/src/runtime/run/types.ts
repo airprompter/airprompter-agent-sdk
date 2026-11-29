@@ -98,6 +98,13 @@ export interface RunSession {
    * idle sweep does. A plain `end()` on a parked run does nothing.
    */
   end(result?: { errorClass?: ErrorClass; interrupted?: boolean }): void;
+  /**
+   * Defer `end` until every hold is released, for work that outlives the function that opened the run: a stream
+   * returned out of `ap.run`. The returned function releases once; a later call does nothing. A release with an error
+   * class (the stream failed) decides the run's class. A hold is not a scope: once the function has settled, the idle
+   * sweep still ends a run with no record for `runIdleTimeoutMs`, and a release after that does nothing.
+   */
+  hold(): (result?: { errorClass?: ErrorClass }) => void;
 }
 
 export interface AgentRuntime {

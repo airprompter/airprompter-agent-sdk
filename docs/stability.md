@@ -116,6 +116,10 @@ These resolve, and may change in any release:
 - `@airprompter/agent-sdk/frameworks/langgraph` and
   `airprompter_agent.frameworks.langgraph`: the chat model for a hand-built
   LangGraph graph (AIR-2244), until 1.0 (AIR-2245) takes it into the promise.
+- `@airprompter/agent-sdk/frameworks/openai-agents` and
+  `airprompter_agent.frameworks.openai_agents`: the OpenAI Agents SDK adapter
+  (AIR-2235), while `@openai/agents` and `openai-agents` are still 0.x. 1.0
+  (AIR-2245) decides whether it moves into the promise.
 - `@airprompter/agent-sdk/frameworks/steps`: the no-code automation core
   under the Zapier and n8n integrations, until they pass the shared adapter
   suite.

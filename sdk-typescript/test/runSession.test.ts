@@ -1195,3 +1195,42 @@ test("the internal lookup finds only a live run by its verified reference and ne
   assert.equal("findRun" in ap, false, "not on the agent");
   await ap.stop();
 });
+
+test("hold: an end while held waits for the last release, a release's error class decides, a second release does nothing", async () => {
+  const { plane, start, slotOf, rows } = fixture();
+  plane.promote([slotOf("Version A", "ver_a")]);
+  const ap = await start();
+  const run = ap.openRun();
+  await run.place(TAG);
+  const first = run.hold();
+  const second = run.hold();
+  run.end();
+  first();
+  first({ errorClass: "provider_error" });
+  assert.deepEqual(rows(ap).filter((row) => row.count > 0), [], "one hold is still out");
+  second({ errorClass: "provider_timeout" });
+  assert.deepEqual(rows(ap).filter((row) => row.count > 0).map((row) => [row.count, row.status, row.errorClass]), [[1, "error", "provider_timeout"]]);
+  const released = ap.openRun();
+  await released.place(TAG);
+  const free = released.hold();
+  free();
+  released.end();
+  assert.deepEqual(rows(ap).filter((row) => row.count > 0).map((row) => [row.count, row.status]), [[1, "ok"]], "released before the end: the end writes at once");
+  await ap.stop();
+});
+
+test("hold: the idle sweep still ends a held run once nothing records, and a release after it writes nothing", async () => {
+  const { plane, clock, start, slotOf, rows } = fixture();
+  plane.promote([slotOf("Version A", "ver_a")]);
+  const ap = await start();
+  const run = ap.openRun();
+  await run.place(TAG);
+  const release = run.hold();
+  run.end();
+  clock.ms += 15 * 60_000;
+  ap.openRun();
+  assert.deepEqual(rows(ap).filter((row) => row.count > 0).map((row) => [row.count, row.status]), [[1, "interrupted"]]);
+  release({ errorClass: "provider_error" });
+  assert.deepEqual(rows(ap).filter((row) => row.count > 0), []);
+  await ap.stop();
+});

@@ -1,0 +1,89 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.65.0",
+    "zod": "4.6.7"
+  },
+  "kind": "settings",
+  "note": "The sealed settings reach the Responses request under its own names, exactly, over the agent's own temperature; reasoning effort replaces the implicit gpt-5 default; a stop sequence has no Responses parameter and is reported once, not sent.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support-reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "inference": {
+          "temperatureMilli": 200,
+          "topPBps": 9000,
+          "maxOutputTokens": 800,
+          "reasoningEffort": "high",
+          "stopSequences": [
+            "END"
+          ]
+        }
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-5"
+      }
+    ],
+    "slots": "support-reply"
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "settings": {
+          "temperature": 0.2,
+          "top_p": 0.9,
+          "max_output_tokens": 800,
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support-reply",
+        "count": 1,
+        "modelCalls": 1
+      }
+    ],
+    "events": {
+      "adapter_inference_unsupported": {
+        "count": 1,
+        "fields": {
+          "adapter": "openai-agents",
+          "slot": "support-reply",
+          "settings": [
+            {
+              "setting": "stopSequences",
+              "reason": "shape"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

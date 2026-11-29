@@ -86,6 +86,14 @@ class RunSession(Protocol):
         """Idempotent. ``interrupted=True`` parks the run until a resume or the idle sweep ends it."""
         ...
 
+    def hold(self) -> Callable[..., None]:
+        """Defer ``end`` until every hold is released, for work that outlives the block that opened the run: a stream
+        returned out of ``with ap.run(...)``. The returned function releases once; a later call does nothing. A release
+        with an ``error_class`` (the stream failed) decides the run's class. A hold is not a scope: once the block has
+        exited, the idle sweep still ends a run with no record for ``run_idle_timeout_ms``, and a release after that does
+        nothing."""
+        ...
+
 
 class AgentRuntime(Protocol):
     def open_run(self, input: Optional[RunInput] = None, /, **fields: Any) -> RunSession: ...

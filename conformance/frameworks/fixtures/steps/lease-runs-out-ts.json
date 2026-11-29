@@ -1,0 +1,234 @@
+{
+  "framework": "steps",
+  "language": "ts",
+  "frameworkVersion": "1.0.0-rc.5",
+  "kind": "lease",
+  "note": "The lease (the release's leaseSeconds, 3600 s) runs from the last time AirPrompter answered. Online, each Get prompt renews it. Unreachable, the stored copy serves until it runs out and then refuses with lease_expired. The next contact serves again, and a run served before the lease ran out still reports: the lease gates serving, never a report.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ],
+        "versionOrdinal": 1,
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 400
+        }
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_1",
+        "tag": "support.reply",
+        "salt": "_____________________w",
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 9000
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 1000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "You answer the {{team}} queue for Acme, kindly.",
+                "versionId": "ver_b",
+                "model": "gpt-5",
+                "variables": [
+                  {
+                    "name": "team",
+                    "required": true,
+                    "trust": "operator"
+                  }
+                ],
+                "versionOrdinal": 2,
+                "inference": {
+                  "temperatureMilli": 200,
+                  "maxOutputTokens": 400
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "advance",
+        "ms": 1800000
+      },
+      {
+        "op": "getPrompt",
+        "as": "b",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "offline"
+      },
+      {
+        "op": "advance",
+        "ms": 3000000
+      },
+      {
+        "op": "getPrompt",
+        "as": "c",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "advance",
+        "ms": 600000
+      },
+      {
+        "op": "getPrompt",
+        "as": "x",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "online"
+      },
+      {
+        "op": "getPrompt",
+        "as": "d",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "reportRun",
+        "run": "c",
+        "inputTokens": 120,
+        "outputTokens": 30
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 4,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          },
+          "servedFrom": "network",
+          "leaseExpiresAt": "2026-09-13T13:00:00.000Z"
+        },
+        {},
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          },
+          "servedFrom": "network",
+          "leaseExpiresAt": "2026-09-13T13:30:00.000Z"
+        },
+        {},
+        {},
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          },
+          "servedFrom": "stored",
+          "leaseExpiresAt": "2026-09-13T13:30:00.000Z"
+        },
+        {},
+        {
+          "error": "lease_expired"
+        },
+        {},
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          },
+          "servedFrom": "network",
+          "leaseExpiresAt": "2026-09-13T14:30:00.000Z"
+        },
+        {
+          "reported": true
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "model": "gpt-5",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "status": "ok",
+        "usageSource": "reported",
+        "tokens": {
+          "input": 120,
+          "output": 30
+        }
+      }
+    ]
+  }
+}

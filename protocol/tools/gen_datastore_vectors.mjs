@@ -4,7 +4,7 @@
 // Deterministic.
 //
 //   $ node protocol/tools/gen_datastore_vectors.mjs protocol/vectors/datastore.json
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,7 +24,8 @@ const keys = scopes.map(({ name, prefix, key, generation }) => {
   return { name, prefix, key, generation, expect: { releasesPrefix: k.releasesPrefix, release: k.release(generation), latest: k.latest, edge: k.edge, control: k.control } };
 });
 
-const bundle = { format: "apbundle", version: 1, protocol: "0.3.4", agentId: "agt_1", target: "prod", encryption: { scheme: "hpke-x25519-aes256gcm", recipientKeyId: "dk_0123456789abcdef", enc: "q83vEjRWeJA", ciphertext: "3q2-7wABAgMEBQYHCAkKCw" } };
+const PROTOCOL = readFileSync(join(here, "..", "VERSION"), "utf8").trim();
+const bundle = { format: "apbundle", version: 1, protocol: PROTOCOL, agentId: "agt_1", target: "prod", encryption: { scheme: "hpke-x25519-aes256gcm", recipientKeyId: "dk_0123456789abcdef", enc: "q83vEjRWeJA", ciphertext: "3q2-7wABAgMEBQYHCAkKCw" } };
 const rollout = {
   applyPolicy: "auto",
   experiments: [{ experimentId: "exp_1", tag: "support.reply", arms: [{ arm: "control", weightBps: 9000 }, { arm: "candidate", weightBps: 1000 }], ramp: [{ notBefore: "2026-09-20T02:00:00Z", weightBps: [7500, 2500] }, { notBefore: "2026-09-21T02:00:00Z", weightBps: [5000, 5000] }] }],
@@ -37,6 +38,8 @@ const recordInputs = [
   { name: "the latest pointer", fields: { kind: "latest", generation: 42 } },
   { name: "the edge state", fields: { kind: "edge", pointerUrl: "https://edge.airprompter.com/p/agt_1/prod/generation.json", pointerEtag: '"abc"', manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z" } },
   { name: "the edge state before any pull", fields: { kind: "edge", pointerUrl: null, pointerEtag: null, manifestEtag: null, lastOriginAt: null } },
+  { name: "the edge state with the rollout holds the puller read (4.2.0)", fields: { kind: "edge", pointerUrl: "https://edge.airprompter.com/p/agt_1/prod/generation.json", pointerEtag: '"abd"', manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z", holds: [{ experimentId: "exp_1", atStepIndex: 2 }, { experimentId: "exp_2", atStepIndex: 0 }], holdsFetchedAt: "2026-09-20T01:05:00.000Z" } },
+  { name: "the edge state with an empty holds list: read, and nothing held", fields: { kind: "edge", pointerUrl: null, pointerEtag: null, manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z", holds: [], holdsFetchedAt: "2026-09-20T01:00:00.000Z" } },
   { name: "a rollback with its reason", fields: { kind: "control", generation: 41, heldBackBelow: 42, setAt: "2026-09-20T03:00:00.000Z", reason: "INC-4312: élevated refusals", setBy: "ops@example.com" } },
   { name: "a rollback with neither reason nor author", fields: { kind: "control", generation: 3, heldBackBelow: 5, setAt: "2026-09-20T03:00:00.000Z" } },
 ];
@@ -48,6 +51,9 @@ const refused = [
   { name: "no format", kind: "latest", text: '{"generation":3,"kind":"latest"}', code: "datastore_record_invalid" },
   { name: "the wrong kind", kind: "latest", text: '{"format":1,"generation":3,"kind":"control"}', code: "datastore_record_invalid" },
   { name: "a missing field", kind: "edge", text: '{"format":1,"kind":"edge","pointerUrl":null}', code: "datastore_record_invalid" },
+  { name: "holds without holdsFetchedAt", kind: "edge", text: '{"format":1,"holds":[{"atStepIndex":1,"experimentId":"exp_1"}],"kind":"edge","lastOriginAt":null,"manifestEtag":null,"pointerEtag":null,"pointerUrl":null}', code: "datastore_record_invalid" },
+  { name: "holdsFetchedAt without holds", kind: "edge", text: '{"format":1,"holdsFetchedAt":"2026-09-20T01:00:00.000Z","kind":"edge","lastOriginAt":null,"manifestEtag":null,"pointerEtag":null,"pointerUrl":null}', code: "datastore_record_invalid" },
+  { name: "a hold past the last plan step", kind: "edge", text: '{"format":1,"holds":[{"atStepIndex":8,"experimentId":"exp_1"}],"holdsFetchedAt":"2026-09-20T01:00:00.000Z","kind":"edge","lastOriginAt":null,"manifestEtag":null,"pointerEtag":null,"pointerUrl":null}', code: "datastore_record_invalid" },
   { name: "generation zero", kind: "latest", text: '{"format":1,"generation":0,"kind":"latest"}', code: "datastore_record_invalid" },
   { name: "a release under another generation's key", kind: "release", keyGeneration: 43, text: records[0].text, code: "datastore_record_invalid" },
   { name: "a release without its bundle", kind: "release", keyGeneration: 1, text: '{"bundle":null,"createdAt":"2026-09-20T01:00:00.000Z","format":1,"generation":1,"kind":"release","notAfter":"2026-12-19T01:00:00.000Z","releaseDigest":"sha256:0101010101010101010101010101010101010101010101010101010101010101","rollout":{}}', code: "datastore_record_invalid" },

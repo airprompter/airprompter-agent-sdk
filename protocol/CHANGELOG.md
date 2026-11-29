@@ -1,5 +1,134 @@
 # Protocol changelog
 
+## 4.3.0 · A refused root document is reported on its own, not as a refused release (AIR-2565)
+
+Additive. A heartbeat gains one optional member, so a 4.2 reader that strips unknown members reads the heartbeat as before.
+
+- `rootRefusal: { reason, at }` (`heartbeat.schema.json`): a root document this instance turned down (R1–R5, `trust-chain.md` › Root metadata) since it last accepted one or started. `reason` is one of the five root codes and the latest refusal; `at` is when the instance first refused a root document for that reason, kept while the same reason repeats. It is cleared when a root document is accepted, an identical copy of the trusted one included, so it clears once a stale cache has caught up.
+- `applyState` and `refusal` speak only about releases. Before 4.3.0 a root document refused during a sync pass set `applyState: refused` and `refusal: root_*` until the next activation, though the pass went on to verify the manifest against the kept root and the instance kept serving. At the hosted root rotation one stale `root.json` (`root_rollback`) would have painted every instance refused. `refusal` keeps the root codes for M1 (the trusted root expired under a manifest), which is a release refusal.
+- A reader keeps `rootRefusal` and does not count it as refused. A writer sends it only with one of the five root codes; a reader accepts a later code and an unknown member inside it, as for `refusal`.
+- Vectors: `vectors/heartbeat-readers.json` gains three cases (a refused root document beside an active release, a later root code, an unknown member in `rootRefusal`). `examples/refused/heartbeat.request.root-refusal-release-code.json`: a release code in `rootRefusal` fails the writer schema.
+- No capability: nothing a manifest asks for changes.
+- Vectors and examples carry `4.3.0`.
+
+Also in 4.3.0, the OpenTelemetry mapping exports `toolsReported` (AIR-2616; additive to the mapping only, no row, schema or capability change):
+
+- Every window point carries `airprompter.tools.reported` (boolean, from the row's `toolsReported`), after `airprompter.usage.source`. `toolsReported` has been in the window key since 3.1.0, so two rows of one minute that differ only there exported the same attributes and a collector merged or rejected them as one series.
+- `vectors/otel-mapping.json`: every window point gains the attribute, and a new case, two windows that differ only in `toolsReported`, pins two distinct series. The conformance runner's closed attribute set gains the key.
+
+## 4.2.0 · A rollout waits at each step until AirPrompter clears it (AIR-2251)
+
+Additive, gated by a capability. It includes 4.1.0 (`callsReportedRuns` on window rows, below): a consumer that skipped 4.1.0 takes both changes with this one.
+
+A hold-gated plan walks only as far as the newest rollout hold a host read, so a step is entered only after a person's click or AirPrompter's evidence check clears it (`assignment-hash.md` › Rollout holds).
+
+- Experiments gain `autoAdvance` (`false`: the plan is not walked inside a generation; a host serves `arms[].weightBps`) and `holdGated` (`true`: walked only as far as a hold allows). Both optional; absent, a plan walks on the clock as in 4.1.0.
+- A hold is `{ experimentId, atStepIndex }`: the highest step of that experiment's signed plan a host may serve. Three carriers, one shape (`$defs/rolloutHold`): the edge pointer's optional `holds`, the manifest answer's `x-agent-holds` header (JSON, on `200` and `304`), and the datastore edge record's optional `holds` with `holdsFetchedAt`. A click and a tick clear write the same value.
+- The live step: `liveRampStep(plan, at, atStepIndex) = min(the plan's step at at, atStepIndex)`; NEW `vectors/live-step.json` (17 cases) is the cross-language test, for the SDKs and the service's domain twin.
+- Step selection: `autoAdvance: false` → the arms' own weights; local switch `off` → frozen at the step the host last served (the arms' own weights if none), never below it; not hold-gated → the clock; hold-gated → `liveRampStep` at the newest read's time; with no usable read, or a read without this experiment's entry, the step last computed, else step 0; never past the clock's step now. A host keeps one observation, the newest read from any carrier; an older one never replaces it, and a read stamped after the host's now is not taken. A registry lists an entry for every hold-gated experiment on the target in every read. Datastore holds count at `holdsFetchedAt` and are ignored once older than the manifest's `leaseSeconds`. A run reads the step once, at each slot's first place.
+- Capability `rollout_hold` (`capabilities.md`): a manifest lists it when any experiment whose plan has more than one step is `holdGated: true` or `autoAdvance: false`, so a reader that cannot read holds refuses the manifest (`protocol_unsupported`) instead of walking freely.
+- Datastore format stays 1: the edge record gains `holds` and `holdsFetchedAt`, together or not at all (`datastore-format.md`); a reader before 4.2.0 refuses neither a record without them nor, being lenient on extra keys, one with them. `vectors/datastore.json` gains an edge record with holds and one with an empty list, and three refusals.
+- `vectors/ramp.json` gains `holds`: 27 step-selection cases (a hold at 0 past its boundary, a read before the boundary, a tick that never ran, two passed boundaries and one clear, a read without this experiment's entry, two experiments held independently, each carrier alone, datastore holds fetched before a boundary and older than `leaseSeconds`, the newer read winning, `pointer_hold`, the local switch, `autoAdvance: false`, a one-step plan, a plan capped below 10000, a timed walk).
+- Vectors and examples carry `4.2.0`.
+
+## 4.1.0 · A row says how many of its runs were measured (AIR-2547)
+
+Additive. Window rows stay v5 and gain one measure, so a 4.0 reader strips it and reads the row as before.
+
+- `callsReportedRuns`: how many of the row's runs had every model call measured. None was recorded without its usage, and none had begun and not settled when the run's row was written. A run that made no model call counts. It lies between 0 and `count`. It equals `count` when `usageSource` is not `unavailable`. In an `unavailable` row it counts the runs that made no model call, so a reader can tell a run that made no call from a run whose call was not measured. Before 4.1.0 both arrived as `modelCalls: 0`, `usageSource: "unavailable"`. A one-call observation counts when its `usageSource` is not `unavailable`. A feedback-only row carries 0. Required of a 4.1.0 writer. A row without it comes from an earlier writer and says nothing about its calls.
+- It is a measure, not a dimension: the window key is unchanged. A field in the key bumps `v` (spool-format.md › Readers). A 4.0 reader strips an unknown field, so with the flag in the key it would fold a measured row and an unmeasured row into one, under SET semantics.
+- A run session writes `usageSource: "reported"` only when no call it began was still open at the run's end, as well as every recorded call reporting usage. A declined or unrendered slot's error row (`model_unresolved`, `render_missing_variable`) is not counted: its version served nothing.
+- Readers take a row's measured runs as `count` when `usageSource` is not `unavailable`, else `callsReportedRuns`, and its measured tokens from the rows that are not `unavailable`. A row without the field reads as measured when not `unavailable`, else not (spool-format.md › `window`).
+- A record that arrives after its run's row was written is still dropped with a log, never a second row. The row says so through the call that was begun and not settled. An example is a LiteLLM log that fires after `ap.run` ended.
+- Vectors: `vectors/spool.json` gains three window cases for the three run shapes, a `model_unresolved` error run that is not counted, and two tolerance cases: a row without the field passes, and a value above `count` is corruption. Session vectors for the SDKs are in `conformance/frameworks/vectors/calls-reported.json`, outside `protocol/`.
+- No capability: a capability names a feature a reader of a manifest must understand (capabilities.md), and nothing a manifest asks for changes. A row reader that does not know the field strips it, as 3.1.0's row change needed none.
+- Vectors and examples carry `4.1.0`.
+
+## 4.0.0 · Hosted execution leaves the wire (AIR-2317)
+
+Breaking. Agents run only on the customer's systems (owner ruling of 2026-11-06), so the hosted routes, their schemas and the `agent.run` scope leave the protocol. Removing routes, schemas and a scope is a breaking change, and a breaking change is a major (README › Versioning), so this is 4.0.0. The owner chose the major over a 3.x minor exception.
+
+Removed:
+
+- The six function-URL routes from `openapi.yaml`: `POST …/targets/{target}/run`, `GET …/targets/{target}/slots`, `POST …/targets/{target}/feedback`, `POST /v1/agents/{agentId}/openai/chat/completions`, `POST /v1/agents/{agentId}/openai/responses` and `POST /v1/agents/{agentId}/anthropic/v1/messages`. With them go the `managed` tag and the schemas only they used: `RunRequest`, `RunResponse`, `RunSlots`, `CatalogueStaleError`, `AlreadyExecutedError` and the seven `Compat*` schemas.
+- `compatible-endpoints.md`.
+- The `agent.run` scope from `README.md` and `openapi.yaml`, and the "Retired routes" note.
+- The managed-mode `subjectHash` bullet in `assignment-hash.md`. The function and the assignment cases are unchanged.
+
+Changed by the major:
+
+- `protocolVersion` (`manifest.schema.json › $defs/protocolVersion`) is any `4.x.y`. It types the manifest payload's `protocol`, the bundle's `protocol`, the heartbeat request's `protocol` and the spool manifest report's `protocol`. A key set's `protocol` stays plain semver.
+- Every schema `$id` moves from `https://airprompter.com/protocol/3/…` to `https://airprompter.com/protocol/4/…`, as 3.0.0 moved them to `/3/`.
+- A reader's supported majors are `{4}`. A manifest whose `protocol` major is not 4, including any 3.x, is refused with `protocol_unsupported`. `vectors/manifest-verify.json` and `vectors/audiences.json` gain a major-3 refusal and a major-5 refusal, and the "any later minor loads" cases read `4.7.0`.
+- Vectors and examples carry `4.0.0`; the example `protocolRange` is `>=4.0.0 <5.0.0`.
+
+Nothing else on the wire moved. Manifest, payload, bundle, heartbeat, countersign, spool, store, daemon and datastore shapes are the 3.1.0 shapes, field for field.
+
+What a 3.x reader or writer must change to speak 4.0.0:
+
+- Accept major 4 where it accepted major 3, and refuse major 3, in manifest verification (M-checks) and wherever it validates a `protocol` field.
+- Write `4.0.0` (or later 4.x) in the manifest payload, bundle, heartbeat request and spool manifest report.
+- Resolve schemas under `https://airprompter.com/protocol/4/` instead of `/3/`.
+- Stop calling the six removed routes and stop issuing or expecting `agent.run` keys. A 3.x client that never used them, which is every customer-run agent, needs no other change.
+
+## 3.1.0 · Tool counts say whether they were seen
+
+A cut-over: 3.1.0 writers write only the new row versions, and nothing reads the old ones.
+
+- Window rows v5. Rows gain a required boolean `toolsReported`: `true` when the writer saw the row's tool calls, so `tools: {calls: 0}` means none ran rather than not reported. A feedback-only row carries `false`.
+- The window key, at the writer and at ingest, is `(instanceId, minute, tag, artifactId, versionId, arm, model, status, errorClass, usageSource, toolsReported, audienceIds, outcomeRunMinute)`. `usageSource` is no longer the first run's: a `reported` run and an `unavailable` run in one minute are two rows.
+- Step rows v2. They gain the same required `toolsReported`, and their open key adds `usageSource` and `toolsReported` to the run dimensions, `step`, `status` and `errorClass`.
+- Feedback filed in its run's minute lands on the first matching measured row, whatever its `usageSource` or `toolsReported`.
+- Refusal and dropped rows stay v1.
+
+## 3.0.0 · One wire
+
+Breaking. 3.0.0 is the only wire: older manifests, heartbeats, rows and run references are refused, and no compatibility path remains. Any `3.x.y` is read; a feature a reader must understand is gated by a capability, never by the minor number.
+
+Added:
+
+- `requiredCapabilities`: an optional string array on the payload. A reader missing any value refuses the manifest with `protocol_unsupported`. New `capabilities.md` holds the registry and the naming rule; 3.0.0 registers nothing.
+- `slot.requires`: an optional string array. A reader missing any value treats the slot as absent: skipped, not validated, its payload not fetched, experiments naming its tag skipped too. Everything else loads, including disables. `$defs/slot` is a `oneOf` of the strict shape and an open shape with `tag`, `kind` and a non-empty `requires`. In the digest projection when present.
+- Audience selectors are a condition tree: `{ "mode": "when", "when": … }` with `all`, `any`, `not`, and the leaves `is`, `contains`, `in` and `range`. Depth at most 4, at most 32 leaves.
+- Window rows v4. `count` means runs. `artifactId` is required, and rows gain `modelCalls`, `agentRun`, `tools`, `tokensSq` (run rows) and `outcomes[*].sumSq`. `status` gains `interrupted`, and `errorClass` gains `model_unresolved`.
+- Step rows: `type: "step"`, `v: 1`, a row of their own. `STEP_BOUNDS` caps a step name at 64 characters and 32 per run; past either it is written as `other`.
+- Latency buckets: 23 edges, up to one hour.
+- One run reference body: `[agentId, target, runId, entries]`, holding at most 8 entries at mint and 32 at read, with a fixed `runId`. Readers keep a fifth body element and unknown entry keys. The key derives from a secret instances share (`runRefSecret`, else the Agent key), with `runRefPreviousSecrets` for rotation.
+- Heartbeat `capabilities` means what the SDK implements (0 to 32 values). Heartbeat `runCounters.passthrough` is an open, cumulative map.
+- Arm overrides carry `requires` too. If an arm loses the override of the experiment's own tag, or the `subjectKey` is unknown, the host sits the experiment out, and a frozen experiment stops it all the same: what a host cannot read never counts as evidence. An unmet override of another tag goes alone. A store or a carrier may go without a payload named only under `requires` (M9), and a store holding such a slot serves the rest and takes the same generation again, once, when it can read it. Every other reader keeps strict M9.
+- A manifest refused for a capability is refused after signature, scope and generation. Its `disable` directives apply on top of the active release's own, on a sync pass, a bundle or a datastore read, and the next refused manifest replaces them.
+- A pull path carries what a newer runtime needs: every `{contentHash, byteLength}` pair anywhere under the payload, verified without the capability refusal or the servable filter. The runtime verifies again at apply.
+- The reader rule is in `README.md` › Versioning. `vectors/heartbeat-readers.json` holds what a heartbeat reader must accept. Spool readers strip unknown fields, skip unknown row types, versions and row statuses line by line, count them in a `dropped` row's `lines`, take any slug of at most 32 characters as an `errorClass`, `usageSource` or refusal `reason`, and quarantine a segment only for corruption.
+- An audience selector a reader cannot read loads and matches nothing.
+- `canonical-json.md` defines what an open slot projects.
+- `target` is a slug (`^[a-z][a-z0-9-]{0,31}$`) wherever a field names an agent's stage. `hostedEnvironment` names a deployment and stays `dev`, `staging` or `prod`. A key set with purpose `countersign` takes a target; every other purpose takes a hosted environment.
+- Heartbeat `runCounters` keeps `passthrough` flat and takes other families as a counter map, and `sdk.name` is a slug. A `dropped` row gains `lines`. A key set's `protocol` is plain semver.
+- Range bounds in an audience selector are safe integers.
+- An arm-scoped disable requires `experimentId`, and is refused without one even with no experiments.
+- Arm checks run on every servable experiment, so bad weights are refused at verification with or without an audience.
+- Spool manifest `report` requires what the heartbeat request requires, minus `spool`.
+
+Removed:
+
+- Reading protocol majors 0 and 2.
+- The `audience` capability, and the fixed `requiredCapabilities: ["audience"]` envelope. Every 3.0.0 SDK speaks audiences. `observations` is optional.
+- The single `experiment` member. `experiments[]` is the only shape, and every entry names its `tag`.
+- `onLeaseExpiry` and all halt behaviour. A lapsed lease reports stale and keeps serving. Healthz says `lease_expired`.
+- Protocol version gates and `protocolAtLeast`, in both SDKs.
+- Heartbeat negotiation: `registration` no longer waits for a capability echo, and the `capabilities` `minItems` and `contains: audience` rules are gone. Fields that were absent on older runtimes are required: `instanceClass`, `heartbeatIntervalSeconds`, `unlockRequestsSeen`, `disabled`, `applyPolicy` and `catalog.variables`.
+- The heartbeat response echo of `protocol` and `capabilities`.
+- Window rows v1, v2 and v3, the `#N` step suffix in `tag`, and the 16-edge histogram.
+- The 7-part and 8-part run reference bodies, and the 4,096-character limit.
+- The store id as the default run reference key. It remains the fallback on a host with no secret, and works on that one store only.
+- The conformance operation that read the single experiment, the `refused` fixtures that tested dual-wire rules, and the compatibility table.
+
+Refused examples now name the code an SDK answers with and the instance path the schema refuses, and `conformance/run.mjs` asserts both.
+
+## Unreleased (text only)
+
+- `assignment-hash.md`: an absent subject is a fresh id per call, and the instance id is used only through `subjectKey: "instance"`. No version change: no schema, vector or wire byte moved.
+- `store-format.md`, `trust-chain.md`: the SDK's parts are subpaths of one package now, so the names in their prose changed. No version change: no schema, vector or wire byte moved.
+
 ## 2.0.0 · One audience contract
 
 - Audience targeting has one capability, `audience`, and one selector shape. Conditions require `is` or `contains` and combine with implicit AND semantics.

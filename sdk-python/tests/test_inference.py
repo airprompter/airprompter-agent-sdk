@@ -1,19 +1,21 @@
-"""Protocol 0.3.1 / 0.3.2: the slot's (and a workflow step's) inference settings — ``apply_inference`` on its own, the
+"""The slot's (and a workflow step's) inference settings — ``apply_inference`` on its own, the
 LiteLLM keyword arguments, the workflow step, the golden invocation, the digest projection."""
 
 from __future__ import annotations
 
+import json
+import pathlib
 import shutil
 import tempfile
 from types import SimpleNamespace
 
 import pytest
 
-from airprompter_agent import apply_inference as exported_apply_inference
-from airprompter_agent.integrations.litellm import litellm_inference
-from airprompter_agent_core.golden import GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, run_golden_set
-from airprompter_agent_core.protocol.trust import inference_digest_input, release_digest
-from airprompter_agent_runtime.inference import apply_inference
+from airprompter_agent.runtime import apply_inference as exported_apply_inference
+from airprompter_agent.frameworks.openai import instrument
+from airprompter_agent.core.golden import GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, run_golden_set
+from airprompter_agent.core.protocol.trust import inference_digest_input, release_digest
+from airprompter_agent.runtime.inference import apply_inference
 
 from .control_plane import FakeControlPlane
 from .test_agent import SCOPE, start
@@ -28,12 +30,26 @@ def state_dir():
 FULL = {"temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800, "stopSequences": ["\n\nHuman:"], "reasoningEffort": "low"}
 
 
-def test_apply_inference_model_mismatch_null_keys_and_uncomparable_values():
+#: The shared vectors: ``sdk-typescript/test/inference.test.ts`` answers the same.
+APPLY_VECTORS = json.loads((pathlib.Path(__file__).resolve().parents[2] / "conformance" / "frameworks" / "vectors" / "apply-inference.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("vector", APPLY_VECTORS["vectors"], ids=[v["name"] for v in APPLY_VECTORS["vectors"]])
+def test_apply_inference_vectors(vector):
+    frozen = json.loads(json.dumps(vector["params"]))
+    applied = apply_inference(vector["kind"], vector["params"], vector["inference"], vector.get("accepted"))
+    assert {"params": applied.params, "overridden": applied.overridden, "unsupported": applied.unsupported} == vector["expect"]
+    assert vector["params"] == frozen, "params are never mutated"
+
+
+def test_apply_inference_accepted_takes_any_collection_and_none_reports_no_client_refusal():
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}, accepted=frozenset({"max_tokens"})).unsupported == [{"setting": "temperatureMilli", "reason": "client"}]
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}, accepted=iter(["max_tokens"])).unsupported == [{"setting": "temperatureMilli", "reason": "client"}]
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}).unsupported == []
+
+
+def test_apply_inference_null_keys_and_uncomparable_values():
     assert exported_apply_inference is apply_inference
-    skipped = apply_inference("chat", {"model": "gpt-5-mini", "temperature": 1}, FULL, model="gpt-5")
-    assert skipped.skipped == "model_mismatch" and skipped.params == {"model": "gpt-5-mini", "temperature": 1}
-    assert apply_inference("chat", {"model": "gpt-5"}, FULL, model="gpt-5").skipped is None
-    assert apply_inference("chat", {}, FULL, model="gpt-5").skipped is None, "a call that names no model gets the settings"
 
     assert apply_inference("chat", {}, {"temperatureMilli": None, "topPBps": 9000}).params == {"top_p": 0.9}, "a null key is absent, not temperature 0"
 
@@ -60,11 +76,6 @@ def test_apply_inference_messages_and_responses_rules():
     replaced = apply_inference("responses", {"reasoning": {"effort": "high", "summary": "auto"}}, {"reasoningEffort": "low"})
     assert replaced.params == {"reasoning": {"effort": "low", "summary": "auto"}} and replaced.overridden == ["reasoning.effort"]
     assert apply_inference("responses", {}, {"reasoningEffort": "medium"}).params == {"reasoning": {"effort": "medium"}}
-
-
-def test_litellm_inference_keyword_arguments():
-    assert litellm_inference(SimpleNamespace(inference=None)) == {}
-    assert litellm_inference(SimpleNamespace(inference=FULL)) == {"temperature": 0.2, "top_p": 0.9, "max_completion_tokens": 800, "stop": ["\n\nHuman:"], "reasoning_effort": "low"}
 
 
 def test_workflow_step_settings_and_golden_invocation(state_dir):
@@ -96,17 +107,31 @@ def test_workflow_step_settings_and_golden_invocation(state_dir):
         return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(role="assistant", content="ok"))], usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    ap.wrap(client).chat.completions.create(model="gpt-5", temperature=1, messages=[{"role": "system", "content": flow.steps[0].text}])
-    assert calls[0]["temperature"] == 0 and calls[0]["max_completion_tokens"] == 1200, "the step's own settings"
-    ap.wrap(client).chat.completions.create(model="gpt-5", temperature=1, messages=[{"role": "system", "content": flow.steps[1].text}])
-    assert calls[1]["temperature"] == 1, "a step without settings leaves the call alone"
-
+    openai = instrument(client, ap)
     with ap.attribute(flow.steps[0]):
-        ap.wrap(client).chat.completions.create(model="gpt-5", temperature=1, messages=[{"role": "user", "content": "unseen"}])
-    assert calls[2]["temperature"] == 0, "attribute() on a workflow step carries the step's settings"
+        openai.chat.completions.create(model="gpt-5", temperature=1, messages=[{"role": "system", "content": flow.steps[0].text}])
+    assert calls[0]["temperature"] == 0 and calls[0]["max_completion_tokens"] == 1200, "attribute() on a workflow step carries the step's own settings"
+    with ap.attribute(flow.steps[1]):
+        openai.chat.completions.create(model="gpt-5", temperature=1, messages=[{"role": "system", "content": flow.steps[1].text}])
+    assert calls[1]["temperature"] == 1, "a step without settings leaves the call alone"
 
     seen: list = []
     golden_set = {"format": GOLDEN_SET_FORMAT, "version": GOLDEN_SET_VERSION, "setId": "gs_1", "minPassBps": 10000, "cases": [{"caseId": "c1", "variables": {"name": "Ada"}, "expect": []}]}
     run_golden_set(slot=golden, arm="none", text="Reply to {{name}}.", golden_set=golden_set, invoke=lambda inv: (seen.append(inv.inference), "Reply to Ada.")[1])
     assert seen == [FULL]
     ap.stop()
+
+
+def test_an_api_version_from_2026_10_21_refuses_every_sampling_parameter_and_narrows_what_the_client_takes():
+    from airprompter_agent.runtime.inference import accepted_without, refused_at_api_version
+
+    assert refused_at_api_version("2026-10-21") == {"temperature", "top_p", "top_k"}
+    assert refused_at_api_version(" 2027-01-01 ") == {"temperature", "top_p", "top_k"}
+    for version in ("2026-10-20", "2023-06-01", "bedrock-2023-05-31", "", None, 20261021):
+        assert refused_at_api_version(version) == frozenset(), version
+    assert accepted_without(None, (), "messages", {"model": "m"}) is None, "nothing refused: a client that takes anything still does"
+    assert accepted_without({"model", "temperature"}, {"temperature"}, "messages", {}) == {"model"}
+    narrowed = accepted_without(None, refused_at_api_version("2026-10-21"), "messages", {"model": "m", "metadata": {}})
+    assert {"model", "metadata", "max_tokens", "stop_sequences"} <= narrowed and not narrowed & {"temperature", "top_p"}
+    applied = apply_inference("messages", {"model": "m", "max_tokens": 10}, {"topPBps": 9000, "maxOutputTokens": 50}, narrowed)
+    assert (applied.params, applied.unsupported) == ({"model": "m", "max_tokens": 50}, [{"setting": "topPBps", "reason": "client"}])

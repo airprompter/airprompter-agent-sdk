@@ -23,9 +23,9 @@ manifest. Nothing outside that plan changes what users see without another
 unlock. What the console can still do on its own is *reduce*: disable the
 agent, a slot or an arm (the arm's share goes back to the control). It
 cannot reweight, activate, or loosen the host's policy. The policy pin, the
-apply windows and `unlock` live in `@airprompter/agent-sync`
-(`airprompter_agent_sync`) and the CLI; the ramp is walked by
-`@airprompter/agent-runtime`.
+apply windows and `unlock` live in `@airprompter/agent-sdk/sync`
+(`airprompter_agent.sync`) and the CLI; the ramp is walked by
+`@airprompter/agent-sdk/runtime`.
 
 The rule every recipe obeys: **resolve after `activate()` to go live;
 resolve or reject without it to leave the release staged.** A hook that
@@ -187,7 +187,7 @@ distribution key, so the column is as sensitive as the key.
 A team whose prompts live in git wants the runtime to follow the working
 tree, not a release. `airprompter dev ./prompts` serves the directory as a
 registry over the protocol's own routes — the manifest, the payloads, the
-heartbeat, the catalogue, the edge pointer and the root — signed with a
+heartbeat, the edge pointer and the root — signed with a
 dev key under a dev root it makes once and keeps beside the prompts
 (`.airprompter-dev/keys.json`, mode 0600; `root.pub.json` is what a client
 pins). Every save that changes the release is a new generation; an
@@ -210,10 +210,10 @@ rehearse its recipe before a release carries it. A resident SDK pointed at
 the registry with a short `pollSeconds` picks up every promotion within
 one poll (S3). A file's front matter names the slot's
 `model:`, `variables:` (`name!` required, `name?` end-user text — fenced
-exactly as in production; `name=default` and `name~` from 0.3.4; without
+exactly as in production; `name=default` and `name~`; without
 the line every `{{placeholder}}` is an optional operator variable) and
 `version:`; `release.json` carries the
-manifest's policy, lease, window, experiment and directives.
+manifest's policy, lease, window, experiments and directives.
 
 The same server is the **conformance target**: `node conformance/live.mjs
 --base-url … --root … --api-key …` exercises a running registry — `dev`,
@@ -228,5 +228,8 @@ payload fetched and hashed, the heartbeat's answer. CI runs it against
 `applyState` (`active`, `staged`, `awaiting_unlock`,
 `awaiting_countersign`, `refused`, `vendored_fallback`), the active and
 staged generations, the refusal reason, `storageProtection`, the model
-catalogue, the lease state, spool depth. Nothing about *why* your hook
+catalogue, the lease state, spool depth. A root document the instance
+turned down (a stale `root.json` at a rotation, say) is reported apart, as
+`rootRefusal`: the instance keeps serving the release it verified, so its
+`applyState` stays what it serves. Nothing about *why* your hook
 declined — that stays in your log.

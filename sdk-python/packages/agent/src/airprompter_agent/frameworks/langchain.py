@@ -56,8 +56,7 @@ Input = Callable[[Any, Mapping[str, Any]], RunInput]
 
 
 class AirPrompterState(AgentState):
-    # The run reference alone: it names versions and the run, never prompt text (rule 6).
-    airprompter_run_ref: NotRequired[str]
+    airprompter_run_ref: NotRequired[str]  # the run reference alone: it names versions and the run, never prompt text
 
 
 def _soft_input(value: Any) -> RunInput:
@@ -78,13 +77,12 @@ def _agent_name() -> Optional[str]:
     return name if isinstance(name, str) else None
 
 
-def _parse_id(model_id: str) -> tuple[Optional[str], str]:
-    """A release id may name its provider (``anthropic:claude-…``), as ``init_chat_model`` reads it."""
+def _parse_id(model_id: str) -> tuple[Optional[str], str]:  # a release id may name its provider, as init_chat_model reads it
     prefix, _, rest = model_id.partition(":")
     return (prefix, rest) if rest and prefix in _BUILTIN_PROVIDERS else (_attempt_infer_model_provider(model_id), model_id)
 
 
-def _id_field(model: Any) -> Optional[str]:
+def _id_field(model: Any) -> Optional[str]:  # ChatOpenAI's ``model_name``, ChatAnthropic's ``model``
     return next((name for name in ("model_name", "model") if name in getattr(type(model), "model_fields", {})), None)
 
 
@@ -108,11 +106,10 @@ def _build(model: Any, release_id: str) -> Any:
 
 
 def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None) -> "AirPrompterMiddleware":
-    """The middleware. ``slots``: one slot for every agent, or a map from an agent's ``name`` to its slot (``"default"``
-    for the rest; an unmapped name passes through unmeasured). ``input(context, state)`` builds the run's input, by
-    default from ``context["airprompter"]``; a custom one is read again before each model call, so tags a classifier
-    step wrote to state reach a later slot. ``model_for(release_model_id, caller_model)`` answers a chat model, or an id
-    for ``init_chat_model``; None declines. ``now`` is the agent's clock for latencies."""
+    """``slots``: one slot, or a map from an agent's ``name`` to its slot (``"default"`` for the rest; an unmapped name
+    passes through unmeasured). ``input(context, state)`` builds the run's input (default ``context["airprompter"]``),
+    read again before each model call so a tag written to state reaches a later slot. ``model_for(release_model_id,
+    caller_model)`` answers a chat model or an id for ``init_chat_model``; None declines. ``now``: the agent's clock."""
     return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now)
 
 
@@ -127,9 +124,7 @@ class AirPrompterMiddleware(AgentMiddleware):
         self._built: dict[tuple[int, str], tuple[Any, Any]] = {}  # (caller model, release id) → (caller model, built)
         self._said: set[tuple[str, str]] = set()
 
-    @property
-    def name(self) -> str:
-        return "AirPrompter"
+    name = "AirPrompter"  # type: ignore[assignment]  # the base's property: one name, so it may appear once per agent
 
     def _input_of(self, runtime: Any, state: Mapping[str, Any]) -> RunInput:
         context = getattr(runtime, "context", None)
@@ -298,4 +293,8 @@ class AirPrompterMiddleware(AgentMiddleware):
         return self.after_agent(state, runtime)
 
 
-__all__ = ["AirPrompterMiddleware", "AirPrompterState", "airprompter"]
+__all__ = [
+    "AirPrompterMiddleware",
+    "AirPrompterState",
+    "airprompter",
+]

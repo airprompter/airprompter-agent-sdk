@@ -2,8 +2,8 @@
   "framework": "litellm",
   "language": "py",
   "frameworkVersion": "1.111.0",
-  "kind": "model",
-  "note": "A stream marked as the run's but sent under another model than the release's (the call site dropped litellm_params): the callback does not count it, so the run writes its row with no model call.",
+  "kind": "streaming",
+  "note": "instrument(litellm) on acompletion inside async with ap.run: a plain call and a stream=True call are the run's two calls, placed with place_async and measured at call time, each with its tokens.",
   "release": {
     "slots": [
       {
@@ -17,24 +17,40 @@
   "agent": {
     "clients": [
       {
-        "slot": "support.reply"
+        "slot": "support.reply",
+        "modelFor": {
+          "gpt-5": "gpt-5"
+        }
       }
     ],
     "steps": [
       {
         "client": 0,
         "model": "gpt-4.1",
+        "system": "The caller's own prompt."
+      },
+      {
+        "client": 0,
+        "model": "gpt-4.1",
         "system": "The caller's own prompt.",
-        "stream": true,
-        "sendModel": "caller"
+        "stream": true
       }
-    ]
+    ],
+    "async": true
   },
   "input": {
     "subject": "user-1"
   },
   "recorded": {
     "turns": [
+      {
+        "content": "Thanks for writing in.",
+        "usage": {
+          "input": 42,
+          "cachedInput": 12,
+          "output": 8
+        }
+      },
       {
         "content": "Thanks for writing in.",
         "usage": {
@@ -59,22 +75,37 @@
         "system": [
           "You answer support tickets for Acme."
         ],
-        "model": "gpt-4.1",
+        "model": "gpt-5",
+        "stream": false
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
         "stream": true
       }
     ],
+    "runRef": {
+      "entries": 1,
+      "count": 2
+    },
     "rows": [
       {
         "tag": "support.reply",
         "model": "gpt-5",
         "versionId": "ver_a",
         "count": 1,
-        "modelCalls": 0,
-        "usageSource": "unavailable"
+        "agentRun": 1,
+        "modelCalls": 2,
+        "status": "ok",
+        "usageSource": "reported",
+        "tokens": {
+          "input": 60,
+          "cachedInput": 24,
+          "output": 16
+        }
       }
-    ],
-    "runCounters": {
-      "passthrough": {}
-    }
+    ]
   }
 }

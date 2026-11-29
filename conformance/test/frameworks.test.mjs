@@ -393,11 +393,7 @@ test("the driver scan refuses an SDK internal however it is spelt, and every dri
   } catch {
     // no Python drivers yet
   }
-  // A known gap, each with the ticket that closes it: LiteLLM's subpath has no measuring helper, so its driver measures
-  // with the contract's `measure_call`, as LiteLLM's own docs tell a developer to (AIR-2545, `instrument(litellm)`).
-  const KNOWN = { "litellm.py": ["airprompter_agent.frameworks.contract"] };
-  for (const file of pyFiles) assert.deepEqual(pyDriverViolations(readFileSync(join(pyDir, file), "utf8")), KNOWN[file] ?? [], file);
-  assert.ok(pyFiles.includes("litellm.py"), "the known gap names a driver that exists: delete it with AIR-2545");
+  for (const file of pyFiles) assert.deepEqual(pyDriverViolations(readFileSync(join(pyDir, file), "utf8")), [], file);
 });
 
 test("an integration's fixtures name the versions its own package pins: the SDK it depends on, and its platform package", () => {

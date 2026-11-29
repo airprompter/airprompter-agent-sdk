@@ -108,20 +108,24 @@ class AppliedInference:
     unsupported: list[dict[str, str]] = field(default_factory=list)
 
 
-def apply_inference(kind: str, params: Mapping[str, Any], inference: Mapping[str, Any], accepted: Optional[Iterable[str]] = None) -> AppliedInference:
+def apply_inference(kind: str, params: Mapping[str, Any], inference: Mapping[str, Any], accepted: Optional[Iterable[str]] = None, *, one_sampling: bool = False) -> AppliedInference:
     """A copy of ``params`` with the slot's settings applied; the original mapping is never mutated.
 
     ``accepted``, when given, is every keyword the client's method takes. A setting whose parameter is not among them
     is left off (with any value the call site wrote under that parameter, which the client would refuse the same way)
     and reported as ``{"setting": …, "reason": "client"}``. One exception: an OpenAI chat client that takes no
     ``max_completion_tokens`` but takes ``max_tokens`` (an older ``openai`` release) gets the cap as ``max_tokens``, the
-    same lever. A keyword the call site wrote that no setting covers is the call site's, and is left as written."""
+    same lever. A keyword the call site wrote that no setting covers is the call site's, and is left as written.
+
+    ``one_sampling``: the model takes one sampling parameter whatever the shape (a Claude model through LiteLLM's chat
+    shape), so with both sealed the temperature goes and top-p is left off with reason ``one_sampling_parameter``, as
+    the Messages shape always does."""
     out: dict[str, Any] = dict(params)
     applied = AppliedInference(params=out)
     takes: Optional[AbstractSet[str]] = None if accepted is None else frozenset(accepted)
     table = _PARAMETER.get(kind, {})
     thinking = kind == "messages" and out.get("thinking") is not None
-    both_sampling = kind == "messages" and inference.get("temperatureMilli") is not None and inference.get("topPBps") is not None
+    both_sampling = (kind == "messages" or one_sampling) and inference.get("temperatureMilli") is not None and inference.get("topPBps") is not None
     for key in INFERENCE_KEYS:
         value = _value_for(key, inference)
         if value is None:

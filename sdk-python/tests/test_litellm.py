@@ -18,7 +18,7 @@ from airprompter_agent.agent import AirPrompterAgent, SyncOptions
 from airprompter_agent.core.protocol.trust import public_jwk_of
 from airprompter_agent.core.render.run_ref import RunRefFacts, mint_run_ref, new_run_id
 from airprompter_agent.frameworks.contract import Approved, Passthrough
-from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, litellm_metadata, litellm_params
+from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, instrument, litellm_metadata, litellm_params
 
 from .control_plane import FakeControlPlane
 
@@ -406,3 +406,97 @@ def test_a_log_on_a_thread_without_the_callers_context_settles_the_call_the_pre_
     finally:
         ap.stop()
         shutil.rmtree(state_dir, ignore_errors=True)
+
+
+class _FakeStream:
+    """LiteLLM's ``CustomStreamWrapper`` shape: iterable both ways, a context manager both ways."""
+
+    def __init__(self, chunks):
+        self._chunks = iter(chunks)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._chunks)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self._chunks)
+        except StopIteration:
+            raise StopAsyncIteration
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+
+def _fake_litellm():
+    """A stand-in for the ``litellm`` module: its two call functions with LiteLLM's signature head, keeping what each got."""
+    sent: list = []
+    usage = obj(prompt_tokens=10, completion_tokens=4)
+
+    def answer(kwargs):
+        sent.append(kwargs)
+        if kwargs.get("stream"):
+            return _FakeStream([obj(choices=[obj(delta=obj(content="Hi"), finish_reason=None)]), obj(choices=[obj(delta=obj(content=None), finish_reason="stop")]), obj(choices=[], usage=usage)])
+        return obj(choices=[obj(finish_reason="stop", message=obj(content="Hi"))], usage=usage)
+
+    def completion(model, messages=[], temperature=None, top_p=None, stream=None, **kwargs):  # noqa: B006 — LiteLLM's own default
+        return answer({"model": model, "messages": messages, "temperature": temperature, "top_p": top_p, "stream": stream, **kwargs})
+
+    async def acompletion(model, messages=[], stream=None, **kwargs):  # noqa: B006
+        return answer({"model": model, "messages": messages, "stream": stream, **kwargs})
+
+    return types.SimpleNamespace(completion=completion, acompletion=acompletion, callbacks=[], __name__="litellm"), sent
+
+
+def test_instrument_places_and_measures_each_call_shape_and_positional_calls_inside_one_run(agent):
+    module, sent = _fake_litellm()
+    llm = instrument(module, agent, slot="support.reply")
+    assert instrument(llm, agent, slot="support.triage") is llm, "instrumenting twice is once"
+    assert llm.callbacks is module.callbacks, "everything else is the module's own"
+
+    async def run():
+        async with agent.run(subject="u1"):
+            llm.completion(model="claude-sonnet-5", messages=[{"role": "user", "content": "a"}])
+            assert [c.choices[0].delta.content for c in llm.completion("anthropic/claude-sonnet-5", [{"role": "user", "content": "b"}], stream=True) if c.choices] == ["Hi", None]
+            await llm.acompletion(messages=[{"role": "system", "content": "mine"}, {"role": "user", "content": "c"}])
+            async for _ in await llm.acompletion(model="claude-sonnet-5", messages=[{"role": "user", "content": "d"}], stream=True):
+                pass
+
+    asyncio.run(run())
+    assert [k["model"] for k in sent] == ["claude-sonnet-5", "anthropic/claude-sonnet-5", "claude-sonnet-5", "claude-sonnet-5"], "a provider prefix on the release's id is kept"
+    assert all(k["messages"][0] == {"role": "system", "content": "Reply."} and len(k["messages"]) == 2 for k in sent)
+    assert [(w["count"], w["agentRun"], w["modelCalls"], w["callsReportedRuns"], w["tokens"]) for w in _windows(agent)] == [(1, 1, 4, 1, {"input": 40, "output": 16})]
+
+
+def test_instrument_declines_another_model_and_drops_the_callbacks_metadata(agent):
+    module, sent = _fake_litellm()
+    llm = instrument(module, agent, slot="support.reply")
+    with agent.run(subject="u1") as run:
+        llm.completion(model="gpt-4o", messages=[{"role": "user", "content": "mine"}])
+    with agent.run(subject="u2") as run:
+        llm.completion(model="claude-sonnet-5", messages=[{"role": "user", "content": "x"}], metadata={**litellm_metadata((run, "support.reply")), "trace": "t1"})
+    assert sent[0] == {"model": "gpt-4o", "messages": [{"role": "user", "content": "mine"}], "temperature": None, "top_p": None, "stream": None}, "declined: as written"
+    assert sent[1]["metadata"] == {"trace": "t1"}, "measured here, so the callback never counts it too; the caller's own keys stay"
+    mapped = instrument(_fake_litellm()[0], agent, slot="support.reply", model_for=lambda release, caller: "bedrock/" + release)
+    with agent.run(subject="u3"):
+        mapped.completion(model="gpt-4o", messages=[])
+    rows = sorted(_windows(agent), key=lambda w: w["status"])
+    assert [(w["status"], w.get("errorClass"), w["count"], w["modelCalls"]) for w in rows] == [("error", "model_unresolved", 1, 0), ("ok", None, 2, 2)]
+
+
+def test_one_sampling_drops_top_p_beside_a_temperature_on_the_chat_shape():
+    # What instrument(litellm) asks for a Claude model (the live suite runs it through the real LiteLLM).
+    from airprompter_agent.runtime import apply_inference
+
+    both = {"temperatureMilli": 200, "topPBps": 9000}
+    assert apply_inference("chat", {}, both, one_sampling=True).params == {"temperature": 0.2}
+    assert apply_inference("chat", {}, both, one_sampling=True).unsupported == [{"setting": "topPBps", "reason": "one_sampling_parameter"}]
+    assert apply_inference("chat", {}, both).params == {"temperature": 0.2, "top_p": 0.9}

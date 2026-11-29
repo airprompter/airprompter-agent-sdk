@@ -44,6 +44,31 @@ release: every process loads its own.
 | Offline | `airprompter export-telemetry` / `import-telemetry` carry the spool as one file, idempotent by key | [The spool over a file](../protocol/spool-format.md#the-spool-over-a-file-t16) |
 | Third-party writers | `examples/spool-writer/` (TypeScript and Python, dependency-free) pass the same vectors | [Writing to the spool without our SDK](../protocol/spool-format.md#writing-to-the-spool-without-our-sdk) |
 
+## Custom outcome names: keep the set small and fixed
+
+`feedback()` takes at most eight names per call under `custom`, each
+matching `^[a-z][a-zA-Z0-9]{0,31}$` and none a catalogue name. Nothing
+bounds how many distinct names a fleet uses over time, and every distinct
+name becomes a key on the window row.
+
+The registry keeps at most **256 outcome names per stored row**: each
+window as it lands, and each 5-minute, hourly and daily rollup. Catalogue
+names (`thumbs`, `accepted`, `rating`, …) always rank first. Custom names
+share what is left, in code-unit order. The names past 256 are dropped from
+that row and counted; the row's runs, tokens, latency and checks still land.
+
+So name what you measure, never which item it was measured on:
+
+```ts
+ap.feedback(runRef, { custom: { upsold: true } });       // one name, forever
+ap.feedback(runRef, { custom: { [`ticket${id}`]: true } }); // a new name per ticket: fills the cap
+```
+
+A flood of names like `ticket1234` fills a busy row's 256 slots, and a
+custom name that sorts after them, such as one a prompt uses as its
+quality signal or a guardrail, loses its numbers for that row. Put the id
+in your own record beside the `runRef` instead.
+
 ## Runs and steps from a run session
 
 A run session (`ap.run`, `ap.openRun`, and every framework adapter) adds

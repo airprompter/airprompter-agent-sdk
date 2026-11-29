@@ -4,7 +4,7 @@
   "document": {
     "format": "apbundle",
     "version": 1,
-    "protocol": "4.3.0",
+    "protocol": "4.4.0",
     "encryption": {
       "scheme": "none"
     }

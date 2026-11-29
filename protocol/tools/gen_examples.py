@@ -180,6 +180,9 @@ manifest_payload = {
         {"kind": "disable", "scope": "arm", "experimentId": "exp_6a0d4e2c", "arm": "candidate", "issuedAt": "2026-09-12T10:30:00Z", "reason": "p95 latency doubled on the reply candidate"},
     ],
 }
+# 4.4.0: one variant rule on the reply slot, for the refused variant examples.
+variant_rule = {"variantId": "enterprise", "when": {"key": "plan", "in": ["enterprise", "business"]}, "pin": reply_other}
+
 manifest = {
     "payload": manifest_payload,
     "signatures": [{"keyId": key_platform, "alg": "ES256", "sig": placeholder_sig}],
@@ -319,6 +322,11 @@ refused = {
     # One wire: another major is refused, and the older shapes are unknown members.
     "manifest.protocol2.json": {"schema": "manifest", "reason": "protocol major 2 is not this wire: only 4.x is", "document": {**manifest, "payload": {**manifest_payload, "protocol": "2.0.0"}}},
     "manifest.audience-empty-conditions.json": {"schema": "manifest", "reason": "an empty condition list cannot mean fleet-wide", "document": {**manifest, "payload": {**manifest_payload, "observations": [{**manifest_payload["observations"][0], "selector": {"mode": "when", "when": {"all": []}}}]}}},
+    # 4.4.0: variant rules. A rule on the reply slot serves `reply_other` to enterprise plans.
+    "manifest.variants-without-capability.json": {"schema": "manifest", "reason": "a manifest whose slot carries variants lists variant_rules in requiredCapabilities (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**s, "variants": [variant_rule]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.variant-id-default.json": {"schema": "manifest", "reason": "default names the slot's own pin and is never a variantId (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "variantId": "default"}]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.variant-pin-with-variants.json": {"schema": "manifest", "reason": "a variant's pin carries no variants of its own (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "pin": {**reply_other, "variants": [variant_rule]}}]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.override-with-variants.json": {"schema": "manifest", "reason": "an arm override carries no variants (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "experiments": [manifest_payload["experiments"][0], {**manifest_payload["experiments"][1], "arms": [manifest_payload["experiments"][1]["arms"][0], {**manifest_payload["experiments"][1]["arms"][1], "overrides": [{**reply_other, "variants": [variant_rule]}]}]}]}}},
     "manifest.slot-requires-empty.json": {"schema": "manifest", "reason": "a slot of another kind names at least one capability it requires", "document": {**manifest, "payload": {**manifest_payload, "slots": [{"tag": "support.triage", "kind": "rubric", "requires": []}]}}},
     "key-set.wrong-curve.json": {"schema": "key-set", "reason": "only P-256 keys in this protocol major", "document": {**key_set, "signed": {**key_set["signed"], "keys": {key_root: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": {**jwk, "crv": "P-384"}}}}}},
     "key-set.non-thumbprint-key-id.json": {"schema": "key-set", "reason": "key ids are thumbprints, lowercase hex", "document": {**key_set, "signed": {**key_set["signed"], "keys": {**key_set["signed"]["keys"], "root-2026-09-prod": key_set["signed"]["keys"][key_root]}}}},
@@ -420,6 +428,10 @@ REFUSED_AT = {
     "manifest.protocol2.json": ("/payload/protocol", "protocol_unsupported"),
     "manifest.audience-empty-conditions.json": ("/payload/observations/0/selector", "protocol_unsupported"),
     "manifest.slot-requires-empty.json": ("/payload/slots/0/requires", "schema_invalid"),
+    "manifest.variants-without-capability.json": ("/payload", "schema_invalid"),
+    "manifest.variant-id-default.json": ("/payload/slots/1", "protocol_unsupported"),
+    "manifest.variant-pin-with-variants.json": ("/payload/slots/1", "protocol_unsupported"),
+    "manifest.override-with-variants.json": ("/payload/experiments/1/arms/1/overrides/0", "protocol_unsupported"),
     "key-set.wrong-curve.json": ("/signed/keys", "schema_invalid"),
     "key-set.non-thumbprint-key-id.json": ("/signed/keys", "schema_invalid"),
     "key-set.missing-targets-role.json": ("/signed/roles", "schema_invalid"),

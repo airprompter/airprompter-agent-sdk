@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "streaming",
   "note": "stream: true without stream_options.include_usage, as most code writes it: the provider sends no usage, the adapter does not ask for it, so the run counts its call with usage unavailable.",
   "release": {

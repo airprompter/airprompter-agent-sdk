@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "tool-loop",
   "note": "The same loop on the Responses API: the approved text is the instructions, the release's model is on every call, one run.",
   "release": {

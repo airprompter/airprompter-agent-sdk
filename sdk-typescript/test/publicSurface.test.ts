@@ -16,7 +16,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
-import ts from "typescript";
+import ts from "typescript-api";
 
 const root = process.cwd();
 const sdk = join(root, "packages", "sdk");

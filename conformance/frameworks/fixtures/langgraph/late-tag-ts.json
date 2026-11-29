@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.6.1",
+  "frameworkVersion": "1.7.5",
   "packages": {
-    "@langchain/core": "1.3.4",
-    "@langchain/openai": "1.8.0"
+    "@langchain/core": "1.5.1",
+    "@langchain/openai": "1.8.5"
   },
   "kind": "late-tag",
   "note": "A classifier tool in the triage node sets intent on the run (ap.currentRun().setTags) before the reply node's first model call, so the reply slot's variant rule sees it at its first placement, and the triage slot pinned before it does not move.",

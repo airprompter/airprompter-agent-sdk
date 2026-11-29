@@ -1,7 +1,7 @@
 {
   "framework": "openai",
   "language": "ts",
-  "frameworkVersion": "7.50.0",
+  "frameworkVersion": "7.65.0",
   "kind": "model",
   "note": "modelFor maps the release's id onto the id the application sends (a gateway alias): the alias goes on the wire, the release's id on the row.",
   "release": {

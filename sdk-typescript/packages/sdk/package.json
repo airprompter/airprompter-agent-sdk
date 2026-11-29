@@ -1,7 +1,7 @@
 {
   "name": "@airprompter/agent-sdk",
   "version": "1.0.0-rc.5",
-  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/langchain, /frameworks/mastra; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
+  "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/langchain, /frameworks/langgraph, /frameworks/mastra; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
   "keywords": [
     "airprompter",
     "prompts",
@@ -141,6 +141,16 @@
         "default": "./dist/cjs/frameworks/langchain.js"
       }
     },
+    "./frameworks/langgraph": {
+      "import": {
+        "types": "./dist/esm/frameworks/langgraph.d.ts",
+        "default": "./dist/esm/frameworks/langgraph.js"
+      },
+      "require": {
+        "types": "./dist/cjs/frameworks/langgraph.d.ts",
+        "default": "./dist/cjs/frameworks/langgraph.js"
+      }
+    },
     "./frameworks/mastra": {
       "import": {
         "types": "./dist/esm/frameworks/mastra.d.ts",
@@ -194,6 +204,9 @@
       "frameworks/langchain": [
         "dist/esm/frameworks/langchain.d.ts"
       ],
+      "frameworks/langgraph": [
+        "dist/esm/frameworks/langgraph.d.ts"
+      ],
       "frameworks/mastra": [
         "dist/esm/frameworks/mastra.d.ts"
       ],
@@ -224,6 +237,7 @@
       "./frameworks/anthropic": 15000,
       "./frameworks/ai-sdk": 30000,
       "./frameworks/langchain": 30000,
+      "./frameworks/langgraph": 40000,
       "./frameworks/mastra": 36000,
       "./frameworks/steps": 125000
     }

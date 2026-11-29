@@ -113,6 +113,9 @@ These resolve, and may change in any release:
   `airprompter_agent.frameworks.contract`: the adapter contract (AIR-2231).
   It is what the adapters above are built on, and it keeps moving while new
   frameworks prove it. Write an adapter on it, and pin the SDK exactly.
+- `@airprompter/agent-sdk/frameworks/langgraph` and
+  `airprompter_agent.frameworks.langgraph`: the chat model for a hand-built
+  LangGraph graph (AIR-2244), until 1.0 (AIR-2245) takes it into the promise.
 - `@airprompter/agent-sdk/frameworks/steps`: the no-code automation core
   under the Zapier and n8n integrations, until they pass the shared adapter
   suite.

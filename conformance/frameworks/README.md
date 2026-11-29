@@ -122,7 +122,10 @@ The direct-client drivers share one program shape (`drivers/program.mjs`,
 step drivers (`steps`, `zapier`, `n8n`) share another (`drivers/step-program.mjs`),
 described in [`fixtures/steps/README.md`](fixtures/steps/README.md), and get
 `host.airprompter()`: the AirPrompter the step pulls the release from and
-reports to (`{ baseUrl, fetch, updateKey, scope, rootPublicJwk, requests }`).
+reports to (`{ baseUrl, fetch, updateKey, scope, rootPublicJwk, requests,
+publish(name), setReachable(bool) }`; AIR-2406: `publish` serves one of the
+fixture's `releases`, which the harness seals as the generations after
+`release`, and `setReachable(false)` turns every request into a network error).
 It serves the harness's sealed release over the network, and the rows the
 steps upload are collected with the agents' own. A driver imports only what a developer's code
 imports: the SDK's root, the framework's subpath, the framework (TypeScript
@@ -146,6 +149,23 @@ repository's build. Its fixtures name that SDK in `packages`, and
 `../test/frameworks.test.mjs` holds both to its package files. Its pins come
 from its own lockfile, so neither `pins.mjs` nor the weekly latest run reads
 them.
+
+### The Steps core's own vectors (AIR-2406)
+
+The Steps core is TypeScript only for now (owner, 2026-11-16: both platforms
+run Node). Its vectors are written so a Python port is held to the same
+results. The core alone also owes `stored-copy`, `lease`, `rollout` and
+`split-invocation` (Get prompt, the arm chosen by Subject, the stored copy,
+the lease, the rollout diff, and the split-invocation report, with
+`passthrough`). A step program is plain data and its answers are the core's
+own error codes and fields, never an exception's text. The ids a platform
+dedupes on (a rollout event's id, a cursor's digests) are each SDK's own and
+no fixture judges them. When a Python `frameworks/steps` package lands, the
+coverage rule owes these kinds in Python with no change here. To port the
+fixtures, copy each `steps/*-ts.json` to `-py`, set `"language": "py"` and
+`frameworkVersion` to the Python SDK's version, and change nothing else. Then add `drivers/steps.py` beside the other Python
+drivers, and give the Python adapter's host the same `airprompter()`
+(`publish`, `set_reachable`, its fake control plane).
 
 ## Adding a framework
 

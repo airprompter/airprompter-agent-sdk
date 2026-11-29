@@ -1,0 +1,176 @@
+{
+  "framework": "steps",
+  "language": "ts",
+  "frameworkVersion": "1.0.0-rc.5",
+  "kind": "stored-copy",
+  "note": "AirPrompter stops answering after the first Get prompt. The stored copy serves the same version and arm for the same Subject, marked servedFrom stored, and its run reference reports once AirPrompter is back. A connection that has stored nothing yet has nothing to serve and fails as unreachable.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ],
+        "versionOrdinal": 1,
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 400
+        }
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_1",
+        "tag": "support.reply",
+        "salt": "_____________________w",
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 9000
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 1000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "You answer the {{team}} queue for Acme, kindly.",
+                "versionId": "ver_b",
+                "model": "gpt-5",
+                "variables": [
+                  {
+                    "name": "team",
+                    "required": true,
+                    "trust": "operator"
+                  }
+                ],
+                "versionOrdinal": 2,
+                "inference": {
+                  "temperatureMilli": 200,
+                  "maxOutputTokens": 400
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "offline"
+      },
+      {
+        "op": "getPrompt",
+        "as": "b",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42"
+      },
+      {
+        "op": "getPrompt",
+        "as": "x",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        },
+        "subject": "user-42",
+        "storage": "b"
+      },
+      {
+        "op": "online"
+      },
+      {
+        "op": "reportRun",
+        "run": "b",
+        "inputTokens": 300,
+        "outputTokens": 40
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 2,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          },
+          "servedFrom": "network"
+        },
+        {},
+        {
+          "prompt": "You answer the billing queue for Acme, kindly.",
+          "model": "gpt-5",
+          "versionId": "ver_b",
+          "arm": "candidate",
+          "inference": {
+            "temperature": 0.2,
+            "maxOutputTokens": 400
+          },
+          "servedFrom": "stored"
+        },
+        {
+          "error": "unreachable"
+        },
+        {},
+        {
+          "reported": true
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "model": "gpt-5",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "status": "ok",
+        "usageSource": "reported",
+        "tokens": {
+          "input": 300,
+          "output": 40
+        }
+      }
+    ]
+  }
+}

@@ -392,7 +392,8 @@ def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_no
         async with ap.run(subject="u1"):
             plain = llm.completion(model="gpt-5", messages=messages, client=sync_client)
             assert plain.choices[0].message.content == "Regards, us"
-            streamed = "".join((c.choices[0].delta.content or "") if c.choices else "" for c in llm.completion(model="gpt-5", messages=messages, client=sync_client, stream=True, **usage))
+            # No stream_options: LiteLLM asks the provider for the stream's usage itself.
+            streamed = "".join((c.choices[0].delta.content or "") if c.choices else "" for c in llm.completion(model="gpt-5", messages=messages, client=sync_client, stream=True))
             assert streamed == "Regards, us"
             assert (await llm.acompletion(model="openai/gpt-5", messages=messages, client=async_client)).choices[0].message.content == "Regards, us"
             text = ""
@@ -406,6 +407,7 @@ def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_no
     assert len(seen) == 5
     assert all(body["messages"][0] == {"role": "system", "content": "Triage this ticket."} for _, body in seen), "the approved text reached the wire"
     assert [body["model"] for _, body in seen] == ["gpt-5"] * 5, "openai/gpt-5 is the release's model, sent through LiteLLM's openai provider"
+    assert seen[1][1]["stream_options"] == {"include_usage": True}, "LiteLLM 1.111 asked for the stream's usage itself"
     rows = windows()
     # The sync stream's recording ends on a length finish: that call is truncated, so the run is an error row.
     assert [(r["count"], r["agentRun"], r["modelCalls"], r["callsReportedRuns"], r["usageSource"], r["tokens"]) for r in rows] == [

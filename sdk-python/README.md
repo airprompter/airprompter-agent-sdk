@@ -533,11 +533,13 @@ async with ap.run(subject=user_id):   # async calls and streams alike
 streamed or not, is placed and measured when you make it (an async call places with `place_async`). The approved text
 goes in the system position, the release's model and sealed settings go on the call, and the call is measured into the
 open run, a stream to its end; with no run open, the call is a one-call run. A stream's usage is what LiteLLM asks the
-provider for, so you need not pass `stream_options`. A call naming the release's model, bare or with LiteLLM's provider
+provider for (1.111 does so on its OpenAI path), so you need not pass `stream_options`. A call naming the release's model, bare or with LiteLLM's provider
 prefix (`openai/gpt-5` for `gpt-5`), or naming none, runs on it; another id (a deployment, a Bedrock id, a gateway
 alias) needs `model_for=lambda release_model_id, caller_model: ...`, or the slot declines and your call goes out as you
-wrote it. `litellm` itself is untouched: calls made on it directly are not placed. Python only: TypeScript has no
-LiteLLM, so there is no twin.
+wrote it. A call with `fallbacks` (or `context_window_fallback_dict`) declines too: another model could answer it.
+Only `completion` and `acompletion` on the instrumented module are wrapped: calls made on `litellm` itself, a `Router`,
+`text_completion`, `responses` or `batch_completion` are not placed. Python only: TypeScript has no LiteLLM, so there
+is no twin.
 
 **The callback, for calls made outside any run.** `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]`, with
 `metadata=litellm_metadata(rendered)` on the call: each is a one-call row. It reads only `metadata["airprompter"]`: the

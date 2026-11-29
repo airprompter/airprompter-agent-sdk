@@ -1,9 +1,9 @@
 """LiteLLM as an adapter. ``instrument(litellm, ap, slot=...)`` places and measures each ``completion`` and
 ``acompletion`` call (``stream=True`` too) at call time, as the openai adapter does: the approved text in the system
 position, the release's model and sealed settings (a Claude model gets one sampling parameter), measured into the open
-run, a stream to its end (LiteLLM asks the provider for its usage); with no run open, a one-call run. A call naming the
+run, a stream to its end (LiteLLM asks the provider for its usage); no run open, a one-call run. A call naming the
 release's model, bare or prefixed (``openai/gpt-5``), or none, runs on it; another needs ``model_for``, else the slot
-declines. ``litellm`` itself is untouched. Python only: TypeScript has no LiteLLM.
+declines, as a call with ``fallbacks`` does. Nothing else on ``litellm`` is wrapped. Python only (no TS LiteLLM).
 
 ::
 
@@ -17,9 +17,8 @@ the slot's ``tag`` and a signed ``runRef``, the authority (one that does not ver
 model is not counted). LiteLLM 1.111 logs after the call returns (a sync call on a thread pool, an async one on a
 worker, a sync stream without the caller's context), so ``litellm_metadata((run, slot))`` in a run counts only if the
 log beats the run's end; a later one is dropped (one ``adapter_late_record`` log) and, opened by the pre-call hook, the
-run writes ``callsReported`` false. An instrumented call drops ``metadata["airprompter"]``: never counted twice. The
-class derives from LiteLLM's ``CustomLogger`` when LiteLLM is installed and from ``object`` otherwise.
-"""
+run writes ``callsReported`` false. A measured call drops ``metadata["airprompter"]``: never counted twice. The class
+derives from LiteLLM's ``CustomLogger`` when it is installed, else ``object``."""
 
 from __future__ import annotations
 
@@ -89,17 +88,17 @@ def _claude(model: str) -> bool:
     return "claude" in model.lower() or model.lower().startswith("anthropic/")
 
 
-def _same_id(release_model_id: str, caller_model: Optional[str]) -> Optional[str]:
-    """Without ``model_for``: the caller's model when it is the release's (bare or provider-prefixed), or none named."""
+def _same_id(release_model_id: str, caller_model: Optional[str]) -> Optional[str]:  # the caller's, bare or prefixed, or none
     return release_model_id if caller_model is None else caller_model if release_model_id in (caller_model, caller_model.split("/", 1)[-1]) else None
 
 
-def _apply(params: Mapping[str, Any], placement: Approved, kind: str) -> dict[str, Any]:
-    out = place_chat(params, placement)
-    metadata = out.get("metadata")
-    if isinstance(metadata, Mapping) and METADATA_KEY in metadata:
-        out["metadata"] = {k: v for k, v in metadata.items() if k != METADATA_KEY}  # measured here, never by the callback too
-    return out
+def _measured(kwargs: dict) -> dict:
+    """A measured call without the callback's marker, so it is never counted twice. With ``fallbacks`` it raises: another
+    model may answer, so the slot declines (scope mode: the call goes out unobserved)."""
+    if kwargs.get("fallbacks") or kwargs.get("context_window_fallback_dict"):
+        raise ValueError("LiteLLM fallbacks could run the call on another model")
+    metadata = kwargs.get("metadata")
+    return {**kwargs, "metadata": {k: v for k, v in metadata.items() if k != METADATA_KEY}} if isinstance(metadata, Mapping) and METADATA_KEY in metadata else kwargs
 
 
 LITELLM_METHODS = (ClientMethod(("completion",), "chat", ChatAccumulator), ClientMethod(("acompletion",), "chat", ChatAccumulator))
@@ -109,7 +108,7 @@ def instrument(litellm: Any, ap: InstrumentRuntime, *, slot: Optional[str] = Non
     """The ``litellm`` module with ``completion`` and ``acompletion`` (``place_async``) placed and measured. ``model_for``
     maps the release's id onto the one sent; None declines. ``now`` is the agent's clock. Without a slot it measures
     inside ``with ap.attribute(rendered):`` only, as the openai adapter does. Instrumenting twice is once."""
-    return instrument_client(litellm, ap, adapter="litellm", methods=LITELLM_METHODS, apply=_apply, slot=slot, model_for=model_for or _same_id, now=now, one_sampling=_claude)
+    return instrument_client(litellm, ap, adapter="litellm", methods=LITELLM_METHODS, apply=lambda params, placement, kind: place_chat(params, placement), slot=slot, model_for=model_for or _same_id, now=now, one_sampling=_claude, measured=_measured)
 
 
 def _callback_logger() -> Optional[Callable[[Mapping[str, Any]], Any]]:  # the documented setup logs, nothing more at the call

@@ -500,3 +500,35 @@ def test_one_sampling_drops_top_p_beside_a_temperature_on_the_chat_shape():
     assert apply_inference("chat", {}, both, one_sampling=True).params == {"temperature": 0.2}
     assert apply_inference("chat", {}, both, one_sampling=True).unsupported == [{"setting": "topPBps", "reason": "one_sampling_parameter"}]
     assert apply_inference("chat", {}, both).params == {"temperature": 0.2, "top_p": 0.9}
+
+
+def test_instrument_declines_a_call_with_fallbacks_and_scope_mode_measures_once_beside_the_callback(agent):
+    module, sent = _fake_litellm()
+    llm = instrument(module, agent, slot="support.reply")
+    with agent.run(subject="u1"):
+        llm.completion(model="claude-sonnet-5", messages=[{"role": "user", "content": "x"}], fallbacks=["gpt-4o-mini"])
+    assert sent[0]["messages"] == [{"role": "user", "content": "x"}], "another model could answer: declined, sent as written"
+    # Scope mode: the caller placed the text and marked the call for the callback too; measured here, the marker goes.
+    rendered = agent.prompt("support.reply").render({})
+    scoped = instrument(module, agent)
+    with agent.attribute(rendered):
+        scoped.completion(model=rendered.model, messages=[{"role": "system", "content": rendered.text}], metadata=litellm_metadata(rendered))
+        scoped.completion(model=rendered.model, messages=[], fallbacks=["gpt-4o-mini"], metadata=litellm_metadata(rendered))
+    assert "metadata" in sent[1] and "airprompter" not in sent[1]["metadata"]
+    assert "airprompter" in sent[2]["metadata"], "unobserved here, so the callback keeps the call"
+    rows = sorted(_windows(agent), key=lambda w: w["status"])
+    assert [(w["status"], w.get("errorClass"), w["count"]) for w in rows] == [("error", "model_unresolved", 1), ("ok", None, 1)]
+
+
+def test_a_positional_call_the_method_does_not_name_passes_through_with_one_log():
+    from airprompter_agent.runtime.instrument import _as_keywords
+
+    def completion(model, messages=None, **kwargs):
+        return None
+
+    def keyword_only(*, model, messages):
+        return None
+
+    assert _as_keywords(completion, ("gpt-5", []), {"stream": True}) == ((), {"model": "gpt-5", "messages": [], "stream": True})
+    assert _as_keywords(keyword_only, ("gpt-5",), {}) == (("gpt-5",), {}), "the provider SDKs take keywords only: unchanged"
+    assert _as_keywords(completion, ("gpt-5",), {"model": "x"}) == (("gpt-5",), {"model": "x"}), "named twice: left for the method to refuse"

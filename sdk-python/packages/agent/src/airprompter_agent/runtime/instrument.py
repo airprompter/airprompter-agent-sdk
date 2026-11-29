@@ -1,6 +1,8 @@
 """A direct provider client (``openai``, ``anthropic``, sync or async) as an adapter: the proxy over its methods,
 placement from the run, and measurement into the run. Each provider adapter passes its method table and its
-``apply_placement``; this file holds what they share. The TypeScript twin is ``runtime/wrap/instrument.ts``.
+``apply_placement``; this file holds what they share. The TypeScript twin is ``runtime/wrap/instrument.ts``. Python only,
+for LiteLLM (AIR-2545): ``one_sampling``, ``measured``, positional arguments folded into keywords (``_as_keywords``),
+and a stream that iterates both ways tapped as the call was made (``tap_result(awaited=)``).
 
 =================================  ==============================================  ==============================
 Situation                          Placement                                       Measure
@@ -133,10 +135,12 @@ def _model_of(params: Any) -> Optional[str]:
     return model if isinstance(model, str) else None
 
 
-def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None, refuses: Optional[Refuses] = None, one_sampling: Optional[Callable[[str], bool]] = None) -> Any:
+def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None, refuses: Optional[Refuses] = None, one_sampling: Optional[Callable[[str], bool]] = None, measured: Optional[Callable[[dict], dict]] = None) -> Any:
     """``client`` with its model calls placed and measured per the table above. ``one_sampling(model)``: whether a model
     takes one sampling parameter on this client's request shape (``apply_inference``), asked of the release's id and the
-    id sent. Instrumenting twice is once: the first slot stays."""
+    id sent. ``measured(kwargs)``: the keyword arguments of a call this client measures (placed, or observed in scope),
+    as they go out (LiteLLM drops its callback's marker, so the call is not counted twice); one that raises declines
+    the slot, or in scope mode sends the call as written, unobserved. Instrumenting twice is once: the first slot stays."""
     said: set[tuple[Any, ...]] = set()
     lock = threading.Lock()
     accepted: dict[str, Optional[frozenset[str]]] = {}
@@ -206,7 +210,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             params = apply(kwargs, dataclasses.replace(placement, model=model, settings={}), method.kind)
             applied = apply_inference(method.kind, params, placement.settings or {}, accepted_for(original, name, method.kind, kwargs), one_sampling=single_sampling(placement.model, model))
             say_unsupported(applied.unsupported, name, slot, placement.model)
-            return applied.params, placement.model
+            return (measured(applied.params) if measured is not None else applied.params), placement.model
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["placement_failed"], slot=slot, method=name, reason=str(error))
             # The slot pinned a version this call will not serve: decline it, so no row or feedback names that version.
@@ -221,9 +225,13 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             return _EndOnly(run) if owned else _Nothing()
         return begin_measure(run, slot, model=send[1], now=now, on_settled=run.end if owned else None)  # type: ignore[arg-type]
 
+    def positional(name: str) -> None:
+        once(ADAPTER_EVENTS["placement_failed"], key=(slot, name, "positional"), slot=slot, method=name, reason="positional arguments the method does not name: passed through")
+
     def place(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str]]:
-        # The provider SDKs take keyword arguments only; a positional call is passed through untouched.
+        # Positional arguments left after ``_as_keywords``: the call is passed through untouched, said once.
         if args:
+            positional(name)
             return None
         try:
             placement = run.place(slot)  # type: ignore[arg-type]
@@ -234,6 +242,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
 
     async def place_async(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str]]:
         if args:
+            positional(name)
             return None
         try:
             placement = await run.place_async(slot)  # type: ignore[arg-type]
@@ -322,6 +331,12 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
         # Another model's numbers must not count against this version: the call goes out as written, unobserved.
         if unresolved:
             return original(*args, **kwargs)
+        if measured is not None:
+            try:
+                kwargs = measured(kwargs)
+            except Exception as error:  # noqa: BLE001 — not this version's numbers: out as written, unobserved
+                log(ADAPTER_EVENTS["placement_failed"], slot=attribution.tag, method=name, reason=str(error))
+                return original(*args, **kwargs)
         try:
             # Under the release's id, as every adapter measures, whatever id ``model_for`` sent the call under.
             pending = ap._begin_observation(attribution, attribution.model)

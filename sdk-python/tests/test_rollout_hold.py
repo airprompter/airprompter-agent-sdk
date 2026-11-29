@@ -227,6 +227,25 @@ def test_the_local_auto_advance_off_switch(fx):
     assert refused.value.code == "invalid_options"
 
 
+def test_switching_off_freezes_a_host_at_the_step_it_serves(fx):
+    fx.promote_gated()
+    ap = fx.start()
+    fx.at(4.5)
+    fx.plane.set_holds([{"experimentId": "exp_a", "atStepIndex": 3}])
+    ap.sync_now()
+    assert fx.step(ap) == 2
+    ap.set_auto_advance("off")
+    fx.at(9)
+    ap.sync_now()
+    assert fx.step(ap) == 2, "never dropped back, never walked on"
+    assert ap.status().ramps[0]["nextStepAt"] is None
+    ap.set_auto_advance("on")
+    ap.sync_now()
+    assert fx.step(ap) == 3, "on again: it walks from there"
+    with pytest.raises(AgentStartError):
+        ap.set_auto_advance("sometimes")
+
+
 def test_autoadvance_false_is_not_walked_and_a_plan_not_hold_gated_walks_on_the_clock(fx):
     fx.promote_gated(autoAdvance=False, holdGated=True)
     ap = fx.start()

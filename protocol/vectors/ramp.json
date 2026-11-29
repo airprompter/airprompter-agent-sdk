@@ -2418,7 +2418,7 @@
       }
     },
     {
-      "name": "local autoAdvance off: the arms' own weights, the plan never walked",
+      "name": "local autoAdvance off, never served a step: the signed arm weights",
       "now": "2026-09-14T10:00:00Z",
       "localAutoAdvance": "off",
       "leaseSeconds": 7200,
@@ -2488,6 +2488,147 @@
           "weightBps": [
             10000,
             0
+          ]
+        }
+      }
+    },
+    {
+      "name": "walked to step 2, local autoAdvance off, plan time and a clear pass: stays at 2",
+      "now": "2026-09-14T10:00:00Z",
+      "localAutoAdvance": "off",
+      "leaseSeconds": 7200,
+      "experiments": [
+        {
+          "experimentId": "exp_a",
+          "arms": [
+            {
+              "arm": "control",
+              "weightBps": 10000
+            },
+            {
+              "arm": "candidate",
+              "weightBps": 0
+            }
+          ],
+          "ramp": [
+            {
+              "notBefore": "2026-09-14T02:00:00Z",
+              "weightBps": [
+                9500,
+                500
+              ]
+            },
+            {
+              "notBefore": "2026-09-14T03:00:00Z",
+              "weightBps": [
+                7500,
+                2500
+              ]
+            },
+            {
+              "notBefore": "2026-09-14T05:00:00Z",
+              "weightBps": [
+                5000,
+                5000
+              ]
+            },
+            {
+              "notBefore": "2026-09-14T09:00:00Z",
+              "weightBps": [
+                0,
+                10000
+              ]
+            }
+          ],
+          "autoAdvance": true,
+          "holdGated": true
+        }
+      ],
+      "reads": [
+        {
+          "carrier": "pointer",
+          "readAt": "2026-09-14T09:30:00Z",
+          "holds": [
+            {
+              "experimentId": "exp_a",
+              "atStepIndex": 3
+            }
+          ]
+        }
+      ],
+      "lastSteps": {
+        "exp_a": 2
+      },
+      "expected": {
+        "exp_a": {
+          "step": 2,
+          "weightBps": [
+            5000,
+            5000
+          ]
+        }
+      }
+    },
+    {
+      "name": "a timed plan walked to step 1, local autoAdvance off: stays at 1 past later boundaries",
+      "now": "2026-09-14T10:00:00Z",
+      "localAutoAdvance": "off",
+      "leaseSeconds": 7200,
+      "experiments": [
+        {
+          "experimentId": "exp_a",
+          "arms": [
+            {
+              "arm": "control",
+              "weightBps": 10000
+            },
+            {
+              "arm": "candidate",
+              "weightBps": 0
+            }
+          ],
+          "ramp": [
+            {
+              "notBefore": "2026-09-14T02:00:00Z",
+              "weightBps": [
+                9500,
+                500
+              ]
+            },
+            {
+              "notBefore": "2026-09-14T03:00:00Z",
+              "weightBps": [
+                7500,
+                2500
+              ]
+            },
+            {
+              "notBefore": "2026-09-14T05:00:00Z",
+              "weightBps": [
+                5000,
+                5000
+              ]
+            },
+            {
+              "notBefore": "2026-09-14T09:00:00Z",
+              "weightBps": [
+                0,
+                10000
+              ]
+            }
+          ]
+        }
+      ],
+      "reads": [],
+      "lastSteps": {
+        "exp_a": 1
+      },
+      "expected": {
+        "exp_a": {
+          "step": 1,
+          "weightBps": [
+            7500,
+            2500
           ]
         }
       }

@@ -253,7 +253,13 @@ export function newestHoldRead(reads, { nowMs, leaseSeconds }) {
 export function heldRampStep({ experiment, nowMs, observation, autoAdvance, lastIndex }) {
   const own = experiment.arms.map((arm) => arm.weightBps);
   const plan = experiment.ramp;
-  if (!plan || plan.length === 0 || autoAdvance === "off" || experiment.autoAdvance === false) return { step: -1, weightBps: own };
+  if (!plan || plan.length === 0 || experiment.autoAdvance === false) return { step: -1, weightBps: own };
+  if (autoAdvance === "off") {
+    // Frozen at the step this host last served; the signed weights when it never served one.
+    if (lastIndex === null || lastIndex === undefined) return { step: -1, weightBps: own };
+    const frozen = Math.min(lastIndex, plan.length - 1);
+    return Date.parse(plan[frozen].notBefore) <= nowMs ? { step: frozen, weightBps: [...plan[frozen].weightBps] } : { step: -1, weightBps: own };
+  }
   const walked = timeIndex(plan, nowMs);
   if (experiment.holdGated !== true) return { step: walked, weightBps: walked >= 0 ? [...plan[walked].weightBps] : own };
   // No usable read, or one without this experiment's entry: the step last computed, else step 0.

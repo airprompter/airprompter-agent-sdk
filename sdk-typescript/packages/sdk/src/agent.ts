@@ -229,9 +229,10 @@ export interface StartOptions {
   /**
    * 4.2.0, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
    * default) walks a hold-gated plan only as far as the rollout hold AirPrompter clears (by a person's click or its
-   * evidence check), and any other plan on the clock. `"off"` never walks a plan here: each experiment serves the arm
-   * weights its signed manifest states (the step AirPrompter sealed, which can sit below a step a hold already cleared),
-   * so only a new generation (which waits on `unlock_required`) moves this host. A retreat (`disable`) still lands.
+   * evidence check), and any other plan on the clock. `"off"` never walks further: each experiment stays on the step
+   * this process last served for it, or serves the arm weights its signed manifest states (the step AirPrompter sealed)
+   * when it never served one, so only a new generation moves it on. `ap.setAutoAdvance()` flips it while running; a
+   * retreat (`disable`) still lands either way.
    */
   autoAdvance?: AutoAdvance;
 }
@@ -551,6 +552,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private edgeHolds: RolloutHold[] | null = null;
   /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
+  /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
+  private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
   /** S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged. */
   private manifestApplyPolicy: { generation: number; value: ApplyPolicy } | null = null;
@@ -616,6 +619,7 @@ export class AirPrompterAgent implements AgentRuntime {
     /** The fallback when no secret is set: the store's id, shared by every process on this host and nowhere else. */
     runRefSeed: string = ownInstanceId,
   ) {
+    this.autoAdvanceMode = options.autoAdvance ?? "on";
     this.spoolDir = placement.dir;
     this.spoolDirFrom = placement.from;
     this.discovery = placement.discovery;
@@ -1480,6 +1484,15 @@ export class AirPrompterAgent implements AgentRuntime {
    * hand; `auto` loosens it, and a later manifest that says `unlock_required` tightens it again (a manifest may always
    * tighten). Logged, and host-wide through the store (every process sharing it reads the pin). Never called by sync.
    */
+  /**
+   * 4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
+   * never walks further (the signed arm weights for one never served); on walks again from there.
+   */
+  setAutoAdvance(mode: AutoAdvance): void {
+    if (mode !== "on" && mode !== "off") throw new AgentStartError("invalid_options", `autoAdvance is "on" or "off" (got ${JSON.stringify(mode)})`);
+    this.autoAdvanceMode = mode;
+  }
+
   async setApplyPolicy(value: ApplyPolicy, input: { by?: string } = {}): Promise<AgentStatus["applyPolicy"]> {
     const store = this.store;
     if (!store) throw new AgentStartError("no_verified_release", "no store to record the policy in");
@@ -1551,7 +1564,7 @@ export class AirPrompterAgent implements AgentRuntime {
       ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}),
       standingDirectives: this.standingDirectives,
       holdObservation: () => this.holdObservation,
-      autoAdvance: this.options.autoAdvance ?? "on",
+      autoAdvance: () => this.autoAdvanceMode,
       rampSteps: this.rampSteps,
     });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
@@ -2338,7 +2351,7 @@ export class AirPrompterAgent implements AgentRuntime {
           const plan = experiment.ramp ?? [];
           const held = this.resolver().rampStep(experiment);
           // The next step only when this host walks the plan at all.
-          const next = held.step === -1 && (experiment.autoAdvance === false || this.options.autoAdvance === "off") ? null : (plan[held.step + 1] ?? null);
+          const next = experiment.autoAdvance === false || this.autoAdvanceMode === "off" ? null : (plan[held.step + 1] ?? null);
           return { experimentId: experiment.experimentId, tag: experiment.tag, weightBps: arms ? arms.map((arm) => arm.weightBps) : held.weightBps, arms: experiment.arms.map((arm) => arm.arm), step: held.step, nextStepAt: next ? next.notBefore : null, plan: plan.map((entry) => ({ notBefore: entry.notBefore, weightBps: [...entry.weightBps] })), holdGated: experiment.holdGated === true };
         })
       : [];

@@ -18,7 +18,10 @@
 import { validAudienceInstant } from "./assignment.js";
 import type { Experiment, HoldObservation, RolloutHold } from "./types.js";
 
-/** The local switch (`autoAdvance` at start): `"off"` never walks a plan inside a generation. Default `"on"`. */
+/**
+ * The local switch (`autoAdvance`): `"off"` freezes each experiment at the step this process last served for it (the
+ * signed arm weights when it never served one) and never walks further. Default `"on"`.
+ */
 export type AutoAdvance = "on" | "off";
 
 /** The highest plan index a hold can name: plans have at most eight steps. */
@@ -81,13 +84,14 @@ export interface HeldRampStep {
   /** The plan step served; -1 when the arms' own weights serve (no plan, the plan not walked, or before its first step). */
   step: number;
   weightBps: number[];
-  /** A hold-gated experiment's computed index, for "stay on the last computed step"; null otherwise. */
+  /** The plan index computed (a walked or hold-gated plan, or a frozen one), for "stay on the last computed step"; null otherwise. */
   index: number | null;
 }
 
 /**
  * One experiment's step on this host (assignment-hash.md › Rollout holds):
- *   - local `"off"`, or the experiment's `autoAdvance: false`: the arms' own weights, the plan never walked;
+ *   - the experiment's `autoAdvance: false`: the arms' own weights, the plan never walked;
+ *   - local `"off"`: frozen at the step last computed (`lastIndex`); the arms' own weights when there is none;
  *   - not hold-gated: the plan walked on the clock, as before 4.2.0;
  *   - hold-gated: `liveRampStep` at the newest read's time and its entry for this experiment. No usable read (none
  *     yet, or one stamped after `nowMs`), or a read with no entry for it → the step last computed (`lastIndex`), else
@@ -98,12 +102,13 @@ export function heldRampStep(input: { experiment: Pick<Experiment, "experimentId
   const { experiment, nowMs, observation } = input;
   const own = experiment.arms.map((arm) => arm.weightBps);
   const plan = experiment.ramp;
-  if (!plan || plan.length === 0 || input.autoAdvance === "off" || experiment.autoAdvance === false) return { step: -1, weightBps: own, index: null };
+  if (!plan || plan.length === 0 || experiment.autoAdvance === false) return { step: -1, weightBps: own, index: null };
+  const served = (index: number): HeldRampStep => (Date.parse(plan[index]!.notBefore) > nowMs ? { step: -1, weightBps: own, index } : { step: index, weightBps: [...plan[index]!.weightBps], index });
+  // The switch off never drops a host below a step it was serving: it stays there, and never walks further.
+  if (input.autoAdvance === "off") return input.lastIndex === null ? { step: -1, weightBps: own, index: null } : served(Math.max(0, Math.min(input.lastIndex, plan.length - 1)));
   const walked = timeIndex(plan, nowMs);
-  if (experiment.holdGated !== true) return { step: walked, weightBps: walked >= 0 ? [...plan[walked]!.weightBps] : own, index: null };
+  if (experiment.holdGated !== true) return walked >= 0 ? served(walked) : { step: -1, weightBps: own, index: null };
   const entry = observation && observation.readAtMs <= nowMs ? observation.holds.find((hold) => hold.experimentId === experiment.experimentId) : undefined;
   let index = entry ? liveRampStep(plan, { at: new Date(observation!.readAtMs).toISOString(), atStepIndex: entry.atStepIndex }).index : (input.lastIndex ?? 0);
-  index = Math.max(0, Math.min(index, plan.length - 1, Math.max(walked, 0)));
-  if (Date.parse(plan[index]!.notBefore) > nowMs) return { step: -1, weightBps: own, index };
-  return { step: index, weightBps: [...plan[index]!.weightBps], index };
+  return served(Math.max(0, Math.min(index, plan.length - 1, Math.max(walked, 0))));
 }

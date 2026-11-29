@@ -76,7 +76,7 @@ export interface ResolverInput {
    */
   holdObservation?: () => HoldObservation | null;
   /** 4.2.0: the local switch. `"off"` serves every experiment's own arm weights and never walks a plan. Default `"on"`. */
-  autoAdvance?: AutoAdvance;
+  autoAdvance?: AutoAdvance | (() => AutoAdvance);
   /**
    * 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver (a read
    * with no entry for an experiment keeps it there).
@@ -149,7 +149,7 @@ export class ReleaseResolver {
    */
   rampStep(experiment: Experiment): HeldRampStep {
     const memory = this.input.rampSteps;
-    const step = heldRampStep({ experiment, nowMs: this.input.nowMs(), observation: this.input.holdObservation?.() ?? null, autoAdvance: this.input.autoAdvance ?? "on", lastIndex: memory?.get(experiment.experimentId) ?? null });
+    const step = heldRampStep({ experiment, nowMs: this.input.nowMs(), observation: this.input.holdObservation?.() ?? null, autoAdvance: (typeof this.input.autoAdvance === "function" ? this.input.autoAdvance() : this.input.autoAdvance) ?? "on", lastIndex: memory?.get(experiment.experimentId) ?? null });
     if (memory && step.index !== null) memory.set(experiment.experimentId, step.index);
     return step;
   }

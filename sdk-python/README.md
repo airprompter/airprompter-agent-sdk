@@ -400,15 +400,17 @@ run already in progress keeps its version until it ends. The rule is
 [`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-420).
 
 Automatic walking is on by default. To keep a host from walking any plan
-on its own, switch it off in your code:
+further on its own, switch it off in your code, at start or while running:
 
 ```python
 ap = AirPrompterAgent.start(**options, auto_advance="off")
+ap.set_auto_advance("on")  # or flip it later
 ```
 
-Off, every experiment serves the arm weights its signed manifest states,
-so only a new generation (which waits on `unlock_required`) moves this
-host. A retreat (`disable`) still lands. `ap.status().ramps[i]` shows the
+Off, each experiment stays on the step this process was serving and never
+walks further; switching off never drops a host to a lower step. An
+experiment it never served serves the arm weights its signed manifest
+states (the step AirPrompter sealed). A retreat (`disable`) still lands. `ap.status().ramps[i]` shows the
 step served (`-1`: the arms' own weights) and `holdGated`.
 
 ## Use with your framework

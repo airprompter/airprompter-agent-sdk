@@ -206,6 +206,29 @@ test("the local autoAdvance off switch: the arms' own weights, never a walk; any
   await assert.rejects(start({ autoAdvance: "sometimes" }), (error: unknown) => error instanceof AgentStartError && error.code === "invalid_options");
 });
 
+test("switching off freezes a host at the step it serves: walked to step 2, off, plan time and a clear pass, it stays at 2", async () => {
+  const { plane, clock, start, promoteGated, step } = fixture();
+  promoteGated();
+  const ap = await start();
+  try {
+    clock.ms = T0 + 4.5 * H;
+    plane.setHolds([{ experimentId: "exp_a", atStepIndex: 3 }]);
+    await ap.syncNow();
+    assert.equal(step(ap), 2);
+    ap.setAutoAdvance("off");
+    clock.ms = T0 + 9 * H;
+    await ap.syncNow();
+    assert.equal(step(ap), 2, "never dropped back, never walked on");
+    assert.equal(ap.status().ramps[0]!.nextStepAt, null);
+    ap.setAutoAdvance("on");
+    await ap.syncNow();
+    assert.equal(step(ap), 3, "on again: it walks from there");
+    assert.throws(() => ap.setAutoAdvance("sometimes" as "on"), (error: unknown) => error instanceof AgentStartError && error.code === "invalid_options");
+  } finally {
+    await ap.stop();
+  }
+});
+
 test("the experiment's autoAdvance false is not walked either, and a plan that is not hold-gated walks on the clock as before", async () => {
   const { clock, start, promoteGated, step } = fixture();
   promoteGated({ autoAdvance: false, holdGated: true });

@@ -154,9 +154,15 @@ def time_index(plan, at_ms):
 def held_step(experiment, now, reads, local, lease_seconds, last_steps):
     plan = experiment.get("ramp")
     own = [arm["weightBps"] for arm in experiment["arms"]]
-    if not plan or local == "off" or experiment.get("autoAdvance") is False:
+    if not plan or experiment.get("autoAdvance") is False:
         return {"step": -1, "weightBps": own}
     now_ms = instant(now)
+    if local == "off":
+        # Frozen at the step this host last served; the signed weights when it never served one.
+        if experiment["experimentId"] not in last_steps:
+            return {"step": -1, "weightBps": own}
+        frozen = min(last_steps[experiment["experimentId"]], len(plan) - 1)
+        return {"step": frozen, "weightBps": list(plan[frozen]["weightBps"])} if instant(plan[frozen]["notBefore"]) <= now_ms else {"step": -1, "weightBps": own}
     walked = time_index(plan, now_ms)
     if not experiment.get("holdGated"):
         return {"step": walked, "weightBps": list(plan[walked]["weightBps"]) if walked >= 0 else own}
@@ -211,7 +217,9 @@ hold_inputs = [
     ("the newest carrier decides: a fresh datastore record over an older pointer read", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T09:00:00Z", ("exp_a", 1)), read("datastore", "2026-09-14T09:45:00Z", ("exp_a", 3))], {}),
     ("pointer_hold: a hold keeps the host serving its current step past later boundaries", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 1))], {}),
     ("pointer_hold: no pointer field moves a host past the signed plan", "2026-09-14T10:00:00Z", "on", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 7))], {}),
-    ("local autoAdvance off: the arms' own weights, the plan never walked", "2026-09-14T10:00:00Z", "off", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 3))], {}),
+    ("local autoAdvance off, never served a step: the signed arm weights", "2026-09-14T10:00:00Z", "off", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 3))], {}),
+    ("walked to step 2, local autoAdvance off, plan time and a clear pass: stays at 2", "2026-09-14T10:00:00Z", "off", [GATED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 3))], {"exp_a": 2}),
+    ("a timed plan walked to step 1, local autoAdvance off: stays at 1 past later boundaries", "2026-09-14T10:00:00Z", "off", [TIMED], [], {"exp_a": 1}),
     ("the experiment's autoAdvance false: the arms' own weights", "2026-09-14T10:00:00Z", "on", [NOT_WALKED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 3))], {}),
     ("a one-step plan, held at 0: its one step", "2026-09-14T10:00:00Z", "on", [ONE_STEP], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 0))], {}),
     ("a plan capped below 10000: cleared past its end, it stops at its last step", "2026-09-14T10:00:00Z", "on", [CAPPED], [read("pointer", "2026-09-14T09:30:00Z", ("exp_a", 7))], {}),

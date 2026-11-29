@@ -160,7 +160,7 @@ class ReleaseResolver:
         standing_directives: Optional[tuple[int, Sequence[Mapping[str, Any]]]] = None,
         tags: Optional[Callable[[], Mapping[str,str]]] = None,
         hold_observation: Optional[Callable[[], Optional[HoldObservation]]] = None,
-        auto_advance: str = "on",
+        auto_advance: "str | Callable[[], str]" = "on",
         ramp_steps: Optional[dict[str, int]] = None,
     ):
         self._tags = tags or (lambda: {})
@@ -230,7 +230,7 @@ class ReleaseResolver:
         per slot, at its first place, so a clear or a re-hold changes the next run, never one in flight."""
         memory = self._ramp_steps
         experiment_id = experiment.get("experimentId")
-        step = held_ramp_step(experiment=experiment, now_ms=self._now_ms(), observation=self._hold_observation(), auto_advance=self._auto_advance, last_index=memory.get(experiment_id) if memory is not None else None)
+        step = held_ramp_step(experiment=experiment, now_ms=self._now_ms(), observation=self._hold_observation(), auto_advance=self._auto_advance() if callable(self._auto_advance) else self._auto_advance, last_index=memory.get(experiment_id) if memory is not None else None)
         if memory is not None and step.index is not None:
             memory[experiment_id] = step.index
         return step

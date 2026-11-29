@@ -23,7 +23,8 @@ from typing import Any, Literal, Mapping, Optional, Sequence
 from .._util import instant
 from .types import HoldObservation, RolloutHold
 
-#: The local switch (``auto_advance`` at start): ``"off"`` never walks a plan inside a generation. Default ``"on"``.
+#: The local switch (``auto_advance``): ``"off"`` freezes each experiment at the step this process last served for it (the
+#: signed arm weights when it never served one) and never walks further. Default ``"on"``.
 AutoAdvance = Literal["on", "off"]
 
 #: The highest plan index a hold can name: plans have at most eight steps.
@@ -98,14 +99,15 @@ class HeldRampStep:
     #: The plan step served; -1 when the arms' own weights serve (no plan, the plan not walked, or before its first step).
     step: int
     weight_bps: list[int]
-    #: A hold-gated experiment's computed index, for "stay on the last computed step"; None otherwise.
+    #: The plan index computed (a walked or hold-gated plan, or a frozen one), for "stay on the last computed step"; None otherwise.
     index: Optional[int]
 
 
 def held_ramp_step(*, experiment: Mapping[str, Any], now_ms: float, observation: Optional[HoldObservation], auto_advance: str, last_index: Optional[int]) -> HeldRampStep:
     """One experiment's step on this host (assignment-hash.md › Rollout holds):
 
-    - local ``"off"``, or the experiment's ``autoAdvance: false``: the arms' own weights, the plan never walked;
+    - the experiment's ``autoAdvance: false``: the arms' own weights, the plan never walked;
+    - local ``"off"``: frozen at the step last computed (``last_index``); the arms' own weights when there is none;
     - not hold-gated: the plan walked on the clock, as before 4.2.0;
     - hold-gated: ``live_ramp_step`` at the newest read's time and its entry for this experiment. No usable read (none
       yet, or one stamped after ``now_ms``), or a read with no entry for it: the step last computed (``last_index``), else
@@ -114,21 +116,27 @@ def held_ramp_step(*, experiment: Mapping[str, Any], now_ms: float, observation:
     A step whose ``notBefore`` is still ahead serves the arms' own weights."""
     own = [int(arm["weightBps"]) for arm in experiment["arms"]]
     plan = experiment.get("ramp")
-    if not plan or auto_advance == "off" or experiment.get("autoAdvance") is False:
+    if not plan or experiment.get("autoAdvance") is False:
         return HeldRampStep(-1, own, None)
+
+    def served(index: int) -> HeldRampStep:
+        if instant(plan[index]["notBefore"]) > now_ms:
+            return HeldRampStep(-1, own, index)
+        return HeldRampStep(index, [int(w) for w in plan[index]["weightBps"]], index)
+
+    # The switch off never drops a host below a step it was serving: it stays there, and never walks further.
+    if auto_advance == "off":
+        return HeldRampStep(-1, own, None) if last_index is None else served(max(0, min(last_index, len(plan) - 1)))
     walked = _time_index(plan, now_ms)
     if experiment.get("holdGated") is not True:
-        return HeldRampStep(walked, [int(w) for w in plan[walked]["weightBps"]] if walked >= 0 else own, None)
+        return served(walked) if walked >= 0 else HeldRampStep(-1, own, None)
     usable = observation is not None and observation.read_at_ms <= now_ms
     entry = next((hold for hold in observation.holds if hold["experimentId"] == experiment["experimentId"]), None) if usable and observation is not None else None
     if entry is not None and observation is not None:
         index = live_ramp_step(plan, at=_iso(observation.read_at_ms), at_step_index=entry["atStepIndex"])["index"]
     else:
         index = last_index if last_index is not None else 0
-    index = max(0, min(index, len(plan) - 1, max(walked, 0)))
-    if instant(plan[index]["notBefore"]) > now_ms:
-        return HeldRampStep(-1, own, index)
-    return HeldRampStep(index, [int(w) for w in plan[index]["weightBps"]], index)
+    return served(max(0, min(index, len(plan) - 1, max(walked, 0))))
 
 
 def _iso(ms: float) -> str:

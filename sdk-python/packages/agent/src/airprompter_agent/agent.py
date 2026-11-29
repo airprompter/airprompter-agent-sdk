@@ -706,9 +706,9 @@ class AirPrompterAgent:
         after that, or on another host, counts as a second run on the same arm.
         ``auto_advance`` (4.2.0, automatic dial-up): ``"on"`` (the default) walks a hold-gated plan only as far as the
         rollout hold AirPrompter clears (by a person's click or its evidence check), and any other plan on the clock.
-        ``"off"`` never walks a plan here: each experiment serves the arm weights its signed manifest states (the step
-        AirPrompter sealed, which can sit below a step a hold already cleared), so only a new generation (which waits on
-        ``unlock_required``) moves this host. A retreat (``disable``) still lands.
+        ``"off"`` never walks further: each experiment stays on the step this process last served for it, or serves the
+        arm weights its signed manifest states (the step AirPrompter sealed) when it never served one, so only a new
+        generation moves it on. ``ap.set_auto_advance()`` flips it while running; a retreat (``disable``) still lands.
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -1550,6 +1550,13 @@ class AirPrompterAgent:
             return {"effective": pin["value"], "source": "operator" if pin.get("source") == "operator" else "pinned", "manifestSaid": manifest_said}
         return {"effective": local or manifest_said or "auto", "source": "local" if local else "manifest", "manifestSaid": manifest_said}
 
+    def set_auto_advance(self, mode: str) -> None:
+        """4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now
+        and never walks further (the signed arm weights for one never served); on walks again from there."""
+        if mode not in ("on", "off"):
+            raise AgentStartError("invalid_options", f'auto_advance is "on" or "off" (got {mode!r})')
+        self._o["auto_advance"] = mode
+
     def set_apply_policy(self, value: str, *, by: Optional[str] = None) -> dict[str, Any]:
         """S4: an operator's act on this host — the one way a pinned policy loosens. ``unlock_required`` tightens the pin by
         hand; ``auto`` loosens it, and a later manifest that says ``unlock_required`` tightens it again. Logged; host-wide
@@ -1609,7 +1616,7 @@ class AirPrompterAgent:
         plan = list(experiment.get("ramp") or [])
         held = self._resolver().ramp_step(experiment)
         # The next step only when this host walks the plan at all.
-        walks = not (held.step == -1 and (experiment.get("autoAdvance") is False or self._o.get("auto_advance") == "off"))
+        walks = not (experiment.get("autoAdvance") is False or self._o.get("auto_advance") == "off")
         nxt = plan[held.step + 1] if walks and held.step + 1 < len(plan) else None
         return {
             "experimentId": experiment["experimentId"],
@@ -1656,7 +1663,7 @@ class AirPrompterAgent:
             delimiters=self._o.get("delimiters"),
             standing_directives=self._standing_directives,
             hold_observation=lambda: self._hold_observation,
-            auto_advance=self._o.get("auto_advance") or "on",
+            auto_advance=lambda: self._o.get("auto_advance") or "on",
             ramp_steps=self._ramp_steps,
         )
         self._resolver_for = (release, self._standing_directives, resolver)

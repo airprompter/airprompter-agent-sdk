@@ -121,10 +121,12 @@ cases.
 
 **Step selection, per experiment, on each host:**
 
-1. The local switch is `off`, or the experiment's `autoAdvance` is `false`:
-   the arms' own weights. The plan is not walked.
-2. Not `holdGated`: the plan walked on the clock (the rule above).
-3. `holdGated`: from the **newest hold read** (below):
+1. The experiment's `autoAdvance` is `false`: the arms' own weights. The
+   plan is not walked; a new generation moves the host.
+2. The local switch is `off`: the step this host last served for the
+   experiment, frozen; the arms' own weights if it never served one.
+3. Not `holdGated`: the plan walked on the clock (the rule above).
+4. `holdGated`: from the **newest hold read** (below):
    * no usable read (none yet, or one stamped after the host's now), or a
      read with no entry for this experiment: the step this host last
      computed for it, else step 0;
@@ -176,9 +178,10 @@ still reaches a run in flight (rule 2 of the run session).
 
 **The local switch.** A customer can turn automatic walking off in their
 own code (`autoAdvance: "off"`, Python `auto_advance="off"`); the default
-is `"on"`. Off, every experiment serves the arm weights its signed
-manifest states, so only a new generation, which waits on
-`unlock_required`, moves the host.
+is `"on"`, and a host may flip it while running. Off, each experiment
+stays on the step the host last served for it and never walks further;
+one it never served serves the arm weights its signed manifest states.
+The switch never drops a host below a step it was already serving.
 
 `vectors/ramp.json › holds` holds the selection cases: a hold at 0 past
 its boundary, a read before the boundary, a tick that never ran, two

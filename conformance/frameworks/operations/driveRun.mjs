@@ -7,7 +7,7 @@
 //
 //   $ node harness.mjs --adapter adapters/agent-sdk.mjs --only frameworks
 //
-// `driveRun({ fixture, bundle, agent })` → `{ placements, calls, runRefs, rows, steps, runCounters, log, state }`.
+// `driveRun({ fixture, bundle, agent, package?, packages, home? })` → `{ placements, calls, runRefs, rows, steps, runCounters, log, state }`.
 
 import { parseRunRef, runRefKeyFrom } from "../../reference.mjs";
 import { newSealer } from "../release.mjs";
@@ -53,7 +53,9 @@ export default {
       const pkg = helpers.FRAMEWORK_PACKAGES[fixture.framework]?.[fixture.language];
       // Every package the fixture was recorded with: the framework's own, and the others it lists.
       const pinned = { ...(pkg ? { [pkg]: fixture.frameworkVersion } : {}), ...(fixture.packages ?? {}) };
-      const answer = await adapter.call("driveRun", { fixture, bundle, agent: { ...FIXTURE_AGENT, rootPublicJwk: sealer.rootPublicJwk }, ...(pkg ? { package: pkg } : {}), packages: Object.keys(pinned) });
+      // An integration (FRAMEWORK_HOMES) runs from its own folder, on the SDK its package pins.
+      const home = helpers.FRAMEWORK_HOMES?.[fixture.framework];
+      const answer = await adapter.call("driveRun", { fixture, bundle, agent: { ...FIXTURE_AGENT, rootPublicJwk: sealer.rootPublicJwk }, ...(pkg ? { package: pkg } : {}), packages: Object.keys(pinned), ...(home ? { home } : {}) });
       if (answer.error) {
         fail(label, `driveRun refused: ${answer.error.reason} ${answer.error.message ?? ""}`.trim());
         continue;

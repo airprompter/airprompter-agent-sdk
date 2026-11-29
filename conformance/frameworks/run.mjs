@@ -69,6 +69,23 @@ export const FRAMEWORK_TRAITS = {
   "openai-agents": { stream: true, map: true, state: true },
   mastra: { stream: true, map: true, state: true },
   "pydantic-ai": { stream: true, map: true, state: true },
+  // A no-code step (AIR-2559): the model runs in the platform's own AI step, so Get prompt renders outside any run and
+  // Report run is the run's one count. `steps` is the platform-neutral core (`/frameworks/steps`); Zapier and n8n are
+  // the integrations built on it, each on the SDK version its own package pins (FRAMEWORK_HOMES).
+  steps: { stream: false, map: false, state: false, step: true },
+  zapier: { stream: false, map: false, state: false, step: true },
+  n8n: { stream: false, map: false, state: false, step: true },
+};
+
+/**
+ * Frameworks that are packages of this repository with their own install, not the SDK's subpaths: an integration
+ * under `integrations/`. Its driver loads the integration as its platform does, from that folder, and the SDK the
+ * integration pins resolves from the folder's own node_modules (never this repository's build). Its pins come from its
+ * own lockfile, so neither `pins.mjs` nor the weekly latest run reads them.
+ */
+export const FRAMEWORK_HOMES = {
+  zapier: "integrations/zapier",
+  n8n: "integrations/n8n",
 };
 
 /**
@@ -87,6 +104,8 @@ export const FRAMEWORK_PACKAGES = {
   "openai-agents": { ts: "@openai/agents", py: "openai-agents" },
   mastra: { ts: "@mastra/core" },
   "pydantic-ai": { py: "pydantic-ai" },
+  zapier: { ts: "zapier-platform-core" },
+  n8n: { ts: "n8n-workflow" },
 };
 
 /**
@@ -99,14 +118,17 @@ export const FRAMEWORK_COMPANIONS = {
 };
 
 const NAMED = (...names) => (framework) => names.includes(framework);
-const ADAPTER = (framework) => !FRAMEWORK_TRAITS[framework].sdk;
+const ADAPTER = (framework) => !FRAMEWORK_TRAITS[framework].sdk && !FRAMEWORK_TRAITS[framework].step;
+const STEP = (framework) => FRAMEWORK_TRAITS[framework].step === true;
 export const REQUIRED_KINDS = {
   "tool-loop": ADAPTER,
   streaming: (framework) => FRAMEWORK_TRAITS[framework].stream,
   "stream-escape": NAMED("openai-agents"),
   handoff: NAMED("openai", "anthropic", "ai-sdk", "langchain", "langgraph", "openai-agents", "mastra", "pydantic-ai"),
   "node-map": NAMED("langchain", "langgraph", "openai-agents", "mastra", "pydantic-ai"),
-  passthrough: ADAPTER,
+  // A step has no caller's prompt to pass through: the same reasons surface as the step's own error, and the fixture
+  // proves the placement Get prompt serves beside them.
+  passthrough: (framework) => ADAPTER(framework) || STEP(framework),
   interrupted: NAMED("langchain", "langgraph", "pydantic-ai", "openai-agents", "mastra"),
   model: ADAPTER,
   "late-tag": NAMED("langchain", "langgraph", "openai-agents", "pydantic-ai", "mastra", "ai-sdk"),
@@ -122,6 +144,11 @@ export const REQUIRED_KINDS = {
   // Per language, on the SDK's own run API (the `agent` folder).
   "two-store": (framework) => FRAMEWORK_TRAITS[framework].sdk === true,
   "split-invocation": (framework) => FRAMEWORK_TRAITS[framework].sdk === true,
+  // AIR-2559, a no-code step: Report run is the run's one count (Get prompt writes no row); feedback rides on the run
+  // reference Get prompt minted; and the client verifies against the root it pins, read from its root URL.
+  "report-run": STEP,
+  feedback: STEP,
+  "root-pin": STEP,
 };
 
 const every = (framework, reason) => Object.fromEntries(Object.keys(REQUIRED_KINDS).filter((kind) => REQUIRED_KINDS[kind](framework)).map((kind) => [kind, reason]));
@@ -137,9 +164,10 @@ export const EXEMPTIONS = {
 };
 
 /**
- * The framework adapters each SDK ships: a module in `frameworks/` that is not the contract (and not `steps`, the
- * no-code core, whose drivers (with Zapier's and n8n's) the owner deferred from AIR-2233 to their own ticket, nor a
- * `_`-named shared helper). Each owes its kinds whether or not a fixture folder exists.
+ * The framework adapters each SDK ships: a module in `frameworks/` that is not the contract (nor a `_`-named shared
+ * helper), a folder there with an `index.ts` or `__init__.py` (the `steps` core), and every integration under
+ * `integrations/`.
+ * Each owes its kinds whether or not a fixture folder exists.
  */
 export function shippedAdapters(root = repo) {
   const out = [];
@@ -148,8 +176,18 @@ export function shippedAdapters(root = repo) {
   // Each SDK's own run API owes the per-language kinds.
   if (existsSync(ts)) out.push({ framework: "agent", language: "ts" });
   if (existsSync(py)) out.push({ framework: "agent", language: "py" });
-  if (existsSync(ts)) for (const file of readdirSync(ts)) if (file.endsWith(".ts") && file !== "contract.ts" && !file.startsWith("_")) out.push({ framework: file.slice(0, -3), language: "ts" });
-  if (existsSync(py)) for (const file of readdirSync(py)) if (file.endsWith(".py") && !["__init__.py", "contract.py"].includes(file) && !file.startsWith("_")) out.push({ framework: file.slice(0, -3).replaceAll("_", "-"), language: "py" });
+  if (existsSync(ts)) for (const file of readdirSync(ts)) {
+    if (file.endsWith(".ts") && file !== "contract.ts" && !file.startsWith("_")) out.push({ framework: file.slice(0, -3), language: "ts" });
+    else if (!file.startsWith("_") && existsSync(join(ts, file, "index.ts"))) out.push({ framework: file, language: "ts" });
+  }
+  // The integrations are TypeScript packages of their own (Python's follow the core in AIR-2406).
+  const integrations = join(root, "integrations");
+  if (existsSync(integrations)) for (const dir of readdirSync(integrations)) if (existsSync(join(integrations, dir, "package.json"))) out.push({ framework: dir, language: "ts" });
+  if (existsSync(py)) for (const file of readdirSync(py)) {
+    if (file.endsWith(".py") && !["__init__.py", "contract.py"].includes(file) && !file.startsWith("_")) out.push({ framework: file.slice(0, -3).replaceAll("_", "-"), language: "py" });
+    // A package there (AIR-2406's Steps core) owes its kinds the day it lands, like the TypeScript folder.
+    else if (!file.startsWith("_") && existsSync(join(py, file, "__init__.py"))) out.push({ framework: file.replaceAll("_", "-"), language: "py" });
+  }
   return out;
 }
 
@@ -300,6 +338,7 @@ export async function runSection(name, ctx) {
       EXEMPTIONS: options.exemptions ?? EXEMPTIONS,
       FIXTURES_DIR: fixturesDir,
       FRAMEWORK_PACKAGES,
+      FRAMEWORK_HOMES,
       VECTORS_DIR: options.vectorsDir ?? VECTORS_DIR,
     },
   });

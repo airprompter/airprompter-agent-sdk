@@ -138,15 +138,22 @@ jobs:
       # AIR-2233: the framework sections validate fixtures and vectors with the runner's own deps.
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: conformance
+      # AIR-2559: the Zapier and n8n fixtures run each integration, compiled, on the SDK its own package pins.
+      - name: The integrations the framework fixtures drive, installed and compiled
+        shell: bash
+        run: |
+          (cd integrations/zapier && npm ci --ignore-scripts --no-audit --no-fund && npx tsc -p tsconfig.json)
+          (cd integrations/n8n && npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps && npx tsc -p tsconfig.json)
       - name: The built packages pass the conformance harness through the published adapter contract (S14), the run-session vectors and the framework fixtures (AIR-2233)
         run: node harness.mjs --adapter adapters/agent-sdk.mjs
         working-directory: conformance
 
   frameworks:
     # AIR-2233: every framework adapter and the run session, both languages, on every PR (not only when a package
-    # changed): the run-session vectors held to their recorded rows, each framework's fixtures on the version they were
-    # recorded from, TypeScript's report compared with Python's, and the host's own HTTP client (a userland undici as
-    # the global dispatcher, as n8n installs) carrying the telemetry upload.
+    # changed), the Steps core and the Zapier and n8n integrations included (AIR-2559): the run-session vectors held to
+    # their recorded rows, each framework's fixtures on the version they were recorded from, TypeScript's report
+    # compared with Python's, and the host's own HTTP client (a userland undici as the global dispatcher, as n8n
+    # installs) carrying the telemetry upload.
     name: Framework conformance (TypeScript and Python)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -164,6 +171,11 @@ jobs:
         working-directory: sdk-typescript
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: conformance
+      # AIR-2559: the Steps core's, Zapier's and n8n's fixtures; each integration runs compiled, on the SDK it pins.
+      - name: The integrations the framework fixtures drive, installed and compiled
+        run: |
+          (cd integrations/zapier && npm ci --ignore-scripts --no-audit --no-fund && npx tsc -p tsconfig.json)
+          (cd integrations/n8n && npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps && npx tsc -p tsconfig.json)
       - run: python tools/install_dev.py
         working-directory: sdk-python
       - name: Install the frameworks the Python fixtures were recorded from

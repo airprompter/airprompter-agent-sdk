@@ -1,0 +1,105 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.82.0",
+  "packages": {
+    "@mastra/core": "1.82.0",
+    "zod": "4.6.7"
+  },
+  "kind": "settings",
+  "note": "The release's sealed inference reaches the model in Mastra's own setting names, exactly, over the caller's own temperature (a model that is not one of OpenAI's reasoning models, for which Mastra drops temperature and topP itself).",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-4.1",
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 800,
+          "topPBps": 9000,
+          "stopSequences": [
+            "END"
+          ]
+        }
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "agents": [
+      {
+        "id": "support",
+        "model": "gpt-4.1"
+      }
+    ],
+    "requests": [
+      {
+        "modelSettings": {
+          "temperature": 1
+        }
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-4.1",
+        "settings": {
+          "temperature": 0.2,
+          "topP": 0.9,
+          "maxOutputTokens": 800,
+          "stopSequences": [
+            "END"
+          ]
+        }
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "model": "gpt-4.1",
+        "versionId": "ver_a",
+        "count": 1,
+        "status": "ok"
+      }
+    ],
+    "events": {
+      "adapter_inference_overridden": {
+        "count": 1,
+        "fields": {
+          "adapter": "mastra",
+          "parameters": [
+            "temperature"
+          ]
+        }
+      }
+    }
+  }
+}

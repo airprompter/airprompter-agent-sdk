@@ -62,6 +62,7 @@ const ADAPTERS = {
   anthropic: ["@anthropic-ai/sdk"],
   "ai-sdk": ["ai", "@ai-sdk/*"],
   langchain: ["langchain", "langchain/*", "@langchain/*", "zod"],
+  mastra: ["@mastra/*"],
 };
 /** Rule 2: no layer below the adapters imports any of these. */
 const FRAMEWORK_PACKAGES = ["openai", "openai/*", "@anthropic-ai/*", "ai", "ai/*", "@ai-sdk/*", "langchain", "langchain/*", "@langchain/*", "@openai/agents", "@openai/agents*", "@mastra/*"];

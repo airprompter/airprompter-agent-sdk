@@ -409,6 +409,20 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "AirPrompterMiddlewareOptions",
     ],
   },
+  "@airprompter/agent-sdk/frameworks/mastra": {
+    values: [
+      "REQUEST_CONTEXT_KEYS",
+      "airprompterProcessor",
+    ],
+    types: [
+      "MastraHookArgs",
+      "MastraModelLike",
+      "MastraProcessor",
+      "MastraProcessorOptions",
+      "MastraSystemMessage",
+      "RequestContextLike",
+    ],
+  },
   "@airprompter/agent-otel/exporter": {
     values: [
       "OTLP_SCOPE_NAME",

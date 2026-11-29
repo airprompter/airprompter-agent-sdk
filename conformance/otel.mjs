@@ -18,7 +18,7 @@ const attr = (key, value) =>
   typeof value === "boolean" ? { key, value: { boolValue: value } } : typeof value === "number" ? (Number.isInteger(value) ? { key, value: { intValue: String(value) } } : { key, value: { doubleValue: value } }) : { key, value: { stringValue: String(value) } };
 
 function windowAttrs(row) {
-  const attrs = [attr("gen_ai.request.model", row.model), attr("airprompter.prompt.tag", row.tag), attr("airprompter.prompt.version", row.versionId), attr("airprompter.prompt.arm", row.arm), attr("airprompter.status", row.status), attr("airprompter.usage.source", row.usageSource)];
+  const attrs = [attr("gen_ai.request.model", row.model), attr("airprompter.prompt.tag", row.tag), attr("airprompter.prompt.version", row.versionId), attr("airprompter.prompt.arm", row.arm), attr("airprompter.status", row.status), attr("airprompter.usage.source", row.usageSource), attr("airprompter.tools.reported", row.toolsReported)];
   if (row.errorClass) attrs.push(attr("error.type", row.errorClass));
   return attrs;
 }

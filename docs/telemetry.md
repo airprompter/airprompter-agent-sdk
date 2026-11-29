@@ -169,6 +169,7 @@ without the format:
 | `tokens.input` / `.cachedInput` / `.output` | sum `airprompter.tokens` by `gen_ai.token.type` = `input` / `cached_input` / `output` | `input` is uncached; OpenAI's `cached_tokens` are split out |
 | `errorClass` | attribute `error.type` | one of the fixed error classes; absent on `ok` |
 | `status`, `usageSource` | attributes `airprompter.status`, `airprompter.usage.source` | `reported` / `estimated` / `unavailable` |
+| `toolsReported` | attribute `airprompter.tools.reported` (boolean) | part of the window key, so two rows of one minute that differ only here export two series |
 | `checks.passed` / `checks.failed` | sum `airprompter.checks` by `airprompter.check.outcome` | declared output checks (`checks.md`) |
 | `outcomes.<signal>.{n,sum}` (`sumSq` is not exported) | sums `airprompter.feedback.count` (monotonic) and `airprompter.feedback.sum` (not) by `airprompter.feedback.signal` | the declared catalogue; a rate is sum / count; `goldenPass` from a golden-set run |
 | `tag`, `versionId`, `arm` | attributes `airprompter.prompt.tag`, `.version`, `.arm` | the arm is `none` outside a rollout |

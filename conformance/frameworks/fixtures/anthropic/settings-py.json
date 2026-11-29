@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "2.14.0",
   "kind": "settings",
-  "note": "The release's sealed inference reaches the call in the provider's own key names, exactly: the same sealed block as settings-ts.json. anthropic 2.14 takes no `temperature` keyword (AIR-2558), so the sealed temperature is left off with one adapter_inference_unsupported log naming it, and the rest of the placement goes out. Neither sampling setting is sent: top_p is withheld beside the sealed temperature, which the client refuses. Unlike the TypeScript case, the caller writes no temperature of its own: 2.14 would refuse the caller's keyword, which stays the caller's.",
+  "note": "The release's sealed inference reaches the call in the provider's own key names, exactly: the same sealed block as settings-ts.json. anthropic 2.14 takes no `temperature` keyword (AIR-2558), so the sealed temperature is left off and the rest of the placement goes out. Neither sampling setting is sent: top_p is withheld beside the sealed temperature, which the client refuses. One adapter_inference_unsupported log names both, with their reasons (AIR-2567: slot mode logs every setting it leaves off). Unlike the TypeScript case, the caller writes no temperature of its own: 2.14 would refuse the caller's keyword, which stays the caller's.",
   "release": {
     "slots": [
       {
@@ -97,6 +97,10 @@
             {
               "setting": "temperatureMilli",
               "reason": "client"
+            },
+            {
+              "setting": "topPBps",
+              "reason": "one_sampling_parameter"
             }
           ]
         }

@@ -418,8 +418,16 @@ What every adapter does, the same as in TypeScript:
   / `stop_sequences`, the reasoning effort); a value the call site set differently is replaced and logged
   (`adapter_inference_overridden`), a setting the call cannot carry is reported, not sent
   (`adapter_inference_unsupported`). On the `openai` and `anthropic` clients that includes a keyword the installed
-  release no longer takes (`anthropic` 2.14 dropped `temperature` and `top_p`): it is left off with reason `client`,
-  logged once per slot, method and model, and the call goes out. Whether a model takes a value is the provider's answer.
+  release no longer takes (`anthropic` 2.14 dropped `temperature` and `top_p`), and on `anthropic`, every sampling
+  setting when the client sends API version `2026-10-21` or later (2.14's default, or an `anthropic-version` you set in
+  `default_headers` or a call's `extra_headers`): it is left off with reason `client` and the call goes out. Every
+  setting left off is logged once per slot, method and model, with its reason and the client's version
+  (`clientVersion`). `litellm_params` sends a Claude model one sampling parameter (the temperature, never `top_p`
+  beside it), unlogged: it has no logger. Whether a model takes a value is the provider's answer.
+- **Troubleshooting: a sealed setting the model refuses.** AirPrompter refuses a release whose sealed settings its
+  model is known to refuse, at seal and at promote (AIR-2564). A model its table does not know yet can still refuse
+  one, and the call fails with the provider's own error, which the SDK cannot prevent: `anthropic.BadRequestError`,
+  `openai.BadRequestError`, or LiteLLM's `UnsupportedParamsError`. Seal the version without that setting.
 - **When nothing can be served,** your own prompt and model run, untouched, and nothing is measured.
 - **One request is one run.** Inside `ap.run(...)` every call joins that run; with none open, each call is a one-call
   run that ends when the response or the stream settles. Consume a stream inside the `with` block.

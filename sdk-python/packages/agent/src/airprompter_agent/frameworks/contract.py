@@ -60,6 +60,7 @@ from airprompter_agent.runtime.adapter import (
     MappedSettings,
     Measure,
     Pending,
+    Refuses,
     StreamAccumulator,
     acquire_run,
     apply_settings,
@@ -70,6 +71,7 @@ from airprompter_agent.runtime.adapter import (
     measure_call,
     measure_call_async,
     read_field,
+    refused_at_api_version,
     settings_for,
 )
 
@@ -109,6 +111,7 @@ __all__ = [
     "Passthrough",
     "Pending",
     "Placement",
+    "Refuses",
     "RunInput",
     "RunSession",
     "StreamAccumulator",
@@ -125,5 +128,6 @@ __all__ = [
     "normalize_usage",
     "output_text_of",
     "read_field",
+    "refused_at_api_version",
     "settings_for",
 ]

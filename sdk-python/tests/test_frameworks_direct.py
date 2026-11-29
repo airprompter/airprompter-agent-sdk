@@ -265,7 +265,8 @@ def test_a_sealed_setting_the_installed_client_does_not_take_is_left_off_once_lo
             assert reply.content[0].text == "strict reply"
     assert client.sent == [{"max_tokens": 800, "model": "claude-haiku-4-5", "system": "Reply politely.", "stop_sequences": ["\n\nHuman:"], "thinking": None}] * 2, "one request per call, with the rest of the placement"
     refused = [e for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
-    assert [(e["adapter"], e["slot"], e["method"], e["settings"]) for e in refused] == [("anthropic", "support.reply", "messages.create", [{"setting": "temperatureMilli", "reason": "client"}])], "logged once, not per call"
+    every = [{"setting": "temperatureMilli", "reason": "client"}, {"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]
+    assert [(e["adapter"], e["slot"], e["method"], e["settings"]) for e in refused] == [("anthropic", "support.reply", "messages.create", every)], "every setting left off, logged once, not per call"
     aclient = StrictAsyncAnthropic()
     instrumented = instrument_anthropic(aclient, ap, slot="support.reply")
 
@@ -277,6 +278,70 @@ def test_a_sealed_setting_the_installed_client_does_not_take_is_left_off_once_lo
     assert aclient.sent == [{"max_tokens": 800, "model": "claude-haiku-4-5", "system": "Reply politely.", "stop_sequences": ["\n\nHuman:"]}]
     out = by_key(rows())
     assert [(r["status"], r["count"], r["modelCalls"]) for r in out] == [("ok", 2, 3)], "both runs recorded, every call counted"
+
+
+class VersionedAnthropic(FakeAnthropic):
+    """A client that takes any keyword, sending the ``anthropic-version`` its ``default_headers`` name, as the real one
+    merges the installed release's own with the customer's."""
+
+    user_agent = "Anthropic/Python 1.9.0"
+
+    def __init__(self, version: str):
+        super().__init__()
+        self.default_headers = {"Accept": "application/json", "anthropic-version": version}
+
+
+def test_in_slot_mode_every_sealed_setting_left_off_is_logged_once_per_slot_method_model_and_settings(state_dir):
+    # AIR-2567: shape, one_sampling_parameter and thinking drops were silent in slot mode.
+    events: list = []
+    ap, _rows = start_agent(state_dir, sealed, events)
+    anthropic = instrument_anthropic(FakeAnthropic(), ap, slot="support.reply")
+    with ap.run():
+        for _ in range(2):
+            anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
+        anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, thinking={"type": "enabled", "budget_tokens": 1024}, messages=[])
+    logged = [(e["slot"], e["method"], e["settings"]) for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
+    assert logged == [
+        ("support.reply", "messages.create", [{"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]),
+        ("support.reply", "messages.create", [{"setting": "temperatureMilli", "reason": "thinking"}, {"setting": "topPBps", "reason": "thinking"}, {"setting": "reasoningEffort", "reason": "shape"}]),
+    ], "once for the two plain calls, once for the call beside thinking"
+    assert all("clientVersion" not in e for e in events), "a client whose user agent names no version: no field"
+
+
+def test_an_anthropic_client_on_api_version_2026_10_21_or_later_gets_no_sampling_setting_logged_once(state_dir):
+    # AIR-2567 item 5: from 2026-10-21 the Messages API refuses temperature, top_p and top_k on every model.
+    events: list = []
+    ap, _rows = start_agent(state_dir, sealed, events)
+    new, old = VersionedAnthropic("2026-10-21"), VersionedAnthropic("2023-06-01")
+    on_new, on_old = instrument_anthropic(new, ap, slot="support.reply"), instrument_anthropic(old, ap, slot="support.reply")
+    with ap.run():
+        for _ in range(2):
+            on_new.messages.create(model="claude-haiku-4-5", max_tokens=100, temperature=1, messages=[])
+        on_old.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
+        # A call's own header is what that call sends.
+        on_old.messages.create(model="claude-haiku-4-5", max_tokens=100, extra_headers={"Anthropic-Version": "2027-01-05"}, messages=[])
+        on_new.messages.create(model="claude-haiku-4-5", max_tokens=100, extra_headers={"anthropic-version": "2023-06-01"}, messages=[])
+    assert [("temperature" in c, "top_p" in c, c["max_tokens"]) for c in new.calls] == [(False, False, 800), (False, False, 800), (True, False, 800)], "the caller's own temperature goes too: the version refuses it"
+    assert [(c.get("temperature"), "top_p" in c) for c in old.calls] == [(0.2, False), (None, False)]
+    logged = [(e["settings"], e.get("clientVersion")) for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
+    # top-p is withheld beside the temperature first (one_sampling_parameter), as apply_inference orders its rules.
+    refused = [{"setting": "temperatureMilli", "reason": "client"}, {"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]
+    beside = [{"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]
+    assert logged == [(refused, "1.9.0"), (beside, "1.9.0"), (refused, "1.9.0"), (beside, "1.9.0")], "once per client, slot, method, model and settings"
+
+
+def test_in_a_scope_an_api_version_that_refuses_sampling_is_logged_once_per_slot(state_dir):
+    events: list = []
+    ap, _rows = start_agent(state_dir, sealed, events)
+    client = VersionedAnthropic("2026-11-02")
+    anthropic = instrument_anthropic(client, ap)
+    for _ in range(2):
+        rendered = ap.prompt("support.reply").render()
+        with ap.attribute(rendered):
+            anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, system=rendered.text, messages=[])
+    assert [("temperature" in c, "top_p" in c) for c in client.calls] == [(False, False)] * 2
+    refused = [e["settings"] for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"] and e["settings"][0]["reason"] == "client"]
+    assert refused == [[{"setting": "temperatureMilli", "reason": "client"}]], "once; top-p is withheld beside it, logged per call as before"
 
 
 def test_in_a_scope_a_setting_the_client_refuses_is_left_off_and_logged_once_per_slot(state_dir):

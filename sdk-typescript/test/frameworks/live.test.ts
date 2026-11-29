@@ -226,8 +226,16 @@ test("AIR-2558: the real TypeScript clients send every sealed setting in the one
     ],
     "one request per call, every sealed setting on it",
   );
-  assert.deepEqual(events.filter((e) => e.event === "adapter_inference_unsupported"), []);
-  assert.deepEqual((await rows()).map((r) => [r.tag, r.count, r.status]).sort(), [["support.reply", 1, "ok"], ["support.triage", 1, "ok"]]);
+  assert.deepEqual(events.filter((e) => e.event === "adapter_inference_unsupported"), [], "the installed client sends its own default API version, which takes sampling");
+  // AIR-2567: a customer who sets API version 2026-10-21 or later gets no sampling setting sent, logged once.
+  const pinned = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2026-10-21" } }), ap, { slot: "support.reply" });
+  await ap.run({}, async () => {
+    for (let i = 0; i < 2; i += 1) await pinned.messages.create({ model: "claude-haiku-4-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] });
+  });
+  assert.deepEqual(seen.slice(2).map(({ body }) => ["temperature" in body, body.max_tokens]), [[false, 50], [false, 50]]);
+  const refused = events.filter((e) => e.event === "adapter_inference_unsupported");
+  assert.deepEqual(refused.map((e) => [e.settings, typeof e.clientVersion]), [[[{ setting: "temperatureMilli", reason: "client" }], "string"]]);
+  assert.deepEqual((await rows()).map((r) => [r.tag, r.count, r.status]).sort(), [["support.reply", 2, "ok"], ["support.triage", 1, "ok"]]);
 });
 
 test("ai: wrapLanguageModel({ middleware: airprompterMiddleware(ap, { slot }) }) with generateText and streamText over the AI SDK's own mock model; ai hands the transformed params on as the same object", async (t) => {

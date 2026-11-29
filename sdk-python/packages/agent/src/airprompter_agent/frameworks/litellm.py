@@ -95,10 +95,20 @@ def litellm_metadata(target: Union[Any, tuple[RunSession, str]], *, model: Optio
 
 def litellm_params(placement: Placement) -> dict[str, Any]:
     """The release's model and sealed settings as ``litellm.completion`` keyword arguments (OpenAI chat names); ``{}``
-    for a passthrough, so the call site's own model and settings run."""
+    for a passthrough, so the call site's own model and settings run. A Claude model (``claude-…``, ``anthropic/…``, a
+    Bedrock or Vertex Claude id) gets one sampling parameter, as the Messages API takes: the temperature, never top-p
+    beside it (the rule ``apply_settings`` reports for ``messages`` as ``one_sampling_parameter``). That drop is not
+    logged: this function is handed no logger."""
     if not isinstance(placement, Approved):
         return {}
-    return apply_settings("chat", {"model": placement.model}, placement.settings).params
+    params = apply_settings("chat", {"model": placement.model}, placement.settings).params
+    if "temperature" in params and _claude(placement.model):
+        params.pop("top_p", None)
+    return params
+
+
+def _claude(model: str) -> bool:
+    return "claude" in model.lower() or model.lower().startswith("anthropic/")
 
 
 def _metadata(kwargs: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
@@ -236,18 +246,8 @@ class AirPrompterLiteLLMCallback(_Base):
         if usage is None:
             self._ap.report(tag=slot, version_id=str(entry["versionId"]), arm=str(entry.get("arm", "none")), model=model, status="error", error_class=error_class, latency_ms=latency, usage_source="unavailable", **cohort)
             return
-        self._ap.report(
-            tag=slot,
-            version_id=str(entry["versionId"]),
-            arm=str(entry.get("arm", "none")),
-            model=model,
-            status="error" if error_class else "ok",
-            error_class=error_class,
-            latency_ms=latency,
-            tokens={"input": usage.input, "cachedInput": usage.cached_input, "output": usage.output},
-            usage_source=usage.source,
-            **cohort,
-        )
+        tokens = {"input": usage.input, "cachedInput": usage.cached_input, "output": usage.output}
+        self._ap.report(tag=slot, version_id=str(entry["versionId"]), arm=str(entry.get("arm", "none")), model=model, status="error" if error_class else "ok", error_class=error_class, latency_ms=latency, tokens=tokens, usage_source=usage.source, **cohort)
 
     @staticmethod
     def _same_model(kwargs: Mapping[str, Any], fields: Mapping[str, Any], model: str) -> bool:

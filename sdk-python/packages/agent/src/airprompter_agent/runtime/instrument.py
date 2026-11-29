@@ -18,8 +18,13 @@ placement is ``passthrough``       untouched                                    
 The release's model wins or nothing is applied: a call naming another model with no ``model_for`` declines the slot
 (slot mode) or goes out as written and unobserved (scope mode), with one ``model_unresolved`` log. A failure here never
 fails the customer's call: the request goes out as the caller wrote it. A sealed setting whose keyword the installed
-client's method does not take (read from its signature before the call, never by a second request) is left off, with
-one ``adapter_inference_unsupported`` log (reason ``client``), and the call goes out with the rest of the placement.
+client's method does not take (read from its signature before the call, never by a second request), or that the
+adapter's ``refuses`` names for this call (an Anthropic client sending API version ``2026-10-21`` or later refuses every
+sampling parameter), is left off with reason ``client``, and the call goes out with the rest of the placement. Every
+sealed setting left off, whatever the reason (``shape``, ``one_sampling_parameter``, ``thinking``, ``client``), is
+logged as ``adapter_inference_unsupported`` with ``settings: [{setting, reason}]`` and the client's package version
+(``clientVersion``, when its user agent names one): once per slot, method, model and settings in slot mode; a
+``client`` drop once per slot, method and model in scope mode, the others on each call.
 
 Example::
 
@@ -33,12 +38,13 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import threading
-from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
+import re
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol, Sequence
 
 from .adapt import acquire_run, begin_measure, choose_model
 from .attribution import Attribution
 from .events import ADAPTER_EVENTS
-from .inference import AppliedInference, apply_inference
+from .inference import accepted_without, apply_inference
 from .observe import classify_error
 from .proxy import ClientMethod, Pending, is_async, proxy_client, tap_result
 from .run import AgentRuntime, Approved, RunSession
@@ -48,6 +54,10 @@ from .run import AgentRuntime, Approved, RunSession
 #: also leaves off what the installed client cannot take: a setting an ``apply`` writes itself is replaced by the
 #: release's.
 ApplyPlacement = Callable[[Mapping[str, Any], Approved, str], dict[str, Any]]
+
+#: The keywords the client refuses for this call beyond its method's signature, from the client and the call's keyword
+#: arguments: the Anthropic adapter's API-version rule. Never raises into the call: a failure refuses nothing.
+Refuses = Callable[[Any, Mapping[str, Any]], Iterable[str]]
 
 
 class InstrumentRuntime(AgentRuntime, Protocol):
@@ -93,16 +103,27 @@ def _accepted_keywords(method: Callable[..., Any]) -> Optional[frozenset[str]]:
     return frozenset(p.name for p in parameters if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY))
 
 
+def _client_version(client: Any) -> Optional[str]:
+    """The client package's version from its user agent (``Anthropic/Python 2.14.0``, ``OpenAI/Python 3.60.0``), or None."""
+    try:
+        agent = getattr(client, "user_agent", None)
+    except Exception:  # noqa: BLE001
+        return None
+    found = re.search(r"(\d+\.\d+\S*)$", agent) if isinstance(agent, str) else None
+    return found.group(1) if found else None
+
+
 def _model_of(params: Any) -> Optional[str]:
     model = params.get("model") if isinstance(params, Mapping) else None
     return model if isinstance(model, str) else None
 
 
-def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
+def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None, refuses: Optional[Refuses] = None) -> Any:
     """``client`` with its model calls placed and measured per the table above. Instrumenting twice is once: the first slot stays."""
     said: set[tuple[Any, ...]] = set()
     lock = threading.Lock()
     accepted: dict[str, Optional[frozenset[str]]] = {}
+    client_version = _client_version(client)
 
     def log(event: str, **fields: Any) -> None:
         # A customer logger that raises never reaches the call.
@@ -126,12 +147,21 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             accepted[name] = _accepted_keywords(original)
         return accepted[name]
 
-    def say_refused(applied: AppliedInference, name: str, tag: Optional[str], model: str) -> None:
-        """One log per slot, method, model and settings for the sealed settings the client cannot take: every later
-        call would say the same."""
-        refused = [entry for entry in applied.unsupported if entry["reason"] == "client"]
-        if refused:
-            once(ADAPTER_EVENTS["inference_unsupported"], key=(tag, name, model, tuple(entry["setting"] for entry in refused)), slot=tag, method=name, settings=refused)
+    def accepted_for(original: Callable[..., Any], name: str, kind: str, kwargs: Mapping[str, Any]) -> Optional[frozenset[str]]:
+        """What this call's client takes: its method's keywords, less what the adapter's ``refuses`` names."""
+        refused: Iterable[str] = ()
+        if refuses is not None:
+            try:
+                refused = tuple(refuses(client, kwargs))
+            except Exception:  # noqa: BLE001 — a rule that fails refuses nothing
+                refused = ()
+        return accepted_without(accepted_by(original, name), refused, kind, kwargs)
+
+    def say_unsupported(entries: list, name: str, tag: Optional[str], model: str) -> None:
+        """One log per slot, method, model and settings for the sealed settings left off: every later call would say the same."""
+        if entries:
+            version = {"clientVersion": client_version} if client_version else {}
+            once(ADAPTER_EVENTS["inference_unsupported"], key=(tag, name, model, tuple((entry["setting"], entry["reason"]) for entry in entries)), slot=tag, method=name, settings=entries, **version)
 
     def model_from(release_model_id: str, kwargs: Mapping[str, Any]) -> Optional[str]:
         """The release's model for this call, or None when it runs elsewhere and nothing maps it."""
@@ -150,8 +180,8 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                 run.decline(slot, "model_unresolved")  # type: ignore[arg-type]
                 return None
             params = apply(kwargs, dataclasses.replace(placement, model=model, settings={}), method.kind)
-            applied = apply_inference(method.kind, params, placement.settings or {}, accepted_by(original, name))
-            say_refused(applied, name, slot, placement.model)
+            applied = apply_inference(method.kind, params, placement.settings or {}, accepted_for(original, name, method.kind, kwargs))
+            say_unsupported(applied.unsupported, name, slot, placement.model)
             return applied.params, placement.model
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["placement_failed"], slot=slot, method=name, reason=str(error))
@@ -253,13 +283,13 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                     unresolved = True
                     once(ADAPTER_EVENTS["model_unresolved"], slot=attribution.tag, method=name, model=attribution.model)
                 else:
-                    applied = apply_inference(method.kind, {**kwargs, "model": model}, attribution.inference or {}, accepted_by(original, name))
+                    applied = apply_inference(method.kind, {**kwargs, "model": model}, attribution.inference or {}, accepted_for(original, name, method.kind, kwargs))
                     if applied.overridden:
                         log(ADAPTER_EVENTS["inference_overridden"], slot=attribution.tag, method=name, parameters=applied.overridden)
                     skipped = [entry for entry in applied.unsupported if entry["reason"] != "client"]
                     if skipped:
-                        log(ADAPTER_EVENTS["inference_unsupported"], slot=attribution.tag, method=name, settings=skipped)
-                    say_refused(applied, name, attribution.tag, attribution.model)
+                        log(ADAPTER_EVENTS["inference_unsupported"], slot=attribution.tag, method=name, settings=skipped, **({"clientVersion": client_version} if client_version else {}))
+                    say_unsupported([entry for entry in applied.unsupported if entry["reason"] == "client"], name, attribution.tag, attribution.model)
                     kwargs = applied.params
             except Exception as error:  # noqa: BLE001
                 log(ADAPTER_EVENTS["placement_failed"], slot=attribution.tag, method=name, reason=str(error))
@@ -292,4 +322,4 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
     return proxy_client(client, methods, intercept)
 
 
-__all__ = ["ApplyPlacement", "InstrumentRuntime", "instrument_client"]
+__all__ = ["ApplyPlacement", "InstrumentRuntime", "Refuses", "instrument_client"]

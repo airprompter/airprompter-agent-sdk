@@ -146,6 +146,15 @@ def test_litellm_params_are_the_release_model_and_settings():
     assert litellm_params(Passthrough(slot="s", reason="no_slot")) == {}
 
 
+def test_litellm_params_send_a_claude_model_one_sampling_parameter():
+    # AIR-2567: the Messages API takes temperature or top_p, not both; an OpenAI model takes both.
+    both = {"temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800}
+    for model in ("claude-haiku-4-5", "anthropic/claude-sonnet-4-5", "bedrock/us.anthropic.claude-haiku-4-5-v1:0", "vertex_ai/claude-opus-4-1", "anthropic/my-alias"):
+        assert litellm_params(Approved(slot="s", instructions="x", model=model, settings=both)) == {"model": model, "temperature": 0.2, "max_completion_tokens": 800}, model
+    assert litellm_params(Approved(slot="s", instructions="x", model="claude-haiku-4-5", settings={"topPBps": 9000})) == {"model": "claude-haiku-4-5", "top_p": 0.9}, "top-p alone is one"
+    assert litellm_params(Approved(slot="s", instructions="x", model="gpt-5", settings=both)) == {"model": "gpt-5", "temperature": 0.2, "top_p": 0.9, "max_completion_tokens": 800}
+
+
 def _success(callback, metadata, model="gpt-5"):
     start = dt.datetime(2026, 9, 12, 14, 3, 10)
     callback.log_success_event({"model": model, "litellm_params": {"metadata": metadata}}, {"usage": {"prompt_tokens": 3, "completion_tokens": 2}}, start, start + dt.timedelta(milliseconds=5))

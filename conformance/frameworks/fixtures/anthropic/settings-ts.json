@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "0.129.0",
   "kind": "settings",
-  "note": "The release's sealed inference reaches the call in the provider's own key names, exactly, over the caller's own temperature (Anthropic takes temperature, not top_p beside it).",
+  "note": "The release's sealed inference reaches the call in the provider's own key names, exactly, over the caller's own temperature (Anthropic takes temperature, not top_p beside it). The top_p left off is logged once as adapter_inference_unsupported (AIR-2567: slot mode logs every setting it leaves off).",
   "release": {
     "slots": [
       {
@@ -89,6 +89,22 @@
         "count": 1,
         "status": "ok"
       }
-    ]
+    ],
+    "events": {
+      "adapter_inference_unsupported": {
+        "count": 1,
+        "fields": {
+          "adapter": "anthropic",
+          "slot": "support.reply",
+          "method": "messages.create",
+          "settings": [
+            {
+              "setting": "topPBps",
+              "reason": "one_sampling_parameter"
+            }
+          ]
+        }
+      }
+    }
   }
 }

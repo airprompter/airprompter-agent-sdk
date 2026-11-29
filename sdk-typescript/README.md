@@ -431,9 +431,18 @@ What every adapter does:
   (`adapter_inference_overridden`), never failed; a setting the call cannot
   carry is reported, not sent (`adapter_inference_unsupported`: a stop
   sequence on Responses, a reasoning effort on Messages, top-p beside
-  temperature or either beside `thinking` on Messages). On Messages the
-  approved text replaces `system` whole, so your own `system` blocks and their
-  `cache_control` do not go out.
+  temperature or either beside `thinking` on Messages, and on Messages every
+  sampling setting when the client sends API version `2026-10-21` or later,
+  set in `defaultHeaders` or a call's `headers`, reason `client`), logged once
+  per slot, method and model with the client's version (`clientVersion`). On
+  Messages the approved text replaces `system` whole, so your own `system`
+  blocks and their `cache_control` do not go out.
+- **Troubleshooting: a sealed setting the model refuses.** AirPrompter
+  refuses a release whose sealed settings its model is known to refuse, at
+  seal and at promote (AIR-2564). A model its table does not know yet can
+  still refuse one, and the call fails with the provider's own error, which
+  the SDK cannot prevent: `BadRequestError` from `@anthropic-ai/sdk` or from
+  `openai`. Seal the version without that setting.
 - **When nothing can be served,** your own prompt and model run, untouched,
   and nothing is measured: nothing promoted, a staged release waiting for an
   unlock, a disable, or a slot that is not in the release.

@@ -11,7 +11,7 @@ import test from "node:test";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { publicJwkOf } from "../packages/sdk/src/core/protocol/trust.js";
-import { applyInference, type RequestKind } from "../packages/sdk/src/runtime/wrap/inference.js";
+import { acceptedWithout, applyInference, refusedAtApiVersion, type RequestKind } from "../packages/sdk/src/runtime/wrap/inference.js";
 import { instrument } from "../packages/sdk/src/frameworks/openai.js";
 import { inferenceDigestInput, releaseDigest } from "../packages/sdk/src/core/protocol/trust.js";
 import { GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, runGoldenSet, type GoldenSet } from "../packages/sdk/src/core/golden/index.js";
@@ -109,4 +109,16 @@ test("0.3.2: a workflow step carries its own settings — in the release digest,
   assert.deepEqual(seen, [full]);
   await ap.stop();
   rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("an API version from 2026-10-21 refuses every sampling parameter and narrows what the client takes (AIR-2567)", () => {
+  assert.deepEqual(refusedAtApiVersion("2026-10-21"), ["temperature", "top_p", "top_k"]);
+  assert.deepEqual(refusedAtApiVersion(" 2027-01-01 "), ["temperature", "top_p", "top_k"]);
+  for (const version of ["2026-10-20", "2023-06-01", "bedrock-2023-05-31", "", undefined, 20261021]) assert.deepEqual(refusedAtApiVersion(version), [], String(version));
+  assert.equal(acceptedWithout(undefined, [], "messages", { model: "m" }), undefined, "nothing refused: a client that takes anything still does");
+  assert.deepEqual(acceptedWithout(["model", "temperature"], ["temperature"], "messages", {}), ["model"]);
+  const narrowed = acceptedWithout(undefined, refusedAtApiVersion("2026-10-21"), "messages", { model: "m", metadata: {} })!;
+  assert.ok(["model", "metadata", "max_tokens", "stop_sequences"].every((p) => narrowed.includes(p)) && !narrowed.includes("temperature") && !narrowed.includes("top_p"));
+  const applied = applyInference("messages", { model: "m", max_tokens: 10 }, { topPBps: 9000, maxOutputTokens: 50 }, { accepted: narrowed });
+  assert.deepEqual([applied.params, applied.unsupported], [{ model: "m", max_tokens: 50 }, [{ setting: "topPBps", reason: "client" }]]);
 });

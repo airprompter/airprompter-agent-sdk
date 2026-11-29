@@ -23,6 +23,7 @@ left off and reported with reason ``client``; without it (the default, and alway
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import AbstractSet, Any, Iterable, Literal, Mapping, Optional
 
@@ -39,8 +40,34 @@ _PARAMETER: dict[str, dict[str, Optional[str]]] = {
 #: Why a setting was not applied: the request shape has no such parameter; Messages takes one sampling parameter
 #: (temperature goes, top-p does not); Messages takes none beside a ``thinking`` block the call site set; the client's
 #: method takes no such keyword (not in ``accepted``: ``anthropic`` 2.14 dropped ``temperature`` and ``top_p``), so the
-#: call goes out without it rather than failing on the client's ``TypeError``.
+#: call goes out without it rather than failing on the client's ``TypeError``, or the API version the client sends
+#: refuses it (``refused_at_api_version``).
 UnsupportedReason = Literal["shape", "one_sampling_parameter", "thinking", "client"]
+
+#: From this Anthropic API version (the ``anthropic-version`` header the client sends) the Messages API refuses
+#: ``temperature``, ``top_p`` and ``top_k`` on every model with a 400. A client sending it refuses them, so a sealed
+#: sampling setting is left off with reason ``client``, as for a keyword the client's method does not take.
+SAMPLING_REFUSED_FROM_API_VERSION = "2026-10-21"
+_SAMPLING_PARAMETERS = frozenset({"temperature", "top_p", "top_k"})
+_API_VERSION = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def refused_at_api_version(version: Any) -> frozenset[str]:
+    """The Messages parameters an ``anthropic-version`` of ``version`` refuses; none for an older version, or for one
+    that is not a date (a Bedrock ``bedrock-2023-05-31``, an unreadable header): nothing is guessed."""
+    if isinstance(version, str) and _API_VERSION.fullmatch(version.strip()) and version.strip() >= SAMPLING_REFUSED_FROM_API_VERSION:
+        return _SAMPLING_PARAMETERS
+    return frozenset()
+
+
+def accepted_without(accepted: Optional[Iterable[str]], refused: Iterable[str], kind: str, params: Mapping[str, Any]) -> Optional[frozenset[str]]:
+    """``accepted`` (for ``apply_inference``) with the parameters in ``refused`` taken out. ``accepted`` None (the
+    client takes anything) becomes every keyword the call names plus every parameter a setting lands on for ``kind``."""
+    refused = frozenset(refused)
+    if not refused:
+        return None if accepted is None else frozenset(accepted)
+    base = set(accepted) if accepted is not None else {*params, *(p for p in _PARAMETER.get(kind, {}).values() if p is not None)}
+    return frozenset(base - refused)
 
 
 def temperature_of(inference: Mapping[str, Any]) -> Optional[float]:

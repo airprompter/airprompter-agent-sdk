@@ -4,10 +4,9 @@
     "outDir": "dist/cjs",
     "rootDir": "src",
     "module": "CommonJS",
-    "moduleResolution": "Node10",
+    "moduleResolution": "Bundler",
     "declaration": true,
     "verbatimModuleSyntax": false,
-    "baseUrl": ".",
     "paths": {
       "@airprompter/agent-sdk/*": [
         "../sdk/dist/cjs/*/public.d.ts"

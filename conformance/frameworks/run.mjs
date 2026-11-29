@@ -158,6 +158,10 @@ export const REQUIRED_KINDS = {
   "stored-copy": NAMED("steps"),
   lease: NAMED("steps"),
   rollout: NAMED("steps"),
+  // AIR-2565: a root document or a release the pinned root does not verify is a non-retryable `refused` (a platform
+  // stops and says so), a real network failure stays `unreachable` (a platform retries), and a refused root document
+  // never stops a verified stored copy. Owed by the core; the platforms prove the mapping once they pin it.
+  "root-refused": NAMED("steps"),
 };
 
 const every = (framework, reason) => Object.fromEntries(Object.keys(REQUIRED_KINDS).filter((kind) => REQUIRED_KINDS[kind](framework)).map((kind) => [kind, reason]));

@@ -213,7 +213,7 @@
   },
   "airprompter": {
     "sizeBudgetBytes": {
-      ".": 290000,
+      ".": 295000,
       "./core": 325000,
       "./sync": 220000,
       "./runtime": 250000,

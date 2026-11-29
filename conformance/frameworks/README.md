@@ -154,10 +154,10 @@ them.
 
 The Steps core is TypeScript only for now (owner, 2026-11-16: both platforms
 run Node). Its vectors are written so a Python port is held to the same
-results. The core alone also owes `stored-copy`, `lease`, `rollout` and
-`split-invocation` (Get prompt, the arm chosen by Subject, the stored copy,
-the lease, the rollout diff, and the split-invocation report, with
-`passthrough`). A step program is plain data and its answers are the core's
+results. The core alone also owes `stored-copy`, `lease`, `rollout`,
+`split-invocation` and `root-refused` (Get prompt, the arm chosen by Subject,
+the stored copy, the lease, the rollout diff, the split-invocation report, and
+a root that fails verification refused without a retry, with `passthrough`). A step program is plain data and its answers are the core's
 own error codes and fields, never an exception's text. The ids a platform
 dedupes on (a rollout event's id, a cursor's digests) are each SDK's own and
 no fixture judges them. When a Python `frameworks/steps` package lands, the
@@ -165,7 +165,7 @@ coverage rule owes these kinds in Python with no change here. To port the
 fixtures, copy each `steps/*-ts.json` to `-py`, set `"language": "py"` and
 `frameworkVersion` to the Python SDK's version, and change nothing else. Then add `drivers/steps.py` beside the other Python
 drivers, and give the Python adapter's host the same `airprompter()`
-(`publish`, `set_reachable`, its fake control plane).
+(`publish`, `set_reachable`, `serve_root`, its fake control plane).
 
 ## Adding a framework
 

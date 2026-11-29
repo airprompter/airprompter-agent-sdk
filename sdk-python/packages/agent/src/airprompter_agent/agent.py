@@ -83,6 +83,8 @@ from airprompter_agent.core import PROTOCOL_VERSION  # noqa: E402
 VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30
 _USER_AGENT = f"{SDK_NAME}/{SDK_VERSION}"
 _REFUSAL_WORD = re.compile(r"^[a-z_]+$")
+#: R1–R5's refusals, the only codes a heartbeat's ``rootRefusal`` carries (4.3.0).
+_ROOT_REFUSALS = frozenset({"root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"})
 
 T = TypeVar("T")
 
@@ -257,6 +259,10 @@ class AgentStatus:
     next_sync_at: Optional[str]
     #: T34: the last golden-set run before activation — counts only; None until one ran.
     golden: Optional[dict[str, Any]] = None
+    #: 4.3.0: a root document this host turned down since it last accepted one or started — ``{"reason", "at"}``, the
+    #: reason the latest, ``at`` when that reason was first refused. The release in hand keeps serving: it never makes
+    #: ``apply_state`` "refused", and ``last_refusal`` is only ever a release's.
+    root_refusal: Optional[dict[str, str]] = None
     #: S4: the apply policy in force and where it comes from — {"effective", "source": local|pinned|operator|manifest, "manifestSaid"}.
     apply_policy: dict[str, Any] = field(default_factory=lambda: {"effective": "auto", "source": "manifest", "manifestSaid": None})
     #: S5: this process's own uploader; None when a live telemetry daemon, a memory sink or ``upload=False`` owns the spool.
@@ -576,6 +582,8 @@ class AirPrompterAgent:
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
         self._last_refusal: Optional[str] = None
+        #: 4.3.0: the root document refusal the heartbeat reports as ``rootRefusal``; cleared when a root is accepted.
+        self._root_refusal: Optional[dict[str, str]] = None
         # T15: the required models the last model_unavailable refusal named; empty once a release activates.
         self._unavailable_models: list[str] = []
         self._staged_manifest: Optional[Mapping[str, Any]] = None
@@ -838,6 +846,9 @@ class AirPrompterAgent:
         try:
             verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
             if verdict.ok:
+                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
+                    self._root_refusal = None
                 self._trusted_root = contents["keySet"]
                 store.accept_root(contents["keySet"])
             payloads = bundle_payload_bytes(contents)
@@ -1104,6 +1115,9 @@ class AirPrompterAgent:
         try:
             verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
             if verdict.ok:
+                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
+                    self._root_refusal = None
                 self._trusted_root = contents["keySet"]
                 store.accept_root(contents["keySet"])
             payloads = bundle_payload_bytes(contents)
@@ -1438,8 +1452,22 @@ class AirPrompterAgent:
             root_url = self._root_url
 
             def on_refusal(reason: str, generation: Optional[int]) -> None:
-                self._last_refusal = reason
+                # Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
+                if generation is not None:
+                    self._last_refusal = reason
                 self._log({"event": "sync_refused", "reason": reason, "generation": generation})
+
+            def on_root_refusal(reason: str) -> None:
+                # R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature.
+                code = reason if reason in _ROOT_REFUSALS else "root_signature_invalid"
+                with self._lock:
+                    if self._root_refusal is None or self._root_refusal["reason"] != code:
+                        self._root_refusal = {"reason": code, "at": self._now_iso()}
+                self._log({"event": "root_refused", "reason": code})
+
+            def on_root_accepted() -> None:
+                with self._lock:
+                    self._root_refusal = None
 
             def on_model_unavailable(models: list[str], generation: int) -> None:
                 self._unavailable_models = list(models)
@@ -1464,6 +1492,8 @@ class AirPrompterAgent:
                 countersign_root=self._o.get("countersign_root"),
                 apply_policy=self._apply_policy,
                 on_refusal=on_refusal,
+                on_root_refusal=on_root_refusal,
+                on_root_accepted=on_root_accepted,
                 on_directives=self._take_verified,
                 catalog=self._declared_models(),
                 on_model_unavailable=on_model_unavailable,
@@ -1737,6 +1767,9 @@ class AirPrompterAgent:
             body["refusal"] = status.last_refusal
             if status.last_refusal == "model_unavailable" and self._unavailable_models:
                 body["unavailableModels"] = list(self._unavailable_models)[:16]
+        # 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+        if status.root_refusal:
+            body["rootRefusal"] = dict(status.root_refusal)
         if status.signing_key_id:
             body["signingKeyId"] = status.signing_key_id
         if store_state is not None:
@@ -2567,6 +2600,7 @@ class AirPrompterAgent:
             consecutive_sync_failures=self._consecutive_sync_failures,
             next_sync_at=None if self._next_sync_ms is None or not self._timer.armed else iso_ms(self._next_sync_ms),
             golden=self._last_golden,
+            root_refusal=dict(self._root_refusal) if self._root_refusal else None,
             apply_policy=self._effective_apply_policy(),
             upload=self._uploader.status() if self._uploader is not None else None,
             telemetry=self._telemetry_placement(),

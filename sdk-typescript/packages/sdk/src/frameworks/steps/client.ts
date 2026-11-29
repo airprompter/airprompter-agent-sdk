@@ -45,6 +45,12 @@ const ORGANIZATION_NOTE = "organizationId";
 const USER_AGENT = `airprompter-automation/${SDK_VERSION}`;
 /** Rows kept per connection: the one serving and the one before it. A rollback is a new generation, so older rows serve nothing. */
 const KEEP_ROWS = 2;
+/**
+ * A pull refused for these does not verify against the pinned root: a root document that does not descend from it
+ * (`root_refused`, R1–R5) or a manifest its keys did not sign (M1, M3–M6). The other refusals (a payload missing, a
+ * scope or a capability) are not the root's.
+ */
+const UNTRUSTED = new Set(["root_refused", "root_expired", "unknown_signing_key", "signing_key_expired", "signature_invalid", "signature_threshold"]);
 
 /** What the refresh found: whose release this is, and whether AirPrompter answered on this call. */
 interface Refresh {
@@ -54,6 +60,11 @@ interface Refresh {
   detail: string | null;
   /** The last time AirPrompter answered for this connection (the edge state the puller keeps beside the rows). */
   lastOriginAt: string | null;
+  /**
+   * AIR-2565: AirPrompter answered, but with a root document or a release that does not verify against the root this
+   * build pins (the code). Not an outage: retrying cannot help, so with nothing verified stored the step is `refused`.
+   */
+  untrusted: string | null;
 }
 
 interface Session {
@@ -111,6 +122,7 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
     const client = syncClient();
     let organizationId = await storedOrganization();
     let detail: string | null = null;
+    let untrusted: string | null = null;
     let learned = false;
     if (!organizationId) {
       // First contact for this connection: the organization is read from the manifest and then verified with it —
@@ -164,6 +176,7 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
         } else {
           // A manifest that fails verification over the network is not served; the stored copy is, if it verifies.
           detail = `refused: ${result.reason}${result.detail ? ` (${result.detail})` : ""}`;
+          if (UNTRUSTED.has(result.reason)) untrusted = result.detail ? `${result.reason}: ${result.detail}` : result.reason;
           log({ event: "automation_network_release_refused", reason: result.reason });
         }
       }
@@ -175,7 +188,7 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
       lastOriginAt = null;
     }
     if (contact === "stored") log({ event: "automation_serving_stored", reason: detail });
-    return { organizationId, contact, detail, lastOriginAt };
+    return { organizationId, contact, detail, lastOriginAt, untrusted };
   }
 
   /** Step 2 and 3: a fresh agent over the stored copy; refuses what does not verify and a lapsed lease. */
@@ -226,7 +239,10 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
       const status = ap.status();
       await close();
       const stored = status.datastore?.lastOutcome;
-      if (stored === "refused") throw new AutomationError("refused", `The stored copy failed verification (${status.lastRefusal ?? "unusable"}) and was not served${fresh.contact === "stored" ? `; AirPrompter could not be reached (${fresh.detail})` : ""}.`, fresh.contact === "stored");
+      if (stored === "refused") throw new AutomationError("refused", `The stored copy failed verification (${status.lastRefusal ?? "unusable"}) and was not served${fresh.contact === "stored" ? (fresh.untrusted ? `; AirPrompter's answer did not verify either (${fresh.untrusted})` : `; AirPrompter could not be reached (${fresh.detail})`) : ""}.`, fresh.contact === "stored" && !fresh.untrusted);
+      // AIR-2565: AirPrompter answered with something the pinned root does not verify. Retrying the step cannot change
+      // that, so it is not `unreachable` (which a platform retries): the app's pinned root and AirPrompter disagree.
+      if (fresh.untrusted) throw new AutomationError("refused", `AirPrompter's answer does not verify against the ${hosted} root this version of the app pins (${fresh.untrusted}), and no verified copy is stored for this connection. Check that the connection points at the AirPrompter environment this app is built for, or update the app.`, false);
       if (fresh.contact === "stored") throw new AutomationError("unreachable", `AirPrompter could not be reached (${fresh.detail}) and no verified copy is stored for this connection.`);
       throw new AutomationError("nothing_promoted", `Nothing is promoted to ${environment} for agent ${options.agentId} yet.`, false);
     }
@@ -318,7 +334,7 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
       if (input.thumbs !== undefined && input.thumbs !== "up" && input.thumbs !== "down") throw new AutomationError("invalid_input", "Thumbs is up or down.", false);
       const organizationId = await storedOrganization();
       // A report needs no fresh release — only the organization (for the agent's scope) — so it skips the pull when it can.
-      const refreshed: Refresh | undefined = organizationId ? { organizationId, contact: "stored", detail: "report", lastOriginAt: null } : undefined;
+      const refreshed: Refresh | undefined = organizationId ? { organizationId, contact: "stored", detail: "report", lastOriginAt: null, untrusted: null } : undefined;
       const session = await open({ forReport: true, ...(refreshed ? { refreshed } : {}) });
       try {
         const runRef = input.runRef.trim();

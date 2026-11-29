@@ -79,7 +79,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: sigstore/cosign-installer@v3
       - name: SBOM of the protocol directory
         uses: anchore/sbom-action@v0
@@ -95,7 +95,7 @@ jobs:
             --certificate-identity-regexp '^https://github.com/airprompter/airprompter-agent-sdk/' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             protocol.spdx.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: protocol-sbom-signed
           path: |
@@ -111,15 +111,15 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
       # Trusted publishing (OIDC) needs npm 11.5.1+; Node 22 ships npm 10, which publishes unauthenticated and gets a 404.
       # A fixed version, the same one as ci.yml: npm@latest moved to 12 under a release and changed `npm pack --json`.
       - run: npm install -g npm@11.21.2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -134,7 +134,7 @@ jobs:
       - name: Publish with provenance
         run: npm publish --provenance --access public
         working-directory: conformance
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
 
@@ -147,8 +147,8 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -208,7 +208,7 @@ jobs:
           publish "@airprompter/agent-otel"
           for adapter in s3 postgres redis; do publish "@airprompter/datastore-$adapter"; done
         working-directory: sdk-typescript
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: agent-sdk.spdx.json
           generate_release_notes: true
@@ -224,8 +224,8 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install build
@@ -262,7 +262,7 @@ jobs:
           packages-dir: sdk-python/dist
           # A distribution already on PyPI is skipped, so a run that failed part-way can be re-run.
           skip-existing: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: airprompter-agent.spdx.json
           generate_release_notes: true
@@ -277,10 +277,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Create compat/<version> on each fork that this release certifies
@@ -317,8 +317,8 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24  # current LTS; the executable embeds this runtime
       - uses: sigstore/cosign-installer@v3
@@ -407,7 +407,7 @@ jobs:
           path: cli
           format: spdx-json
           output-file: dist/${{ matrix.artifact }}.spdx.json
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true

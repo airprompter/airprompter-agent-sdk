@@ -1,7 +1,7 @@
 name: Adapters against the latest framework releases
 
 # AIR-2233: every framework adapter (frameworks/openai, anthropic, ai-sdk,
-# langchain; the Python twins and the LiteLLM callback) is built on a
+# langchain, langgraph; the Python twins and the LiteLLM callback) is built on a
 # framework's public surface, which moves. Every week the same recorded
 # fixtures CI runs on the pinned versions (conformance/frameworks/fixtures)
 # run against each framework's NEWEST release, one job per framework and
@@ -33,8 +33,8 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Into a variable first: a plan that fails fails this step, not the matrix job on an empty value.
@@ -57,11 +57,11 @@ jobs:
       # The fixtures' frameworkVersion pins give way: each case names the version it ran instead.
       AIRPROMPTER_FRAMEWORKS_LATEST: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -116,8 +116,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm install -g npm@11.21.2
@@ -149,12 +149,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       # test_dev_registry runs `airprompter dev` from source: a real registry over real HTTP.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund

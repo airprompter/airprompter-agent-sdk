@@ -7,7 +7,6 @@
     "moduleResolution": "Node10",
     "declaration": true,
     "verbatimModuleSyntax": false,
-    "baseUrl": ".",
     "paths": {
       "@airprompter/agent-sdk/*": [
         "../sdk/dist/cjs/*/public.d.ts"

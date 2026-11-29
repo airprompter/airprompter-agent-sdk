@@ -34,7 +34,7 @@ The operator supplies selector values in AirPrompter. These authored values are 
 
 ## In a manifest
 
-`observations` is optional. An experiment may name an audience; when it does, the manifest carries an observation with the same `audienceId`, `tag` and selector. An experiment with no audience allocates across the whole fleet. Selectors with undeclared fields are refused.
+`observations` is optional. An experiment may name an audience; when it does, the manifest carries an observation with the same `audienceId`, `tag` and selector. Selectors are compared as JSON values, so a bound `18.0` is the bound `18` (`README.md` › Numbers). An experiment with no audience allocates across the whole fleet. Selectors with undeclared fields are refused.
 
 ## Observation and feedback
 

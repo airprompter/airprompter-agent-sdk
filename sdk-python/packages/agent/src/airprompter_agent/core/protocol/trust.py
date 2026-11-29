@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
-from .._util import b64url_decode, b64url_encode, instant
+from .._util import b64url_decode, b64url_encode, instant, js_numbers
 from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_slots, valid_audience_manifest, validate_ramp
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
@@ -303,7 +303,9 @@ def verify_manifest(
     """M1–M15. ``payloads=None`` skips M9/M10 (verify the envelope before fetching). ``carrying`` is a pull path's check: no
     capability refusal and no servable filter, so a puller carries a release it cannot read itself. M9 and M10 run over
     ``carried_payloads``. The runtime that opens the bundle verifies it again, in full. ``absent_requires`` lets M9 pass
-    over ``optional_payloads``: only a store load and a carrying path say so."""
+    over ``optional_payloads``: only a store load and a carrying path say so. Numbers are read as JavaScript reads them
+    (``js_numbers``), so a manifest a caller parsed with ``json.loads`` gets the TypeScript verdict: 5.0 is 5."""
+    manifest = js_numbers(manifest)
     payload = manifest["payload"]
     root_signed = root["signed"]
     if not instant(root_signed["expires"]) > instant(now):

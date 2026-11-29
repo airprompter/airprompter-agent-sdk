@@ -1,0 +1,185 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.65.0",
+    "zod": "4.6.7"
+  },
+  "kind": "handoff",
+  "note": "Three agents, a cycle: a hands off to b as a plain agent, b to c through handoff(), c back to a. One tool on a, then a -> b -> c -> a: five calls, each with its own agent's approved text, one run under one reference with three entries.",
+  "release": {
+    "slots": [
+      {
+        "tag": "slot-a",
+        "text": "Approved A.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "slot-b",
+        "text": "Approved B.",
+        "versionId": "ver_b",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "slot-c",
+        "text": "Approved C.",
+        "versionId": "ver_c",
+        "model": "gpt-5-mini"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "a",
+        "model": "gpt-4.1",
+        "tools": [
+          "lookup"
+        ],
+        "handoffs": [
+          "b"
+        ]
+      },
+      {
+        "name": "b",
+        "model": "gpt-4.1",
+        "handoffs": [
+          {
+            "agent": "c"
+          }
+        ]
+      },
+      {
+        "name": "c",
+        "model": "gpt-4.1",
+        "handoffs": [
+          "a"
+        ]
+      }
+    ],
+    "slots": {
+      "a": "slot-a",
+      "b": "slot-b",
+      "c": "slot-c"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ]
+      },
+      {
+        "toolCalls": [
+          "transfer_to_b"
+        ]
+      },
+      {
+        "toolCalls": [
+          "transfer_to_c"
+        ]
+      },
+      {
+        "toolCalls": [
+          "transfer_to_a"
+        ]
+      },
+      {
+        "content": "All done."
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "slot-a",
+        "kind": "approved",
+        "versionId": "ver_a"
+      },
+      {
+        "slot": "slot-b",
+        "kind": "approved",
+        "versionId": "ver_b"
+      },
+      {
+        "slot": "slot-c",
+        "kind": "approved",
+        "versionId": "ver_c"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Approved A."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Approved A."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Approved B."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Approved C."
+        ],
+        "model": "gpt-5-mini"
+      },
+      {
+        "system": [
+          "Approved A."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 3,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "slot-a",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 3,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        },
+        "status": "ok"
+      },
+      {
+        "tag": "slot-b",
+        "count": 1,
+        "agentRun": 0,
+        "modelCalls": 1,
+        "tools": {
+          "calls": 0,
+          "errors": 0
+        },
+        "status": "ok"
+      },
+      {
+        "tag": "slot-c",
+        "model": "gpt-5-mini",
+        "count": 1,
+        "agentRun": 0,
+        "modelCalls": 1,
+        "status": "ok"
+      }
+    ]
+  }
+}

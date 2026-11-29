@@ -1,0 +1,78 @@
+{
+  "framework": "openai-agents",
+  "language": "py",
+  "frameworkVersion": "0.24.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "slot-typo",
+  "note": "A slots key no reachable agent has (a typo, or an agent used only through asTool) is logged once as slot_unreached; the agents that are reached run as mapped.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "support.billing",
+        "text": "Billing.",
+        "versionId": "ver_b",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-4.1"
+      }
+    ],
+    "slots": {
+      "support": "support.reply",
+      "bliling": "support.billing"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "count": 1,
+        "modelCalls": 1
+      }
+    ],
+    "events": {
+      "slot_unreached": {
+        "count": 1,
+        "fields": {
+          "adapter": "openai-agents",
+          "name": "bliling",
+          "slot": "support.billing"
+        }
+      }
+    },
+    "runCounters": {
+      "passthrough": {}
+    }
+  }
+}

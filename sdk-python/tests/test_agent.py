@@ -182,6 +182,42 @@ def test_unknown_key_refused_keeps_serving(state_dir):
     ap.stop()
 
 
+def test_a_refused_key_names_the_host_it_was_sent_to_never_the_key(state_dir):
+    # A dev key sent to the default base_url read only "refused"; the host says it went to the wrong service.
+    plane = FakeControlPlane(SCOPE)
+    events: list[dict] = []
+    key = "apa_dev_sent-to-the-wrong-host"
+    ap = start(plane, state_dir, api_key=key, base_url="https://api.test:8443/", logger=events.append)
+    assert ap.generation == 0
+    [started] = [e for e in events if e.get("event") == "started_without_release"]
+    assert "the control plane at api.test:8443 refused this key for agt_1 on prod (HTTP 401)" in started["reason"]
+    assert [(e["reason"], e["host"]) for e in events if e.get("event") == "sync_refused"] == [("unauthorized", "api.test:8443")]
+    ap.heartbeat_now()
+    beats = [e for e in events if e.get("event") == "heartbeat_refused"]
+    assert beats and all(e["httpStatus"] == 401 and e["host"] == "api.test:8443" for e in beats), beats
+    ap.stop()
+    assert key not in json.dumps(events, default=str), "the key is never logged"
+
+    # 403: the host is named; any other refusal (400) does not carry it.
+    other = tempfile.mkdtemp(prefix="ap-agent-")
+    try:
+        events.clear()
+        forbidden = start(plane, other, agent_id="agt_other", logger=events.append)
+        [started] = [e for e in events if e.get("event") == "started_without_release"]
+        assert "the control plane at api.test forbade the read for agt_other on prod (HTTP 403)" in started["reason"]
+        forbidden.stop()
+        plane.promote(triage_slots(plane))
+        events.clear()
+        served = start(plane, other, logger=events.append)
+        plane.heartbeat_refusal = {"status": 400, "code": None}
+        served.heartbeat_now()
+        refused = [e for e in events if e.get("event") == "heartbeat_refused"]  # the resident beat may land here too
+        assert refused and all(e["httpStatus"] == 400 and "host" not in e for e in refused), refused
+        served.stop()
+    finally:
+        shutil.rmtree(other, ignore_errors=True)
+
+
 def test_workflows_telemetry_feedback_spool(state_dir):
     plane = FakeControlPlane(SCOPE)
     wf = plane.slot(tag="docs.flow", text="flow", steps=[{"text": "Summarise {{doc}}"}, {"text": "Translate to {{lang}}"}], variables=[{"name": "doc", "required": True, "trust": "end_user"}, {"name": "lang", "required": True, "trust": "operator"}])

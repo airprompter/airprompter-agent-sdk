@@ -41,6 +41,7 @@ import sys
 import threading
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, TypeVar, Union
+from urllib.parse import urlsplit
 
 from airprompter_agent.core import ERROR_CLASSES, instant
 from airprompter_agent.core._util import iso_ms, now_ms, parse_json, random_id
@@ -565,6 +566,7 @@ class AirPrompterAgent:
         self._source = "store"
         self._last_sync_ms: Optional[float] = None
         self._last_sync_outcome: Optional[str] = None
+        self._last_sync_reason: Optional[str] = None
         self._consecutive_sync_failures = 0
         self._next_sync_ms: Optional[float] = None
         self._change_listeners: list[Callable[[ReleaseChange], None]] = []
@@ -993,6 +995,10 @@ class AirPrompterAgent:
         self._schedule_window_unlock()
         self._schedule_datastore_poll()
 
+    def _control_plane_host(self) -> str:
+        """The host control plane calls go to (``base_url``'s, never its user:password or the key), named when the key is refused."""
+        return urlsplit(self._o.get("base_url") or "https://api.airprompter.com").netloc.rpartition("@")[2] or "the configured base_url"
+
     def _describe_fetch_failure(self) -> str:
         """Why the boot sync brought nothing, content-free."""
         scope = f"{self._o['agent_id']} on {self._o['target']}"
@@ -1003,6 +1009,10 @@ class AirPrompterAgent:
             return "nothing could be fetched"
         if outcome == "nothing_promoted":
             return f"the control plane has no release promoted to {self._o['target']} for {scope} — promote one from the app's board, or check that this key is bound to this app and environment"
+        if outcome == "unavailable" and self._last_sync_reason == "unauthorized":
+            return f"the control plane at {self._control_plane_host()} refused this key for {scope} (HTTP 401) — the key is wrong, revoked, or minted for another environment (check base_url)"
+        if outcome == "unavailable" and self._last_sync_reason == "forbidden":
+            return f"the control plane at {self._control_plane_host()} forbade the read for {scope} (HTTP 403)"
         return f"the sync ended {outcome} for {scope} without a release"
 
     # ------------------------------------------------------------------ the customer's datastore (T40)
@@ -1455,7 +1465,7 @@ class AirPrompterAgent:
                 # Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
                 if generation is not None:
                     self._last_refusal = reason
-                self._log({"event": "sync_refused", "reason": reason, "generation": generation})
+                self._log({"event": "sync_refused", "reason": reason, "generation": generation, **({"host": self._control_plane_host()} if reason in ("unauthorized", "forbidden") else {})})
 
             def on_root_refusal(reason: str) -> None:
                 # R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature.
@@ -1509,6 +1519,7 @@ class AirPrompterAgent:
                 self._trusted_root = result.trusted_root
                 self._last_sync_ms = self._now_ms()
                 self._last_sync_outcome = result.outcome
+                self._last_sync_reason = result.reason
                 # S3: contact is a signed manifest or the origin's authenticated answer — never the pointer's silence.
                 contact = result.outcome in ("unchanged", "activated", "activated_externally", "staged", "nothing_promoted", "held_back")
                 if contact:
@@ -1812,7 +1823,7 @@ class AirPrompterAgent:
                         self.sync_now()
                 elif result.status == "refused":
                     self._last_heartbeat_refusal = result.code or f"http_{result.http_status}"
-                    self._log({"event": "heartbeat_refused", "httpStatus": result.http_status, "code": result.code})
+                    self._log({"event": "heartbeat_refused", "httpStatus": result.http_status, "code": result.code, **({"host": self._control_plane_host()} if result.http_status in (401, 403) else {})})
                 else:
                     self._log({"event": "heartbeat_failed", "httpStatus": result.http_status})
             except Exception as error:  # noqa: BLE001

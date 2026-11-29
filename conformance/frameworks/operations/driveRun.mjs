@@ -7,7 +7,7 @@
 //
 //   $ node harness.mjs --adapter adapters/agent-sdk.mjs --only frameworks
 //
-// `driveRun({ fixture, bundle, agent, package?, packages, home? })` → `{ placements, calls, runRefs, rows, steps, runCounters, log, state }`.
+// `driveRun({ fixture, bundle, bundles?, agent, package?, packages, home? })` → `{ placements, calls, runRefs, rows, steps, runCounters, log, state }`.
 
 import { parseRunRef, runRefKeyFrom } from "../../reference.mjs";
 import { newSealer } from "../release.mjs";
@@ -50,12 +50,15 @@ export default {
       const label = `${fixture.framework} ${fixture.kind}: ${file}`;
       const sealer = newSealer({ organizationId: FIXTURE_AGENT.organizationId, agentId: FIXTURE_AGENT.agentId, target: FIXTURE_AGENT.target });
       const bundle = fixture.release ? sealer.seal(fixture.release, { nowMs: FIXTURE_AGENT.t0 }) : null;
+      // AIR-2406: the releases a step program publishes later, sealed here as the generations after `release`, in the
+      // order the fixture lists them, so every language is handed the same bytes.
+      const bundles = Object.fromEntries(Object.entries(fixture.releases ?? {}).map(([name, release]) => [name, sealer.seal(release, { nowMs: FIXTURE_AGENT.t0 })]));
       const pkg = helpers.FRAMEWORK_PACKAGES[fixture.framework]?.[fixture.language];
       // Every package the fixture was recorded with: the framework's own, and the others it lists.
       const pinned = { ...(pkg ? { [pkg]: fixture.frameworkVersion } : {}), ...(fixture.packages ?? {}) };
       // An integration (FRAMEWORK_HOMES) runs from its own folder, on the SDK its package pins.
       const home = helpers.FRAMEWORK_HOMES?.[fixture.framework];
-      const answer = await adapter.call("driveRun", { fixture, bundle, agent: { ...FIXTURE_AGENT, rootPublicJwk: sealer.rootPublicJwk }, ...(pkg ? { package: pkg } : {}), packages: Object.keys(pinned), ...(home ? { home } : {}) });
+      const answer = await adapter.call("driveRun", { fixture, bundle, ...(fixture.releases ? { bundles } : {}), agent: { ...FIXTURE_AGENT, rootPublicJwk: sealer.rootPublicJwk }, ...(pkg ? { package: pkg } : {}), packages: Object.keys(pinned), ...(home ? { home } : {}) });
       if (answer.error) {
         fail(label, `driveRun refused: ${answer.error.reason} ${answer.error.message ?? ""}`.trim());
         continue;

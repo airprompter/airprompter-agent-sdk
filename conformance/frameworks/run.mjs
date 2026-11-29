@@ -143,12 +143,21 @@ export const REQUIRED_KINDS = {
   "client-refuses-setting": NAMED("anthropic"),
   // Per language, on the SDK's own run API (the `agent` folder).
   "two-store": (framework) => FRAMEWORK_TRAITS[framework].sdk === true,
-  "split-invocation": (framework) => FRAMEWORK_TRAITS[framework].sdk === true,
+  // The Steps core owes it too (AIR-2406): Get prompt and Report run are always two invocations, and a report may land
+  // on another worker, after the release moved, or only on its retry.
+  "split-invocation": (framework) => FRAMEWORK_TRAITS[framework].sdk === true || framework === "steps",
   // AIR-2559, a no-code step: Report run is the run's one count (Get prompt writes no row); feedback rides on the run
   // reference Get prompt minted; and the client verifies against the root it pins, read from its root URL.
   "report-run": STEP,
   feedback: STEP,
   "root-pin": STEP,
+  // AIR-2406, the Steps core's own vectors, language-neutral so a Python port is held to the same results: the stored
+  // copy served while AirPrompter is unreachable, the lease that ends it, and the rollout poll's diff. Owed by the core
+  // (in each language it ships in); the platforms inherit them from the core they pin and prove their own mapping in
+  // the four kinds above (their runtimes read the wall clock, so a lease cannot be run out under them).
+  "stored-copy": NAMED("steps"),
+  lease: NAMED("steps"),
+  rollout: NAMED("steps"),
 };
 
 const every = (framework, reason) => Object.fromEntries(Object.keys(REQUIRED_KINDS).filter((kind) => REQUIRED_KINDS[kind](framework)).map((kind) => [kind, reason]));

@@ -1,0 +1,473 @@
+{
+  "framework": "steps",
+  "language": "ts",
+  "frameworkVersion": "1.0.0-rc.5",
+  "kind": "rollout",
+  "note": "The rollout poll names what AirPrompter changed since the cursor it is given. The first poll is the baseline, one current event per slot; a poll that sees nothing new answers no event. Then a new approved version, an A/B split starting and a new slot; Get prompt serves the new version at once. The split's signed ramp steps on the clock, inside the same generation (a dial-up). Then a rollback to the lower version ordinal, the split ending and a slot removed; then a slot disabled and enabled again. Summaries are the sentences a platform shows.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ],
+        "versionOrdinal": 1,
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 400
+        }
+      },
+      {
+        "tag": "billing.summary",
+        "text": "Summarize the invoice.",
+        "versionId": "ver_s1",
+        "model": "gpt-5",
+        "variables": [],
+        "versionOrdinal": 1
+      }
+    ]
+  },
+  "releases": {
+    "approved": {
+      "slots": [
+        {
+          "tag": "support.reply",
+          "text": "You answer the {{team}} queue for Acme, briefly.",
+          "versionId": "ver_c",
+          "model": "gpt-5",
+          "variables": [
+            {
+              "name": "team",
+              "required": true,
+              "trust": "operator"
+            }
+          ],
+          "versionOrdinal": 3,
+          "inference": {
+            "temperatureMilli": 200,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "tag": "billing.summary",
+          "text": "Summarize the invoice.",
+          "versionId": "ver_s1",
+          "model": "gpt-5",
+          "variables": [],
+          "versionOrdinal": 1
+        },
+        {
+          "tag": "faq.answer",
+          "text": "Answer from the FAQ.",
+          "versionId": "ver_f1",
+          "model": "gpt-5",
+          "variables": [],
+          "versionOrdinal": 1
+        }
+      ],
+      "experiments": [
+        {
+          "experimentId": "exp_sum",
+          "tag": "billing.summary",
+          "salt": "_____________________g",
+          "ramp": [
+            {
+              "notBefore": "2026-09-13T13:00:00Z",
+              "weightBps": [
+                2000,
+                8000
+              ]
+            }
+          ],
+          "arms": [
+            {
+              "arm": "control",
+              "weightBps": 5000
+            },
+            {
+              "arm": "candidate",
+              "weightBps": 5000,
+              "overrides": [
+                {
+                  "tag": "billing.summary",
+                  "text": "Summarize the invoice in three lines.",
+                  "versionId": "ver_s2",
+                  "model": "gpt-5",
+                  "variables": [],
+                  "versionOrdinal": 2
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "rolledBack": {
+      "slots": [
+        {
+          "tag": "support.reply",
+          "text": "You answer the {{team}} queue for Acme.",
+          "versionId": "ver_a",
+          "model": "gpt-5",
+          "variables": [
+            {
+              "name": "team",
+              "required": true,
+              "trust": "operator"
+            }
+          ],
+          "versionOrdinal": 1,
+          "inference": {
+            "temperatureMilli": 200,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "tag": "billing.summary",
+          "text": "Summarize the invoice.",
+          "versionId": "ver_s1",
+          "model": "gpt-5",
+          "variables": [],
+          "versionOrdinal": 1
+        }
+      ]
+    },
+    "disabled": {
+      "slots": [
+        {
+          "tag": "support.reply",
+          "text": "You answer the {{team}} queue for Acme.",
+          "versionId": "ver_a",
+          "model": "gpt-5",
+          "variables": [
+            {
+              "name": "team",
+              "required": true,
+              "trust": "operator"
+            }
+          ],
+          "versionOrdinal": 1,
+          "inference": {
+            "temperatureMilli": 200,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "tag": "billing.summary",
+          "text": "Summarize the invoice.",
+          "versionId": "ver_s1",
+          "model": "gpt-5",
+          "variables": [],
+          "versionOrdinal": 1
+        }
+      ],
+      "directives": [
+        {
+          "kind": "disable",
+          "scope": "slot",
+          "tag": "support.reply"
+        }
+      ]
+    },
+    "enabled": {
+      "slots": [
+        {
+          "tag": "support.reply",
+          "text": "You answer the {{team}} queue for Acme.",
+          "versionId": "ver_a",
+          "model": "gpt-5",
+          "variables": [
+            {
+              "name": "team",
+              "required": true,
+              "trust": "operator"
+            }
+          ],
+          "versionOrdinal": 1,
+          "inference": {
+            "temperatureMilli": 200,
+            "maxOutputTokens": 400
+          }
+        },
+        {
+          "tag": "billing.summary",
+          "text": "Summarize the invoice.",
+          "versionId": "ver_s1",
+          "model": "gpt-5",
+          "variables": [],
+          "versionOrdinal": 1
+        }
+      ]
+    }
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "rolloutEvents",
+        "as": "c0"
+      },
+      {
+        "op": "rolloutEvents",
+        "as": "c0b",
+        "since": "c0"
+      },
+      {
+        "op": "publish",
+        "release": "approved"
+      },
+      {
+        "op": "rolloutEvents",
+        "as": "c1",
+        "since": "c0"
+      },
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        }
+      },
+      {
+        "op": "advance",
+        "ms": 3600000
+      },
+      {
+        "op": "rolloutEvents",
+        "as": "c1b",
+        "since": "c1"
+      },
+      {
+        "op": "publish",
+        "release": "rolledBack"
+      },
+      {
+        "op": "rolloutEvents",
+        "as": "c2",
+        "since": "c1b"
+      },
+      {
+        "op": "publish",
+        "release": "disabled"
+      },
+      {
+        "op": "rolloutEvents",
+        "as": "c3",
+        "since": "c2"
+      },
+      {
+        "op": "getPrompt",
+        "as": "x",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        }
+      },
+      {
+        "op": "publish",
+        "release": "enabled"
+      },
+      {
+        "op": "rolloutEvents",
+        "as": "c4",
+        "since": "c3"
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 1,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "events": [
+            {
+              "slot": "billing.summary",
+              "state": "current",
+              "summary": "billing.summary serves ver_s1",
+              "generation": 1,
+              "versionId": "ver_s1",
+              "previousVersionId": null,
+              "experiment": null
+            },
+            {
+              "slot": "support.reply",
+              "state": "current",
+              "summary": "support.reply serves ver_a",
+              "generation": 1,
+              "versionId": "ver_a",
+              "previousVersionId": null,
+              "experiment": null
+            }
+          ]
+        },
+        {
+          "events": []
+        },
+        {},
+        {
+          "events": [
+            {
+              "slot": "billing.summary",
+              "state": "ab_started",
+              "summary": "billing.summary: A/B started (control 50%, candidate 50%)",
+              "generation": 2,
+              "versionId": "ver_s1",
+              "previousVersionId": "ver_s1",
+              "experiment": {
+                "experimentId": "exp_sum",
+                "arms": [
+                  {
+                    "arm": "control",
+                    "versionId": "ver_s1",
+                    "weightBps": 5000
+                  },
+                  {
+                    "arm": "candidate",
+                    "versionId": "ver_s2",
+                    "weightBps": 5000
+                  }
+                ]
+              }
+            },
+            {
+              "slot": "faq.answer",
+              "state": "new_version",
+              "summary": "faq.answer: ver_f1 approved",
+              "generation": 2,
+              "versionId": "ver_f1",
+              "previousVersionId": null,
+              "experiment": null
+            },
+            {
+              "slot": "support.reply",
+              "state": "new_version",
+              "summary": "support.reply: ver_a → ver_c approved",
+              "generation": 2,
+              "versionId": "ver_c",
+              "previousVersionId": "ver_a",
+              "experiment": null
+            }
+          ]
+        },
+        {
+          "prompt": "You answer the billing queue for Acme, briefly.",
+          "model": "gpt-5",
+          "versionId": "ver_c",
+          "arm": "none",
+          "servedFrom": "network"
+        },
+        {},
+        {
+          "events": [
+            {
+              "slot": "billing.summary",
+              "state": "dial:20-80",
+              "summary": "billing.summary: dial-up now control 20%, candidate 80%",
+              "generation": 2,
+              "versionId": "ver_s1",
+              "previousVersionId": "ver_s1",
+              "experiment": {
+                "experimentId": "exp_sum",
+                "arms": [
+                  {
+                    "arm": "control",
+                    "versionId": "ver_s1",
+                    "weightBps": 2000
+                  },
+                  {
+                    "arm": "candidate",
+                    "versionId": "ver_s2",
+                    "weightBps": 8000
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {},
+        {
+          "events": [
+            {
+              "slot": "billing.summary",
+              "state": "ab_ended",
+              "summary": "billing.summary: A/B ended, serving ver_s1",
+              "generation": 3,
+              "versionId": "ver_s1",
+              "previousVersionId": "ver_s1",
+              "experiment": null
+            },
+            {
+              "slot": "support.reply",
+              "state": "rolled_back",
+              "summary": "support.reply rolled back to ver_a from ver_c",
+              "generation": 3,
+              "versionId": "ver_a",
+              "previousVersionId": "ver_c",
+              "experiment": null
+            },
+            {
+              "slot": "faq.answer",
+              "state": "removed",
+              "summary": "faq.answer is no longer in the release",
+              "generation": 3,
+              "versionId": null,
+              "previousVersionId": "ver_f1",
+              "experiment": null
+            }
+          ]
+        },
+        {},
+        {
+          "events": [
+            {
+              "slot": "support.reply",
+              "state": "disabled",
+              "summary": "support.reply disabled",
+              "generation": 4,
+              "versionId": "ver_a",
+              "previousVersionId": "ver_a",
+              "experiment": null
+            }
+          ]
+        },
+        {
+          "error": "refused"
+        },
+        {},
+        {
+          "events": [
+            {
+              "slot": "support.reply",
+              "state": "enabled",
+              "summary": "support.reply enabled again, serving ver_a",
+              "generation": 5,
+              "versionId": "ver_a",
+              "previousVersionId": "ver_a",
+              "experiment": null
+            }
+          ]
+        }
+      ]
+    },
+    "rows": []
+  }
+}

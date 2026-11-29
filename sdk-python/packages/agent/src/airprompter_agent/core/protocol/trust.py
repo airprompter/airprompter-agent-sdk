@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 from .._util import b64url_decode, b64url_encode, instant, js_numbers
-from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, servable_slots, valid_audience_manifest, validate_ramp
+from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, valid_audience_manifest, validate_ramp
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
 SUPPORTED_PROTOCOL_MAJORS = frozenset({4})

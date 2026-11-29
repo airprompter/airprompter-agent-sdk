@@ -41,6 +41,8 @@ export interface Rendered {
   /** Original cohort, frozen at render. */
   audienceIds?: readonly string[];
   runMinute?: string;
+  /** 4.4.0: the variant rule this render served; absent for the slot's own pin. Local only: never in a row or the reference. */
+  variantId?: string;
 }
 
 export interface Disabled {
@@ -180,11 +182,12 @@ export class ReleaseResolver {
     if (!slot || !present(slot)) return { ok: false, reason: "no_slot", tag };
     // S16: the experiment for this slot — its own salt and arms, so two slots split independently.
     const experiment = this.experimentFor(tag);
-    if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
     // 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
-    // for this run (arm none, bucket null). A variant pin this release does not hold serves the slot, as no match would.
+    // for this run (arm none, bucket null), so an experiment's freeze does not stop it; a slot disable still does
+    // (above). A variant pin this release does not hold serves the slot, as no match would.
     const variant = resolveVariant(slot, tags);
     if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...cohort };
+    if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
     if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
     if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
@@ -205,14 +208,14 @@ export class ReleaseResolver {
   }
 
   /** Render a resolved prompt. `fenced` can tighten declared trust; `text` avoids decoding a payload twice. */
-  render(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string}, values: Record<string, string | number | boolean | null | undefined> = {}, options: { fenced?: ReadonlySet<string>; text?: string } = {}): Rendered {
+  render(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string;variantId?: string}, values: Record<string, string | number | boolean | null | undefined> = {}, options: { fenced?: ReadonlySet<string>; text?: string } = {}): Rendered {
     const { slot, arm, bucket } = resolved;
     const generation = this.input.release.generation;
     if (resolved.audienceIds && !resolved.runMinute) throw new Error("audience_cohort_invalid");
     const cohort = {runMinute: resolved.runMinute ?? minuteOf(this.input.nowMs()), ...(resolved.audienceIds ? {audienceIds: resolved.audienceIds} : {})};
     const text = this.renderText({ tag: slot.tag, text: options.text ?? this.textOf(slot), variables: slot.variables, values, fenced: options.fenced });
     const facts: RunRefFacts = { agentId: this.input.agentId, target: this.input.target, runId: newRunId(), entries: [{ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, model: slot.model, arm, bucket, ...cohort }] };
-    return { text, model: slot.model, ...(slot.inference ? { inference: snapshotInference(slot.inference) } : {}), artifactId: slot.artifactId, versionId: slot.versionId, arm, generation, runRef: mintRunRef(facts, Buffer.from(this.input.runRefKey)), tag: slot.tag, ...cohort };
+    return { text, model: slot.model, ...(slot.inference ? { inference: snapshotInference(slot.inference) } : {}), artifactId: slot.artifactId, versionId: slot.versionId, arm, generation, runRef: mintRunRef(facts, Buffer.from(this.input.runRefKey)), tag: slot.tag, ...cohort, ...(resolved.variantId ? { variantId: resolved.variantId } : {}) };
   }
 
   /** Render prompt or workflow text with the slot declarations and configured delimiters. */

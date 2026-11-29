@@ -15,10 +15,10 @@ from typing import Any, Optional
 
 import pytest
 
-from airprompter_agent.agent import AirPrompterAgent
+from airprompter_agent.agent import AirPrompterAgent, RenderRefusedError
 from airprompter_agent.core.protocol.assignment import resolve_variant, servable_pins
 from airprompter_agent.core.protocol.trust import optional_payloads, public_jwk_of, referenced_payloads, release_digest, verify_manifest
-from airprompter_agent.runtime.run import Approved
+from airprompter_agent.runtime.run import Approved, Passthrough
 from airprompter_agent.sync.sync.loop import required_models_missing
 
 from .control_plane import FakeControlPlane
@@ -211,3 +211,68 @@ def test_a_variant_pins_own_output_checks_run_on_its_output(fx):
     rendered = ap.prompt(TAG, tags={"plan": "enterprise"}).render({})
     outcome = ap.checks(rendered, "A long and thorough answer.", output_tokens=6, record=False)
     assert [result["name"] for result in outcome["results"]] == ["long"]
+
+
+def test_checks_follow_the_variant_chosen_not_its_version(fx):
+    base = fx.slot_of(TAG, "Answer.", "ver_1", outputChecks=[{"kind": "length", "name": "short", "maxTokens": 1}])
+    same_version = {**base, "model": "gpt-5", "outputChecks": [{"kind": "length", "name": "long", "minTokens": 1}]}
+    same_version_too = {**base, "model": "gpt-5-mini", "outputChecks": [{"kind": "length", "name": "longer", "minTokens": 2}]}
+    fx.plane.promote([{**base, "variants": [rule("first", {"key": "plan", "is": "pro"}, same_version), rule("second", {"key": "plan", "is": "enterprise"}, same_version_too)]}], required_capabilities=CAPS)
+    ap = fx.start()
+
+    def names(rendered: Any) -> list[str]:
+        return [result["name"] for result in ap.checks(rendered, "A long answer.", output_tokens=3, record=False)["results"]]
+
+    second = ap.prompt(TAG, tags={"plan": "enterprise"}).render({})
+    assert (second.version_id, second.model, second.variant_id) == ("ver_1", "gpt-5-mini", "second")
+    assert names(second) == ["longer"], "two variants sharing a version: the one served"
+    assert names(ap.prompt(TAG, tags={"plan": "pro"}).render({})) == ["long"]
+    assert names(ap.prompt(TAG, tags={"plan": "free"}).render({})) == ["short"], "no variant: the slot's own"
+    with ap.run(subject="ann", tags={"plan": "enterprise"}) as run:
+        run.place(TAG)
+        run.record_model_call(TAG, model="gpt-5-mini", latency_ms=1, usage={"input_tokens": 1, "output_tokens": 3}, output_text="A long answer.")
+    ap.spool.close_windows(ap._now_ms() + 120_000)
+    rows = [row for row in ap.drain_memory_sink() if row.get("tag") == TAG and row.get("count", 0) > 0]
+    assert [row.get("checks") for row in rows] == [{"passed": 1, "failed": 0}], "the run's row counts the variant's one check"
+
+
+def test_a_run_served_by_a_variant_is_out_of_the_experiment_and_its_freeze(fx):
+    base = fx.slot_of(TAG, "Control.", "ver_1")
+    candidate = fx.slot_of(TAG, "Candidate.", "ver_2")
+    slot = {**base, "variants": [rule("enterprise", {"key": "plan", "is": "enterprise"}, fx.slot_of(TAG, "Enterprise.", "ver_7"))]}
+    experiment = {"experimentId": "exp_1", "tag": TAG, "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([slot]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}
+    freeze = [{"kind": "disable", "scope": "arm", "arm": arm, "experimentId": "exp_1", "issuedAt": "2026-09-12T10:00:00Z"} for arm in ("control", "candidate")]
+    fx.plane.promote([slot], required_capabilities=CAPS, experiments=[experiment], directives=freeze)
+    ap = fx.start()
+    assert ap.prompt(TAG, tags={"plan": "enterprise"}).render({}).text == "Enterprise.", "the variant serves through the freeze"
+    with pytest.raises(RenderRefusedError):
+        ap.prompt(TAG, tags={"plan": "free"}).render({})
+    with ap.run(tags={"plan": "enterprise"}) as run:
+        assert text_of(run.place(TAG)) == "Enterprise."
+    with ap.run(tags={"plan": "free"}) as run:
+        assert isinstance(run.place(TAG), Passthrough)
+
+
+def test_the_variables_report_merges_a_slots_and_its_variants_needs(fx):
+    base = fx.slot_of(TAG, "Hello {{name}}", "ver_1", variables=[{"name": "name", "required": True, "trust": "operator"}])
+    v7 = fx.slot_of(TAG, "Hello {{name}} at {{company}}", "ver_7", variables=[{"name": "company", "required": True, "trust": "operator"}, {"name": "name", "required": True, "trust": "operator"}])
+    fx.plane.promote([{**base, "variants": [rule("enterprise", {"key": "plan", "is": "enterprise"}, v7)]}], required_capabilities=CAPS)
+    ap = fx.start()
+    assert ap.status().variables["unsourced"] == [{"tag": TAG, "arm": "none", "names": ["name", "company"]}], "the slot's own first, then what a variant adds"
+
+
+def test_a_re_place_after_a_disabled_arm_reads_the_first_place_tags(fx):
+    base = fx.slot_of(TAG, "Control.", "ver_1")
+    candidate = fx.slot_of(TAG, "Candidate.", "ver_2")
+    audience = {"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "selector": {"mode": "when", "when": {"key": "plan", "is": "pro"}}}
+    experiment = {"experimentId": "exp_1", "tag": TAG, "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "audience": audience, "arms": [{"arm": "control", "weightBps": 0, "releaseDigest": release_digest([base]), "overrides": []}, {"arm": "candidate", "weightBps": 10_000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}
+    observations = [{**audience, "tag": TAG, "observeFrom": "2026-01-01T00:00:00Z"}]
+    fx.plane.promote([base], experiments=[experiment], observations=observations)
+    ap = fx.start()
+    with ap.run(subject="ann", tags={"plan": "pro"}) as run:
+        assert ap.prompt(TAG).render({}).arm == "candidate"
+        run.set_tags({"plan": "free"})
+        fx.plane.promote([base], experiments=[experiment], observations=observations, directives=[{"kind": "disable", "scope": "arm", "arm": "candidate", "experimentId": "exp_1", "issuedAt": "2026-09-12T10:00:00Z"}])
+        ap.sync_now()
+        # With the late tag the run would be outside the audience (arm none); with its first-place tags it re-places to control.
+        assert ap.prompt(TAG).render({}).arm == "control"

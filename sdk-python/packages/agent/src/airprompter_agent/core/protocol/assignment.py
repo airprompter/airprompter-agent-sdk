@@ -329,7 +329,7 @@ def servable_experiments(payload: Mapping[str, Any]) -> list[Any]:
 # 4.4.0: signed per-slot variant rules (``audiences.md`` › Variant rules).
 #: A slot's variants: at most this many rules, each ``variantId`` this shape. ``"default"`` names "no variant" and is never an id.
 VARIANT_LIMITS = {"maxVariants": 16}
-VARIANT_ID = re.compile(r"[a-z0-9-]{1,32}")
+VARIANT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
 DEFAULT_VARIANT = "default"
 
 

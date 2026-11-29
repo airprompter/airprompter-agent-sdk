@@ -321,9 +321,9 @@ class Session:
                 counts.add_latency(latency_ms)
             approved = state.pin.placement.kind == "approved"
             arm = state.dims.arm
-            version_id = state.dims.version_id
+            variant_id = getattr(state.pin.resolved, "variant_id", None)
         if output_text is not None and approved:
-            declared = self._host.checks_for(slot, arm, version_id)
+            declared = self._host.checks_for(slot, arm, variant_id)
             if declared:
                 outcome = evaluate_checks(declared, output_text, tokens[2] if reported else None)
                 with self._lock:
@@ -414,7 +414,7 @@ class Session:
                     return pinned
                 if verdict == "disabled":
                     # The pin stays, so a re-enable serves the same version: only the refusal is raised.
-                    resolve(self.subject, self._tags())
+                    resolve(self.subject, self._tags_of(slot))
                     return pinned
                 del self._resolved[slot]
                 if verdict == "replace":
@@ -627,7 +627,9 @@ class Session:
             return "stands"
         resolver = release
         experiment = resolver.experiment_for(slot)
-        verdict = pin_verdict(slot=slot, arm=arm, disabled=resolver.disabled(), frozen=resolver.frozen(slot, self._tags()), experiment_id=experiment.get("experimentId") if experiment else None)
+        # 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+        frozen = False if getattr(self._resolved.get(slot), "variant_id", None) is not None else resolver.frozen(slot, self._tags())
+        verdict = pin_verdict(slot=slot, arm=arm, disabled=resolver.disabled(), frozen=frozen, experiment_id=experiment.get("experimentId") if experiment else None)
         if verdict.kind == "disabled":
             self._once(f"stamp\0{slot}", lambda: self._host.stamp_disabled(resolver.release.generation, verdict.stamp_tag))
             self._count_once(f"{slot}\0slot_disabled", "slot_disabled")

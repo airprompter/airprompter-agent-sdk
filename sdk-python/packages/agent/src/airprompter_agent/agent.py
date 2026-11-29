@@ -513,11 +513,11 @@ class _RunHost:
     def stamp_disabled(self, generation: int, tag: Optional[str]) -> None:
         self._agent._stamp_refusal("disabled", generation, tag)
 
-    def checks_for(self, tag: str, arm: str, version_id: Optional[str] = None) -> list[Mapping[str, Any]]:
+    def checks_for(self, tag: str, arm: str, variant_id: Optional[str] = None) -> list[Mapping[str, Any]]:
         active = self._agent._active
         if active is None:
             return []
-        return list((self._agent._slot_on(active.manifest["payload"], tag, arm, version_id) or {}).get("outputChecks") or [])
+        return list((self._agent._slot_on(active.manifest["payload"], tag, arm, variant_id=variant_id) or {}).get("outputChecks") or [])
 
     def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]]) -> str:
         return mint_run_ref(RunRefFacts(self._agent._o["agent_id"], self._agent._o["target"], run_id, tuple(entries)), self._agent._run_ref_key)
@@ -2210,9 +2210,12 @@ class AirPrompterAgent:
         seen: dict[str, dict[str, Any]] = {}
 
         def consider(slot: Mapping[str, Any], arm: str) -> None:
+            # A slot's variant pins serve under arm ``none`` beside the slot: their names merge under one entry.
             names = unsourced(variables=slot.get("variables", []), values={}, registry=self.variables)
             if names:
-                seen[f"{slot['tag']}\u0000{arm}"] = {"tag": slot["tag"], "arm": arm, "names": names}
+                key = f"{slot['tag']}\u0000{arm}"
+                merged = list(dict.fromkeys([*seen.get(key, {}).get("names", []), *names]))
+                seen[key] = {"tag": slot["tag"], "arm": arm, "names": merged}
 
         for pin, arm in servable_pins(payload):
             consider(pin, arm)
@@ -2273,13 +2276,19 @@ class AirPrompterAgent:
             self.spool.checks(tag=target.tag, artifact_id=getattr(rendered, "artifact_id", None), version_id=target.version_id, arm=target.arm, model=target.model, passed=outcome["passed"], failed=outcome["failed"], at_ms=self._now_ms(), audience_ids=target.audience_ids, run_minute=target.run_minute)
         return outcome
 
-    def _slot_on(self, payload: Mapping[str, Any], tag: str, arm: str, version_id: Optional[str] = None) -> Optional[Mapping[str, Any]]:
-        """A servable slot as an arm serves it: the arm's override when it carries one. With the version served, a slot's
-        variant pin of that version (4.4.0): a variant serves under arm ``none``, so the arm alone cannot tell it from the slot."""
+    def _slot_on(self, payload: Mapping[str, Any], tag: str, arm: str, *, variant_id: Optional[str] = None, version_id: Optional[str] = None) -> Optional[Mapping[str, Any]]:
+        """A servable slot as an arm serves it: the arm's override when it carries one, or (4.4.0) the variant pin the run
+        chose, by ``variant_id``: a variant serves under arm ``none``, so the arm alone cannot tell it from the slot. A run
+        reference carries no variant id, so a reader with only a reference (the judge's rubric) names the version served."""
         experiment = next((entry for entry in servable_experiments(payload) if entry["tag"] == tag), None)
         served = next((entry for entry in (experiment or {}).get("arms", []) if entry.get("arm") == arm), None)
         override = next((entry for entry in (served or {}).get("overrides", []) if entry.get("tag") == tag), None)
         slot = next((entry for entry in servable_slots(payload) if entry.get("tag") == tag), None)
+        if variant_id is not None and slot is not None:
+            rules = slot.get("variants") if isinstance(slot.get("variants"), list) else []
+            rule = next((entry for entry in rules if isinstance(entry, Mapping) and entry.get("variantId") == variant_id), None)
+            if rule is not None and any(pin is rule.get("pin") for pin in servable_variant_pins(slot)):
+                return rule["pin"]
         base = override or slot
         if version_id is None or slot is None or (base is not None and base.get("versionId") == version_id):
             return base
@@ -2289,7 +2298,7 @@ class AirPrompterAgent:
         """T29: the active manifest's checks for a slot on an arm (the arm's override when it carries one). A step's output is not the slot's."""
         if self._active is None or target.step is not None:
             return []
-        return list((self._slot_on(self._active.manifest["payload"], target.tag, target.arm, target.version_id) or {}).get("outputChecks") or [])
+        return list((self._slot_on(self._active.manifest["payload"], target.tag, target.arm, variant_id=target.variant_id) or {}).get("outputChecks") or [])
 
     def _check_evaluator(self, target: ObserveTarget) -> Optional[Callable[[Any, Any], Optional[Mapping[str, int]]]]:
         declared = self._declared_checks_of(target)
@@ -2313,7 +2322,7 @@ class AirPrompterAgent:
             entry = self._first_entry(rendered.run_ref)
             tag = entry["tag"] if entry else rendered.step_id.split("#")[0]
             return ObserveTarget(tag, rendered.version_id, entry["arm"] if entry else "none", model or rendered.model or "unknown", rendered.artifact_id, rendered.audience_ids, rendered.run_minute, rendered.step_id)
-        return ObserveTarget(rendered.tag, rendered.version_id, rendered.arm, rendered.model, rendered.artifact_id, rendered.audience_ids, rendered.run_minute, getattr(rendered, "step", None))
+        return ObserveTarget(rendered.tag, rendered.version_id, rendered.arm, rendered.model, rendered.artifact_id, rendered.audience_ids, rendered.run_minute, getattr(rendered, "step", None), getattr(rendered, "variant_id", None))
 
     # ------------------------------------------------------------------ the direct path's scope
 
@@ -2400,7 +2409,7 @@ class AirPrompterAgent:
     def _prompt_rubric_for(self, run_ref: str) -> JudgeRubric:
         entry = self._first_entry(run_ref)
         payload = self._active.manifest["payload"] if self._active else None
-        slot = self._slot_on(payload, entry["tag"], entry["arm"], entry.get("versionId")) if entry and payload else None
+        slot = self._slot_on(payload, entry["tag"], entry["arm"], version_id=entry.get("versionId")) if entry and payload else None
         text = self._active.payloads.get(slot["contentHash"]) if (slot and self._active) else None
         criteria = rubric_from_prompt(text.decode("utf-8")) if text else []
         return JudgeRubric(name="prompt", criteria=tuple(criteria), protection=JUDGE_RUBRICS["protection"].criteria)

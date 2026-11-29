@@ -231,3 +231,85 @@ test("a variant pin's own output checks run on its output, not the slot's", asyn
     await ap.stop();
   }
 });
+
+test("checks follow the variant chosen, not its version: a variant that keeps the slot's version runs its own checks", async () => {
+  const { plane, start, slotOf, rule } = fixture();
+  const base = slotOf(TAG, "Answer.", "ver_1", { outputChecks: [{ kind: "length", name: "short", maxTokens: 1 }] });
+  const sameVersion = { ...base, model: "gpt-5", outputChecks: [{ kind: "length" as const, name: "long", minTokens: 1 }] };
+  const sameVersionToo = { ...base, model: "gpt-5-mini", outputChecks: [{ kind: "length" as const, name: "longer", minTokens: 2 }] };
+  plane.promote([{ ...base, variants: [rule("first", { key: "plan", is: "pro" }, sameVersion), rule("second", { key: "plan", is: "enterprise" }, sameVersionToo)] }], { requiredCapabilities: CAPS });
+  const ap = await start();
+  try {
+    const names = (rendered: Parameters<AirPrompterAgent["checks"]>[0]) => ap.checks(rendered, "A long answer.", { outputTokens: 3, record: false }).results.map((result) => result.name);
+    const second = ap.prompt(TAG, { tags: { plan: "enterprise" } }).render({});
+    assert.deepEqual([second.versionId, second.model, second.variantId], ["ver_1", "gpt-5-mini", "second"]);
+    assert.deepEqual(names(second), ["longer"], "two variants sharing a version: the one served");
+    assert.deepEqual(names(ap.prompt(TAG, { tags: { plan: "pro" } }).render({})), ["long"]);
+    assert.deepEqual(names(ap.prompt(TAG, { tags: { plan: "free" } }).render({})), ["short"], "no variant: the slot's own");
+    await ap.run({ subject: "ann", tags: { plan: "enterprise" } }, async (run) => {
+      await run.place(TAG);
+      run.recordModelCall(TAG, { model: "gpt-5-mini", latencyMs: 1, usage: { input: 1, cachedInput: 0, output: 3, source: "reported" }, outputText: "A long answer." });
+    });
+    (ap as unknown as { spool: { closeWindows(nowMs: number): void } }).spool.closeWindows(Date.now() + 120_000);
+    const rows = (ap.drainMemorySink() as Array<{ tag?: string; count?: number; checks?: { passed: number; failed: number } }>).filter((row) => row.tag === TAG && (row.count ?? 0) > 0);
+    assert.deepEqual(rows.map((row) => row.checks), [{ passed: 1, failed: 0 }], "the run's row counts the variant's one check");
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("a run served by a variant is out of the experiment: its freeze stops only runs on the slot's own pin", async () => {
+  const { plane, start, slotOf, rule } = fixture();
+  const base = slotOf(TAG, "Control.", "ver_1");
+  const candidate = slotOf(TAG, "Candidate.", "ver_2");
+  const slot = { ...base, variants: [rule("enterprise", { key: "plan", is: "enterprise" }, slotOf(TAG, "Enterprise.", "ver_7"))] };
+  const experiment: Experiment = { experimentId: "exp_1", tag: TAG, salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([slot]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([candidate]), overrides: [candidate] }] };
+  const freeze = (["control", "candidate"] as const).map((arm) => ({ kind: "disable" as const, scope: "arm" as const, arm, experimentId: "exp_1", issuedAt: new Date().toISOString() }));
+  plane.promote([slot], { requiredCapabilities: CAPS, experiments: [experiment], directives: freeze });
+  const ap = await start();
+  try {
+    assert.equal(ap.prompt(TAG, { tags: { plan: "enterprise" } }).render({}).text, "Enterprise.", "the variant serves through the freeze");
+    assert.throws(() => ap.prompt(TAG, { tags: { plan: "free" } }).render({}), (error: Error) => error.name === "RenderRefusedError", "the slot's own pin is frozen");
+    await ap.run({ tags: { plan: "enterprise" } }, async (run) => assert.equal(textOf(await run.place(TAG)), "Enterprise."));
+    await ap.run({ tags: { plan: "free" } }, async (run) => assert.equal((await run.place(TAG)).kind, "passthrough"));
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("the variables report merges a slot's and its variants' needs under one entry", async () => {
+  const { plane, start, slotOf, rule } = fixture();
+  const base = slotOf(TAG, "Hello {{name}}", "ver_1", { variables: [{ name: "name", required: true, trust: "operator" }] });
+  const v7 = slotOf(TAG, "Hello {{name}} at {{company}}", "ver_7", { variables: [{ name: "company", required: true, trust: "operator" }, { name: "name", required: true, trust: "operator" }] });
+  plane.promote([{ ...base, variants: [rule("enterprise", { key: "plan", is: "enterprise" }, v7)] }], { requiredCapabilities: CAPS });
+  const ap = await start();
+  try {
+    assert.deepEqual(ap.status().variables.unsourced, [{ tag: TAG, arm: "none", names: ["name", "company"] }], "the slot's own first, then what a variant adds");
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("a re-place after a disabled arm reads the tags of the slot's first place, never a later setTags", async () => {
+  const { plane, start, slotOf } = fixture();
+  const base = slotOf(TAG, "Control.", "ver_1");
+  const candidate = slotOf(TAG, "Candidate.", "ver_2");
+  const selector = { mode: "when" as const, when: { key: "plan", is: "pro" } };
+  const audience = { audienceId: "aud_AAAAAAAAAAAAAAAAAAAAAA", selector };
+  const experiment: Experiment = { experimentId: "exp_1", tag: TAG, salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", audience, arms: [{ arm: "control", weightBps: 0, releaseDigest: releaseDigest([base]), overrides: [] }, { arm: "candidate", weightBps: 10_000, releaseDigest: releaseDigest([candidate]), overrides: [candidate] }] };
+  const observations = [{ ...audience, tag: TAG, observeFrom: "2026-01-01T00:00:00Z" }];
+  plane.promote([base], { experiments: [experiment], observations });
+  const ap = await start();
+  try {
+    await ap.run({ subject: "ann", tags: { plan: "pro" } }, async (run) => {
+      assert.equal(ap.prompt(TAG).render({}).arm, "candidate");
+      run.setTags({ plan: "free" });
+      plane.promote([base], { experiments: [experiment], observations, directives: [{ kind: "disable", scope: "arm", arm: "candidate", experimentId: "exp_1", issuedAt: new Date().toISOString() }] });
+      await ap.syncNow();
+      // With the late tag the run would be outside the audience (arm none); with its first-place tags it stays in and re-places to control.
+      assert.equal(ap.prompt(TAG).render({}).arm, "control");
+    });
+  } finally {
+    await ap.stop();
+  }
+});

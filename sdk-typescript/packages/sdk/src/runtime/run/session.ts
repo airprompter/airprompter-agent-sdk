@@ -249,7 +249,7 @@ export class Session implements RunSession {
       step.latencySum += Number.isFinite(call.latencyMs) ? Math.max(0, Math.round(call.latencyMs)) : 0;
     }
     if (call.outputText !== undefined && state.pin.placement.kind === "approved") {
-      const declared = this.host.checksFor(slot, state.dims.arm, state.dims.versionId);
+      const declared = this.host.checksFor(slot, state.dims.arm, state.pin.resolved?.variantId);
       if (declared.length > 0) {
         const outcome = evaluateChecks(declared, { text: call.outputText, outputTokens: reported ? tokens.output : null });
         state.checks = { passed: (state.checks?.passed ?? 0) + outcome.passed, failed: (state.checks?.failed ?? 0) + outcome.failed };
@@ -329,7 +329,7 @@ export class Session implements RunSession {
       if (verdict === "stands") return pinned;
       // A disable keeps the pin: `resolve` is the throwing path and refuses, and the run keeps its version if the
       // disable lifts. Only a disabled arm moves the run.
-      if (verdict === "disabled") return resolve(this.subject, this.tags());
+      if (verdict === "disabled") return resolve(this.subject, this.tagsOf(slot));
       this.host.log({ event: "run_replaced", runId: this.runId, slot });
       this.resolved.delete(slot);
       this.answers.delete(slot);
@@ -458,7 +458,9 @@ export class Session implements RunSession {
     const release = this.host.release();
     if (!("resolver" in release)) return "stands";
     const { resolver } = release;
-    const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen: resolver.frozen(slot, this.tags()), experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
+    // 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+    const frozen = this.resolved.get(slot)?.variantId !== undefined ? false : resolver.frozen(slot, this.tags());
+    const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen, experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
     if (verdict.kind === "disabled") {
       this.once(`stamp\u0000${slot}`, () => this.host.stampDisabled(resolver.release.generation, verdict.stampTag));
       this.countOnce(`${slot}\u0000slot_disabled`, "slot_disabled");

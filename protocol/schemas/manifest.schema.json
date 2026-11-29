@@ -712,7 +712,10 @@
       "properties": {
         "variantId": {
           "type": "string",
-          "pattern": "^(?!default$)[a-z0-9-]{1,32}$"
+          "pattern": "^[a-z0-9-]{1,32}$",
+          "not": {
+            "const": "default"
+          }
         },
         "when": {
           "$ref": "#/$defs/audienceCondition"

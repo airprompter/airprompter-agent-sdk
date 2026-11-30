@@ -21,12 +21,7 @@ agent.
 | [`mastra/`](mastra/) | Mastra (`@mastra/core`) | `airprompterProcessor(ap, { slots })` in an `Agent`'s processor lists |
 | [`openai-agents-typescript/`](openai-agents-typescript/) | OpenAI Agents SDK (`@openai/agents`) | `governAgent(ap, agent, { slots })`, run with `run` |
 | [`openai-agents-python/`](openai-agents-python/) | OpenAI Agents SDK (`openai-agents`) | `govern_agent(ap, agent, slots=…)`, run with `Runner` |
-
-One more framework gets an example once its adapter is merged:
-
-| Folder | Framework | Waits for |
-| -- | -- | -- |
-| `pydantic-ai/` | Pydantic AI | the Pydantic AI capability |
+| [`pydantic-ai-python/`](pydantic-ai-python/) | Pydantic AI (`pydantic-ai-slim`) | `AirPrompter(ap, slots=…)` in an `Agent`'s `capabilities` |
 
 ## No-code platforms
 

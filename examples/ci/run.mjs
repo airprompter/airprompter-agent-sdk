@@ -63,6 +63,7 @@ const EXAMPLES = {
   "langchain-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md" },
   "langgraph-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md" },
   "openai-agents-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md", env: { OPENAI_AGENTS_DISABLE_TRACING: "1" } },
+  "pydantic-ai-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md" },
 };
 /**
  * Folders in examples/ that are not framework examples, so the job never runs them. `n8n` and `zapier` need a running

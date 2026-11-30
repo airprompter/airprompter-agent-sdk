@@ -1,0 +1,85 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "model",
+  "note": "A release id on a provider prefix infer_model does not know: the slot is model_unresolved, logged once, the caller's request goes out byte for byte, and one error row is written against the version.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "acme:house-model"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "model": "gpt-4.1",
+    "baseline": true
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "passthrough",
+        "reason": "model_unresolved",
+        "versionId": "ver_a",
+        "declined": true
+      }
+    ],
+    "calls": [
+      {
+        "untouched": true,
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      }
+    ],
+    "events": {
+      "model_unresolved": {
+        "count": 1,
+        "fields": {
+          "adapter": "pydantic-ai",
+          "slot": "support.reply",
+          "model": "acme:house-model"
+        }
+      }
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "model": "acme:house-model",
+        "count": 1,
+        "agentRun": 1,
+        "status": "error",
+        "errorClass": "model_unresolved"
+      }
+    ],
+    "runCounters": {
+      "passthrough": {
+        "model_unresolved": 1
+      }
+    }
+  }
+}

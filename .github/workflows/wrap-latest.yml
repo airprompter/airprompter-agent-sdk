@@ -104,7 +104,7 @@ jobs:
         working-directory: sdk-typescript
       - name: The live wrapper suites on ${{ matrix.package }} ${{ matrix.version }}
         if: matrix.language == 'py'
-        run: WRAP_LIVE=1 python -m pytest -rs tests/test_frameworks_live.py tests/test_frameworks_direct.py tests/test_litellm.py
+        run: WRAP_LIVE=1 python -m pytest -rs tests/test_frameworks_live.py tests/test_frameworks_direct.py tests/test_litellm.py tests/test_framework_pydantic_ai.py
         working-directory: sdk-python
 
   examples:

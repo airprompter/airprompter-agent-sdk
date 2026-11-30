@@ -40,6 +40,7 @@ resolves the same pins with no flag.
 | `airprompter_agent` | `AirPrompterAgent`, its options and results, and the run's types (`RunSession`, `Placement`, `AgentRuntime`, `RunInput`). Everything else is reached through a layer, and `import airprompter_agent.core` loads no agent. |
 | `airprompter_agent.frameworks.openai`, `.anthropic`, `.litellm` | The openai and anthropic clients (sync and async) and LiteLLM as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). The frameworks are extras, imported by nothing else. |
 | `airprompter_agent.frameworks.openai_agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). Outside the 1.0 promise for now, while `openai-agents` is 0.x. |
+| `airprompter_agent.frameworks.pydantic_ai` | A Pydantic AI agent's capability: one run per `agent.run` ([Pydantic AI](#pydantic-ai)). Outside the 1.0 promise for now. |
 | `airprompter_agent.frameworks.langgraph` | A chat model for a LangGraph graph wired by hand ([LangGraph](#langgraph)). Outside the 1.0 promise for now. |
 | `airprompter_agent.frameworks.contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
 | `airprompter_agent.core` | You need the protocol without any I/O: verify a manifest or a key set, canonical JSON, arm assignment and the ramp walk, render a template, run output checks or a golden set, open a bundle, the telemetry row schemas, the control-plane client, the port protocols. |
@@ -442,7 +443,7 @@ step served (`-1`: the arms' own weights) and `holdGated`.
 
 Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every adapter does the same job: it asks the
 run for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost.
-The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`, `[openai-agents]`): nothing else imports it.
+The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`, `[openai-agents]`, `[pydantic-ai]`): nothing else imports it.
 
 | Framework | Import | One line |
 | --- | --- | --- |
@@ -452,6 +453,7 @@ The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`
 | LangGraph, a hand-built graph | `airprompter_agent.frameworks.langgraph` | `model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots="support.reply")` ([below](#langgraph)) |
 | LiteLLM (`completion` / `acompletion`) | `airprompter_agent.frameworks.litellm` | `llm = instrument(litellm, ap, slot="support.reply")` ([below](#litellm)) |
 | OpenAI Agents SDK (`openai-agents`) | `airprompter_agent.frameworks.openai_agents` | `governed = govern_agent(ap, triage, slots={"triage": "triage", "billing": "billing-reply"})` (below) |
+| Pydantic AI (`pydantic-ai-slim`) | `airprompter_agent.frameworks.pydantic_ai` | `Agent(model, capabilities=[AirPrompter(ap, slots="support.reply")])` ([below](#pydantic-ai)) |
 
 ```python
 from openai import OpenAI
@@ -649,11 +651,74 @@ To keep placing the text yourself, leave out `slot` and call inside `with ap.att
 or a gateway alias whose id is not the release's needs `model_for`, or nothing is measured.
 
 Tested against clients shaped like the real ones in CI, and held to the recorded conformance fixtures
-(`conformance/frameworks`) with the real `openai`, `anthropic`, `litellm`, `langchain` and `openai-agents` at their pinned versions in CI and at
+(`conformance/frameworks`) with the real `openai`, `anthropic`, `litellm`, `langchain`, `openai-agents` and `pydantic-ai-slim` at their pinned versions in CI and at
 their newest releases weekly (`.github/workflows/wrap-latest.yml`; `WRAP_LIVE=1 python -m pytest
 tests/test_frameworks_live.py` locally). **Writing an adapter:** `airprompter_agent.frameworks.contract` is the contract (`acquire_run`,
 `choose_model`, `settings_for`, `measure_call` / `begin_measure`, `ADAPTER_EVENTS`, the run types); it is outside the
 1.0 promise. See [CONTRIBUTING.md › Adding a framework adapter](../CONTRIBUTING.md#adding-a-framework-adapter).
+
+### Pydantic AI
+
+Outside the 1.0 promise for now: it came after the promise was drawn, and a minor release may change it. Python only.
+
+Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==1.0.0rc6" "pydantic-ai-slim[openai]"`;
+the extra brings no provider) and start `ap` as in [Quick start](#quick-start). Then add one capability to the agent.
+Each `agent.run` (and `run_sync`, `run_stream`, `run_stream_events`, `iter`) is then one run on the approved
+instructions, model and sealed settings of the agent's slot, however many model and tool calls it makes:
+
+```python
+from pydantic_ai import Agent
+from airprompter_agent import RunInput
+from airprompter_agent.frameworks.pydantic_ai import RUN_REF_KEY, AirPrompter
+
+agent = Agent("openai:gpt-5-mini", name="support", deps_type=Deps, capabilities=[AirPrompter(ap, slots="support.reply", input=lambda ctx: RunInput(subject=ctx.deps.user_id))])
+result = await agent.run("Where is my order?", deps=deps)
+ap.feedback(result.response.metadata[RUN_REF_KEY], {"thumbs": "up"})   # the reference rides on each response
+```
+
+- **What it replaces.** The approved text stands in for the agent's literal `instructions`, its `@agent.instructions`
+  functions, `instructions=` on the run and `system_prompt` (dropped from the request, never from your history).
+  Instructions a toolset or another capability contributes under an `id` stay, so the model still knows its tools; a
+  toolset's instructions with no `id` are replaced too.
+- **The model.** The caller's model serves when its name is the release's. A release id with no provider prefix, or
+  the caller's own provider's prefix, is built as the caller's model class on the caller's provider with its model-level
+  `settings`, so your key, base URL, HTTP client and headers stay (a caller model of another shape, such as a
+  `FallbackModel`, declines such an id: give it `model_for`); another `provider:` id is `infer_model`'s, with that provider's own key from its
+  environment. `model_for(release_model_id, caller_model)` answers a `Model`, an id, or None to decline; a model that
+  cannot be built declines for the run (`model_unresolved`, one error row) and your own request goes out.
+- **Settings.** The sealed temperature, top-p, output cap, stop sequences and reasoning effort go on the request as
+  `ModelSettings` (`temperature`, `top_p`, `max_tokens`, `stop_sequences`, `thinking`) over your own, and a value you set
+  differently is logged (`adapter_inference_overridden`). A setting the model will not send is logged as left off
+  (`adapter_inference_unsupported`, once per slot and model): one its class ignores, `thinking` on a model that does
+  not take it (reason `client`), or sampling on an OpenAI model while it reasons (reason `thinking`: on a model that
+  reasons by default, such as `gpt-5`, the sealed temperature is dropped). A provider-specific effort you set
+  (`openai_reasoning_effort`) would win over the sealed one, so it is removed and logged as overridden. The call goes
+  out either way.
+- **One request is one run.** The capability joins `ap.current_run()`, so inside `with ap.run(...)` several
+  `agent.run` calls are one run, and an agent you run from a tool joins its parent's run (give it the capability too,
+  with a slot map: `slots={"triage": "support.triage", "reply": "support.reply"}`). It ends only the runs it opened. The
+  step is the agent's `name`; Pydantic AI names an unnamed agent after the variable it is assigned to.
+- **Input.** `input(ctx)` builds the run's input from the `RunContext` (sync or async); `ctx.conversation_id` fills
+  `conversation_id`. It is read again before each model call, so a tag a tool writes into your deps reaches a slot
+  not yet placed (its variant rule sees it); a slot already pinned stays.
+- **The run reference** is in each response's `metadata` under `airprompter_run_ref`, which Pydantic AI never sends to
+  the model, so it survives `all_messages()`. `run_stream`'s final response is the stream's own and carries none: read
+  `run.run_ref` inside `with ap.run(...)`, or the result of `run_stream_events`.
+- **Deferred tools.** A run that ends on `DeferredToolRequests` is parked, not ended. The next `agent.run` whose
+  history ends in that response (with `deferred_tool_results`) continues it: one run row. After the idle sweep, or on
+  another host, it is a new run with the same subject and version, and counts again.
+- **Fallbacks and failures.** A `ModelFallback` candidate gets your own request for that attempt, never the approved
+  text, and is not measured; the failed attempt on the pinned model is recorded with its error class. The capability
+  sits inside a `ReinjectSystemPrompt` (which Pydantic AI's UI adapters add per run), so a reinjected `system_prompt`
+  is dropped too. A tool that raises `ModelRetry`, `ToolFailed` or any error counts as a failed call; a
+  deferral does not count. A failed model call is recorded with its class and re-raised; a stream you leave early ends
+  the run, its call recorded without usage.
+- **What stays in your history.** AirPrompter writes only the reference. Pydantic AI renders the instructions it sent
+  into the history's `ModelRequest.instructions`, so a history you save holds the approved text: it is your own record,
+  in your process, and never reaches AirPrompter.
+- **Durable execution is not supported.** On an agent with a durability capability (Temporal, DBOS, Prefect) the
+  capability does nothing: your own prompt runs, nothing is measured, and `durable_execution_unsupported` is logged
+  once. Realtime sessions are not supported either.
 
 ### LangGraph
 

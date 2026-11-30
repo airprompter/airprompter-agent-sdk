@@ -1,0 +1,152 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "tool-loop",
+  "note": "An Agent on OpenAIChatModel over a recorded httpx transport: five model calls and four tools are one agent.run, one run, with only the release's text on every request (the agent's literal instructions and its system_prompt replaced). The agent's name is the step.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "name": "support",
+    "systemPrompt": "The caller's own system prompt.",
+    "tools": [
+      "lookup"
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 100,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 110,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 120,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 130,
+          "output": 10
+        }
+      },
+      {
+        "content": "All done.",
+        "usage": {
+          "input": 140,
+          "output": 20
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "runIdStable": true,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "arm": "none",
+        "model": "gpt-5",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 5,
+        "tools": {
+          "calls": 4,
+          "errors": 0
+        },
+        "status": "ok",
+        "tokens": {
+          "input": 600,
+          "output": 60
+        }
+      }
+    ],
+    "steps": [
+      {
+        "tag": "support.reply",
+        "step": "support",
+        "modelCalls": 5
+      }
+    ]
+  }
+}

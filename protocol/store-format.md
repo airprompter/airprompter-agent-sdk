@@ -48,12 +48,15 @@ without a bump is not allowed; adding an optional field is a bump.
 **Format 3 narrows rule 2.** A writer writes format 3 only while the file
 holds `refusedDisables`, and format 2 for every other write, so a store that
 says nothing only format 3 can say stays readable by a format-2 reader (an
-SDK or CLI rolled back). The release that taught readers format 3 (SDK and
-CLI after 1.0.0-rc.6) writes the record only when the application opts in
-(`persistRefusedDisables` / `persist_refused_disables`); the default turns on
-in a later release, once format-3 readers have shipped. A reader honours a
-record it finds whatever its own option, and clears it when it is
-superseded.
+SDK or CLI rolled back). The SDKs write the record by default
+(`persistRefusedDisables` / `persist_refused_disables`, AIR-2631); `false`
+writes none. A reader honours a record it finds whatever its own option,
+and clears it when it is superseded. A runtime that reads formats 1 and 2
+only (1.0.0-rc.6 and older) refuses a store holding the record with
+`store_newer`: it fails closed, since the record is a standing Freeze. It
+opens the store again once a release at or above the record's generation
+has activated (the store is format 2 again), or once an operator removes
+`refusedDisables` by hand, which drops that Freeze on purpose.
 
 ## Format 2
 

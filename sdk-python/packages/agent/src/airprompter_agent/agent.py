@@ -744,7 +744,7 @@ class AirPrompterAgent:
         prompt_labels: Optional[Mapping[str,str]] = None,
         run_idle_timeout_ms: Optional[float] = None,
         auto_advance: str = "on",
-        persist_refused_disables: bool = False,
+        persist_refused_disables: bool = True,
     ) -> "AirPrompterAgent":
         """``root`` is ``{"pinned": <P-256 public JWK>}`` for this environment, or a full root document (from the bundle or a previous accept).
         ``api_key`` absent means offline: serve the store or the vendored bundle, never call home.
@@ -765,9 +765,9 @@ class AirPrompterAgent:
         generation moves it on. ``ap.set_auto_advance()`` flips it while running; a retreat (``disable``) still lands.
         ``persist_refused_disables`` (AIR-2610) keeps the disables of a verified release this host has not activated in
         store.json (format 3), so a restart during an outage keeps them; at start they are re-verified against the trusted
-        root, and one that fails is dropped and logged (``refused_disables_rejected``). Off by default until format-3
-        readers have shipped (readers before writers, ``protocol/store-format.md``); every reader here already honours a
-        record it finds.
+        root, and one that fails is dropped and logged (``refused_disables_rejected``). On by default (AIR-2631): format-3
+        readers shipped first (readers before writers, ``protocol/store-format.md``). ``False`` writes no new record;
+        one already kept is still honoured at start until a newer release replaces or supersedes it.
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -810,7 +810,7 @@ class AirPrompterAgent:
             "variables": variables,
             "run_idle_timeout_ms": run_idle_timeout_ms,
             "auto_advance": auto_advance,
-            "persist_refused_disables": persist_refused_disables is True,
+            "persist_refused_disables": persist_refused_disables is not False,
         }
         # Where the signing keys are learned, before anything opens: a syncing runtime that could never verify refuses here.
         root_url, default_for, missing = _root_url_for(root, sync_options, api_key=api_key, base_url=base_url, vendored=vendored_bundle is not None or datastore is not None)
@@ -1835,7 +1835,7 @@ class AirPrompterAgent:
 
     def _keep_refused_disables(self, payload: Mapping[str, Any], manifest: Optional[Mapping[str, Any]]) -> None:
         """AIR-2610 (b1): store.json keeps the newest verified, unactivated manifest with a disable (with
-        ``persist_refused_disables``); one without clears it; an older one changes nothing."""
+        ``persist_refused_disables``, on unless ``False``, AIR-2631); one without clears it; an older one changes nothing."""
         store = self._store
         if store is None:
             return
@@ -1845,7 +1845,7 @@ class AirPrompterAgent:
             return
 
         def write() -> None:
-            if manifest is not None and self._o.get("persist_refused_disables") is True:
+            if manifest is not None and self._o.get("persist_refused_disables") is not False:
                 if held != payload["generation"]:
                     store.record_refused_disables(manifest)
             else:

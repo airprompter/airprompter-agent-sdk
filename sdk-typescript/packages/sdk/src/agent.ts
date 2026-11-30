@@ -250,8 +250,8 @@ export interface StartOptions {
   /**
    * AIR-2610: keep the disables of a verified release this host has not activated in store.json (format 3), so a
    * restart during an outage keeps them; at start they are re-verified against the trusted root, and one that fails is
-   * dropped and logged (`refused_disables_rejected`). Off by default until format-3 readers have shipped (readers
-   * before writers, `protocol/store-format.md`); every reader here already honours a record it finds.
+   * dropped and logged (`refused_disables_rejected`). On by default (AIR-2631; readers shipped first). `false` writes no
+   * new record; one already kept is still honoured at start until a newer release replaces or supersedes it.
    */
   persistRefusedDisables?: boolean;
 }
@@ -1746,13 +1746,13 @@ export class AirPrompterAgent implements AgentRuntime {
     if (!options.restoring) this.keepRefusedDisables(payload, disables.length > 0 ? manifest : undefined);
   }
 
-  /** AIR-2610 (b1): store.json keeps the newest verified, unactivated manifest with a disable (with `persistRefusedDisables`); one without clears it. */
+  /** AIR-2610 (b1): store.json keeps the newest verified, unactivated manifest with a disable (unless `persistRefusedDisables: false`, AIR-2631); one without clears it. */
   private keepRefusedDisables(payload: Manifest["payload"], manifest: Manifest | undefined): void {
     const store = this.store;
     const held = store?.state.refusedDisables?.manifest.payload.generation;
     if (!store || (held !== undefined && held > payload.generation)) return;
     this.storeWrite(payload.generation, () => {
-      if (manifest && this.options.persistRefusedDisables === true) {
+      if (manifest && this.options.persistRefusedDisables !== false) {
         if (held !== payload.generation) store.recordRefusedDisables(manifest);
       } else store.clearRefusedDisables();
     });

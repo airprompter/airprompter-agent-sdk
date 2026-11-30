@@ -4,7 +4,7 @@
 missing, contributes its disables and never a lift, on the sync path and the bundle path alike; the next pass that stages
 the release applies the lift; the last verified release keeps serving throughout.
 
-(b1) With ``persist_refused_disables``, those disables are kept in store.json (format 3) as the signed manifest and
+(b1) With ``persist_refused_disables`` (on by default since AIR-2631), those disables are kept in store.json (format 3) as the signed manifest and
 re-verified against the trusted root at start: a restart keeps them, a tampered record is dropped and logged, and the
 release in hand keeps serving. A format-2 store still loads.
 """
@@ -214,10 +214,29 @@ def test_persisted_a_tampered_record_is_rejected_at_start_and_logged_while_the_r
         ap2.stop()
 
 
-def test_persisted_without_the_option_nothing_is_written_and_a_record_left_by_a_newer_writer_is_honoured(state_dir):
+def test_persisted_by_default_air_2631_a_restart_during_the_outage_keeps_the_disable(state_dir):
     plane = FakeControlPlane(SCOPE)
     plane.promote(release(plane, 1))
-    ap = start(plane, state_dir)
+    first = start(plane, state_dir)
+    promote_without_payloads(plane, 2, [disable("support.reply")])
+    first.sync_now()
+    first.stop()
+    assert read_store(state_dir)["version"] == 3, "the default writes the record"
+    assert read_store(state_dir)["refusedDisables"]["manifest"]["payload"]["generation"] == 2
+    events: list = []
+    offline = start(plane, state_dir, transport=transport_of(_no_network), logger=events.append)
+    try:
+        assert offline.generation == 1
+        assert offline.status().disabled["slots"] == ["support.reply"], "the restart keeps the disable with no option set"
+        assert any(e.get("event") == "refused_disables_restored" and e.get("generation") == 2 for e in events), events
+    finally:
+        offline.stop()
+
+
+def test_persisted_with_the_option_false_nothing_is_written_and_a_record_left_by_a_writer_is_honoured(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote(release(plane, 1))
+    ap = start(plane, state_dir, persist_refused_disables=False)
     promote_without_payloads(plane, 2, [disable("support.reply")])
     ap.sync_now()
     assert ap.status().disabled["slots"] == ["support.reply"]
@@ -226,13 +245,14 @@ def test_persisted_without_the_option_nothing_is_written_and_a_record_left_by_a_
 
     with_record = tempfile.mkdtemp(prefix="ap-refused-disables-")
     try:
-        recorder = start(plane, with_record, persist_refused_disables=True)
+        recorder = start(plane, with_record)
         recorder.sync_now()
         recorder.stop()
         assert read_store(with_record)["version"] == 3
-        reader = start(plane, with_record, transport=transport_of(_no_network))
+        reader = start(plane, with_record, transport=transport_of(_no_network), persist_refused_disables=False)
         assert reader.status().disabled["slots"] == ["support.reply"], "a reader honours the record whatever its own option"
         reader.stop()
+        assert read_store(with_record)["version"] == 3, "turning the option off does not drop a kept record"
     finally:
         shutil.rmtree(with_record, ignore_errors=True)
 

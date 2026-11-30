@@ -151,8 +151,8 @@ can write to the datastore can delete `disables.json`; only a host's own
 `store.json` keeps the disable then.
 
 A host keeps a shared disable across a restart while the datastore and
-the control plane are both down only with `persistRefusedDisables`
-(`persist_refused_disables`), which keeps it in `store.json`.
+the control plane are both down through `store.json`
+(`persistRefusedDisables` / `persist_refused_disables`, on by default).
 
 Known gap: a fresh host with an empty disk, started while both the
 datastore and the control plane are down, has nothing that tells it

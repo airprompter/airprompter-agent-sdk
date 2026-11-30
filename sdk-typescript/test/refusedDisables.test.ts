@@ -5,7 +5,7 @@
  * payload missing, contributes its disables and never a lift, on the sync path and the bundle path alike; the next
  * pass that stages the release applies the lift; the last verified release keeps serving throughout.
  *
- * (b1) With `persistRefusedDisables`, those disables are kept in store.json (format 3) as the signed manifest and
+ * (b1) With `persistRefusedDisables` (on by default since AIR-2631), those disables are kept in store.json (format 3) as the signed manifest and
  * re-verified against the trusted root at start: a restart keeps them, a tampered record is dropped and logged, and
  * the release in hand keeps serving. A format-2 store still loads.
  */
@@ -227,13 +227,38 @@ test("persisted: a tampered record is rejected at start with the reason logged; 
   }
 });
 
-test("persisted: without the option nothing is written (format 2), and a record a newer writer left is still honoured", async () => {
+test("persisted by default (AIR-2631): with no option a refused release's disable is kept and a restart during the outage keeps it", async () => {
+  const plane = new FakeControlPlane(scope);
+  plane.promote(release(plane, 1));
+  const dir = tempDir();
+  try {
+    const first = await start(plane, dir);
+    promoteWithoutPayloads(plane, 2, [disable("support.reply")]);
+    await first.syncNow();
+    await first.stop();
+    assert.equal(readStore(dir).version, 3, "the default writes the record");
+    assert.equal(readStore(dir).refusedDisables?.manifest.payload.generation, 2);
+    const events: Record<string, unknown>[] = [];
+    const offline = await start(plane, dir, { fetch: noNetwork, logger: (event) => void events.push(event) });
+    try {
+      assert.equal(offline.generation, 1);
+      assert.deepEqual(offline.status().disabled.slots, ["support.reply"], "the restart keeps the disable with no option set");
+      assert.ok(events.some((event) => event.event === "refused_disables_restored" && event.generation === 2), JSON.stringify(events));
+    } finally {
+      await offline.stop();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("persisted: with persistRefusedDisables false nothing is written (format 2), and a record a writer left is still honoured", async () => {
   const plane = new FakeControlPlane(scope);
   plane.promote(release(plane, 1));
   const dir = tempDir();
   const withRecord = tempDir();
   try {
-    const ap = await start(plane, dir);
+    const ap = await start(plane, dir, { persistRefusedDisables: false });
     promoteWithoutPayloads(plane, 2, [disable("support.reply")]);
     await ap.syncNow();
     assert.deepEqual(ap.status().disabled.slots, ["support.reply"]);
@@ -241,14 +266,15 @@ test("persisted: without the option nothing is written (format 2), and a record 
     assert.equal(readStore(dir).refusedDisables, undefined);
     await ap.stop();
 
-    // Generation 2 is still promoted without its payloads: a host with the option records its disable.
-    const recorder = await start(plane, withRecord, { persistRefusedDisables: true });
+    // Generation 2 is still promoted without its payloads: a host on the default records its disable.
+    const recorder = await start(plane, withRecord);
     await recorder.syncNow();
     await recorder.stop();
     assert.equal(readStore(withRecord).version, 3);
-    const reader = await start(plane, withRecord, { fetch: noNetwork });
-    assert.deepEqual(reader.status().disabled.slots, ["support.reply"], "a reader honours the record whatever its own option");
+    const reader = await start(plane, withRecord, { fetch: noNetwork, persistRefusedDisables: false });
+    assert.deepEqual(reader.status().disabled.slots, ["support.reply"], "a reader honours the record whatever its own option: a setting never lifts a Freeze");
     await reader.stop();
+    assert.equal(readStore(withRecord).version, 3, "turning the option off does not drop a kept record");
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(withRecord, { recursive: true, force: true });

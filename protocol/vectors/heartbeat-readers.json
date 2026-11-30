@@ -422,7 +422,7 @@
     {
       "name": "a later instanceClass",
       "document": {
-        "protocol": "4.4.0",
+        "protocol": "4.5.0",
         "capabilities": [],
         "registration": {
           "tagKeys": [
@@ -506,7 +506,7 @@
     {
       "name": "a later host.os",
       "document": {
-        "protocol": "4.4.0",
+        "protocol": "4.5.0",
         "capabilities": [],
         "registration": {
           "tagKeys": [
@@ -591,7 +591,7 @@
     {
       "name": "a later syncMode",
       "document": {
-        "protocol": "4.4.0",
+        "protocol": "4.5.0",
         "capabilities": [],
         "registration": {
           "tagKeys": [
@@ -675,7 +675,7 @@
     {
       "name": "a later storageProtection",
       "document": {
-        "protocol": "4.4.0",
+        "protocol": "4.5.0",
         "capabilities": [],
         "registration": {
           "tagKeys": [
@@ -759,7 +759,7 @@
     {
       "name": "a later applyPolicy.effective",
       "document": {
-        "protocol": "4.4.0",
+        "protocol": "4.5.0",
         "capabilities": [],
         "registration": {
           "tagKeys": [
@@ -844,7 +844,7 @@
     {
       "name": "a later applyPolicy.source",
       "document": {
-        "protocol": "4.4.0",
+        "protocol": "4.5.0",
         "capabilities": [],
         "registration": {
           "tagKeys": [

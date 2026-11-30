@@ -294,6 +294,7 @@ PROMISE = {
         "AirPrompterLiteLLMCallback",
         "LiteLLMRuntime",
         "METADATA_KEY",
+        "instrument",
         "litellm_metadata",
         "litellm_params",
     ],

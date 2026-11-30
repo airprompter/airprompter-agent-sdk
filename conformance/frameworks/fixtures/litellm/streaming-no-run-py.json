@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "1.111.0",
   "kind": "streaming",
-  "note": "A prompt rendered outside any run and a stream marked with litellm_metadata(rendered): one one-call row.",
+  "note": "instrument(litellm) with no run open: each call is a one-call run that ends when its stream settles.",
   "release": {
     "slots": [
       {
@@ -17,7 +17,10 @@
   "agent": {
     "clients": [
       {
-        "slot": "support.reply"
+        "slot": "support.reply",
+        "modelFor": {
+          "gpt-5": "gpt-5"
+        }
       }
     ],
     "scope": "none",
@@ -66,8 +69,9 @@
         "status": "ok",
         "usageSource": "reported",
         "tokens": {
-          "input": 20,
-          "output": 5
+          "input": 30,
+          "cachedInput": 12,
+          "output": 8
         }
       }
     ]

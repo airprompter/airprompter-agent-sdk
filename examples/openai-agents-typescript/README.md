@@ -30,7 +30,7 @@ The Agents SDK uploads traces to OpenAI by default, under your key;
 AirPrompter reads none of them. Set `OPENAI_AGENTS_DISABLE_TRACING=1` to
 turn that off.
 
-You need **Node 20 or later** and an OpenAI API key. You do not need an
+You need **Node 22 or later** and an OpenAI API key. You do not need an
 AirPrompter account: the prompt comes from a local registry.
 
 ## Run it

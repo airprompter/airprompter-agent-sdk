@@ -53,7 +53,7 @@ name becomes a key on the window row.
 
 The registry keeps at most **256 outcome names per stored row**: each
 window as it lands, and each 5-minute, hourly and daily rollup. Catalogue
-names (`thumbs`, `accepted`, `rating`, …) always rank first. Custom names
+names (`thumbs`, `accepted`, `resolved`, …) always rank first. Custom names
 share what is left, in code-unit order. The names past 256 are dropped from
 that row and counted; the row's runs, tokens, latency and checks still land.
 
@@ -153,6 +153,76 @@ must not be reported here. `reportRun` returns false and writes nothing
 for a reference that does not verify under this agent's keys, a `slot` it
 does not name, a reference with several entries and no `slot`, or a
 count, latency or model out of range.
+
+## Rate a run
+
+Your app asks its users how an answer went: a thumbs up or a thumbs down.
+There is no star scale. Three steps, on any framework:
+
+1. **Read the run reference** where your framework hands it back (the table
+   below).
+2. **Keep it beside the answer**, in your own store, next to the message or
+   ticket the user will rate. It is content-free: it names the agent, the
+   versions and arms the run used and a random run id, never prompt text, output
+   or the user.
+3. **Send the thumbs** when the user gives it, from your server:
+
+```ts
+ap.feedback(runRef, { thumbs: "up" }); // or "down"
+```
+
+```python
+ap.feedback(run_ref, thumbs="up")      # or "down"; {"thumbs": "up"} works too
+```
+
+`RunRating` (both languages) types it, so `{ thumbs: "sideways" }` or a star
+`{ rating: 4 }` does not compile in TypeScript. At run time both are refused,
+logged by name (`feedback_rejected`: `invalid_value` for the thumb,
+`unknown_signal` for the rating) and write nothing. Any other catalogue signal
+can ride in the same call. A comment or other text is refused as
+`unknown_signal`, and its value reaches no spool file and no log line: only the
+thumbs leaves your process.
+
+| Framework | Where the reference is |
+|---|---|
+| OpenAI, Anthropic, AI SDK clients, LiteLLM (Python) | inside `ap.run(input, async (run) => …)` / `with ap.run(...) as run:`, read `run.runRef` / `run.run_ref` after the call |
+| LangChain | the agent's result: `result.airprompter_run_ref` (the graph-state key the middleware writes) |
+| LangGraph (hand-built) | `run.runRef` / `run.run_ref` of the run you opened with `ap.openRun` / `ap.open_run` |
+| Mastra | the request context: `requestContext.get("airprompter.runRef")` after `agent.generate` |
+| OpenAI Agents SDK | inside `ap.run(...)`, the session's `runRef` / `run_ref` after `runner.run` |
+| Zapier, n8n | Get Prompt's **Run Reference** output, mapped into Report Run's Thumbs field; a thumbs that comes later goes through the Steps core's `rateRun`, which never counts the run again |
+| Your own adapter | `ap.currentRun()?.runRef` / `ap.current_run().run_ref` inside the run; read it late, it grows as slots pin |
+
+The rule behind the table: an adapter exposes the reference where the
+framework returns its result or keeps its per-request state, and never caches
+it (`frameworks/contract.ts`, rule 1).
+
+**What a thumbs does.** It adds to `outcomes.thumbs` (1 for up, 0 for down) on
+every slot the run used, each on its own version, arm and audience; `{ slot }`
+names one. It never adds to `count`: the run was counted once already. A thumbs
+filed after the run's minute writes a feedback-only row (`count: 0`) that
+carries the run's own minute (`outcomeRunMinute`), so it lands on the arm that
+served it; AirPrompter keeps such rows for the raw retention window (90 days
+from the run). Each call adds once: send one thumbs per answer from your app
+(a changed mind adds a second).
+
+**From another process.** The reference is checked against the agent's
+run-reference key, which derives from `runRefSecret` (`run_ref_secret`) or, when
+none is set, the Agent key. A process that files thumbs for an agent needs the
+same one as the processes that serve it, or the call is refused (`feedback`
+returns false). On a short-lived process (a request handler, a function), the
+thumbs is written when the process stops: call `await ap.stop()` (`ap.stop()`)
+before it exits, or file inside `ap.invoke(...)`, which flushes at its end.
+
+**Keep the reference on your server.** The click happens in a browser, but the
+call does not: post the user's choice to your own endpoint with your own id for
+the answer, look the reference up there, and call `ap.feedback`. The reference
+is signed and holds no text, but it names the version and arm, which a browser
+would show in its developer tools.
+
+**Rollouts.** A slot whose quality signal is `thumbs` (Prompt settings in
+AirPrompter) is judged on the thumbs each arm received, so a rollout needs
+enough people to answer, not only enough runs.
 
 ## Field → OpenTelemetry GenAI
 

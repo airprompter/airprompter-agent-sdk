@@ -215,7 +215,7 @@ test("Report run: usage and quality land on the run's version and arm; undeliver
     const client = clientOf(registry, datastore);
     const served = await client.getPrompt({ slot: "sales.reply", variables: { name: "Ada" } });
     const before = registry.plane.uploads.length;
-    await client.reportRun({ runRef: served.runRef, inputTokens: 812, outputTokens: 96, rating: 4, thumbs: "up", latencyMs: 1500 });
+    await client.reportRun({ runRef: served.runRef, inputTokens: 812, outputTokens: 96, thumbs: "up", latencyMs: 1500 });
     assert.equal(registry.plane.uploads.length, before + 1, "one segment uploaded under this invocation's grant");
     const rows = [...registry.plane.objects.values()].map((b) => b.toString("utf8")).join("\n").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
     const windows = rows.filter((row) => row.type === "window" && row.tag === "sales.reply");
@@ -224,11 +224,11 @@ test("Report run: usage and quality land on the run's version and arm; undeliver
     const text = JSON.stringify(windows);
     assert.match(text, /812/, "input tokens");
     assert.match(text, /96/, "output tokens");
-    assert.match(text, /rating/, "the rating");
+    assert.match(text, /thumbs/, "the thumbs");
     assert.doesNotMatch(text, /Ada|Reply to/, "no prompt text, no variable values");
 
     await assert.rejects(client.reportRun({ runRef: "not-a-run-ref", inputTokens: 1 }), rejectsWith("invalid_input"));
-    await assert.rejects(client.reportRun({ runRef: served.runRef, rating: 9 as 5 }), rejectsWith("invalid_input"));
+    await assert.rejects(client.reportRun({ runRef: served.runRef, thumbs: "sideways" as "up" }), rejectsWith("invalid_input"));
     // A runRef from another connection (another Update key) does not verify here.
     const other = clientOf(registry, memoryDatastore(), { updateKey: "apa_other" });
     await assert.rejects(other.reportRun({ runRef: served.runRef, inputTokens: 1 }), (e: unknown) => e instanceof AutomationError && (e.code === "invalid_input" || e.code === "unauthorized"));

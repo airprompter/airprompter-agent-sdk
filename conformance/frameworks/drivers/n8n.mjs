@@ -58,8 +58,8 @@ export async function driveRun({ fixture, load, host }) {
         async getPrompt({ slot, variables, subject }, connection) {
           return run({ operation: "getPrompt", slot, variables: { mappingMode: "defineBelow", value: variables }, subject: subject ?? "" }, connection);
         },
-        async reportRun({ runRef, inputTokens, outputTokens, latencyMs, error, thumbs, rating }, connection) {
-          const additional = Object.fromEntries(Object.entries({ error, latencyMs, thumbs, rating }).filter(([, value]) => value !== undefined));
+        async reportRun({ runRef, inputTokens, outputTokens, latencyMs, error, thumbs }, connection) {
+          const additional = Object.fromEntries(Object.entries({ error, latencyMs, thumbs }).filter(([, value]) => value !== undefined));
           await run({ operation: "reportRun", runRef, usageFrom: "fields", ...(inputTokens !== undefined ? { inputTokens } : {}), ...(outputTokens !== undefined ? { outputTokens } : {}), additional }, connection);
         },
       },

@@ -23,7 +23,7 @@
  * ```ts
  * const client = createAutomationClient({ agentId, updateKey, baseUrl: "https://api.airprompter.com", datastore });
  * const served = await client.getPrompt({ slot: "support.triage", variables: { ticket }, subject: customerId });
- * await client.reportRun({ runRef: served.runRef, inputTokens: 812, outputTokens: 96, rating: 4 });
+ * await client.reportRun({ runRef: served.runRef, inputTokens: 812, outputTokens: 96, thumbs: "up" });
  * ```
  */
 
@@ -32,13 +32,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { SDK_VERSION, SyncClient, instant, trustedRootFromPinnedKey } from "../../core/index.js";
-import type { ManifestPayload, RootMetadata } from "../../core/index.js";
+import type { ManifestPayload, RootMetadata, RunRating } from "../../core/index.js";
 import { AirPrompterAgent } from "../../index.js";
 import { pullToDatastore, type ReleaseKey } from "../../sync/index.js";
 
 import { rolloutChanges, slotsOf, variablesOf } from "./rollout.js";
 import { distributionKeyFor, pinnedRootFor, timedFetch } from "./trust.js";
-import { AutomationError, isAutomationError, type AutomationClient, type AutomationClientOptions, type GetPromptResult, type InferenceSettings, type ReportRunInput } from "./types.js";
+import { AutomationError, isAutomationError, type AutomationClient, type AutomationClientOptions, type GetPromptResult, type InferenceSettings, type RateRunInput, type ReportRunInput } from "./types.js";
 import { runReportOf } from "./usage.js";
 import { normalizeVariableValue, valueText, variableValueMessage } from "./values.js";
 
@@ -271,6 +271,32 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
     }
   }
 
+  /** A rating the step was given, checked before anything is opened: a thumbs up or down, nothing else (AIR-2318). */
+  const checkRating = (input: { runRef: unknown; thumbs?: unknown }): void => {
+    if (typeof input.runRef !== "string" || input.runRef.trim() === "") throw new AutomationError("invalid_input", "Run reference is required: map it from the Get prompt step.", false);
+    if (input.thumbs !== undefined && input.thumbs !== "up" && input.thumbs !== "down") throw new AutomationError("invalid_input", "Thumbs is up or down.", false);
+  };
+  const ratingOf = (input: RateRunInput): RunRating => (input.thumbs ? { thumbs: input.thumbs } : {});
+
+  /** Report run and Rate run: open for a report, write, close, and send the rows under this invocation's own grant. */
+  const deliver = async (reference: string, write: (ap: AirPrompterAgent, runRef: string) => void): Promise<void> => {
+    const organizationId = await storedOrganization();
+    // A report needs no fresh release — only the organization (for the agent's scope) — so it skips the pull when it can.
+    const refreshed: Refresh | undefined = organizationId ? { organizationId, contact: "stored", detail: "report", lastOriginAt: null, untrusted: null } : undefined;
+    const session = await open({ forReport: true, ...(refreshed ? { refreshed } : {}) });
+    try {
+      write(session.ap, reference.trim());
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+    // The windows close at stop; then the rows go out under this invocation's own grant. Held means not delivered:
+    // the platform retries the step rather than the report being dropped.
+    await session.close();
+    const flushed = await session.ap.flushTelemetry();
+    if (flushed.status === "held") throw new AutomationError("unreachable", `AirPrompter could not take the report right now (${flushed.reason}); it was not recorded. Retry the step.`);
+  };
+
   return {
     async listSlots() {
       return withSession({}, (s) => slotsOf(s.payload, nowMs()));
@@ -341,29 +367,24 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
     },
 
     async reportRun(input: ReportRunInput) {
-      if (typeof input.runRef !== "string" || input.runRef.trim() === "") throw new AutomationError("invalid_input", "Run reference is required: map it from the Get prompt step.", false);
-      if (input.rating !== undefined && !(Number.isInteger(input.rating) && input.rating >= 1 && input.rating <= 5)) throw new AutomationError("invalid_input", "Rating is a whole number from 1 to 5.", false);
-      if (input.thumbs !== undefined && input.thumbs !== "up" && input.thumbs !== "down") throw new AutomationError("invalid_input", "Thumbs is up or down.", false);
-      const organizationId = await storedOrganization();
-      // A report needs no fresh release — only the organization (for the agent's scope) — so it skips the pull when it can.
-      const refreshed: Refresh | undefined = organizationId ? { organizationId, contact: "stored", detail: "report", lastOriginAt: null, untrusted: null } : undefined;
-      const session = await open({ forReport: true, ...(refreshed ? { refreshed } : {}) });
-      try {
-        const runRef = input.runRef.trim();
+      checkRating(input);
+      await deliver(input.runRef, (ap, runRef) => {
         const usage = { ...(input.inputTokens !== undefined ? { inputTokens: input.inputTokens } : {}), ...(input.outputTokens !== undefined ? { outputTokens: input.outputTokens } : {}), ...(input.error ? { error: input.error } : {}), ...(input.latencyMs !== undefined ? { latencyMs: input.latencyMs } : {}) };
         // `ap.reportRun` is the run's one count: Get prompt rendered outside any run and wrote no row.
-        if (!session.ap.reportRun(runRef, runReportOf(usage))) throw new AutomationError("invalid_input", "The run reference does not verify for this connection (another agent, environment or Update key), or carries more than one slot.", false);
-        const signals = { ...(input.thumbs ? { thumbs: input.thumbs } : {}), ...(input.rating !== undefined ? { rating: input.rating } : {}) };
-        if (Object.keys(signals).length > 0 && !session.ap.feedback(runRef, signals)) throw new AutomationError("invalid_input", "The quality signal was not accepted for this run reference.", false);
-      } catch (error) {
-        await session.close();
-        throw error;
-      }
-      // The windows close at stop; then the rows go out under this invocation's own grant. Held means not delivered:
-      // the platform retries the step rather than the report being dropped.
-      await session.close();
-      const flushed = await session.ap.flushTelemetry();
-      if (flushed.status === "held") throw new AutomationError("unreachable", `AirPrompter could not take the report right now (${flushed.reason}); it was not recorded. Retry the step.`);
+        if (!ap.reportRun(runRef, runReportOf(usage))) throw new AutomationError("invalid_input", "The run reference does not verify for this connection (another agent, environment or Update key), or carries more than one slot.", false);
+        const signals = ratingOf(input);
+        if (Object.keys(signals).length > 0 && !ap.feedback(runRef, signals)) throw new AutomationError("invalid_input", "The quality signal was not accepted for this run reference.", false);
+      });
+    },
+
+    async rateRun(input: RateRunInput) {
+      checkRating(input);
+      const signals = ratingOf(input);
+      if (Object.keys(signals).length === 0) throw new AutomationError("invalid_input", "Choose thumbs up or down.", false);
+      // Feedback only: the run was counted by Report run, and a rating never counts it again.
+      await deliver(input.runRef, (ap, runRef) => {
+        if (!ap.feedback(runRef, signals)) throw new AutomationError("invalid_input", "The run reference does not verify for this connection (another agent, environment or Update key).", false);
+      });
     },
 
     async rolloutEvents(previous) {

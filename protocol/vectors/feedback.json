@@ -43,69 +43,18 @@
       }
     },
     {
-      "name": "rating in range",
+      "name": "a star rating is not a signal",
       "signals": {
-        "rating": 5
-      },
-      "expected": {
-        "accepted": true,
-        "outcomes": {
-          "rating": 5
-        },
-        "rejected": {}
-      }
-    },
-    {
-      "name": "rating zero",
-      "signals": {
-        "rating": 0
+        "rating": 4
       },
       "expected": {
         "accepted": false,
         "outcomes": {},
         "rejected": {
-          "rating": "invalid_value"
+          "rating": "unknown_signal"
         }
-      }
-    },
-    {
-      "name": "rating six",
-      "signals": {
-        "rating": 6
       },
-      "expected": {
-        "accepted": false,
-        "outcomes": {},
-        "rejected": {
-          "rating": "invalid_value"
-        }
-      }
-    },
-    {
-      "name": "rating fractional",
-      "signals": {
-        "rating": 4.5
-      },
-      "expected": {
-        "accepted": false,
-        "outcomes": {},
-        "rejected": {
-          "rating": "invalid_value"
-        }
-      }
-    },
-    {
-      "name": "rating as string",
-      "signals": {
-        "rating": "4"
-      },
-      "expected": {
-        "accepted": false,
-        "outcomes": {},
-        "rejected": {
-          "rating": "invalid_value"
-        }
-      }
+      "note": "AIR-2318 (4.5.0): a run is rated thumbs up or down only"
     },
     {
       "name": "every boolean",
@@ -273,7 +222,7 @@
         },
         "rejected": {
           "comment": "unknown_signal",
-          "rating": "invalid_value"
+          "rating": "unknown_signal"
         }
       },
       "note": "accepted when at least one signal is valid; the rest are named in rejected"

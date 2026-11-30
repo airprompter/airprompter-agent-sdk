@@ -194,8 +194,8 @@ def test_a_reader_takes_the_shape_of_a_later_value_and_strips_what_it_cannot_vou
     stripped = validate_spool_row({**BASE_ROW, "prompt": "the secret text", "tokens": {"input": 1, "output": 2, "text": "leak"}})
     assert stripped.ok and "prompt" not in stripped.row and "text" not in stripped.row["tokens"], "an unknown field never leaves the host"
     assert stripped.stripped == ["prompt", "tokens.text"]
-    nested = validate_spool_row({**BASE_ROW, "tools": {"calls": 0, "errors": 0, "name": "x"}, "latencyMs": {**BASE_ROW["latencyMs"], "text": "x"}, "tokensSq": {**BASE_ROW["tokensSq"], "text": "x"}, "checks": {"passed": 1, "text": "x"}, "outcomes": {"rating": {"n": 1, "sum": 4, "sumSq": 16, "text": "x"}}})
-    assert nested.ok and sorted(nested.stripped) == ["checks.text", "latencyMs.text", "outcomes.rating.text", "tokensSq.text", "tools.name"]
+    nested = validate_spool_row({**BASE_ROW, "tools": {"calls": 0, "errors": 0, "name": "x"}, "latencyMs": {**BASE_ROW["latencyMs"], "text": "x"}, "tokensSq": {**BASE_ROW["tokensSq"], "text": "x"}, "checks": {"passed": 1, "text": "x"}, "outcomes": {"regenerations": {"n": 1, "sum": 4, "sumSq": 16, "text": "x"}}})
+    assert nested.ok and sorted(nested.stripped) == ["checks.text", "latencyMs.text", "outcomes.regenerations.text", "tokensSq.text", "tools.name"]
     assert "text" not in json.dumps(nested.row) and "name" not in nested.row["tools"], "nothing it cannot vouch for leaves the host"
     assert validate_spool_row({**BASE_ROW, "status": "error", "errorClass": "exploded", "usageSource": "guessed"}).ok, "a later value is any slug"
     for row, reason in (({**BASE_ROW, "errorClass": "Not A Slug"}, "errorClass"), ({**BASE_ROW, "usageSource": "Not A Slug"}, "usageSource")):

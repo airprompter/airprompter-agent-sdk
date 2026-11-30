@@ -27,8 +27,13 @@ the steps uploaded. `results.steps` is what each step answered.
 - `report-run-one-per-report-ts`: three Get prompts and two Report runs make
   two rows. Each row is on the version and arm Get prompt served, with its
   usage or error class. The unreported Get prompt writes nothing.
-- `feedback-run-reference-ts`: thumbs and a rating land on the reported
-  run's row. A forged reference and a rating out of range are refused.
+- `feedback-run-reference-ts`: a thumbs up lands on the reported run's row.
+  A forged reference and a sideways thumb are refused.
+- `feedback-rate-run-later-ts` (AIR-2318): Rate run (`{ "op": "rateRun" }`,
+  the client's `rateRun`) two minutes after Report run counted the run. The
+  thumbs lands in a feedback-only row on the run's own minute (`count` 0), so
+  the run still counts once. A forged reference, and a Rate run with no
+  thumbs, are refused and write nothing.
 - `root-pin-prod-ts`: with no root passed in, the client verifies against the
   Production root its build pins (`pinnedRoot`, the key id of the root minted
   on 2026-11-27). It reads that root from `<baseUrl>/roots/prod/root.json`.

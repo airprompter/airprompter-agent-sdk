@@ -1,0 +1,130 @@
+{
+  "framework": "steps",
+  "language": "ts",
+  "frameworkVersion": "1.0.0-rc.5",
+  "kind": "feedback",
+  "note": "AIR-2318, Rate run: a person gives the run a thumbs down two minutes after Report run counted it. It files against the run's own minute in a feedback-only row (count 0), so the run still counts once; a reference with its MAC altered, and a Rate run with no thumbs, are refused and write nothing.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        }
+      },
+      {
+        "op": "reportRun",
+        "run": "a",
+        "inputTokens": 40,
+        "outputTokens": 8
+      },
+      {
+        "op": "advance",
+        "ms": 120000
+      },
+      {
+        "op": "rateRun",
+        "run": "a",
+        "thumbs": "down"
+      },
+      {
+        "op": "rateRun",
+        "forged": "a",
+        "thumbs": "up"
+      },
+      {
+        "op": "rateRun",
+        "run": "a"
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 1,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme.",
+          "model": "gpt-5",
+          "versionId": "ver_a",
+          "arm": "none",
+          "servedFrom": "network",
+          "inference": {}
+        },
+        {
+          "reported": true
+        },
+        {},
+        {
+          "rated": true
+        },
+        {
+          "error": "invalid_input"
+        },
+        {
+          "error": "invalid_input"
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "arm": "none",
+        "status": "ok",
+        "usageSource": "reported",
+        "count": 1,
+        "agentRun": 1,
+        "tokens": {
+          "input": 40,
+          "output": 8
+        }
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "arm": "none",
+        "status": "ok",
+        "count": 0,
+        "agentRun": 0,
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 0,
+            "sumSq": 0
+          }
+        }
+      }
+    ]
+  }
+}

@@ -16,6 +16,14 @@ Additive, gated by a capability. A slot variable gains two optional members, and
   - Readers never recompute `releaseDigest`, so a 4.4 reader still verifies the manifest.
 - NEW `vectors/variable-values.json` (83 cases, `tools/gen_variable_value_vectors.py`) is the shared test for the Steps core and the service's run-start check.
 
+Also in 4.5.0, a run is rated thumbs up or down only, and a reader range-checks catalogue totals (AIR-2318):
+
+- **`rating` leaves the feedback catalogue** (owner ruling 2026-11-30: agent runs get thumbs up or down, not stars). `schemas/feedback-signals.schema.json` drops the `rating` property; `ap.feedback(runRef, { rating: 4 })` is refused as `unknown_signal` and writes nothing. `rating` stays a reserved name under `custom`, so no 1 to 5 scale comes back by another door.
+- `spool-format.md` › Readers: each catalogue outcome's `sum` and `sumSq` must be reachable by `n` values of its signal (`thumbs` and the booleans 0 to 1 and whole, `editDistanceRatio` and `judgeScore` 0 to 1, the two counts 0 up and whole). One that is not, and any `rating` outcome a writer before 4.5.0 wrote, is dropped alone and counted as a stripped field (`outcomes.rating`); the row keeps its runs and its other outcomes. A feedback-only row left with nothing is corruption.
+- Before, a reader took `judgeScore {n:1, sum:7}` (a rollout gate would read a mean of 7 as 70,000 bps), while `thumbs {n:1, sum:2}` refused the whole row and its runs. Now `thumbs` follows the same rule: the impossible outcome goes, the row and its runs land (decided 2026-11-30 under the owner's delegation: never get in the way of customers).
+- Vectors: `vectors/feedback.json` replaces the five rating cases with one (`{ rating: 4 }` is an unknown signal); `vectors/spool.json` window cases that filed a rating file thumbs, `accepted` or `regenerations` instead, and `tolerance` gains three cases (a run row and a feedback-only row losing a rating, a judge score of 7 and half a regeneration; a feedback-only row left with nothing; thumbs above `n` dropped from a row that keeps its runs); `vectors/otel-mapping.json`'s outcome example is thumbs. Both SDKs' uploaders and `conformance/spool.mjs` implement the reader rule.
+- **Not additive.** A writer that still files `rating` loses those outcomes at the reader; the runs and other outcomes of its rows land.
+
 Also in 4.5.0, every heartbeat report enum has a reader vector (AIR-2605; vectors only, no schema or capability change):
 
 - `README.md` › Versioning already says a reader takes an unknown report enum value as unknown, never as a refusal. Until now the vectors pinned that only for `refusal` and `applyState`, and the hosted reader refused a later `instanceClass`, `host.os`, `syncMode`, `storageProtection` or `applyPolicy` value, which costs the host its grant.

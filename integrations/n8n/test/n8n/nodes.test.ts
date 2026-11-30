@@ -98,7 +98,7 @@ test("Get Prompt then Report Run, as two n8n executions, with usage detected fro
     assert.ok(Object.keys((wf.staticGlobal.airprompter as object) ?? {}).some((key) => key.includes("/releases/")), "the release is kept in workflow static data");
 
     const modelOutput = { message: { content: "It ships Monday" }, usage: { prompt_tokens: 321, completion_tokens: 12, total_tokens: 333 } };
-    const [reported] = await node.execute.call(executeContext({ wf, credentials, items: [modelOutput], params: { operation: "reportRun", runRef: item.runRef, usageFrom: "detect", additional: { rating: 5 } } }) as never);
+    const [reported] = await node.execute.call(executeContext({ wf, credentials, items: [modelOutput], params: { operation: "reportRun", runRef: item.runRef, usageFrom: "detect", additional: { thumbs: "up" } } }) as never);
     const out = reported![0]!.json as { airprompter: { reported: boolean; inputTokens: number; outputTokens: number } };
     assert.deepEqual(out.airprompter.reported, true);
     assert.equal(out.airprompter.inputTokens, 321);

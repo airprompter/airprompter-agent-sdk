@@ -145,7 +145,7 @@ def main(out_path: str) -> None:
         "tag": "support.triage", "versionId": "rev-4", "arm": "candidate", "model": "claude-sonnet-5", "status": "ok", "errorClass": None,
         "usageSource": "reported", "toolsReported": True, "count": 3, "modelCalls": 7, "agentRun": 3, "callsReportedRuns": 3, "tools": {"calls": 2, "errors": 0}, "latencyMs": {"buckets": buckets, "sum": 250}, "tokens": {"input": 900, "cachedInput": 300, "output": 210},
         "tokensSq": {"input": 270000, "cachedInput": 30000, "output": 14700, "inputOutput": 63000, "inputCached": 90000, "cachedOutput": 21000},
-        "checks": {"passed": 5, "failed": 1}, "outcomes": {"accepted": {"n": 2, "sum": 2, "sumSq": 2}, "rating": {"n": 1, "sum": 4, "sumSq": 16}}, "sdk": "agent-sdk-ts/0.1.0",
+        "checks": {"passed": 5, "failed": 1}, "outcomes": {"accepted": {"n": 2, "sum": 2, "sumSq": 2}, "thumbs": {"n": 1, "sum": 1, "sumSq": 1}}, "sdk": "agent-sdk-ts/0.1.0",
     }
     error_window = {
         "type": "window", "v": 5, "artifactId": "prm_triage", "minute": "2026-09-12T14:03:00Z", "instanceId": "i-writer-a", "instanceClass": "resident",

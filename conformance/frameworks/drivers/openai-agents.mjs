@@ -14,7 +14,7 @@
 //                  mode?: "run" | "stream" | "held" | "no-scope" | "approval",
 //                  setTags?: { toolName: tags } }                         // a tool that sets late tags on the run
 
-import { seenWithBaseline } from "./program.mjs";
+import { feedbackOf, seenWithBaseline } from "./program.mjs";
 import { openAIResponses } from "./recorded.mjs";
 
 /** The fixture's agents as a developer writes them; the entry agent is returned. */
@@ -89,11 +89,12 @@ export async function driveRun({ ap, fixture, clock, load }) {
     same.end();
     state = JSON.parse(result.state.toString());
   } else throw new Error(`openai-agents driver: no mode ${mode}`);
+  const results = feedbackOf(ap, fixture, refs);
 
   let baseline;
   if (spec.baseline) {
     baseline = openAIResponses(fixture.recorded.turns);
     await new sdk.Runner({ modelProvider: providerOver(baseline), tracingDisabled: !spec.tracing }).run(build(sdk, z, { ...spec, setTags: undefined }, () => undefined), "hi");
   }
-  return { calls: seenWithBaseline(provider, baseline), runRefs: refs, state };
+  return { calls: seenWithBaseline(provider, baseline), runRefs: refs, state, ...(results ? { results } : {}) };
 }

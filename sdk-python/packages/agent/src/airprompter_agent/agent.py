@@ -54,7 +54,7 @@ from airprompter_agent.runtime import Attribution, attribution_scope, current_at
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
 from airprompter_agent.core import RunRefFacts, mint_run_ref, parse_run_ref, run_ref_key_from
 from airprompter_agent.core import Delimiters
-from airprompter_agent.core import normalize_feedback
+from airprompter_agent.core import RunRating, normalize_feedback
 from airprompter_agent.telemetry import read_daemon_discovery
 from airprompter_agent.telemetry import DirectorySink, MemorySink, Observation, SpoolSink, SpoolWriter, WriterIdentity, epoch_minute, segment_name
 from airprompter_agent.sync import KeyProvider, file_key
@@ -2427,11 +2427,13 @@ class AirPrompterAgent:
         criteria = rubric_from_prompt(text.decode("utf-8")) if text else []
         return JudgeRubric(name="prompt", criteria=tuple(criteria), protection=JUDGE_RUBRICS["protection"].criteria)
 
-    def feedback(self, run_ref: str, signals: Optional[Mapping[str, Any]] = None, /, *, model: Optional[str] = None, slot: Optional[str] = None, **kwargs: Any) -> bool:
+    def feedback(self, run_ref: str, signals: Optional[Union[RunRating, Mapping[str, Any]]] = None, /, *, model: Optional[str] = None, slot: Optional[str] = None, **kwargs: Any) -> bool:
         """File bounded quality signals against a run. With no ``slot``, they file once per entry of the reference, each
         on that entry's own version, arm and minute; with ``slot``, on that entry only, and False when the run did not
         use it. ``model=`` names the provider model that actually answered when it overrode the slot, so on a reference
-        with several entries it needs ``slot``."""
+        with several entries it needs ``slot``. ``RunRating`` is how an end user rates a run, ``{"thumbs": "up"}`` or
+        ``"down"``; any other catalogue signal rides in the same mapping. A star ``rating``, a value out of range, or free
+        text is refused and logged by name only, never by value."""
         if not isinstance(run_ref, str):
             return False
         facts = parse_run_ref(run_ref, self._run_ref_keys)

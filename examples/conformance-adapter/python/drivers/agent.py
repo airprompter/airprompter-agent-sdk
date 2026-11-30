@@ -35,7 +35,7 @@ def drive_run(*, ap: Any, fixture: dict, clock: Any, host: Any, **_: Any) -> dic
         stranger = host.start_agent(release=False, run_ref_secret=agent["otherSecret"])
         explained = shared.explain(run_ref)
         results = {
-            "feedback": [shared.feedback(run_ref, {"thumbs": "up"}), rotated.feedback(run_ref, {"rating": 4}), stranger.feedback(run_ref, {"rating": 1})],
+            "feedback": [shared.feedback(run_ref, {"thumbs": "up"}), rotated.feedback(run_ref, {"thumbs": "down"}), stranger.feedback(run_ref, {"thumbs": "down"})],
             "explained": [len(explained) if explained is not None else None, stranger.explain(run_ref)],
         }
         return {"calls": [], "runRefs": [run_ref], "results": results}

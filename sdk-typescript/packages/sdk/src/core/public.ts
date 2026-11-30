@@ -104,8 +104,8 @@ export type { ControlPlaneRefusal, FetchLike, ManifestFetch, SyncClientOptions }
 export { ERROR_CLASSES, LATENCY_BUCKET_EDGES_MS, STEP_BOUNDS, USAGE_SOURCES, epochMinute, latencyBucketIndex, minuteOf } from "./index.js";
 export type { DroppedRow, ErrorClass, Observation, RefusalRow, RunDimensions, RunTotals, SpoolRow, StepRow, StepTotals, TokenMoments, TokenTotals, UsageSource, WindowRow } from "./index.js";
 export type { UploadOutcome, UploadSegment, UploadSink } from "./index.js";
-export { normalizeFeedback } from "./index.js";
-export type { FeedbackRejection, NormalizedFeedback } from "./index.js";
+export { normalizeFeedback, outcomeTotalsFit } from "./index.js";
+export type { FeedbackRejection, NormalizedFeedback, RunRating } from "./index.js";
 
 // The ports, and the Node implementations of them.
 export { nodeFs, systemClock } from "./index.js";

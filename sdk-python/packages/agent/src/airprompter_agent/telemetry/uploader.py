@@ -41,7 +41,7 @@ from typing import Any, Callable, Mapping, Optional
 from airprompter_agent.core import instant
 from airprompter_agent.core._util import iso_ms, parse_json
 from airprompter_agent.core import FsPort, OsFs, fs_failure_code
-from airprompter_agent.core import valid_audience_ids, valid_audience_minute
+from airprompter_agent.core import outcome_totals_fit, valid_audience_ids, valid_audience_minute
 from airprompter_agent.core._util import iso_seconds
 from airprompter_agent.core import SLOT_TAG, STEP_STATUSES, WINDOW_STATUSES, utf16_length, valid_step_name
 from airprompter_agent.core import UploadOutcome, UploadSegment, UploadSink, sink_status
@@ -78,7 +78,6 @@ _DATE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z
 _SLUG = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _ROW_VERSIONS = {"window": 5, "step": 2, "refusal": 1, "dropped": 1}
 _TOKEN_MOMENTS = ("input", "cachedInput", "output", "inputOutput", "inputCached", "cachedOutput")
-_MAX_SAFE_INTEGER = 2**53 - 1
 _WINDOW_FIELDS = ("type", "v", "artifactId", "audienceIds", "outcomeRunMinute", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "errorClass", "usageSource", "toolsReported", "count", "modelCalls", "agentRun", "callsReportedRuns", "tools", "latencyMs", "tokens", "tokensSq", "checks", "outcomes", "sdk")
 _STEP_FIELDS = ("type", "v", "artifactId", "audienceIds", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "step", "status", "errorClass", "usageSource", "toolsReported", "modelCalls", "latencyMs", "tokens", "tools", "sdk")
 _WINDOW_ONLY_FIELDS = ("tokensSq", "count", "outcomes", "checks")
@@ -221,9 +220,6 @@ def _window_reason(value: Mapping[str, Any]) -> Optional[str]:
         for name, entry in outcomes.items():
             if not _OUTCOME_NAME.fullmatch(name) or not isinstance(entry, Mapping) or not _is_int(entry.get("n")) or not _is_finite(entry.get("sum")) or not _is_moment(entry.get("sumSq")):
                 return f"outcomes:{name}"
-        thumbs = outcomes.get("thumbs")
-        if thumbs and (thumbs["sum"] != int(thumbs["sum"]) or not 0 <= thumbs["sum"] <= min(thumbs["n"], _MAX_SAFE_INTEGER)):
-            return "thumbs"
     if sum(latency["buckets"]) != count:
         return "histogram"
     return None
@@ -278,7 +274,20 @@ def validate_spool_row(value: Any) -> RowVerdict:
         if reason is not None:
             # A status is a closed list per row type: one this reader lacks is a later writer's, skipped and counted.
             return RowVerdict(False, reason, later=reason == "status")
-        return RowVerdict(True, row=_pick_nested(_pick(value, _WINDOW_FIELDS if kind == "window" else _STEP_FIELDS, "", stripped), stripped), stripped=stripped)
+        row = _pick_nested(_pick(value, _WINDOW_FIELDS if kind == "window" else _STEP_FIELDS, "", stripped), stripped)
+        # AIR-2318: a catalogue outcome whose totals its signal cannot reach goes alone, named in ``stripped``; the row
+        # keeps its runs. A feedback-only row left with nothing is corruption.
+        outcomes = row.get("outcomes") if kind == "window" else None
+        if isinstance(outcomes, Mapping):
+            unfit = [name for name, entry in outcomes.items() if not outcome_totals_fit(name, entry)]
+            if unfit and len(unfit) == len(outcomes) and value["count"] == 0:
+                return RowVerdict(False, f"outcomes:{unfit[0]}")
+            stripped.extend(f"outcomes.{name}" for name in unfit)
+            if unfit and len(unfit) == len(outcomes):
+                del row["outcomes"]
+            elif unfit:
+                row["outcomes"] = {name: entry for name, entry in outcomes.items() if name not in unfit}
+        return RowVerdict(True, row=row, stripped=stripped)
     if not _is_str(value.get("at"), 64) or not _DATE_TIME.fullmatch(value["at"]):
         return RowVerdict(False, "at")
     if kind == "refusal":

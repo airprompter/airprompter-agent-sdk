@@ -150,7 +150,7 @@ test("Report run: delivered, or a ThrottledError so Zapier retries", async () =>
     const authData = authOf(registry);
     const served = (await appTester(getPrompt, { authData, inputData: { slot: "sales.reply", [`${VARIABLE_PREFIX}name`]: "Ada" } })) as Record<string, unknown>;
     const before = registry.plane.uploads.length;
-    const result = await appTester(reportRun, { authData, inputData: { run_ref: served.run_ref, input_tokens: 812, output_tokens: 96, rating: "5", thumbs: "up" } });
+    const result = await appTester(reportRun, { authData, inputData: { run_ref: served.run_ref, input_tokens: 812, output_tokens: 96, thumbs: "up" } });
     assert.deepEqual(result, { id: served.run_ref, run_ref: served.run_ref, reported: true });
     assert.equal(registry.plane.uploads.length, before + 1);
     await assert.rejects(appTester(reportRun, { authData, inputData: { run_ref: "forged", input_tokens: 1 } }), (e: Error) => e.name !== "ThrottledError" && /does not verify/.test(e.message));

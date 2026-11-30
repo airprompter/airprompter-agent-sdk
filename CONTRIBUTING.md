@@ -110,7 +110,9 @@ release. The rules are in the header of
   them on its newest release. A framework whose newest release needs other
   packages to move with it (a peer range) names them in
   `FRAMEWORK_COMPANIONS`; TypeScript pins are also exact devDependencies.
-- A section in the SDK READMEs (*Use with your framework*).
+- A section in the SDK READMEs (*Use with your framework*), and a row in
+  [`docs/telemetry.md` › Rate a run](docs/telemetry.md#rate-a-run) saying where
+  the adapter hands back the run reference (AIR-2318).
 - A runnable example in `examples/<framework>-<language>/`, once the adapter
   is merged ([`examples/README.md`](examples/README.md) › Adding an
   example).

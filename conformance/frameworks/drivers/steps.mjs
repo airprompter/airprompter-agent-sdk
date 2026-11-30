@@ -38,6 +38,7 @@ export async function driveRun({ fixture, clock, load, host }) {
       storages: true,
       getPrompt: (input, connection, storage) => clientFor(connection, storage).getPrompt(input),
       reportRun: (input, connection, storage) => clientFor(connection, storage).reportRun(input),
+      rateRun: (input, connection, storage) => clientFor(connection, storage).rateRun(input),
       rolloutEvents: (previous, connection, storage) => clientFor(connection, storage).rolloutEvents(previous),
     },
     errorOf: (error) => (steps.isAutomationError(error) ? error.code : `${error?.name ?? "Error"}: ${error?.message ?? String(error)}`),

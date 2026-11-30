@@ -2,7 +2,7 @@
  * The AirPrompter node: one slot per step. **Get Prompt** returns the approved, signed version AirPrompter serves
  * for the slot — rendered with the step's variables, on the A/B arm the Subject lands on — with its pinned model and
  * inference settings, for an n8n model node to run. **Report Run** sends how that run went (tokens, error class,
- * thumbs or a 1–5 rating) against the run reference Get Prompt returned.
+ * a thumbs up or down) against the run reference Get Prompt returned.
  *
  * Nothing about a rollout is editable here: versions, approvals, A/B arms, dial-up, rollback and the lease live in
  * AirPrompter. The release is kept on the n8n side (see the credential) so the step serves while AirPrompter is down.
@@ -74,7 +74,7 @@ export class AirPrompter implements INodeType {
         default: "getPrompt",
         options: [
           { name: "Get Prompt", value: "getPrompt", action: "Get the approved prompt for a slot", description: "Render the version AirPrompter serves for a slot, with its pinned model and settings" },
-          { name: "Report Run", value: "reportRun", action: "Report how a run went", description: "Send token usage, an error and a rating for a Get Prompt run" },
+          { name: "Report Run", value: "reportRun", action: "Report how a run went", description: "Send token usage, an error and a thumbs up or down for a Get Prompt run" },
         ],
       },
       // ── Get Prompt ──
@@ -166,21 +166,6 @@ export class AirPrompter implements INodeType {
         options: [
           { displayName: "Error", name: "error", type: "string", default: "", description: "The model call's error, if it failed. Only its class (rate limit, timeout, …) is sent." },
           { displayName: "Latency (Ms)", name: "latencyMs", type: "number", default: 0, description: "How long the model call took" },
-          {
-            displayName: "Rating",
-            name: "rating",
-            type: "options",
-            default: "",
-            options: [
-              { name: "1", value: 1 },
-              { name: "2", value: 2 },
-              { name: "3", value: 3 },
-              { name: "4", value: 4 },
-              { name: "5", value: 5 },
-              { name: "None", value: "" },
-            ],
-            description: "A 1–5 quality rating for this run",
-          },
           {
             displayName: "Thumbs",
             name: "thumbs",
@@ -278,7 +263,6 @@ export class AirPrompter implements INodeType {
             if (typeof additional.error === "string" && additional.error) input.error = additional.error;
             const latencyMs = asNumber(additional.latencyMs);
             if (latencyMs) input.latencyMs = latencyMs;
-            if (additional.rating !== undefined && additional.rating !== "") input.rating = Number(additional.rating) as ReportRunInput["rating"] & number;
             if (additional.thumbs === "up" || additional.thumbs === "down") input.thumbs = additional.thumbs;
             await client.reportRun(input);
             out.push({ json: { ...items[i]!.json, airprompter: { reported: true, runRef, inputTokens: input.inputTokens ?? null, outputTokens: input.outputTokens ?? null } }, pairedItem: { item: i } });

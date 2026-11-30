@@ -101,7 +101,7 @@ test("the validator takes each form and refuses a crossed one", () => {
   writer.recordRun(run({ status: "error", errorClass: "model_unresolved" }), T0);
   writer.recordRun(run({ status: "interrupted" }), T0);
   writer.recordStep(step("a"), T0);
-  writer.outcomes({ ...dimensions, outcomeRunMinute: "2026-09-12T14:02:00Z" }, { rating: 4 }, T0);
+  writer.outcomes({ ...dimensions, outcomeRunMinute: "2026-09-12T14:02:00Z" }, { regenerations: 4 }, T0);
   const written = rows();
   for (const row of written) assert.deepEqual(validateSpoolRow(row), { ok: true, row, stripped: [] }, JSON.stringify(row));
   const runRow = windows(written).find((row) => row.status === "error")!;
@@ -136,7 +136,7 @@ test("the validator takes each form and refuses a crossed one", () => {
   assert.deepEqual(validateSpoolRow({ ...runRow, tokensSq: { ...runRow.tokensSq, inputOutput: -1 } }), { ok: false, reason: "tokensSq" });
   assert.deepEqual(validateSpoolRow({ ...feedback, tokensSq: runRow.tokensSq }), { ok: false, reason: "feedback_measurements" });
   assert.deepEqual(validateSpoolRow({ ...feedback, modelCalls: 1 }), { ok: false, reason: "feedback_measurements" });
-  assert.deepEqual(validateSpoolRow({ ...feedback, outcomes: { rating: { n: 1, sum: 4 } } }), { ok: false, reason: "outcomes:rating" });
+  assert.deepEqual(validateSpoolRow({ ...feedback, outcomes: { regenerations: { n: 1, sum: 4 } } }), { ok: false, reason: "outcomes:regenerations" });
 });
 
 test("OTel: a segment with step rows gives the same metrics as without them", () => {

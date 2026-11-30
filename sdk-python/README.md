@@ -188,6 +188,10 @@ ap.feedback(ref, thumbs="up")                       # files on every entry; `slo
 ap.explain(ref)                                     # the entries, or None for a reference that does not verify
 ```
 
+To let your users rate an answer (a thumbs up or down), keep `ref` beside it and send
+`ap.feedback(ref, thumbs="up")` from your server: [Rate a run](../docs/telemetry.md#rate-a-run) says where each
+framework hands the reference back.
+
 At the end, each slot the run pinned writes one run row and a row per named
 step. `ap.prompt`, `ap.workflow` and `ap.observe` inside the block join the
 run. The current run lives in a context variable: a thread does not inherit it,
@@ -367,10 +371,10 @@ unlocks it. ``ap.golden()`` runs the active release's sets on demand.
 — ``protocol/golden-sets.md``.
 
 Judging comes from your side. Keep `run_ref` beside your own record and later
-call `ap.feedback(run_ref, thumbs="up")` or `rating=4` (1 to 5) from any process
+call `ap.feedback(run_ref, thumbs="up")` (or `"down"`) from any process
 holding the same run reference secret or Agent key: the signals join the run's
-window. A middleware option that gives a client the thumbs or the 5-star rating
-to send is planned, and has no API yet.
+window. [Rate a run](../docs/telemetry.md#rate-a-run) says where each framework
+hands the reference back.
 
 `models` is the catalogue the console shows under Settings › Models and the
 gate a release must pass at seal. A release may mark a slot's model

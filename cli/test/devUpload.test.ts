@@ -83,7 +83,7 @@ test("Report Run against airprompter dev: the heartbeat grants an upload to the 
     assert.equal(windows.length, 1);
     assert.equal(windows[0]!.count, 1);
     assert.equal(windows[0]!.versionId, "v1");
-    assert.deepEqual(windows[0]!.outcomes?.thumbs, { n: 1, sum: 1, sumSq: 1 }, "the rating rode along");
+    assert.deepEqual(windows[0]!.outcomes?.thumbs, { n: 1, sum: 1, sumSq: 1 }, "the thumbs rode along");
     const schema = spoolRowSchema();
     for (const row of rows) {
       assert.equal(validateSpoolRow(row).ok, true, JSON.stringify(row));

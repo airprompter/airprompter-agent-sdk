@@ -38,7 +38,7 @@ import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedK
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
-import { normalizeFeedback } from "./core/index.js";
+import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
 import { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SpoolWriter, epochMinute, segmentName, type Observation, type RefusalRow, type SpoolRow, type SpoolSink } from "./telemetry/index.js";
 import { readDaemonDiscovery, type DiscoveryResult } from "./telemetry/index.js";
@@ -2252,9 +2252,11 @@ export class AirPrompterAgent implements AgentRuntime {
    * File bounded quality signals against a run. With no `slot`, they file once per entry of the reference, each on
    * that entry's own version, arm and minute; with `slot`, on that entry only, and false when the run did not use it.
    * `options.model` names the provider model that actually answered when it overrode the slot, so on a reference with
-   * several entries it needs `slot`.
+   * several entries it needs `slot`. `RunRating` is how an end user rates a run, `{ thumbs: "up" }` or `"down"`; any other
+   * catalogue signal rides in the same record. A star `rating`, a value out of range, or free text is refused and logged
+   * by name only, never by value.
    */
-  feedback(runRef: string, signals: Record<string, unknown>, options: { model?: string; slot?: string } = {}): boolean {
+  feedback(runRef: string, signals: RunRating & { rating?: never } & Record<string, unknown>, options: { model?: string; slot?: string } = {}): boolean {
     if (typeof runRef !== "string") return false;
     const all = parseRunRef(runRef, this.runRefKeys)?.entries;
     if (!all || all.length === 0) return false;

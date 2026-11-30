@@ -6,7 +6,7 @@
     "@airprompter/agent-sdk": "1.0.0-rc.5"
   },
   "kind": "feedback",
-  "note": "Thumbs and a rating ride on the run reference Get prompt minted: they land on that run's row. A reference with its MAC altered, and a rating out of range, are refused and write nothing. Run as the Zapier app's steps (app tester), errors in Zapier's terms: an app error with its code, ThrottledError for one Zapier retries later.",
+  "note": "A thumbs up rides on the run reference Get prompt minted: it lands on that run's row. A reference with its MAC altered is refused and writes nothing. Run as the Zapier app's steps (app tester), errors in Zapier's terms: an app error with its code, ThrottledError for one Zapier retries later.",
   "release": {
     "slots": [
       {
@@ -39,19 +39,13 @@
         "run": "a",
         "inputTokens": 40,
         "outputTokens": 8,
-        "thumbs": "up",
-        "rating": 4
+        "thumbs": "up"
       },
       {
         "op": "reportRun",
         "forged": "a",
         "inputTokens": 40,
         "thumbs": "down"
-      },
-      {
-        "op": "reportRun",
-        "run": "a",
-        "rating": 7
       }
     ]
   },
@@ -84,9 +78,6 @@
         },
         {
           "error": "AppError invalid_input"
-        },
-        {
-          "error": "AppError invalid_input"
         }
       ]
     },
@@ -107,10 +98,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4
           }
         }
       }

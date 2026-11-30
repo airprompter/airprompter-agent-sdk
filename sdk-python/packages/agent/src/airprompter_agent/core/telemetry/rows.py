@@ -70,6 +70,9 @@ class Observation:
     #: An opaque step name: a ``<slotTag>#<ordinal>`` step id, or a framework node or agent name.
     step: Optional[str] = None
     tool_calls: Optional[Mapping[str, int]] = None  # calls / errors
+    #: Proposed protocol 4.6.0 (AIR-2576): the call went out without a sealed setting its release carries. Adds 1 to
+    #: the row's ``settingsLeftOffRuns``.
+    settings_left_off: bool = False
 
     @classmethod
     def from_wire(cls, row: Mapping[str, Any]) -> "Observation":
@@ -92,6 +95,7 @@ class Observation:
             artifact_id=row.get("artifactId"),
             step=row.get("step"),
             tool_calls=row.get("toolCalls"),
+            settings_left_off=row.get("settingsLeftOff") is True,
         )
 
 
@@ -131,10 +135,14 @@ class RunTotals:
     tokens: Mapping[str, int]  # input / cachedInput / output
     tools: Mapping[str, int]  # calls / errors
     checks: Optional[Mapping[str, int]] = None  # passed / failed
+    #: Proposed protocol 4.6.0 (AIR-2576): a model call of this run on the slot went out without a sealed setting its
+    #: release carries (left off for the client, the API version, the framework or the request shape). Adds 1 to the
+    #: row's ``settingsLeftOffRuns``.
+    settings_left_off: bool = False
 
     @classmethod
     def from_wire(cls, row: Mapping[str, Any]) -> "RunTotals":
-        return cls(dimensions=RunDimensions.from_wire(row["dimensions"]), status=row["status"], error_class=row.get("errorClass"), usage_source=row["usageSource"], tools_reported=row["toolsReported"], calls_reported=row["callsReported"], agent_run=row["agentRun"], model_calls=row["modelCalls"], latency_ms=row["latencyMs"], tokens=row["tokens"], tools=row["tools"], checks=row.get("checks"))
+        return cls(dimensions=RunDimensions.from_wire(row["dimensions"]), status=row["status"], error_class=row.get("errorClass"), usage_source=row["usageSource"], tools_reported=row["toolsReported"], calls_reported=row["callsReported"], agent_run=row["agentRun"], model_calls=row["modelCalls"], latency_ms=row["latencyMs"], tokens=row["tokens"], tools=row["tools"], checks=row.get("checks"), settings_left_off=row.get("settingsLeftOff") is True)
 
 
 @dataclass

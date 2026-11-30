@@ -93,7 +93,8 @@
         "model": "gpt-5",
         "versionId": "ver_a",
         "count": 1,
-        "status": "ok"
+        "status": "ok",
+        "settingsLeftOffRuns": null
       }
     ]
   }

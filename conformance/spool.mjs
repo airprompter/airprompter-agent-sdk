@@ -157,6 +157,8 @@ export class WindowAggregator {
     row.agentRun += totals.agentRun;
     // 4.1.0: a measure, never in the key.
     if (totals.callsReported) row.callsReportedRuns += 1;
+    // Proposed 4.6.0 (AIR-2576): a measure, never in the key, written only once a run left a sealed setting off.
+    if (totals.settingsLeftOff) row.settingsLeftOffRuns = (row.settingsLeftOffRuns ?? 0) + 1;
     row.modelCalls += countOf(totals.modelCalls);
     row.tools.calls += countOf(totals.tools.calls);
     row.tools.errors += countOf(totals.tools.errors);
@@ -219,7 +221,7 @@ export class WindowAggregator {
     const usageSource = o.usageSource ?? "reported";
     const toolsReported = o.toolCalls !== undefined;
     const errorClass = o.errorClass ?? null;
-    const row = this.recordRun(at, { dimensions, status: o.status, errorClass, usageSource, toolsReported, callsReported: usageSource !== "unavailable", agentRun: 1, modelCalls: 1, latencyMs: o.latencyMs, tokens, tools, ...(o.checks ? { checks: { passed: o.checks.passed ?? 0, failed: o.checks.failed ?? 0 } } : {}) });
+    const row = this.recordRun(at, { dimensions, status: o.status, errorClass, usageSource, toolsReported, callsReported: usageSource !== "unavailable", ...(o.settingsLeftOff ? { settingsLeftOff: true } : {}), agentRun: 1, modelCalls: 1, latencyMs: o.latencyMs, tokens, tools, ...(o.checks ? { checks: { passed: o.checks.passed ?? 0, failed: o.checks.failed ?? 0 } } : {}) });
     if (o.outcomes) mergeOutcomes(row, o.outcomes);
     if (step !== undefined) {
       const buckets = new Array(LATENCY_BUCKET_EDGES_MS.length).fill(0);
@@ -258,14 +260,17 @@ export class WindowAggregator {
 // ---------------------------------------------------------------------------
 
 const WINDOW_NESTED = { latencyMs: ["buckets", "sum"], tokens: ["input", "cachedInput", "output"], tools: ["calls", "errors"], tokensSq: ["input", "cachedInput", "output", "inputOutput", "inputCached", "cachedOutput"], checks: ["passed", "failed"] };
-const WINDOW_FIELDS = ["type", "v", "artifactId", "audienceIds", "outcomeRunMinute", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "errorClass", "usageSource", "toolsReported", "count", "modelCalls", "agentRun", "callsReportedRuns", "tools", "latencyMs", "tokens", "tokensSq", "checks", "outcomes", "sdk"];
+const WINDOW_FIELDS = ["type", "v", "artifactId", "audienceIds", "outcomeRunMinute", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "errorClass", "usageSource", "toolsReported", "count", "modelCalls", "agentRun", "callsReportedRuns", "settingsLeftOffRuns", "tools", "latencyMs", "tokens", "tokensSq", "checks", "outcomes", "sdk"];
+/** What a reader on protocol 4.5.0 knew of a window row: the reader before `settingsLeftOffRuns`, for `inspectLines`'s `windowFields`. */
+export const WINDOW_FIELDS_4_5_0 = Object.freeze(WINDOW_FIELDS.filter((field) => field !== "settingsLeftOffRuns"));
 const STEP_FIELDS = ["type", "v", "artifactId", "audienceIds", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "step", "status", "errorClass", "usageSource", "toolsReported", "modelCalls", "latencyMs", "tokens", "tools", "sdk"];
 const ROW_FIELDS = { window: { v: 5, fields: WINDOW_FIELDS }, step: { v: 2, fields: STEP_FIELDS }, refusal: { v: 1, fields: ["type", "v", "at", "instanceId", "reason", "generation", "tag"] }, dropped: { v: 1, fields: ["type", "v", "at", "instanceId", "segments", "bytes"] } };
 
 /** Lines to rows: unknown fields stripped, later rows skipped and counted, only corruption refused. */
 const ROW_STATUSES = { window: ["ok", "error", "refused", "interrupted"], step: ["ok", "error"] };
 
-export function inspectLines({ instanceId, lines, nowMs }) {
+/** `windowFields` stands in for an earlier reader's list (`WINDOW_FIELDS_4_5_0`), so a test can read a row as that reader would. */
+export function inspectLines({ instanceId, lines, nowMs, windowFields = WINDOW_FIELDS }) {
   const rows = [], invalid = [], skipped = [], stripped = [];
   let skippedBytes = 0;
   lines.forEach((line, index) => {
@@ -276,7 +281,7 @@ export function inspectLines({ instanceId, lines, nowMs }) {
       invalid.push({ line: index + 1, reason: "not_json" });
       return;
     }
-    const known = Object.hasOwn(ROW_FIELDS, value?.type) ? ROW_FIELDS[value.type] : null;
+    const known = Object.hasOwn(ROW_FIELDS, value?.type) ? (value.type === "window" ? { ...ROW_FIELDS.window, fields: windowFields } : ROW_FIELDS[value.type]) : null;
     if (!known || value.v !== known.v) {
       skipped.push({ line: index + 1, reason: known ? "v" : "unknown_type" });
       skippedBytes += Buffer.byteLength(line, "utf8") + 1;
@@ -299,6 +304,11 @@ export function inspectLines({ instanceId, lines, nowMs }) {
     // 4.1.0: absent on an earlier writer's row; present, a count of this row's runs.
     if (value.type === "window" && value.callsReportedRuns !== undefined && !(Number.isSafeInteger(value.callsReportedRuns) && value.callsReportedRuns >= 0 && value.callsReportedRuns <= value.count)) {
       invalid.push({ line: index + 1, reason: "callsReportedRuns" });
+      return;
+    }
+    // Proposed 4.6.0: present, a count of this row's runs. A reader that does not know the field strips it, unchecked.
+    if (value.type === "window" && windowFields.includes("settingsLeftOffRuns") && value.settingsLeftOffRuns !== undefined && !(Number.isSafeInteger(value.settingsLeftOffRuns) && value.settingsLeftOffRuns >= 0 && value.settingsLeftOffRuns <= value.count)) {
+      invalid.push({ line: index + 1, reason: "settingsLeftOffRuns" });
       return;
     }
     // AIR-2318: a catalogue outcome whose totals its signal cannot reach (thumbs included) goes alone, and is counted.

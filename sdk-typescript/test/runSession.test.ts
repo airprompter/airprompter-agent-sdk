@@ -319,18 +319,21 @@ test("toolsReported: a tool record makes it true, a slot with no tool hook is fa
 // ---------------------------------------------------------------------------------------------- protocol 4.1.0: callsReportedRuns
 
 /** Session vectors both SDKs run, in AIR-2233's run-session step format, so the two sessions answer the same cases. */
-const callsReported = JSON.parse(readFileSync(new URL("../../conformance/frameworks/vectors/calls-reported.json", import.meta.url), "utf8")) as {
+type SessionVectors = {
   vectors: Array<{
     name: string;
     release: { tag: string; text: string; versionId: string; model: string };
-    steps: Array<{ op: string; slot?: string; id?: string; input?: { subject?: string }; response?: unknown }>;
+    steps: Array<{ op: string; slot?: string; id?: string; input?: { subject?: string }; response?: unknown; settingsLeftOff?: boolean }>;
     expect: { rows: Array<Record<string, unknown>> };
     logs?: string[];
   }>;
 };
+const sessionVectors = (file: string) => JSON.parse(readFileSync(new URL(`../../conformance/frameworks/vectors/${file}`, import.meta.url), "utf8")) as SessionVectors;
+// AIR-2576 (proposed 4.6.0): `settingsLeftOffRuns` in the same step format; `null` expects the field absent.
+const sessionCases = [...sessionVectors("calls-reported.json").vectors.map((vector) => ["callsReported", vector] as const), ...sessionVectors("settings-left-off.json").vectors.map((vector) => ["settingsLeftOff", vector] as const)];
 
-for (const vector of callsReported.vectors) {
-  test(`callsReported (vector): ${vector.name}`, async () => {
+for (const [kind, vector] of sessionCases) {
+  test(`${kind} (vector): ${vector.name}`, async () => {
     const { plane, start, rows, events } = fixture();
     const { tag, text, versionId, model } = vector.release;
     plane.promote([plane.slot({ tag, text, versionId, model, variables: [] })]);
@@ -340,7 +343,7 @@ for (const vector of callsReported.vectors) {
     for (const step of vector.steps) {
       if (step.op === "open") run = ap.openRun(step.input ?? {});
       else if (step.op === "place") await run!.place(step.slot!);
-      else if (step.op === "beginModelCall") open.set(step.id!, beginMeasure(run!, step.slot!, { model }));
+      else if (step.op === "beginModelCall") open.set(step.id!, beginMeasure(run!, step.slot!, { model, ...(step.settingsLeftOff ? { settingsLeftOff: true } : {}) }));
       else if (step.op === "settleModelCall") open.get(step.id!)!.settle(step.response);
       else if (step.op === "failModelCall") open.get(step.id!)!.fail(new Error("provider down"));
       else if (step.op === "decline") run!.decline(step.slot!, "model_unresolved");
@@ -351,7 +354,7 @@ for (const vector of callsReported.vectors) {
     assert.equal(written.length, vector.expect.rows.length, "one run row per slot, never a second for a late record");
     written.forEach((row, i) => {
       const expected = vector.expect.rows[i]!;
-      const got = Object.fromEntries(Object.keys(expected).map((key) => [key, key === "tokens" ? { input: row.tokens.input, output: row.tokens.output } : (row as unknown as Record<string, unknown>)[key]]));
+      const got = Object.fromEntries(Object.keys(expected).map((key) => [key, key === "tokens" ? { input: row.tokens.input, output: row.tokens.output } : ((row as unknown as Record<string, unknown>)[key] ?? (expected[key] === null ? null : undefined))]));
       assert.deepEqual(got, expected);
     });
     for (const event of vector.logs ?? []) assert.ok(events.some((e) => e.event === event), `logs ${event}`);

@@ -277,7 +277,7 @@ def test_a_sealed_setting_the_installed_client_does_not_take_is_left_off_once_lo
     asyncio.run(go())
     assert aclient.sent == [{"max_tokens": 800, "model": "claude-haiku-4-5", "system": "Reply politely.", "stop_sequences": ["\n\nHuman:"]}]
     out = by_key(rows())
-    assert [(r["status"], r["count"], r["modelCalls"]) for r in out] == [("ok", 2, 3)], "both runs recorded, every call counted"
+    assert [(r["status"], r["count"], r["modelCalls"], r.get("settingsLeftOffRuns")) for r in out] == [("ok", 2, 3, 2)], "both runs recorded, every call counted, each marked as run without a sealed setting (AIR-2576)"
 
 
 class VersionedAnthropic(FakeAnthropic):
@@ -360,7 +360,8 @@ def test_in_a_scope_a_setting_the_client_refuses_is_left_off_and_logged_once_per
     assert [sent["max_tokens"] for sent in client.sent] == [800, 800, 800]
     refused = [(e["slot"], e["settings"]) for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
     assert refused == [(tag, [{"setting": "temperatureMilli", "reason": "client"}]) for tag in ("support.reply", "support.other")], "once per slot: one client serves every scope"
-    assert sorted((r["tag"], r["count"], r["status"]) for r in rows()) == [("support.other", 1, "ok"), ("support.reply", 2, "ok")]
+    # AIR-2576 (proposed 4.6.0): logged once per slot, yet every one-call run that went out without it is counted.
+    assert sorted((r["tag"], r["count"], r["status"], r.get("settingsLeftOffRuns")) for r in rows()) == [("support.other", 1, "ok", 1), ("support.reply", 2, "ok", 2)]
 
 
 def test_a_keyword_only_the_caller_wrote_is_theirs_even_when_the_client_refuses_it(state_dir):

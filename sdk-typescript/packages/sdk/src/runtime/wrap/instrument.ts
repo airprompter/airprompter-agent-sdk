@@ -166,7 +166,7 @@ export function instrumentClient<T extends object>(client: T, ap: InstrumentRunt
           throw error;
         }
       }
-      const pending = beginMeasure(run, slotName, { model: placed.model, onSettled: end, ...(options.now ? { now: options.now } : {}) });
+      const pending = beginMeasure(run, slotName, { model: placed.model, onSettled: end, ...(placed.settingsLeftOff ? { settingsLeftOff: true } : {}), ...(options.now ? { now: options.now } : {}) });
       try {
         return { out: original(...placed.args), pending };
       } catch (error) {
@@ -178,7 +178,7 @@ export function instrumentClient<T extends object>(client: T, ap: InstrumentRunt
   }
 
   /** The arguments to send with the approved placement and the release's model id, or undefined to send the caller's untouched. Never throws. */
-  async function placement(run: RunSession, slotName: string, method: ClientMethod, args: unknown[], name: string): Promise<{ args: unknown[]; model: string } | undefined> {
+  async function placement(run: RunSession, slotName: string, method: ClientMethod, args: unknown[], name: string): Promise<{ args: unknown[]; model: string; settingsLeftOff: boolean } | undefined> {
     const params = obj(args[0]);
     if (!params) return undefined;
     let pinned = false;
@@ -194,7 +194,7 @@ export function instrumentClient<T extends object>(client: T, ap: InstrumentRunt
       }
       const applied = applyInference(method.kind, options.apply(params, { ...placed, model, settings: {} }, method.kind), placed.settings ?? {}, acceptedFor(method.kind, params, args));
       sayUnsupported(applied.unsupported, name, slotName, placed.model);
-      return { args: [applied.params, ...args.slice(1)], model: placed.model };
+      return { args: [applied.params, ...args.slice(1)], model: placed.model, settingsLeftOff: applied.unsupported.length > 0 };
     } catch (error) {
       log(ADAPTER_EVENTS.placementFailed, { slot: slotName, method: name, reason: (error as Error).message });
       // The slot pinned a version this call will not serve: decline it, so no row or feedback names that version.
@@ -222,6 +222,7 @@ export function instrumentClient<T extends object>(client: T, ap: InstrumentRunt
     }
     const params = obj(args[0]);
     let unresolved = false;
+    let settingsLeftOff = false;
     if (params) {
       try {
         // The caller placed the text. The release's model and sealed settings go on, or nothing does.
@@ -235,6 +236,7 @@ export function instrumentClient<T extends object>(client: T, ap: InstrumentRunt
           const skipped = applied.unsupported.filter((entry) => entry.reason !== "client");
           if (skipped.length > 0) log(ADAPTER_EVENTS.inferenceUnsupported, { slot: attribution.tag, method: name, settings: skipped, ...version });
           sayUnsupported(applied.unsupported.filter((entry) => entry.reason === "client"), name, attribution.tag, attribution.model);
+          settingsLeftOff = applied.unsupported.length > 0;
           args = [applied.params, ...args.slice(1)];
         }
       } catch (error) {
@@ -246,7 +248,7 @@ export function instrumentClient<T extends object>(client: T, ap: InstrumentRunt
     // The clock starts now; the observation settles when the response (or the whole stream) has gone by.
     const final = deferred();
     // Under the release's id, as every adapter measures, whatever id `modelFor` sent the call under.
-    void ap.observe(attribution, () => final.promise, { model: attribution.model }).catch(noop);
+    void ap.observe(attribution, () => final.promise, { model: attribution.model, ...(settingsLeftOff ? { settingsLeftOff: true } : {}) }).catch(noop);
     let out: unknown;
     try {
       out = original(...args);

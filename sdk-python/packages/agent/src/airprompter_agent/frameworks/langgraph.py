@@ -253,8 +253,7 @@ class AirPrompterChatModel(BaseChatModel):
             self._close(run, owned, measure, seen)
 
     def with_structured_output(self, schema: Any, *, include_raw: bool = False, **kwargs: Any) -> Any:  # type: ignore[override]
-        """Places at call time on the release's model, in the provider's own mode; usage from the raw message. Settings ride
-        on a copy of the model's fields (the runnable takes no call options); one with no field is left off, logged once."""
+        """Places at call time on the release's model, in its provider's mode; usage from the raw message. Settings ride on a copy of the model's fields (the runnable takes no call options); one with no field is left off, logged once, and the call counts in ``settingsLeftOffRuns``."""
 
         def target(model: Any, slot: Optional[str], placed: Any, values: dict, measure: Any) -> Any:
             if measure is None:
@@ -262,6 +261,7 @@ class AirPrompterChatModel(BaseChatModel):
             fields = getattr(type(model), "model_fields", {})
             left = [name for name in values if name not in fields]
             if left:
+                measure._left_off()
                 self._shared.once(("structured", slot), ADAPTER_EVENTS["inference_unsupported"], slot=slot, method="with_structured_output", model=placed.model, settings=[{"setting": name, "reason": "framework"} for name in left])
             copied = model.model_copy(update={k: v for k, v in values.items() if k in fields}) if len(left) < len(values) else model
             return copied.with_structured_output(schema, include_raw=True, **kwargs)

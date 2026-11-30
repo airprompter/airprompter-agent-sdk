@@ -115,7 +115,8 @@
         "versionId": "ver_a",
         "count": 1,
         "modelCalls": 2,
-        "status": "ok"
+        "status": "ok",
+        "settingsLeftOffRuns": 1
       }
     ]
   }

@@ -78,7 +78,7 @@ _DATE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z
 _SLUG = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _ROW_VERSIONS = {"window": 5, "step": 2, "refusal": 1, "dropped": 1}
 _TOKEN_MOMENTS = ("input", "cachedInput", "output", "inputOutput", "inputCached", "cachedOutput")
-_WINDOW_FIELDS = ("type", "v", "artifactId", "audienceIds", "outcomeRunMinute", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "errorClass", "usageSource", "toolsReported", "count", "modelCalls", "agentRun", "callsReportedRuns", "tools", "latencyMs", "tokens", "tokensSq", "checks", "outcomes", "sdk")
+_WINDOW_FIELDS = ("type", "v", "artifactId", "audienceIds", "outcomeRunMinute", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "errorClass", "usageSource", "toolsReported", "count", "modelCalls", "agentRun", "callsReportedRuns", "settingsLeftOffRuns", "tools", "latencyMs", "tokens", "tokensSq", "checks", "outcomes", "sdk")
 _STEP_FIELDS = ("type", "v", "artifactId", "audienceIds", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "step", "status", "errorClass", "usageSource", "toolsReported", "modelCalls", "latencyMs", "tokens", "tools", "sdk")
 _WINDOW_ONLY_FIELDS = ("tokensSq", "count", "outcomes", "checks")
 _REFUSAL_FIELDS = ("type", "v", "at", "instanceId", "reason", "generation", "tag")
@@ -196,6 +196,9 @@ def _window_reason(value: Mapping[str, Any]) -> Optional[str]:
     # Protocol 4.1.0. Absent: an earlier writer, which says nothing about its calls.
     if "callsReportedRuns" in value and (not _is_int(value["callsReportedRuns"]) or value["callsReportedRuns"] > count):
         return "callsReportedRuns"
+    # Proposed 4.6.0 (AIR-2576): runs that made a call without a sealed setting. Absent: none, or an earlier writer.
+    if "settingsLeftOffRuns" in value and (not _is_int(value["settingsLeftOffRuns"]) or value["settingsLeftOffRuns"] > count):
+        return "settingsLeftOffRuns"
     filing, original = value["minute"], value.get("outcomeRunMinute")
     if "outcomeRunMinute" in value and (not valid_audience_minute(original) or instant(original) > instant(filing)):
         return "outcomeRunMinute"

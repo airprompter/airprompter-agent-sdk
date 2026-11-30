@@ -8,6 +8,13 @@ For the next protocol tag, proposed **4.6.0 (minor, additive)**: a new datastore
 - A reader before 4.6.0 never reads the key, so nothing it serves changes. Postgres, Redis and S3 carry it through their `KvStore`; a DynamoDB adapter is a separate ticket.
 - `vectors/datastore.json`: every key case gains `disables`; two new records (with and without `reason`) and six new refusals (one a newer format, `datastore_record_newer`). `recordedAt` is RFC 3339 with a time and an offset. `conformance/datastore.mjs` and both SDKs encode and decode them.
 
+Also proposed for 4.6.0, a run row says how many of its runs left a sealed setting off (AIR-2576):
+
+- `spool-format.md`, `schemas/telemetry-window.schema.json`: window rows (still v5) gain the measure **`settingsLeftOffRuns`**, the runs that made at least one model call without a sealed setting their release carries (an adapter left it off for the installed client, the API version it sends, the framework or the request shape; each such call is what it logs as `adapter_inference_unsupported`, once per slot, model and settings). Between 1 and `count`; a writer omits it when no run left one off, so it is never 0 and never on a feedback-only row, and a row where nothing was left off is byte-for-byte a 4.5.0 row. A run counts once however many calls left one off; a late record, and a declined or unrendered slot's error row, never count. Not in the window key, as `callsReportedRuns` (4.1.0) is not: in the key it would bump `v`, and a reader that strips it would fold two rows into one.
+- A reader before 4.6.0 strips the field and keeps the row (`spool-format.md` › Readers), so a newer SDK never costs an older service a row; `conformance/run.mjs` reads a row carrying it, and one carrying a value above `count`, with the 4.5.0 field list and gets the 4.5.0 row back. A 4.6.0 reader refuses a value that is not a whole count or exceeds `count` (`settingsLeftOffRuns`).
+- Vectors: `vectors/spool.json` gains two window cases (runs, and one-call rows beside a feedback-only row) and three tolerance cases (the field passes; above `count` and below 0 are corruption). `conformance/frameworks/vectors/settings-left-off.json` (outside `protocol/`) holds both SDKs' run sessions to the same rows: one run with three calls counts once, a failed call counts, a late record and a declined slot do not. The framework fixtures that log `adapter_inference_unsupported` expect the field; those that leave nothing off expect it absent.
+- No capability: nothing a manifest asks for changes.
+
 ## Unreleased · store.json format 3, and a lift waits for its release to be staged (AIR-2610)
 
 No wire change: no manifest, heartbeat, row or datastore record moved, so `VERSION` stays.

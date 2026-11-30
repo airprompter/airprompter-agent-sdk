@@ -103,6 +103,8 @@ export interface ObserveOptions {
   log?: (event: Record<string, unknown>) => void;
   /** Tool calls this call made, and how many failed. Counts only. */
   toolCalls?: { calls: number; errors: number };
+  /** Proposed protocol 4.6.0 (AIR-2576): the call went out without a sealed setting its release carries (`settingsLeftOffRuns`). */
+  settingsLeftOff?: boolean;
   /**
    * T29: the slot's declared checks, evaluated on the result before the observation is recorded. Given the raw
    * provider result and its normalised usage; returns the counters, or undefined when there is nothing to count
@@ -143,6 +145,7 @@ export async function observeCall<T>(target: ObserveTarget, call: () => Promise<
       usageSource: "unavailable",
       ...(options.toolCalls ? { toolCalls: options.toolCalls } : {}),
       ...(options.checks ? { checks: options.checks } : {}),
+      ...(options.settingsLeftOff === true ? { settingsLeftOff: true } : {}),
     });
     throw error;
   }
@@ -170,6 +173,7 @@ export async function observeCall<T>(target: ObserveTarget, call: () => Promise<
       usageSource: usage.source,
       ...(options.toolCalls ? { toolCalls: options.toolCalls } : {}),
       ...(checks ? { checks } : {}),
+      ...(options.settingsLeftOff === true ? { settingsLeftOff: true } : {}),
     });
   } catch (error) {
     options.log?.({ event: "observation_dropped", reason: (error as Error).message });

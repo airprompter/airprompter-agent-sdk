@@ -35,7 +35,7 @@ import {
   resolveVariant,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
-import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName } from "./spool.mjs";
+import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_4_5_0 } from "./spool.mjs";
 import { checksRefusals, evaluateChecks, patternRefusal, projectChecks } from "./checks.mjs";
 import { spoolRowsToOtlp } from "./otel.mjs";
 import { datastoreKeys, decodeRecord, encodeRecord } from "./datastore.mjs";
@@ -512,6 +512,17 @@ for (const c of sp.tolerance) {
   const sortStripped = (entry) => ({ ...entry, stripped: [...entry.stripped].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) });
   if (sameJson(sortStripped(got), sortStripped(c.expected))) ok(`tolerance: ${c.name}`);
   else fail(`tolerance: ${c.name}`, JSON.stringify(got));
+}
+// AIR-2576 (proposed 4.6.0): a reader on 4.5.0, the platform's included, takes a row carrying settingsLeftOffRuns as the
+// row it already knew: the field is stripped and counted, never a refusal, and every other field reads as before.
+{
+  const leftOff = sp.windows.find((c) => c.name.startsWith("settings left off: a measure")).expectedWindows.find((row) => row.settingsLeftOffRuns !== undefined);
+  const { settingsLeftOffRuns: _measure, ...asBefore } = leftOff;
+  const lines = [JSON.stringify(leftOff), JSON.stringify({ ...leftOff, settingsLeftOffRuns: leftOff.count + 5 })];
+  const got = inspectLines({ instanceId: leftOff.instanceId, lines, nowMs: Date.parse(leftOff.minute), windowFields: WINDOW_FIELDS_4_5_0 });
+  const want = { rows: [asBefore, asBefore], invalid: [], skipped: [], stripped: [{ line: 1, field: "settingsLeftOffRuns" }, { line: 2, field: "settingsLeftOffRuns" }] };
+  if (sameJson(got, want)) ok("tolerance: a reader on 4.5.0 strips settingsLeftOffRuns and keeps the row, even a value it could not have checked");
+  else fail("tolerance: a reader on 4.5.0 strips settingsLeftOffRuns", JSON.stringify(got));
 }
 for (const c of sp.invalidArtifactIds) {
   try {

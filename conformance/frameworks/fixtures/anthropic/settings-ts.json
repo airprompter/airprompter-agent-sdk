@@ -90,7 +90,8 @@
         "model": "claude-sonnet-4-5",
         "versionId": "ver_a",
         "count": 1,
-        "status": "ok"
+        "status": "ok",
+        "settingsLeftOffRuns": 1
       }
     ],
     "events": {

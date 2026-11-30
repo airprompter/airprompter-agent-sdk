@@ -54,13 +54,15 @@ export class SpoolWriter {
 
   /** One run's totals: the only place `count` rises. Moments are over the run's totals, never per model call. */
   // `callsReported` (required): every model call of the run gave you its usage, or it made none. Unsure is false.
-  recordRun({ dimensions, status, errorClass = null, usageSource = "reported", toolsReported = false, callsReported, agentRun, modelCalls, latencyMs, tokens, tools, checks = null }, at = this.now()) {
+  // `settingsLeftOff` (protocol 4.6.0, optional): a model call of the run went out without a sealed setting its release carries.
+  recordRun({ dimensions, status, errorClass = null, usageSource = "reported", toolsReported = false, callsReported, settingsLeftOff = false, agentRun, modelCalls, latencyMs, tokens, tools, checks = null }, at = this.now()) {
     const row = this.window(at, { ...dimensions, status, errorClass, usageSource, toolsReported });
     if (row.outcomeRunMinute === row.minute) delete row.outcomeRunMinute;
     row.count += 1;
     row.agentRun += agentRun;
     if (typeof callsReported !== "boolean") throw new TypeError("callsReported is required");
     if (callsReported) row.callsReportedRuns += 1; // a measure, never in the key
+    if (settingsLeftOff) row.settingsLeftOffRuns = (row.settingsLeftOffRuns ?? 0) + 1; // the same, and absent until a run left one off
     row.modelCalls += countOf(modelCalls);
     row.tools.calls += countOf(tools.calls);
     row.tools.errors += countOf(tools.errors);
@@ -114,14 +116,14 @@ export class SpoolWriter {
   }
 
   /** A one-call run: latency, tokens, status and error class, never text, ids or messages. A step row only when it names a step. */
-  observe({ tag: givenTag, artifactId, versionId, arm = "none", model, status = "ok", errorClass = null, usageSource = "reported", audienceIds, latencyMs, tokens = {}, toolCalls, step: givenStep, checks = null, outcomes = null }, at = this.now()) {
+  observe({ tag: givenTag, artifactId, versionId, arm = "none", model, status = "ok", errorClass = null, usageSource = "reported", audienceIds, latencyMs, tokens = {}, toolCalls, step: givenStep, checks = null, outcomes = null, settingsLeftOff = false }, at = this.now()) {
     const tag = givenTag;
     const step = givenStep;
     const dimensions = { tag, artifactId, versionId, arm, model, ...(audienceIds !== undefined ? { audienceIds } : {}) };
     const totals = { input: tokens.input ?? 0, cachedInput: tokens.cachedInput ?? 0, output: tokens.output ?? 0 };
     const tools = { calls: toolCalls?.calls ?? 0, errors: toolCalls?.errors ?? 0 };
     const toolsReported = toolCalls !== undefined; // tool calls handed in were seen: zero means none ran
-    const row = this.recordRun({ dimensions, status, errorClass, usageSource, toolsReported, callsReported: usageSource !== "unavailable", agentRun: 1, modelCalls: 1, latencyMs, tokens: totals, tools, ...(checks ? { checks: { passed: checks.passed ?? 0, failed: checks.failed ?? 0 } } : {}) }, at);
+    const row = this.recordRun({ dimensions, status, errorClass, usageSource, toolsReported, callsReported: usageSource !== "unavailable", settingsLeftOff, agentRun: 1, modelCalls: 1, latencyMs, tokens: totals, tools, ...(checks ? { checks: { passed: checks.passed ?? 0, failed: checks.failed ?? 0 } } : {}) }, at);
     if (outcomes) mergeOutcomes(row, outcomes);
     if (step !== undefined) {
       const buckets = new Array(LATENCY_BUCKET_EDGES_MS.length).fill(0);

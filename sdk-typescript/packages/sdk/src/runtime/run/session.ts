@@ -59,6 +59,8 @@ interface SlotState extends Counts {
   toolsReported: boolean;
   /** Model calls begun through `callBegun` and not yet recorded. One still open when the run ends means a call the row does not hold. */
   inFlight: number;
+  /** Proposed 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting. */
+  settingsLeftOff: boolean;
 }
 
 /** What the session needs from its registry. */
@@ -76,6 +78,8 @@ const usageOf = (counts: Counts): UsageSource => (counts.modelCalls > 0 && count
  * that declined or failed to render served nothing.
  */
 const callsReportedOf = (state: SlotState): boolean => state.allReported && state.inFlight === 0 && !state.pin.rowError;
+/** A call of the slot went out without a sealed setting. A declined or unrendered slot's error row served no version, so it never counts. */
+const settingsLeftOffOf = (state: SlotState): boolean => state.settingsLeftOff && !state.pin.rowError;
 
 export class Session implements RunSession {
   readonly subject: string;
@@ -244,6 +248,7 @@ export class Session implements RunSession {
     }
     this.lastErrorClass = call.errorClass ?? null;
     if (call.toolsObserved === true) state.toolsReported = true;
+    if (call.settingsLeftOff === true) state.settingsLeftOff = true;
     const reported = call.usage?.source === "reported";
     const tokens = { input: call.usage?.input ?? 0, cachedInput: call.usage?.cachedInput ?? 0, output: call.usage?.output ?? 0 };
     addCall(state, tokens, reported);
@@ -376,7 +381,7 @@ export class Session implements RunSession {
   }
 
   /** An observation of a slot this run pinned folds in here, so one request counts once. False when it is not this run's. */
-  take(observation: { tag: string; arm: string; step?: string; status: string; errorClass?: ErrorClass | null; latencyMs: number; tokens?: { input?: number; cachedInput?: number; output?: number }; usageSource?: UsageSource; toolCalls?: { calls: number; errors: number }; checks?: { passed?: number; failed?: number } }): boolean {
+  take(observation: { tag: string; arm: string; step?: string; status: string; errorClass?: ErrorClass | null; latencyMs: number; tokens?: { input?: number; cachedInput?: number; output?: number }; usageSource?: UsageSource; toolCalls?: { calls: number; errors: number }; checks?: { passed?: number; failed?: number }; settingsLeftOff?: boolean }): boolean {
     if (this.ended) return false;
     const state = this.states.get(observation.tag);
     // The slot's row takes a call on the arm it pinned, or on the arm a re-place now serves: one request, one row.
@@ -388,6 +393,7 @@ export class Session implements RunSession {
     const reported = (observation.usageSource ?? "reported") === "reported";
     addCall(state, tokens, reported);
     if (observation.toolCalls !== undefined) state.toolsReported = true;
+    if (observation.settingsLeftOff === true) state.settingsLeftOff = true;
     state.tools.calls += observation.toolCalls?.calls ?? 0;
     state.tools.errors += observation.toolCalls?.errors ?? 0;
     if (observation.checks) state.checks = { passed: (state.checks?.passed ?? 0) + (observation.checks.passed ?? 0), failed: (state.checks?.failed ?? 0) + (observation.checks.failed ?? 0) };
@@ -432,6 +438,7 @@ export class Session implements RunSession {
           usageSource: callsReportedOf(state) ? usageOf(state) : "unavailable",
           toolsReported: state.toolsReported,
           callsReported: callsReportedOf(state),
+          ...(settingsLeftOffOf(state) ? { settingsLeftOff: true } : {}),
           agentRun,
           modelCalls: state.modelCalls,
           latencyMs,
@@ -537,7 +544,7 @@ export class Session implements RunSession {
       const rowError = existing.pin.rowError ?? pin.rowError;
       existing.pin = { ...rest, ...(existing.pin.entry ? { entry: existing.pin.entry } : {}), ...(rowError ? { rowError } : {}) };
     } else {
-      this.states.set(slot, { ...emptyCounts(), pin, dims: pin.dims!, steps: new Map(), toolsReported: false, inFlight: 0 });
+      this.states.set(slot, { ...emptyCounts(), pin, dims: pin.dims!, steps: new Map(), toolsReported: false, inFlight: 0, settingsLeftOff: false });
     }
     this.minted = undefined;
   }

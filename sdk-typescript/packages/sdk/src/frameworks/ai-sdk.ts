@@ -111,6 +111,8 @@ interface Placed {
   model: string;
   /** The caller's own params, for a call declined once its model is known. */
   original: unknown;
+  /** Proposed protocol 4.6.0: a sealed setting had no name in this call's options, so it went out without it. */
+  settingsLeftOff: boolean;
 }
 
 // Overloads, not one generic: with no `version` a generic would take its stamps from the type the result is assigned to.
@@ -146,7 +148,7 @@ export function airprompterMiddleware(ap: AgentRuntime, options: AiSdkMiddleware
     decline(placed.run, placed.model, method);
     return undefined;
   };
-  const measure = (placed: Placed) => ({ model: placed.model, onSettled: () => placed.owned && placed.run.end(), ...(options.now ? { now: options.now } : {}) });
+  const measure = (placed: Placed) => ({ model: placed.model, onSettled: () => placed.owned && placed.run.end(), ...(placed.settingsLeftOff ? { settingsLeftOff: true } : {}), ...(options.now ? { now: options.now } : {}) });
 
   return {
     ...stamps,
@@ -185,7 +187,7 @@ export function airprompterMiddleware(ap: AgentRuntime, options: AiSdkMiddleware
         if (obj(prompt[0])?.role === "system") prompt[0] = system;
         else prompt.unshift(system);
         const out = { ...record, ...values, prompt };
-        placements.set(out, { run, owned, caller: model, chosen: chosen as LanguageModelLike | undefined, model: placed.model, original: params });
+        placements.set(out, { run, owned, caller: model, chosen: chosen as LanguageModelLike | undefined, model: placed.model, original: params, settingsLeftOff: unsupported.length > 0 });
         return out;
       } catch (error) {
         log(ADAPTER_EVENTS.placementFailed, { method: type, reason: (error as Error).message });

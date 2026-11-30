@@ -95,6 +95,10 @@ class SpoolWriter:
         # A measure, never in the key.
         if run["callsReported"]:
             row["callsReportedRuns"] += 1
+        # ``settingsLeftOff`` (protocol 4.6.0, optional): a model call of the run went out without a sealed setting its
+        # release carries. The same kind of measure, absent until a run left one off.
+        if run.get("settingsLeftOff"):
+            row["settingsLeftOffRuns"] = row.get("settingsLeftOffRuns", 0) + 1
         row["modelCalls"] += _count_of(run["modelCalls"])
         row["tools"]["calls"] += _count_of(run["tools"]["calls"])
         row["tools"]["errors"] += _count_of(run["tools"]["errors"])
@@ -153,7 +157,7 @@ class SpoolWriter:
         row["tools"]["calls"] += _count_of(step["tools"]["calls"])
         row["tools"]["errors"] += _count_of(step["tools"]["errors"])
 
-    def observe(self, *, tag: str, version_id: str, model: str, latency_ms: float, artifact_id: Optional[str] = None, arm: str = "none", status: str = "ok", error_class: Optional[str] = None, usage_source: str = "reported", audience_ids: Optional[tuple[str, ...]] = None, tokens: Optional[Mapping[str, int]] = None, tool_calls: Optional[Mapping[str, int]] = None, step: Optional[str] = None, checks: Optional[Mapping[str, int]] = None, outcomes: Optional[Mapping[str, Any]] = None, at: Optional[float] = None) -> None:
+    def observe(self, *, tag: str, version_id: str, model: str, latency_ms: float, artifact_id: Optional[str] = None, arm: str = "none", status: str = "ok", error_class: Optional[str] = None, usage_source: str = "reported", audience_ids: Optional[tuple[str, ...]] = None, tokens: Optional[Mapping[str, int]] = None, tool_calls: Optional[Mapping[str, int]] = None, step: Optional[str] = None, checks: Optional[Mapping[str, int]] = None, outcomes: Optional[Mapping[str, Any]] = None, settings_left_off: bool = False, at: Optional[float] = None) -> None:
         """A one-call run: latency, tokens, status and error class, never text, ids or messages. A step row only when it names a step."""
         at = self.now() if at is None else at
         dimensions: dict[str, Any] = {"tag": tag, "artifactId": artifact_id, "versionId": version_id, "arm": arm, "model": model}
@@ -163,7 +167,7 @@ class SpoolWriter:
         totals = {"input": given.get("input", 0), "cachedInput": given.get("cachedInput", 0), "output": given.get("output", 0)}
         tools = {"calls": (tool_calls or {}).get("calls", 0), "errors": (tool_calls or {}).get("errors", 0)}
         tools_reported = tool_calls is not None  # tool calls handed in were seen: zero means none ran
-        run: dict[str, Any] = {"dimensions": dimensions, "status": status, "errorClass": error_class, "usageSource": usage_source, "toolsReported": tools_reported, "callsReported": usage_source != "unavailable", "agentRun": 1, "modelCalls": 1, "latencyMs": latency_ms, "tokens": totals, "tools": tools}
+        run: dict[str, Any] = {"dimensions": dimensions, "status": status, "errorClass": error_class, "usageSource": usage_source, "toolsReported": tools_reported, "callsReported": usage_source != "unavailable", "settingsLeftOff": settings_left_off, "agentRun": 1, "modelCalls": 1, "latencyMs": latency_ms, "tokens": totals, "tools": tools}
         if checks:
             run["checks"] = {"passed": checks.get("passed", 0), "failed": checks.get("failed", 0)}
         row = self.record_run(run, at)

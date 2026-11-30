@@ -210,6 +210,17 @@ test("bindTools and withStructuredOutput run on the release's model when it diff
   assert.equal(row!.tokens.input, 20);
 });
 
+test("AIR-2576: a run whose structured-output call left a stop sequence off counts in settingsLeftOffRuns; a plain call's run does not", async () => {
+  const { ap, rows, events } = await host({ inference: { temperatureMilli: 200, stopSequences: ["END"] } });
+  const wire = provider([{ content: "plain" }, { content: JSON.stringify({ answer: "yes" }) }]);
+  const model = airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch, "gpt-5"));
+  await ap.run({ subject: "user-1" }, () => model.invoke([new HumanMessage("hi")]));
+  await ap.run({ subject: "user-2" }, () => model.withStructuredOutput(z.object({ answer: z.string() }), { method: "jsonSchema" }).invoke([new HumanMessage("hi")]));
+  assert.deepEqual(wire.seen.map((call) => call.stop), [["END"], undefined], "the structured call went out without it");
+  assert.equal(events.filter((e) => e.event === "adapter_inference_unsupported").length, 1);
+  assert.deepEqual(windows(await rows()).map((row) => [row.count, row.settingsLeftOffRuns]), [[2, 1]]);
+});
+
 test("includeRaw is honoured, and the system text replaces the caller's own system message", async () => {
   const { ap } = await host();
   const wire = provider([{ content: JSON.stringify({ answer: "yes" }) }]);

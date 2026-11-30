@@ -222,7 +222,7 @@ class GovernedModel implements Model {
       const out: ModelRequest = { ...rest, systemInstructions: placed.instructions, modelSettings: sealed };
       this.last = model;
       const toolsObserved = request.tools.every((tool) => tool.type !== "hosted_tool");
-      const measurement = beginMeasure(run, slot, { model: placed.model, step: name, toolsObserved, ...(options.now ? { now: options.now } : {}) });
+      const measurement = beginMeasure(run, slot, { model: placed.model, step: name, toolsObserved, ...(unsupported.length > 0 ? { settingsLeftOff: true } : {}), ...(options.now ? { now: options.now } : {}) });
       return { model, request: out, measurement, finish };
     } catch (error) {
       if (passing) throw error;

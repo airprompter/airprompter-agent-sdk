@@ -123,7 +123,7 @@ field or a row it does not know is under Readers.
 | Form | Told apart by | `count` | `latencyMs` | Carries |
 | -- | -- | -- | -- | -- |
 | Run row | `count` above 0 | runs | run wall-clock; bucket total equals `count` | tokens totals for the run, `modelCalls`, `agentRun`, `tools`, `tokensSq`, `outcomes[*].sumSq`, `checks` |
-| Feedback-only row | `count: 0` with `outcomeRunMinute` | 0 | all zero | outcomes only; every measure zero; no `tokensSq`; `toolsReported: false`; `callsReportedRuns: 0` |
+| Feedback-only row | `count: 0` with `outcomeRunMinute` | 0 | all zero | outcomes only; every measure zero; no `tokensSq`; `toolsReported: false`; `callsReportedRuns: 0`; no `settingsLeftOffRuns` |
 
 ```json
 {"type":"window","v":5,"artifactId":"prm_8b2f…",
@@ -185,6 +185,29 @@ field or a row it does not know is under Readers.
     without the field comes from a writer before 4.1.0: read its measured
     runs as `count` when `usageSource` is not `unavailable`, else 0. A reader
     on 4.0 strips the field.
+- `settingsLeftOffRuns` (proposed for 4.6.0, AIR-2576) counts this row's runs
+  that made at least one model call without a sealed setting their release
+  carries: the adapter left it off because the installed client refuses the
+  keyword or the API version it sends refuses it (`client`), or the request
+  shape or framework has no place for it (`shape`, `framework`,
+  `one_sampling_parameter`, `thinking`). Each such call is the one an adapter
+  logs as `adapter_inference_unsupported`, which it logs once per slot, model
+  and settings; the row counts every run, not only the logged one. It is a
+  measure, never a dimension of the key, between 1 and `count`.
+  - Writers: a run counts once however many of its calls left a setting off,
+    and a call counts when it went out (a failed call included). A call whose
+    record arrives after its run's row was written adds nothing. A declined or
+    unrendered slot's error row never counts: its version served nothing. A
+    one-call observation counts when its call left one off. A writer omits the
+    field when no run of the row left a setting off, so it is never 0, and a
+    feedback-only row never carries it: a row where nothing was left off is
+    byte-for-byte what a 4.5.0 writer wrote.
+  - Readers: a row's runs at its release's settings are `count` less
+    `settingsLeftOffRuns`. A row without the field from a writer at 4.6.0 or
+    later left nothing off; one from an earlier writer (its `sdk`) says
+    nothing either way. A value that is not a whole number or is above `count`
+    is corruption. A reader before 4.6.0 strips the field and reads the row as
+    it always did, so a newer writer's rows never cost an older service a row.
 - `tokensSq` holds the second moments of each run's token totals, summed over
   runs: `input`, `cachedInput` and `output` squared, and the products
   `inputOutput`, `inputCached` and `cachedOutput`, where `inputOutput` is
@@ -229,9 +252,9 @@ field or a row it does not know is under Readers.
   outcomeRunMinute)` **replace** each other at ingest (SET semantics), so
   a replayed segment is a no-op. The writer's open window has the same key,
   so a `reported` run and an `unavailable` run in one minute are two rows,
-  and neither field is first-wins inside a window. `callsReportedRuns` is
-  not in the key: a field in the key bumps `v`, and a 4.0 reader that strips
-  it would fold two rows into one.
+  and neither field is first-wins inside a window. `callsReportedRuns` and
+  `settingsLeftOffRuns` are not in the key: a field in the key bumps `v`, and
+  a reader that strips it would fold two rows into one.
 
 ### `step` — one step of a run in one minute
 
@@ -377,7 +400,8 @@ reported with the platform's `retryAfterSeconds` and nothing is uploaded.
    `artifactId`, `versionId` and `arm` come from the release you rendered;
    `toolsReported` is `true` only when you counted the run's tool calls.
    Add 1 to `callsReportedRuns` for a run whose every model call gave you
-   its usage, or that made none.
+   its usage, or that made none. Add 1 to `settingsLeftOffRuns` (written
+   only once above 0) for a run that sent a call without a sealed setting.
 3. At minute end write the row to the open segment, `fsync`, close per the
    rules above.
 

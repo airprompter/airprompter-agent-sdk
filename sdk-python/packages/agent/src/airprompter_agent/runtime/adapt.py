@@ -159,7 +159,7 @@ class Measure:
     """One model call timed into a run, under the release's model id (``placement.model``), settling later: when the response arrives, a stream has gone by, or a stream
     helper's context closes. Settles once; never raises. ``on_settled`` runs after the record (an owned run's end)."""
 
-    def __init__(self, run: RunSession, slot: str, *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False, on_settled: Optional[Callable[[], None]] = None):
+    def __init__(self, run: RunSession, slot: str, *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False, on_settled: Optional[Callable[[], None]] = None, settings_left_off: bool = False):
         self._run = run
         self._slot = slot
         self._model = model
@@ -167,6 +167,7 @@ class Measure:
         self._now = now or now_ms
         self._read = read
         self._tools_observed = tools_observed
+        self._settings_left_off = settings_left_off
         self._on_settled = on_settled
         self._record = _begin_call(run, slot)
         self._started = self._now()
@@ -176,6 +177,11 @@ class Measure:
     @property
     def settled(self) -> bool:
         return self._settled
+
+    def _left_off(self) -> None:
+        """Internal: a sealed setting turned out not to go on this call after the clock started (LangGraph's structured
+        output finds it while building the runnable). The record says so (proposed protocol 4.6.0)."""
+        self._settings_left_off = True
 
     def settle(self, result: Any) -> None:
         self._finish(result, None)
@@ -194,6 +200,9 @@ class Measure:
             if self._tools_observed:
                 # Only when set: a session written to the RunSession Protocol need not take it.
                 base["tools_observed"] = True
+            if self._settings_left_off:
+                # Proposed protocol 4.6.0 (AIR-2576), only when set, for the same reason.
+                base["settings_left_off"] = True
             if error is not None:
                 self._record(**base, error_class=classify_error(error))
             else:
@@ -212,14 +221,14 @@ class Measure:
                     pass
 
 
-def begin_measure(run: RunSession, slot: str, *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False, on_settled: Optional[Callable[[], None]] = None) -> Measure:
+def begin_measure(run: RunSession, slot: str, *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False, on_settled: Optional[Callable[[], None]] = None, settings_left_off: bool = False) -> Measure:
     """Start the clock for a call that settles later (a stream): ``.settle(result)`` or ``.fail(error)`` once."""
-    return Measure(run, slot, model=model, step=step, now=now, read=read, tools_observed=tools_observed, on_settled=on_settled)
+    return Measure(run, slot, model=model, step=step, now=now, read=read, tools_observed=tools_observed, on_settled=on_settled, settings_left_off=settings_left_off)
 
 
-def measure_call(run: RunSession, slot: str, call: Callable[[], T], *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False) -> T:
+def measure_call(run: RunSession, slot: str, call: Callable[[], T], *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False, settings_left_off: bool = False) -> T:
     """Times one model call into a session: usage, finish reason, error class, output text for declared checks. Re-raises."""
-    measure = begin_measure(run, slot, model=model, step=step, now=now, read=read, tools_observed=tools_observed)
+    measure = begin_measure(run, slot, model=model, step=step, now=now, read=read, tools_observed=tools_observed, settings_left_off=settings_left_off)
     try:
         result = call()
     except BaseException as error:
@@ -229,9 +238,9 @@ def measure_call(run: RunSession, slot: str, call: Callable[[], T], *, model: st
     return result
 
 
-async def measure_call_async(run: RunSession, slot: str, call: Callable[[], Union[Awaitable[T], T]], *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False) -> T:
+async def measure_call_async(run: RunSession, slot: str, call: Callable[[], Union[Awaitable[T], T]], *, model: str, step: Optional[str] = None, now: Optional[Callable[[], float]] = None, read: Optional[Callable[[Any], Any]] = None, tools_observed: bool = False, settings_left_off: bool = False) -> T:
     """``measure_call`` for a coroutine."""
-    measure = begin_measure(run, slot, model=model, step=step, now=now, read=read, tools_observed=tools_observed)
+    measure = begin_measure(run, slot, model=model, step=step, now=now, read=read, tools_observed=tools_observed, settings_left_off=settings_left_off)
     try:
         result = call()
         if inspect.isawaitable(result):

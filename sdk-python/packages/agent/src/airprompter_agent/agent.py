@@ -2514,29 +2514,32 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001 — telemetry never fails the caller
             self._log({"event": "observation_dropped", "reason": str(error)})
 
-    def _record_observation(self, tool_calls: Optional[Mapping[str, int]]) -> Callable[[Observation], None]:
-        """What ``observe`` hands the writer: the observation, with the tool counts the caller gave. Inside a run that
-        pinned this slot, the call folds into the run's counters instead: one request counts once."""
+    def _record_observation(self, tool_calls: Optional[Mapping[str, int]], settings_left_off: bool = False) -> Callable[[Observation], None]:
+        """What ``observe`` hands the writer: the observation, with the tool counts the caller gave and (proposed protocol
+        4.6.0) whether the call went out without a sealed setting. Inside a run that pinned this slot, the call folds into
+        the run's counters instead: one request counts once."""
 
         def record(observation: Observation) -> None:
             built = replace(observation, tool_calls=tool_calls) if tool_calls else observation
+            if settings_left_off:
+                built = replace(built, settings_left_off=True)
             if not self._runs.take(built):
                 self.spool.observe(built, self._now_ms())
 
         return record
 
-    def observe(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], T], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None, tool_calls: Optional[Mapping[str, int]] = None) -> T:
+    def observe(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], T], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None, tool_calls: Optional[Mapping[str, int]] = None, settings_left_off: bool = False) -> T:
         """Time a model call against a rendered prompt (or a workflow step) and report it: latency, ``usage`` read off the
         provider's response (OpenAI, Anthropic, Bedrock shapes, dicts or SDK objects), a raised failure classified into the
         closed error set, and (T29) the slot's declared output checks evaluated on the answer here on the host — only their
         counts leave. The result comes back unchanged; an error is re-raised after it is counted."""
         target = self._target_of(rendered, model)
-        return observe_call(target, call, self._record_observation(tool_calls), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
+        return observe_call(target, call, self._record_observation(tool_calls, settings_left_off), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
 
-    async def observe_async(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], Union[Awaitable[T], T]], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None, tool_calls: Optional[Mapping[str, int]] = None) -> T:
+    async def observe_async(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], Union[Awaitable[T], T]], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None, tool_calls: Optional[Mapping[str, int]] = None, settings_left_off: bool = False) -> T:
         """``observe`` for a coroutine-returning call (``AsyncOpenAI``, ``AsyncAnthropic``)."""
         target = self._target_of(rendered, model)
-        return await observe_call_async(target, call, self._record_observation(tool_calls), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
+        return await observe_call_async(target, call, self._record_observation(tool_calls, settings_left_off), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
 
     def checks(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], output: Any, *, output_tokens: Optional[int] = None, record: bool = True) -> dict[str, Any]:
         """T29: run the slot's declared output checks on an output you already have (an app that calls the model without
@@ -2611,11 +2614,11 @@ class AirPrompterAgent:
         """The attribution an enclosing ``attribute()`` block set, if any: how an instrumented client with no slot finds its render."""
         return current_attribution()
 
-    def _begin_observation(self, attribution: Attribution, model: str) -> PendingObservation:
+    def _begin_observation(self, attribution: Attribution, model: str, settings_left_off: bool = False) -> PendingObservation:
         """Internal: the adapters reach it through the contract (``runtime.instrument``), and it is in no promise. An observation whose clock starts now and that settles later (``.settle(result)`` / ``.fail(error)``), as a
         stream does. Inside a run that pinned this slot it folds into the run: one request counts once."""
         target = ObserveTarget(attribution.tag, attribution.version_id, attribution.arm, attribution.model, attribution.artifact_id, attribution.audience_ids, attribution.run_minute, attribution.step)
-        return PendingObservation(target, self._record_observation(None), model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
+        return PendingObservation(target, self._record_observation(None, settings_left_off), model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
 
     def golden(self, *, invoke: Optional[GoldenInvoke] = None, tag: Optional[str] = None, staged: bool = False, concurrency: Optional[int] = None) -> list[GoldenReport]:
         """T34: run the golden sets the active (or, with ``staged=True``, the staged) release carries — every slot with one,

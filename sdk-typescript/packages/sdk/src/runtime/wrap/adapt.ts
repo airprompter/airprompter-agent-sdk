@@ -123,6 +123,11 @@ export interface MeasureOptions {
   read?: (result: unknown) => unknown;
   /** The caller sees every tool call this slot's requests make (`ModelCallRecord.toolsObserved`). */
   toolsObserved?: boolean;
+  /**
+   * Proposed protocol 4.6.0 (AIR-2576): the call goes out without a sealed setting its release carries, as the adapter
+   * logs once with `adapter_inference_unsupported`. Pass it on every such call, not only the logged one.
+   */
+  settingsLeftOff?: boolean;
   /** Runs once after the record, as an owned run's `end`. */
   onSettled?: () => void;
 }
@@ -154,7 +159,7 @@ export function beginMeasure(run: RunSession, slot: string, options: MeasureOpti
   const now = options.now ?? Date.now;
   const record = beginCall(run, slot);
   const started = now();
-  const base = { model: options.model, ...(options.step !== undefined ? { step: options.step } : {}), ...(options.toolsObserved !== undefined ? { toolsObserved: options.toolsObserved } : {}) };
+  const base = { model: options.model, ...(options.step !== undefined ? { step: options.step } : {}), ...(options.toolsObserved !== undefined ? { toolsObserved: options.toolsObserved } : {}), ...(options.settingsLeftOff === true ? { settingsLeftOff: true } : {}) };
   let settled = false;
   const finish = (record: () => void) => {
     if (settled) return;

@@ -109,9 +109,9 @@
         "model": "gpt-5",
         "count": 0,
         "outcomes": {
-          "rating": {
+          "thumbs": {
             "n": 1,
-            "sum": 4
+            "sum": 0
           }
         }
       }

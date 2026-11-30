@@ -150,7 +150,7 @@ def test_the_validator_takes_each_form_and_refuses_a_crossed_one():
     writer.record_run(run(status="error", error_class="model_unresolved"), T0)
     writer.record_run(run(status="interrupted"), T0)
     writer.record_step(step("a"), T0)
-    writer.outcomes(**KEYS, outcome_run_minute="2026-09-12T14:02:00Z", outcomes={"rating": 4}, at_ms=T0)
+    writer.outcomes(**KEYS, outcome_run_minute="2026-09-12T14:02:00Z", outcomes={"regenerations": 4}, at_ms=T0)
     written = rows()
     for row in written:
         verdict = validate_spool_row(row)
@@ -184,7 +184,7 @@ def test_the_validator_takes_each_form_and_refuses_a_crossed_one():
     refused({key: value for key, value in run_row.items() if key != "artifactId"}, "artifactId")
     refused({**feedback, "tokensSq": run_row["tokensSq"]}, "feedback_measurements")
     refused({**feedback, "modelCalls": 1}, "feedback_measurements")
-    refused({**feedback, "outcomes": {"rating": {"n": 1, "sum": 4}}}, "outcomes:rating")
+    refused({**feedback, "outcomes": {"regenerations": {"n": 1, "sum": 4}}}, "outcomes:regenerations")
 
 
 def test_writers_hold_their_side_counts_are_non_negative_integers_and_a_total_stays_finite():
@@ -287,7 +287,7 @@ def test_a_lone_surrogate_goes_as_its_json_escape_and_a_length_is_counted_as_jav
 
 
 WILD = [None, float("nan"), float("inf"), -1, 1.5, 1e308, 10**400, "", "x y", "Not Slug", "a#1", "A", "x" * 200, "\U0001f600" * 65, "\ud800", [], {}, True]
-NESTED = {"tokens": {"input": 3, "cachedInput": 1, "output": 2}, "tool_calls": {"calls": 1, "errors": 0}, "checks": {"passed": 1, "failed": 0}, "outcomes": {"rating": 4}}
+NESTED = {"tokens": {"input": 3, "cachedInput": 1, "output": 2}, "tool_calls": {"calls": 1, "errors": 0}, "checks": {"passed": 1, "failed": 0}, "outcomes": {"regenerations": 4}}
 
 
 def test_no_writer_input_quarantines_a_segment_what_the_writer_takes_the_validator_takes():

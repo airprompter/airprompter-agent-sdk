@@ -7,7 +7,7 @@ No model ever runs on AirPrompter.
 - **AirPrompter** › **Get Prompt** renders the approved version of one slot with the step's variables. It returns
   the prompt text, the model and inference settings the version pins, the slot, version, A/B arm and a `runRef`.
 - **AirPrompter** › **Report Run** sends how the run went: input and output tokens (read from the model node's
-  output), the error class, and thumbs or a 1–5 rating, all keyed by that `runRef`.
+  output), the error class, and a thumbs up or down, all keyed by that `runRef`.
 - **AirPrompter Trigger** (polling) emits one item for each rollout change: a new version approved, a dial-up step,
   an A/B test started or ended, a rollback, or a slot disabled or enabled.
 

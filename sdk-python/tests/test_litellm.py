@@ -72,7 +72,7 @@ def test_litellm_callback_preserves_authenticated_audience_dimensions(agent):
     metadata = {"airprompter": {"tag": "support.triage", "versionId": "untrusted", "runRef": run_ref}}
     start = dt.datetime(2026, 9, 12, 14, 3, 10)
     AirPrompterLiteLLMCallback(agent).log_success_event({"model": "gpt-5", "litellm_params": {"metadata": metadata}}, {"usage": {"prompt_tokens": 3, "completion_tokens": 2}}, start, start + dt.timedelta(milliseconds=5))
-    assert agent.feedback(run_ref, rating=5, model="gpt-5")
+    assert agent.feedback(run_ref, thumbs="up", model="gpt-5")
     windows = _windows(agent)
     assert all((window["artifactId"], window["tag"], window["versionId"], window["arm"]) == ("prm_targeted", "support.triage", "ver_targeted", "candidate") for window in windows), "the signed reference is the authority, not the metadata"
     assert next(window for window in windows if window["count"] == 1)["model"] == "gpt-5", "the row names the release's model"
@@ -80,7 +80,7 @@ def test_litellm_callback_preserves_authenticated_audience_dimensions(agent):
     measured = next(window for window in windows if window["count"] == 1)
     feedback = next(window for window in windows if window.get("outcomes"))
     assert measured["tokens"] == {"input": 3, "output": 2}
-    assert feedback["count"] == 0 and feedback["outcomes"] == {"rating": {"n": 1, "sum": 5, "sumSq": 25}}
+    assert feedback["count"] == 0 and feedback["outcomes"] == {"thumbs": {"n": 1, "sum": 1, "sumSq": 1}}
 
 
 def test_litellm_callback_rejects_forged_cohort_attribution(agent):

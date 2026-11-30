@@ -151,7 +151,7 @@ export const reportRun = {
   noun: "Run",
   display: {
     label: "Report Run",
-    description: "Reports the tokens, any error and an optional quality rating for a run served by Get Prompt, so AirPrompter can compare versions and A/B arms.",
+    description: "Reports the tokens, any error and an optional thumbs up or down for a run served by Get Prompt, so AirPrompter can compare versions and A/B arms.",
   },
   operation: {
     inputFields: [
@@ -161,12 +161,10 @@ export const reportRun = {
       { key: "latency_ms", label: "Duration (ms)", required: false, type: "integer", helpText: "How long the AI step took, if you have it." },
       { key: "error", label: "Error", required: false, type: "string", helpText: "The AI step's error, if it failed. Only its kind (timeout, rate limit, …) is sent, never the text." },
       { key: "thumbs", label: "Thumbs", required: false, choices: { up: "Up", down: "Down" } },
-      { key: "rating", label: "Rating (1–5)", required: false, choices: { "1": "1", "2": "2", "3": "3", "4": "4", "5": "5" } },
     ],
     perform: async (z: ZObject, bundle: Bundle) => {
       const input = bundle.inputData as Record<string, unknown>;
       const int = (value: unknown): number | undefined => (value === undefined || value === null || value === "" ? undefined : Number(value));
-      const rating = int(input.rating);
       const runRef = String(input.run_ref ?? "");
       await withClient(z, bundle, (client) =>
         client.reportRun({
@@ -176,7 +174,6 @@ export const reportRun = {
           ...(int(input.latency_ms) !== undefined ? { latencyMs: int(input.latency_ms)! } : {}),
           ...(typeof input.error === "string" && input.error.trim() ? { error: input.error } : {}),
           ...(input.thumbs === "up" || input.thumbs === "down" ? { thumbs: input.thumbs } : {}),
-          ...(rating !== undefined ? { rating: rating as 1 | 2 | 3 | 4 | 5 } : {}),
         }),
       );
       return { id: runRef, run_ref: runRef, reported: true };

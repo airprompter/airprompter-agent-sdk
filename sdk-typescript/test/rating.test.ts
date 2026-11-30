@@ -1,6 +1,6 @@
 /**
- * AIR-2318: an end user's thumbs or 1 to 5 stars, sent with `ap.feedback(runRef, RunRating)`. Thumbs and stars land on
- * the run's window as they always have; a value out of range, a sideways thumb or a comment writes nothing; and the
+ * AIR-2318: an end user rates a run with a thumbs up or down, `ap.feedback(runRef, RunRating)`. Thumbs land on the run's
+ * window and never count the run again; a star rating (any value), a sideways thumb or a comment writes nothing; and the
  * text of a refused comment reaches no spool file and no log line.
  */
 
@@ -52,43 +52,41 @@ async function rated(file: (ap: AirPrompterAgent, runRef: string) => void) {
 
 const outcomesOf = (windows: WindowRow[]) => windows.map((row) => row.outcomes ?? {}).reduce((all, outcomes) => ({ ...all, ...outcomes }), {});
 
-test("thumbs and a 1 to 5 rating land on the run's window as before, and raise no run count", async () => {
+test("a thumbs up and a thumbs down land on the run's window, and raise no run count", async () => {
   const filed: boolean[] = [];
   const { windows } = await rated((ap, runRef) => {
-    const thumbs: RunRating = { thumbs: "up" };
-    const stars: RunRating = { rating: 4 };
-    filed.push(ap.feedback(runRef, thumbs), ap.feedback(runRef, stars));
+    const up: RunRating = { thumbs: "up" };
+    const down: RunRating = { thumbs: "down" };
+    filed.push(ap.feedback(runRef, up), ap.feedback(runRef, down));
   });
   assert.deepEqual(filed, [true, true]);
   assert.equal(windows.reduce((runs, row) => runs + row.count, 0), 1, "one run, however many ratings");
-  assert.deepEqual(outcomesOf(windows), { thumbs: { n: 1, sum: 1, sumSq: 1 }, rating: { n: 1, sum: 4, sumSq: 16 } });
+  assert.deepEqual(outcomesOf(windows), { thumbs: { n: 2, sum: 1, sumSq: 1 } });
 });
 
-test("a rating of 6, a sideways thumb and a half star are refused and write nothing", async () => {
+test("a star rating, a sideways thumb and a custom rating are refused and write nothing", async () => {
   const filed: boolean[] = [];
   const { windows, events } = await rated((ap, runRef) => {
     filed.push(
-      // @ts-expect-error 6 is not a star rating
-      ap.feedback(runRef, { rating: 6 }),
+      // @ts-expect-error a run is rated thumbs up or down: there is no star scale
+      ap.feedback(runRef, { rating: 4 }),
       // @ts-expect-error a thumb is up or down
       ap.feedback(runRef, { thumbs: "sideways" }),
-      // @ts-expect-error stars are whole
-      ap.feedback(runRef, { rating: 3.5 }),
-      ap.feedback(runRef, { rating: 0 as unknown as 1 }),
+      ap.feedback(runRef, { custom: { rating: 5 } }),
     );
   });
-  assert.deepEqual(filed, [false, false, false, false]);
+  assert.deepEqual(filed, [false, false, false]);
   assert.deepEqual(outcomesOf(windows), {}, "no outcome reached the spool");
-  assert.deepEqual(events.filter((event) => event.event === "feedback_rejected").map((event) => event.rejected), [{ rating: "invalid_value" }, { thumbs: "invalid_value" }, { rating: "invalid_value" }, { rating: "invalid_value" }]);
+  assert.deepEqual(events.filter((event) => event.event === "feedback_rejected").map((event) => event.rejected), [{ rating: "unknown_signal" }, { thumbs: "invalid_value" }, { "custom.rating": "reserved_name" }]);
 });
 
 test("a comment is refused as unknown_signal, and its text reaches no spool file and no log line", async () => {
   let filed: boolean | undefined;
   const { windows, text, events } = await rated((ap, runRef) => {
-    filed = ap.feedback(runRef, { rating: 5, comment: CANARY });
+    filed = ap.feedback(runRef, { thumbs: "down", comment: CANARY });
   });
-  assert.equal(filed, true, "the rating beside it is still filed");
-  assert.deepEqual(outcomesOf(windows), { rating: { n: 1, sum: 5, sumSq: 25 } });
+  assert.equal(filed, true, "the thumbs beside it is still filed");
+  assert.deepEqual(outcomesOf(windows), { thumbs: { n: 1, sum: 0, sumSq: 0 } });
   assert.deepEqual(events.find((event) => event.event === "feedback_rejected")?.rejected, { comment: "unknown_signal" });
   assert.equal(text.includes(CANARY), false, "the spool never holds the comment");
   assert.equal(JSON.stringify(events).includes(CANARY), false, "no log line holds the comment");

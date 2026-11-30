@@ -344,14 +344,18 @@ export const UNIT_SIGNALS = ["editDistanceRatio", "judgeScore"];
 export const COUNT_SIGNALS = ["regenerations", "timeToAcceptMs"];
 /** T34: written by the runtime on a window (a golden-set run), never accepted from ap.feedback(); reserved so custom cannot shadow it. */
 export const RUNTIME_SIGNALS = ["goldenPass"];
-export const CATALOGUE = new Set(["thumbs", "rating", "correctedValue", "custom", ...BOOLEAN_SIGNALS, ...UNIT_SIGNALS, ...COUNT_SIGNALS, ...RUNTIME_SIGNALS]);
+export const CATALOGUE = new Set(["thumbs", "correctedValue", "custom", ...BOOLEAN_SIGNALS, ...UNIT_SIGNALS, ...COUNT_SIGNALS, ...RUNTIME_SIGNALS]);
+
+/** AIR-2318 (4.5.0): a run is rated thumbs up or down only; `rating` left the catalogue and stays reserved under custom. */
+export const RETIRED_SIGNALS = new Set(["rating"]);
 
 /**
  * AIR-2318, written from spool-format.md › Readers: totals that `n` values of a catalogue signal can reach. Per value
- * [min, max], whole or not; thumbs is checked by the row, and a custom name never is.
+ * [min, max], whole or not; thumbs is checked by the row, a retired signal fits nothing, and a custom name is never checked.
  */
-const VALUE_RANGES = new Map([["rating", [1, 5, true]], ...[...BOOLEAN_SIGNALS, ...RUNTIME_SIGNALS].map((name) => [name, [0, 1, true]]), ...UNIT_SIGNALS.map((name) => [name, [0, 1, false]]), ...COUNT_SIGNALS.map((name) => [name, [0, Infinity, true]])]);
+const VALUE_RANGES = new Map([...[...BOOLEAN_SIGNALS, ...RUNTIME_SIGNALS].map((name) => [name, [0, 1, true]]), ...UNIT_SIGNALS.map((name) => [name, [0, 1, false]]), ...COUNT_SIGNALS.map((name) => [name, [0, Infinity, true]])]);
 export function totalsFit(name, { n, sum, sumSq }) {
+  if (RETIRED_SIGNALS.has(name)) return false;
   const range = VALUE_RANGES.get(name);
   if (!range) return true;
   const [min, max, whole] = range;
@@ -366,9 +370,6 @@ export function normalizeFeedback(signals) {
   for (const [name, value] of Object.entries(signals)) {
     if (name === "thumbs") {
       if (value === "up" || value === "down") outcomes.thumbs = value === "up";
-      else rejected[name] = "invalid_value";
-    } else if (name === "rating") {
-      if (Number.isInteger(value) && value >= 1 && value <= 5) outcomes.rating = value;
       else rejected[name] = "invalid_value";
     } else if (BOOLEAN_SIGNALS.includes(name)) {
       if (typeof value === "boolean") outcomes[name] = value;
@@ -390,7 +391,7 @@ export function normalizeFeedback(signals) {
       }
       for (const [customName, customValue] of Object.entries(value)) {
         if (!OUTCOME_NAME.test(customName)) rejected[`custom.${customName}`] = "invalid_name";
-        else if (CATALOGUE.has(customName)) rejected[`custom.${customName}`] = "reserved_name";
+        else if (CATALOGUE.has(customName) || RETIRED_SIGNALS.has(customName)) rejected[`custom.${customName}`] = "reserved_name";
         else if (typeof customValue === "boolean" || isFinite(customValue)) outcomes[customName] = customValue;
         else rejected[`custom.${customName}`] = "invalid_value";
       }

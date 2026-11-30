@@ -629,7 +629,6 @@
             "model": "claude-haiku-4-5",
             "outcomes": {
               "thumbs": true,
-              "rating": 4,
               "accepted": true
             }
           }
@@ -714,11 +713,6 @@
               "n": 1,
               "sum": 1,
               "sumSq": 1
-            },
-            "rating": {
-              "n": 1,
-              "sum": 4,
-              "sumSq": 16
             },
             "accepted": {
               "n": 1,
@@ -2447,7 +2441,7 @@
             "latencyMs": 1,
             "outcomes": {
               "accepted": true,
-              "rating": 3,
+              "regenerations": 3,
               "edited": false
             }
           }
@@ -2465,7 +2459,7 @@
             "latencyMs": 1,
             "outcomes": {
               "accepted": false,
-              "rating": 5,
+              "regenerations": 5,
               "Bad-Name": 1,
               "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": 1,
               "9lead": 1
@@ -2563,7 +2557,7 @@
               "sum": 2,
               "sumSq": 2
             },
-            "rating": {
+            "regenerations": {
               "n": 2,
               "sum": 8,
               "sumSq": 34
@@ -2603,7 +2597,7 @@
             "outcomeRunMinute": "2026-09-12T14:03:00Z",
             "outcomes": {
               "thumbs": false,
-              "rating": 4
+              "regenerations": 4
             }
           }
         },
@@ -2676,7 +2670,7 @@
               "sum": 0,
               "sumSq": 0
             },
-            "rating": {
+            "regenerations": {
               "n": 1,
               "sum": 4,
               "sumSq": 16
@@ -3301,7 +3295,7 @@
             "arm": "none",
             "model": "claude-haiku-4-5",
             "outcomes": {
-              "rating": 3
+              "regenerations": 3
             }
           }
         },
@@ -3315,7 +3309,7 @@
             "arm": "none",
             "model": "claude-haiku-4-5",
             "outcomes": {
-              "rating": 5,
+              "regenerations": 5,
               "judgeScore": 0.25
             }
           }
@@ -3392,7 +3386,7 @@
             "cachedOutput": 22430
           },
           "outcomes": {
-            "rating": {
+            "regenerations": {
               "n": 2,
               "sum": 8,
               "sumSq": 34
@@ -10056,7 +10050,7 @@
             "model": "claude-haiku-4-5",
             "outcomeRunMinute": "2026-09-12T14:03:00Z",
             "outcomes": {
-              "rating": 4
+              "accepted": true
             }
           }
         },
@@ -10136,10 +10130,10 @@
               "sum": 1,
               "sumSq": 1
             },
-            "rating": {
+            "accepted": {
               "n": 1,
-              "sum": 4,
-              "sumSq": 16
+              "sum": 1,
+              "sumSq": 1
             }
           }
         },
@@ -11906,12 +11900,12 @@
       }
     },
     {
-      "name": "a catalogue outcome its signal cannot reach is dropped alone and counted: the row keeps its runs and its other outcomes",
+      "name": "a catalogue outcome its signal cannot reach, or the retired star rating, is dropped alone and counted: the row keeps its runs and its other outcomes",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "nowMs": 1789221790000,
       "lines": [
-        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"outcomes\":{\"rating\":{\"n\":1,\"sum\":1e+16,\"sumSq\":1e+32},\"judgeScore\":{\"n\":1,\"sum\":7,\"sumSq\":49},\"accepted\":{\"n\":2,\"sum\":1,\"sumSq\":1},\"upsold\":{\"n\":1,\"sum\":42,\"sumSq\":1764}}}",
-        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":0,\"modelCalls\":0,\"agentRun\":0,\"callsReportedRuns\":0,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"outcomeRunMinute\":\"2026-09-12T14:03:00Z\",\"outcomes\":{\"thumbs\":{\"n\":2,\"sum\":1,\"sumSq\":1},\"rating\":{\"n\":2,\"sum\":7.5,\"sumSq\":28.25}}}"
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"outcomes\":{\"rating\":{\"n\":1,\"sum\":4,\"sumSq\":16},\"judgeScore\":{\"n\":1,\"sum\":7,\"sumSq\":49},\"accepted\":{\"n\":2,\"sum\":1,\"sumSq\":1},\"upsold\":{\"n\":1,\"sum\":42,\"sumSq\":1764}}}",
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":0,\"modelCalls\":0,\"agentRun\":0,\"callsReportedRuns\":0,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"outcomeRunMinute\":\"2026-09-12T14:03:00Z\",\"outcomes\":{\"thumbs\":{\"n\":2,\"sum\":1,\"sumSq\":1},\"regenerations\":{\"n\":2,\"sum\":1.5,\"sumSq\":1.25}}}"
       ],
       "expected": {
         "rows": [
@@ -12071,7 +12065,7 @@
           },
           {
             "line": 2,
-            "field": "outcomes.rating"
+            "field": "outcomes.regenerations"
           }
         ]
       }

@@ -73,8 +73,7 @@
       }
     ],
     "feedback": {
-      "thumbs": "up",
-      "rating": 4
+      "thumbs": "up"
     }
   },
   "input": {
@@ -148,11 +147,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4,
-            "sumSq": 16
           }
         }
       },
@@ -168,11 +162,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4,
-            "sumSq": 16
           }
         }
       }

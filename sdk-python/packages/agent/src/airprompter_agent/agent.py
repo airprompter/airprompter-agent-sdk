@@ -2431,9 +2431,9 @@ class AirPrompterAgent:
         """File bounded quality signals against a run. With no ``slot``, they file once per entry of the reference, each
         on that entry's own version, arm and minute; with ``slot``, on that entry only, and False when the run did not
         use it. ``model=`` names the provider model that actually answered when it overrode the slot, so on a reference
-        with several entries it needs ``slot``. ``RunRating`` names the two an end user gives (``{"thumbs": "up"}``,
-        ``{"rating": 4}``); any other catalogue signal rides in the same mapping. A value out of range, or free text, is
-        refused and logged by name only, never by value."""
+        with several entries it needs ``slot``. ``RunRating`` is how an end user rates a run, ``{"thumbs": "up"}`` or
+        ``"down"``; any other catalogue signal rides in the same mapping. A star ``rating``, a value out of range, or free
+        text is refused and logged by name only, never by value."""
         if not isinstance(run_ref, str):
             return False
         facts = parse_run_ref(run_ref, self._run_ref_keys)

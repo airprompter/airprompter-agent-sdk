@@ -117,7 +117,7 @@ def test_first_start_pulls_verifies_serves(state_dir):
     with pytest.raises(UnknownVariableError):
         ap.prompt("support.triage").render({"team": "Billing", "ticket": "x", "extra": "y"})
     assert ap.prompt("support.reply").render().text == "Reply politely to ."
-    assert ap.feedback(rendered.run_ref, {"rating": 5}, model=123) is False
+    assert ap.feedback(rendered.run_ref, {"thumbs": "up"}, model=123) is False
     with pytest.raises(KeyError, match="no slot"):
         ap.prompt("no.such").render()
     ap.stop()
@@ -235,8 +235,8 @@ def test_workflows_telemetry_feedback_spool(state_dir):
     ap.report(tag="support.triage", artifact_id=rendered.artifact_id, version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="ok", latency_ms=812, tokens={"input": 400, "output": 90, "cachedInput": 100}, checks={"passed": 1}, audience_ids=rendered.audience_ids, run_minute=rendered.run_minute)
     ap.report(tag="support.triage", artifact_id=rendered.artifact_id, version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="ok", latency_ms=1201, tokens={"input": 380, "output": 70}, audience_ids=rendered.audience_ids, run_minute=rendered.run_minute)
     ap.report(tag="support.triage", artifact_id=rendered.artifact_id, version_id=rendered.version_id, arm=rendered.arm, model=rendered.model, status="error", error_class="provider_timeout", latency_ms=30000, audience_ids=rendered.audience_ids, run_minute=rendered.run_minute)
-    assert ap.feedback(rendered.run_ref, thumbs="up", rating=4, freeText="should be dropped", accepted=True) is True
-    assert ap.feedback("forged.token", rating=5) is False
+    assert ap.feedback(rendered.run_ref, thumbs="up", freeText="should be dropped", accepted=True) is True
+    assert ap.feedback("forged.token", thumbs="down") is False
     clock["ms"] += 60_000
     ap.report(tag="support.reply", artifact_id="art_1", version_id="ver_support.reply_1", arm="none", model="gpt-5", status="ok", latency_ms=5)
     ap.stop()
@@ -252,7 +252,7 @@ def test_workflows_telemetry_feedback_spool(state_dir):
     assert triage_ok["latencyMs"]["sum"] == 2013
     assert triage_ok["latencyMs"]["buckets"][10] == 1 and triage_ok["latencyMs"]["buckets"][11] == 1
     assert triage_ok["checks"] == {"passed": 1, "failed": 0}
-    assert triage_ok["outcomes"] == {"thumbs": {"n": 1, "sum": 1, "sumSq": 1}, "rating": {"n": 1, "sum": 4, "sumSq": 16}, "accepted": {"n": 1, "sum": 1, "sumSq": 1}}
+    assert triage_ok["outcomes"] == {"thumbs": {"n": 1, "sum": 1, "sumSq": 1}, "accepted": {"n": 1, "sum": 1, "sumSq": 1}}
     assert "outcomeRunMinute" not in triage_ok, "same-minute feedback merges into the observed row"
     timeout = next(r for r in rows if r["type"] == "window" and r.get("errorClass") == "provider_timeout")
     assert timeout["count"] == 1 and timeout["latencyMs"]["buckets"][15] == 1
@@ -460,11 +460,11 @@ def test_feedback_on_candidate_arm_lands_on_that_model(state_dir):
     ap.observe(rendered, lambda: {"usage": {"prompt_tokens": 1, "completion_tokens": 1}}, model="gpt-5-mini")
     plane.promote([plane.slot(tag="support.reply", text="replacement", version_id=rendered.version_id, model="claude-sonnet-5")])
     ap.sync_now()
-    assert ap.feedback(rendered.run_ref, {"rating": 5}, model="gpt-5-mini") is True
+    assert ap.feedback(rendered.run_ref, {"thumbs": "up"}, model="gpt-5-mini") is True
     ap.stop()
     windows = [r for r in ap.drain_memory_sink() if r["type"] == "window"]
     assert len(windows) == 1 and windows[0]["model"] == "gpt-5-mini" and windows[0]["count"] == 1
-    assert windows[0]["outcomes"] == {"rating": {"n": 1, "sum": 5, "sumSq": 25}}
+    assert windows[0]["outcomes"] == {"thumbs": {"n": 1, "sum": 1, "sumSq": 1}}
 
 
 def test_context_manager_stops(state_dir):

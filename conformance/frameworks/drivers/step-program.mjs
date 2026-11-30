@@ -7,8 +7,8 @@
 //
 // fixture.agent: { steps: [
 //   { op: "getPrompt", as: "a", slot, variables?, subject?, connection?: "pinned" | "hosted", storage? },
-//   { op: "reportRun", run: "a" | forged: "a", inputTokens?, outputTokens?, latencyMs?, error?, thumbs?, rating?, storage? },
-//   { op: "rateRun", run: "a" | forged: "a", thumbs?, rating?, storage? },  // AIR-2318: a rating later, never a count
+//   { op: "reportRun", run: "a" | forged: "a", inputTokens?, outputTokens?, latencyMs?, error?, thumbs?, storage? },
+//   { op: "rateRun", run: "a" | forged: "a", thumbs?, storage? },  // AIR-2318: a thumbs later, never a count
 //   { op: "rolloutEvents", as: "c1", since?: "c0", storage? },  // the rollout poll; `since` names an earlier poll's cursor
 //   { op: "offline" } | { op: "online" },                      // AirPrompter stops / starts answering every request
 //   { op: "advance", ms },                                     // the fake clock moves

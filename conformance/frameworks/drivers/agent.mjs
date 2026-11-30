@@ -28,7 +28,7 @@ export async function driveRun({ ap, fixture, clock, host }) {
     const rotated = await host.startAgent({ release: false, runRefSecret: fixture.agent.rotatedSecret, runRefPreviousSecrets: [fixture.agent.sharedSecret] });
     const stranger = await host.startAgent({ release: false, runRefSecret: fixture.agent.otherSecret });
     const results = {
-      feedback: [shared.feedback(runRef, { thumbs: "up" }), rotated.feedback(runRef, { rating: 4 }), stranger.feedback(runRef, { rating: 1 })],
+      feedback: [shared.feedback(runRef, { thumbs: "up" }), rotated.feedback(runRef, { thumbs: "down" }), stranger.feedback(runRef, { thumbs: "down" })],
       explained: [shared.explain(runRef)?.length ?? null, stranger.explain(runRef)],
     };
     return { calls: [], runRefs: [runRef], results };

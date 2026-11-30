@@ -55,10 +55,10 @@ export async function driveRun({ fixture, load, host }) {
           const out = await appTester(App.creates.get_prompt.operation.perform, { authData: authData(connection), inputData });
           return { prompt: out.prompt, model: out.model, versionId: out.version_id, arm: out.arm, servedFrom: out.served_from, inference: inferenceOf(out), runRef: out.run_ref };
         },
-        async reportRun({ runRef, inputTokens, outputTokens, latencyMs, error, thumbs, rating }, connection) {
+        async reportRun({ runRef, inputTokens, outputTokens, latencyMs, error, thumbs }, connection) {
           // Zapier hands every field over as entered: numbers and choices as text.
           const text = (value) => (value === undefined ? undefined : String(value));
-          const inputData = Object.fromEntries(Object.entries({ run_ref: runRef, input_tokens: text(inputTokens), output_tokens: text(outputTokens), latency_ms: text(latencyMs), error, thumbs, rating: text(rating) }).filter(([, value]) => value !== undefined));
+          const inputData = Object.fromEntries(Object.entries({ run_ref: runRef, input_tokens: text(inputTokens), output_tokens: text(outputTokens), latency_ms: text(latencyMs), error, thumbs }).filter(([, value]) => value !== undefined));
           await appTester(App.creates.report_run.operation.perform, { authData: authData(connection), inputData });
         },
       },

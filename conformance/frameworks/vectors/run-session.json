@@ -423,11 +423,11 @@
         {"op": "place", "run": "r", "slot": "support.reply", "expect": {"kind": "approved"}},
         {"op": "end", "run": "r"},
         {"op": "feedback", "run": "r", "signals": {"thumbs": "up"}, "expect": {"filed": true}},
-        {"op": "feedback", "run": "r", "slot": "support.reply", "signals": {"rating": 4}, "expect": {"filed": true}},
-        {"op": "feedback", "run": "r", "slot": "not.used", "signals": {"rating": 4}, "expect": {"filed": false}},
-        {"op": "feedback", "run": "r", "model": "gpt-4.1", "signals": {"rating": 4}, "expect": {"filed": false}}
+        {"op": "feedback", "run": "r", "slot": "support.reply", "signals": {"accepted": true}, "expect": {"filed": true}},
+        {"op": "feedback", "run": "r", "slot": "not.used", "signals": {"accepted": true}, "expect": {"filed": false}},
+        {"op": "feedback", "run": "r", "model": "gpt-4.1", "signals": {"accepted": true}, "expect": {"filed": false}}
       ],
-      "expect": {"rows": [{"tag": "support.triage", "versionId": "ver_t", "count": 1, "outcomes": {"thumbs": {"n": 1, "sum": 1}}}, {"tag": "support.reply", "versionId": "ver_a", "count": 1, "outcomes": {"thumbs": {"n": 1, "sum": 1}, "rating": {"n": 1, "sum": 4}}}]}
+      "expect": {"rows": [{"tag": "support.triage", "versionId": "ver_t", "count": 1, "outcomes": {"thumbs": {"n": 1, "sum": 1}}}, {"tag": "support.reply", "versionId": "ver_a", "count": 1, "outcomes": {"thumbs": {"n": 1, "sum": 1}, "accepted": {"n": 1, "sum": 1}}}]}
     },
     {
       "name": "a ref minted before a release swap files on its own version; explain decodes it, and null for a forged one", "rule": 7, "release": "one",
@@ -446,9 +446,9 @@
       "name": "a run reference the TypeScript SDK minted parses here: explain decodes it and feedback files on its version", "rule": 7, "release": "one",
       "steps": [
         {"op": "explain", "token": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJ0c01pbnRlZFJ1bkNvbmZvcm1hbmNlIixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2EiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xM1QxMjowMDowMFoifV1d.7RZrIJcaYRizqR6Y4p8cbU", "expect": {"entries": [{"tag": "support.reply", "versionId": "ver_a", "arm": "none", "model": "gpt-5", "runMinute": "2026-09-13T12:00:00Z"}]}},
-        {"op": "feedback", "token": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJ0c01pbnRlZFJ1bkNvbmZvcm1hbmNlIixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2EiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xM1QxMjowMDowMFoifV1d.7RZrIJcaYRizqR6Y4p8cbU", "signals": {"rating": 5}, "expect": {"filed": true}}
+        {"op": "feedback", "token": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJ0c01pbnRlZFJ1bkNvbmZvcm1hbmNlIixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2EiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xM1QxMjowMDowMFoifV1d.7RZrIJcaYRizqR6Y4p8cbU", "signals": {"thumbs": "down"}, "expect": {"filed": true}}
       ],
-      "expect": {"rows": [{"tag": "support.reply", "versionId": "ver_a", "arm": "none", "count": 0, "outcomes": {"rating": {"n": 1, "sum": 5}}}]}
+      "expect": {"rows": [{"tag": "support.reply", "versionId": "ver_a", "arm": "none", "count": 0, "outcomes": {"thumbs": {"n": 1, "sum": 0}}}]}
     },
     {
       "name": "concurrent place calls render once and answer the same placement", "rule": 8, "release": "sourced", "variableSources": {"order": "A-1"},

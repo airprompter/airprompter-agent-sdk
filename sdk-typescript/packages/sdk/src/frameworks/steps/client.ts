@@ -23,7 +23,7 @@
  * ```ts
  * const client = createAutomationClient({ agentId, updateKey, baseUrl: "https://api.airprompter.com", datastore });
  * const served = await client.getPrompt({ slot: "support.triage", variables: { ticket }, subject: customerId });
- * await client.reportRun({ runRef: served.runRef, inputTokens: 812, outputTokens: 96, rating: 4 });
+ * await client.reportRun({ runRef: served.runRef, inputTokens: 812, outputTokens: 96, thumbs: "up" });
  * ```
  */
 
@@ -271,13 +271,12 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
     }
   }
 
-  /** A rating the step was given, checked before anything is opened: whole stars from 1 to 5, a thumbs up or down. */
-  const checkRating = (input: { runRef: unknown; thumbs?: unknown; rating?: unknown }): void => {
+  /** A rating the step was given, checked before anything is opened: a thumbs up or down, nothing else (AIR-2318). */
+  const checkRating = (input: { runRef: unknown; thumbs?: unknown }): void => {
     if (typeof input.runRef !== "string" || input.runRef.trim() === "") throw new AutomationError("invalid_input", "Run reference is required: map it from the Get prompt step.", false);
-    if (input.rating !== undefined && !(Number.isInteger(input.rating) && (input.rating as number) >= 1 && (input.rating as number) <= 5)) throw new AutomationError("invalid_input", "Rating is a whole number from 1 to 5.", false);
     if (input.thumbs !== undefined && input.thumbs !== "up" && input.thumbs !== "down") throw new AutomationError("invalid_input", "Thumbs is up or down.", false);
   };
-  const ratingOf = (input: RateRunInput): RunRating => ({ ...(input.thumbs ? { thumbs: input.thumbs } : {}), ...(input.rating !== undefined ? { rating: input.rating } : {}) });
+  const ratingOf = (input: RateRunInput): RunRating => (input.thumbs ? { thumbs: input.thumbs } : {});
 
   /** Report run and Rate run: open for a report, write, close, and send the rows under this invocation's own grant. */
   const deliver = async (reference: string, write: (ap: AirPrompterAgent, runRef: string) => void): Promise<void> => {
@@ -381,7 +380,7 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
     async rateRun(input: RateRunInput) {
       checkRating(input);
       const signals = ratingOf(input);
-      if (Object.keys(signals).length === 0) throw new AutomationError("invalid_input", "Choose a thumbs or a rating from 1 to 5.", false);
+      if (Object.keys(signals).length === 0) throw new AutomationError("invalid_input", "Choose thumbs up or down.", false);
       // Feedback only: the run was counted by Report run, and a rating never counts it again.
       await deliver(input.runRef, (ap, runRef) => {
         if (!ap.feedback(runRef, signals)) throw new AutomationError("invalid_input", "The run reference does not verify for this connection (another agent, environment or Update key).", false);

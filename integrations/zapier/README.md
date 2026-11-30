@@ -12,7 +12,7 @@ step starts a fresh agent in `on_invoke` mode over a signed copy kept on the Zap
 | Step | What it does |
 |---|---|
 | **Get Prompt** (action) | Pick a **slot** from the release serving your agent. Fill its **variables** (fields appear for the chosen slot). Optionally set a **Subject**. Out come the rendered `prompt`, the `model` and inference settings the version pins (`temperature`, `top_p`, `max_output_tokens`, `stop_sequences`, `reasoning_effort`), plus `slot`, `version_id`, `arm`, `generation`, `run_ref`, `served_from` (`network` or `stored`) and `lease_expires_at`. |
-| **Report Run** (action) | Map `run_ref` from Get Prompt. Add input and output tokens, the duration, an error if the model step failed, and optionally a thumbs up/down or a 1–5 rating. Only counts and an error *class* are sent: no text. |
+| **Report Run** (action) | Map `run_ref` from Get Prompt. Add input and output tokens, the duration, an error if the model step failed, and optionally a thumbs up or down. Only counts and an error *class* are sent: no text. |
 | **Rollout Changed** (polling trigger) | One item per slot change: a new version approved, a dial-up step, an A/B test started or ended, a rollback, a slot disabled or enabled. The item id is `slot:digest:state`, so Zapier drops repeats. |
 
 **One slot per step.** A multi-step workflow is several Get Prompt steps.

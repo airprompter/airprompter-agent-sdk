@@ -102,7 +102,7 @@ test("first start pulls, verifies and serves; render fences end-user text and ha
   assert.throws(() => ap.prompt("support.triage").render({ team: "Billing" }), (e: unknown) => e instanceof MissingVariableError && e.missing.join() === "ticket");
   assert.throws(() => ap.prompt("support.triage").render({ team: "Billing", ticket: "x", extra: "y" }), /not declared/);
   assert.equal(ap.prompt("support.reply").render({}).text, "Reply politely to .");
-  assert.equal(ap.feedback(rendered.runRef, { rating: 5 }, { model: 123 as unknown as string }), false);
+  assert.equal(ap.feedback(rendered.runRef, { thumbs: "up" }, { model: 123 as unknown as string }), false);
   assert.throws(() => ap.prompt("no.such").render({}), /no slot/);
   await ap.stop();
   rmSync(stateDir, { recursive: true, force: true });
@@ -200,8 +200,8 @@ test("workflows yield steps in order with their texts; telemetry and feedback la
   ap.report({ tag: "support.triage", artifactId: rendered.artifactId, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model, status: "ok", latencyMs: 812, tokens: { input: 400, output: 90, cachedInput: 100 }, checks: { passed: 1 }, ...cohort });
   ap.report({ tag: "support.triage", artifactId: rendered.artifactId, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model, status: "ok", latencyMs: 1201, tokens: { input: 380, output: 70 }, ...cohort });
   ap.report({ tag: "support.triage", artifactId: rendered.artifactId, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model, status: "error", errorClass: "provider_timeout", latencyMs: 30000, ...cohort });
-  assert.equal(ap.feedback(rendered.runRef, { thumbs: "up", rating: 4, freeText: "should be dropped", accepted: true }), true);
-  assert.equal(ap.feedback("forged.token", { rating: 5 }), false);
+  assert.equal(ap.feedback(rendered.runRef, { thumbs: "up", freeText: "should be dropped", accepted: true }), true);
+  assert.equal(ap.feedback("forged.token", { thumbs: "down" }), false);
   clock += 60_000; // the minute closes on the next observation
   ap.report({ tag: "support.reply", artifactId: "art_1", versionId: "ver_support.reply_1", arm: "none", model: "gpt-5", status: "ok", latencyMs: 5 });
   await ap.stop();
@@ -219,7 +219,7 @@ test("workflows yield steps in order with their texts; telemetry and feedback la
   assert.equal(triageOk.latencyMs.buckets[10], 1, "812 ms → the ≤1024 bucket");
   assert.equal(triageOk.latencyMs.buckets[11], 1, "1201 ms → the ≤2048 bucket");
   assert.deepEqual(triageOk.checks, { passed: 1, failed: 0 });
-  assert.deepEqual(triageOk.outcomes, { thumbs: { n: 1, sum: 1, sumSq: 1 }, rating: { n: 1, sum: 4, sumSq: 16 }, accepted: { n: 1, sum: 1, sumSq: 1 } });
+  assert.deepEqual(triageOk.outcomes, { thumbs: { n: 1, sum: 1, sumSq: 1 }, accepted: { n: 1, sum: 1, sumSq: 1 } });
   assert.equal(triageOk.outcomeRunMinute, undefined, "same-minute feedback merges into the observed row");
   const timeout = rows.find((r) => r.type === "window" && r.errorClass === "provider_timeout")!;
   assert.equal(timeout.count, 1);
@@ -428,13 +428,13 @@ test("feedback on a candidate-arm run lands on the window of the model that ran"
   await ap.observe(rendered, () => ({ usage: { prompt_tokens: 1, completion_tokens: 1 } }), { model: "gpt-5-mini" });
   plane.promote([plane.slot({ tag: "support.reply", text: "replacement", versionId: rendered.versionId, model: "claude-sonnet-5" })]);
   await ap.syncNow();
-  assert.equal(ap.feedback(rendered.runRef, { rating: 5 }, { model: "gpt-5-mini" }), true);
+  assert.equal(ap.feedback(rendered.runRef, { thumbs: "up" }, { model: "gpt-5-mini" }), true);
   await ap.stop();
   const windows = ap.drainMemorySink().filter((r) => (r as { type: string }).type === "window") as WindowRow[];
   assert.equal(windows.length, 1, "one window: the feedback merged into the run's");
   assert.equal(windows[0]!.model, "gpt-5-mini");
   assert.equal(windows[0]!.count, 1);
-  assert.deepEqual(windows[0]!.outcomes, { rating: { n: 1, sum: 5, sumSq: 25 } });
+  assert.deepEqual(windows[0]!.outcomes, { thumbs: { n: 1, sum: 1, sumSq: 1 } });
   rmSync(stateDir, { recursive: true, force: true });
 });
 

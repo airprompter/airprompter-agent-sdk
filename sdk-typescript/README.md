@@ -362,12 +362,12 @@ runs the prompt's own `## Success criteria` (or `"protection"`,
 `judgeScore` / `flagged` — `protocol/golden-sets.md`.
 
 Judging comes from your side. Keep `runRef` beside your own record and later
-call `ap.feedback(runRef, { thumbs: "up" })` or `{ rating: 4 }` (1 to 5) from
-any process holding the same `runRefSecret` or Agent key: the signals join the
+call `ap.feedback(runRef, { thumbs: "up" })` (or `"down"`) from any process
+holding the same `runRefSecret` or Agent key: the signals join the
 run's window. The console's Settings › Prompt settings says which signal
 decides "quality" for a prompt and which ones are guardrails that may never
-rise. A middleware option that gives a client the thumbs or the 5-star rating to
-send is planned, and has no API yet.
+rise. [Rate a run](../docs/telemetry.md#rate-a-run) says where each framework
+hands the reference back.
 
 `models` is the catalogue the console shows under Settings › Models
 ("available on 3 of 5 instances") and the gate a release must pass: a
@@ -664,11 +664,11 @@ const answer = await ap.run({ subject: userId, tags: { plan } }, async (run) => 
   return { text, runRef: run.runRef }; // one reference for the whole run
 });
 ap.feedback(answer.runRef, { thumbs: "up" });               // files on every slot the run used
-ap.feedback(answer.runRef, { rating: 2 }, { slot: "support.reply" }); // or on one
+ap.feedback(answer.runRef, { thumbs: "down" }, { slot: "support.reply" }); // or on one
 ap.explain(answer.runRef);                                   // which version, arm and bucket each slot got
 ```
 
-To let your users rate an answer (thumbs, or 1 to 5 stars), keep `runRef` beside it and send `ap.feedback(runRef, { rating: 4 })` from your server: [Rate a run](../docs/telemetry.md#rate-a-run) says where each framework hands the reference back.
+To let your users rate an answer (a thumbs up or down), keep `runRef` beside it and send `ap.feedback(runRef, { thumbs: "up" })` from your server: [Rate a run](../docs/telemetry.md#rate-a-run) says where each framework hands the reference back.
 
 - **`place` never throws.** When nothing can be served it answers `passthrough` with a reason (`no_verified_release`, `awaiting_unlock`, `slot_disabled`, `no_slot`, `slot_kind_unsupported`, `model_unresolved`, `variables_unfilled`) and your own prompt runs. A disable reaches a pinned slot at its next `place`; a ramp step or a new release reaches the next run.
 - **`runRef` is a getter.** It grows an entry per slot (up to eight) and keeps one run id. Re-read it after each `place`. `ap.prompt` inside a run renders with the run's reference, and `ap.observe` folds into the run.

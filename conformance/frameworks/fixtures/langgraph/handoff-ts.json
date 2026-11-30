@@ -7,7 +7,7 @@
     "@langchain/openai": "1.8.5"
   },
   "kind": "handoff",
-  "note": "A triage node hands the ticket to a reply node on another slot, through a slot map: one run, one reference with two entries, two run rows whose agentRun sums to 1, the reply slot on its experiment arm, and feedback (a thumbs up and a 4-star rating, AIR-2318) on the final reference reaches both, and raises no count.",
+  "note": "A triage node hands the ticket to a reply node on another slot, through a slot map: one run, one reference with two entries, two run rows whose agentRun sums to 1, the reply slot on its experiment arm, and a thumbs up on the final reference reaches both, and raises no count (AIR-2318).",
   "release": {
     "slots": [
       {
@@ -68,8 +68,7 @@
       }
     ],
     "feedback": {
-      "thumbs": "up",
-      "rating": 4
+      "thumbs": "up"
     }
   },
   "input": {
@@ -161,11 +160,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4,
-            "sumSq": 16
           }
         }
       },
@@ -180,11 +174,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4,
-            "sumSq": 16
           }
         }
       }

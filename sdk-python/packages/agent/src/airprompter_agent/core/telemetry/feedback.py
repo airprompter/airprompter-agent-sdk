@@ -5,8 +5,8 @@ never reaches the spool. ``protocol/vectors/feedback.json`` pins every rule.
 
 Example::
 
-    normalized = normalize_feedback({"thumbs": "up", "rating": 4, "custom": {"resolved": True}, "note": "free text"})
-    normalized.outcomes   # {"thumbs": True, "rating": 4}
+    normalized = normalize_feedback({"thumbs": "up", "regenerations": 1, "custom": {"resolved": True}, "note": "free text"})
+    normalized.outcomes   # {"thumbs": True, "regenerations": 1}
     normalized.rejected   # {"custom.resolved": "reserved_name", "note": "unknown_signal"}
     normalized.accepted   # True — at least one signal became an outcome
 """
@@ -23,14 +23,16 @@ UNIT_SIGNALS = ("editDistanceRatio", "judgeScore")
 COUNT_SIGNALS = ("regenerations", "timeToAcceptMs")
 #: T34: written by the runtime on a window (a golden-set run), never accepted from ``feedback()``; reserved so ``custom`` cannot shadow it.
 RUNTIME_SIGNALS = ("goldenPass",)
-CATALOGUE = frozenset({"thumbs", "rating", "correctedValue", "custom", *BOOLEAN_SIGNALS, *UNIT_SIGNALS, *COUNT_SIGNALS, *RUNTIME_SIGNALS})
+CATALOGUE = frozenset({"thumbs", "correctedValue", "custom", *BOOLEAN_SIGNALS, *UNIT_SIGNALS, *COUNT_SIGNALS, *RUNTIME_SIGNALS})
+#: AIR-2318 (protocol 4.5.0): a run is rated thumbs up or down only. ``rating`` (1 to 5 stars) left the catalogue: from
+#: ``feedback()`` it is an unknown signal, under ``custom`` a reserved name, and a reader drops it from a row.
+_RETIRED_SIGNALS = frozenset({"rating"})
 OUTCOME_NAME = re.compile(r"^[a-z][a-zA-Z0-9]{0,31}$")
 
 #: AIR-2318: what one value of each catalogue signal can add to an outcome, ``(min, max, whole)``, for a reader checking
 #: the totals a writer sent (``spool-format.md`` › Readers). ``thumbs`` is not here: totals it cannot reach still refuse
 #: the whole row.
 _OUTCOME_RANGES: dict[str, tuple[float, float, bool]] = {
-    "rating": (1, 5, True),
     **{name: (0, 1, True) for name in (*BOOLEAN_SIGNALS, *RUNTIME_SIGNALS)},
     **{name: (0, 1, False) for name in UNIT_SIGNALS},
     **{name: (0, math.inf, True) for name in COUNT_SIGNALS},
@@ -43,9 +45,12 @@ def outcome_totals_fit(name: str, totals: Mapping[str, Any]) -> bool:
 
     Example::
 
-        outcome_totals_fit("rating", {"n": 2, "sum": 9, "sumSq": 41})        # True: a 4 and a 5
-        outcome_totals_fit("rating", {"n": 1, "sum": 1e16, "sumSq": 1e32})   # False
+        outcome_totals_fit("accepted", {"n": 2, "sum": 1, "sumSq": 1})       # True: one yes of two
+        outcome_totals_fit("judgeScore", {"n": 1, "sum": 7, "sumSq": 49})    # False
+        outcome_totals_fit("rating", {"n": 1, "sum": 4, "sumSq": 16})        # False: retired
     """
+    if name in _RETIRED_SIGNALS:
+        return False
     bounds = _OUTCOME_RANGES.get(name)
     if bounds is None:
         return True
@@ -59,19 +64,16 @@ def outcome_totals_fit(name: str, totals: Mapping[str, Any]) -> bool:
 
 
 class RunRating(TypedDict, total=False):
-    """The two signals an end user gives most often, named so an editor offers them (AIR-2318): TypeScript's
-    ``RunRating``. ``ap.feedback`` still takes every other catalogue signal in the same mapping; ``rating`` is a whole
-    number of stars.
+    """How an end user rates a run (AIR-2318): TypeScript's ``RunRating``, a thumbs up or down, nothing else.
+    ``ap.feedback`` still takes every other catalogue signal in the same mapping; there is no star scale.
 
     Example::
 
         ap.feedback(run_ref, {"thumbs": "up"})
-        ap.feedback(run_ref, {"rating": 4})
-        ap.feedback(run_ref, rating=4)   # the same, as a keyword
+        ap.feedback(run_ref, thumbs="down")   # the same, as a keyword
     """
 
     thumbs: Literal["up", "down"]
-    rating: Literal[1, 2, 3, 4, 5]
 
 
 FeedbackRejection = str  # "invalid_value" | "invalid_name" | "reserved_name" | "unknown_signal" | "needs_slot_enum"
@@ -102,11 +104,6 @@ def normalize_feedback(signals: Mapping[str, Any]) -> NormalizedFeedback:
                 outcomes["thumbs"] = value == "up"
             else:
                 rejected[name] = "invalid_value"
-        elif name == "rating":
-            if _is_int(value) and 1 <= value <= 5:
-                outcomes["rating"] = value
-            else:
-                rejected[name] = "invalid_value"
         elif name in BOOLEAN_SIGNALS:
             if isinstance(value, bool):
                 outcomes[name] = value
@@ -134,7 +131,7 @@ def normalize_feedback(signals: Mapping[str, Any]) -> NormalizedFeedback:
             for custom_name, custom_value in value.items():
                 if not isinstance(custom_name, str) or not OUTCOME_NAME.match(custom_name):
                     rejected[f"custom.{custom_name}"] = "invalid_name"
-                elif custom_name in CATALOGUE:
+                elif custom_name in CATALOGUE or custom_name in _RETIRED_SIGNALS:
                     rejected[f"custom.{custom_name}"] = "reserved_name"
                 elif isinstance(custom_value, bool) or _is_finite_number(custom_value):
                     outcomes[custom_name] = custom_value

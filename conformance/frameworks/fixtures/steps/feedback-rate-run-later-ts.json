@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "1.0.0-rc.5",
   "kind": "feedback",
-  "note": "AIR-2318, Rate run: a person rates the run two minutes after Report run counted it. The rating files against the run's own minute in a feedback-only row (count 0), so the run still counts once; a reference with its MAC altered, and a Rate run with neither a thumbs nor a rating, are refused and write nothing.",
+  "note": "AIR-2318, Rate run: a person gives the run a thumbs down two minutes after Report run counted it. It files against the run's own minute in a feedback-only row (count 0), so the run still counts once; a reference with its MAC altered, and a Rate run with no thumbs, are refused and write nothing.",
   "release": {
     "slots": [
       {
@@ -44,13 +44,12 @@
       {
         "op": "rateRun",
         "run": "a",
-        "thumbs": "down",
-        "rating": 2
+        "thumbs": "down"
       },
       {
         "op": "rateRun",
         "forged": "a",
-        "rating": 5
+        "thumbs": "up"
       },
       {
         "op": "rateRun",
@@ -123,11 +122,6 @@
             "n": 1,
             "sum": 0,
             "sumSq": 0
-          },
-          "rating": {
-            "n": 1,
-            "sum": 2,
-            "sumSq": 4
           }
         }
       }

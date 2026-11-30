@@ -292,7 +292,10 @@ UNIT_SIGNALS = ["editDistanceRatio", "judgeScore"]
 COUNT_SIGNALS = ["regenerations", "timeToAcceptMs"]
 # T34: written by the runtime on a window (a golden-set run), never accepted from ap.feedback(); reserved so custom cannot shadow it.
 RUNTIME_SIGNALS = ["goldenPass"]
-CATALOGUE = set(["thumbs", "rating", "correctedValue", "custom"] + BOOLEAN_SIGNALS + UNIT_SIGNALS + COUNT_SIGNALS + RUNTIME_SIGNALS)
+CATALOGUE = set(["thumbs", "correctedValue", "custom"] + BOOLEAN_SIGNALS + UNIT_SIGNALS + COUNT_SIGNALS + RUNTIME_SIGNALS)
+# AIR-2318 (4.5.0): a run is rated thumbs up or down only. `rating` (1 to 5 stars) left the catalogue: it is an unknown
+# signal from feedback, still a reserved name under custom, and a reader drops it from a row.
+RETIRED_SIGNALS = ["rating"]
 
 def is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v not in (float("inf"), float("-inf"))
@@ -303,11 +306,6 @@ def normalize_feedback(signals: dict):
         if name == "thumbs":
             if value in ("up", "down"):
                 outcomes["thumbs"] = value == "up"
-            else:
-                rejected[name] = "invalid_value"
-        elif name == "rating":
-            if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 5:
-                outcomes["rating"] = value
             else:
                 rejected[name] = "invalid_value"
         elif name in BOOLEAN_SIGNALS:
@@ -337,7 +335,7 @@ def normalize_feedback(signals: dict):
             for custom_name, custom_value in value.items():
                 if not OUTCOME_NAME.match(custom_name):
                     rejected[f"custom.{custom_name}"] = "invalid_name"
-                elif custom_name in CATALOGUE:
+                elif custom_name in CATALOGUE or custom_name in RETIRED_SIGNALS:
                     rejected[f"custom.{custom_name}"] = "reserved_name"
                 elif isinstance(custom_value, bool) or is_number(custom_value):
                     outcomes[custom_name] = custom_value
@@ -429,7 +427,7 @@ def spool_vectors():
         windows("two runs and feedback on one window", "feedback merges outcomes into the runs' window (status ok) and never adds to count or latency", [
             {"kind": "observe", "at": T0, "observation": ok(latencyMs=812, tokens={"input": 400, "output": 90, "cachedInput": 100}, checks={"passed": 1})},
             {"kind": "observe", "at": T0 + 1000, "observation": ok(latencyMs=1201, tokens={"input": 380, "output": 70})},
-            {"kind": "feedback", "at": T0 + 2000, "feedback": {**triage, "outcomes": {"thumbs": True, "rating": 4, "accepted": True}}},
+            {"kind": "feedback", "at": T0 + 2000, "feedback": {**triage, "outcomes": {"thumbs": True, "accepted": True}}},
             {"kind": "close", "at": T0 + 3000},
         ]),
         windows("dimension sets split windows", "status, errorClass, arm and model each open their own window; ordering of rows is not significant", [
@@ -490,13 +488,13 @@ def spool_vectors():
             {"kind": "close", "at": T0 + 60000},
         ]),
         windows("outcome names are filtered, values coerced", "booleans count 1/0; names outside ^[a-z][a-zA-Z0-9]{0,31}$ and non-finite numbers are dropped silently", [
-            {"kind": "observe", "at": T0, "observation": ok(latencyMs=1, outcomes={"accepted": True, "rating": 3, "edited": False})},
-            {"kind": "observe", "at": T0 + 1, "observation": ok(latencyMs=1, outcomes={"accepted": False, "rating": 5, "Bad-Name": 1, "x" * 33: 1, "9lead": 1})},
+            {"kind": "observe", "at": T0, "observation": ok(latencyMs=1, outcomes={"accepted": True, "regenerations": 3, "edited": False})},
+            {"kind": "observe", "at": T0 + 1, "observation": ok(latencyMs=1, outcomes={"accepted": False, "regenerations": 5, "Bad-Name": 1, "x" * 33: 1, "9lead": 1})},
             {"kind": "feedback", "at": T0 + 2, "feedback": {**triage, "outcomes": {"accepted": True, "editDistanceRatio": 0.25}}},
             {"kind": "close", "at": T0 + 3},
         ]),
         windows("feedback before any run opens the window", "feedback on a run from an earlier minute yields a window with count 0 (it is not a run), no moments and every measure zero; usageSource defaults to reported", [
-            {"kind": "feedback", "at": T0 + 60000, "feedback": {**triage, "outcomeRunMinute": minute_of(T0), "outcomes": {"thumbs": False, "rating": 4}}},
+            {"kind": "feedback", "at": T0 + 60000, "feedback": {**triage, "outcomeRunMinute": minute_of(T0), "outcomes": {"thumbs": False, "regenerations": 4}}},
             {"kind": "close", "at": T0 + 60001},
         ]),
         windows("latency edges and the sum", "each bucket counts ≤ its edge; sum is the rounded, non-negative total", [
@@ -527,8 +525,8 @@ def spool_vectors():
             {"kind": "recordRun", "at": T0, "run": run(latency=100, tokens=(10, 3, 20))},
             {"kind": "recordRun", "at": T0 + 1, "run": run(latency=200, tokens=(100, 7, 210))},
             {"kind": "recordRun", "at": T0 + 2, "run": run(latency=300, tokens=(1000, 11, 1900))},
-            {"kind": "feedback", "at": T0 + 3, "feedback": {**triage, "outcomes": {"rating": 3}}},
-            {"kind": "feedback", "at": T0 + 4, "feedback": {**triage, "outcomes": {"rating": 5, "judgeScore": 0.25}}},
+            {"kind": "feedback", "at": T0 + 3, "feedback": {**triage, "outcomes": {"regenerations": 3}}},
+            {"kind": "feedback", "at": T0 + 4, "feedback": {**triage, "outcomes": {"regenerations": 5, "judgeScore": 0.25}}},
             {"kind": "close", "at": T0 + 5},
         ]),
         windows("two slots in one run", "two run rows, each count 1; agentRun 1 on the first only, so an agent-wide total counts the run once", [
@@ -613,7 +611,7 @@ def spool_vectors():
             {"kind": "observe", "at": T0, "observation": ok(latencyMs=10, usageSource="unavailable", toolCalls={"calls": 2, "errors": 0})},
             {"kind": "observe", "at": T0 + 1, "observation": ok(latencyMs=20)},
             {"kind": "feedback", "at": T0 + 2, "feedback": {**triage, "outcomes": {"thumbs": True}}},
-            {"kind": "feedback", "at": T0 + 3, "feedback": {**triage, "outcomeRunMinute": minute_of(T0), "outcomes": {"rating": 4}}},
+            {"kind": "feedback", "at": T0 + 3, "feedback": {**triage, "outcomeRunMinute": minute_of(T0), "outcomes": {"accepted": True}}},
             {"kind": "close", "at": T0 + 4},
         ]),
         windows("calls reported: a run with no model call and a run whose call was not measured", "callsReportedRuns is a measure, not a dimension (4.1.0): a run that made no model call counts, and a run whose call was begun and never settled before its row was written (its record dropped as late) does not, so the two share one unavailable row with count 2 and callsReportedRuns 1", [
@@ -678,13 +676,14 @@ def tolerance_cases():
             line = line.replace(before, after, 1)
         return line
     case = lambda name, lines, rows, invalid=(), skipped=(), stripped=(): {"name": name, "instanceId": INSTANCE, "nowMs": T0, "lines": lines, "expected": {"rows": rows, "invalid": list(invalid), "skipped": list(skipped), "stripped": list(stripped)}}
-    # AIR-2318: catalogue totals its signal cannot reach. A run row keeps its runs; only the outcome goes, and is counted.
-    unreachable = {"rating": {"n": 1, "sum": 1e16, "sumSq": 1e32}, "judgeScore": {"n": 1, "sum": 7, "sumSq": 49}}
+    # AIR-2318: catalogue totals its signal cannot reach, and the retired star rating. A run row keeps its runs; only the
+    # outcome goes, and is counted.
+    unreachable = {"rating": {"n": 1, "sum": 4, "sumSq": 16}, "judgeScore": {"n": 1, "sum": 7, "sumSq": 49}}
     kept = {"accepted": {"n": 2, "sum": 1, "sumSq": 1}, "upsold": {"n": 1, "sum": 42, "sumSq": 1764}}
     scored = {**run, "outcomes": {**unreachable, **kept}}
     feedback_only = {**run, "count": 0, "agentRun": 0, "callsReportedRuns": 0, "modelCalls": 0, "latencyMs": {"buckets": [0] * len(EDGES), "sum": 0}, "tokens": {"input": 0, "output": 0}, "outcomeRunMinute": run["minute"]}
     feedback_only.pop("tokensSq")
-    half_star = {**feedback_only, "outcomes": {"thumbs": {"n": 2, "sum": 1, "sumSq": 1}, "rating": {"n": 2, "sum": 7.5, "sumSq": 28.25}}}
+    half_step = {**feedback_only, "outcomes": {"thumbs": {"n": 2, "sum": 1, "sumSq": 1}, "regenerations": {"n": 2, "sum": 1.5, "sumSq": 1.25}}}
     only_unreachable = {**feedback_only, "outcomes": {"editDistanceRatio": {"n": 1, "sum": 1.5, "sumSq": 2.25}}}
     return [
         case("a clean row passes", [text(run)], [run]),
@@ -702,7 +701,7 @@ def tolerance_cases():
         case("NaN is not JSON: corruption, not a number", [text(run).replace('"sum":10', '"sum":NaN', 1)], [], invalid=[{"line": 1, "reason": "not_json"}]),
         case("a row from another instance is corruption", [text({**run, "instanceId": "i-someone-else"})], [], invalid=[{"line": 1, "reason": "instance_mismatch"}]),
         # AIR-2318 (spool-format.md › Readers, catalogue totals): n·min ≤ sum ≤ n·max and n·min² ≤ sumSq ≤ n·max², whole for a whole-valued signal.
-        case("a catalogue outcome its signal cannot reach is dropped alone and counted: the row keeps its runs and its other outcomes", [text(scored), text(half_star)], [{**run, "outcomes": kept}, {**feedback_only, "outcomes": {"thumbs": half_star["outcomes"]["thumbs"]}}], stripped=[{"line": 1, "field": "outcomes.rating"}, {"line": 1, "field": "outcomes.judgeScore"}, {"line": 2, "field": "outcomes.rating"}]),
+        case("a catalogue outcome its signal cannot reach, or the retired star rating, is dropped alone and counted: the row keeps its runs and its other outcomes", [text(scored), text(half_step)], [{**run, "outcomes": kept}, {**feedback_only, "outcomes": {"thumbs": half_step["outcomes"]["thumbs"]}}], stripped=[{"line": 1, "field": "outcomes.rating"}, {"line": 1, "field": "outcomes.judgeScore"}, {"line": 2, "field": "outcomes.regenerations"}]),
         case("a feedback-only row left with no outcome is corruption", [text(only_unreachable)], [], invalid=[{"line": 1, "reason": "outcomes:editDistanceRatio"}]),
         case("thumbs above n still refuses the whole row", [text({**run, "outcomes": {"thumbs": {"n": 1, "sum": 2, "sumSq": 4}}})], [], invalid=[{"line": 1, "reason": "thumbs"}]),
     ]
@@ -786,11 +785,7 @@ def feedback_vectors():
         case("thumbs up", {"thumbs": "up"}, "thumbs is stored as a boolean: up = true"),
         case("thumbs down", {"thumbs": "down"}),
         case("thumbs sideways", {"thumbs": "sideways"}),
-        case("rating in range", {"rating": 5}),
-        case("rating zero", {"rating": 0}),
-        case("rating six", {"rating": 6}),
-        case("rating fractional", {"rating": 4.5}),
-        case("rating as string", {"rating": "4"}),
+        case("a star rating is not a signal", {"rating": 4}, "AIR-2318 (4.5.0): a run is rated thumbs up or down only"),
         case("every boolean", {b: (i % 2 == 0) for i, b in enumerate(BOOLEAN_SIGNALS)}),
         case("boolean as number", {"accepted": 1}),
         case("unit ratios", {"editDistanceRatio": 0.25, "judgeScore": 1}),

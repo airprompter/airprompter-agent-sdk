@@ -104,10 +104,10 @@
               "sum": 2,
               "sumSq": 2
             },
-            "rating": {
+            "thumbs": {
               "n": 1,
-              "sum": 4,
-              "sumSq": 16
+              "sum": 1,
+              "sumSq": 1
             }
           },
           "sdk": "agent-sdk-ts/0.1.0"
@@ -676,7 +676,7 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
@@ -797,13 +797,13 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
                           "startTimeUnixNano": "1789221780000000000",
                           "timeUnixNano": "1789221840000000000",
-                          "asDouble": 4.0
+                          "asDouble": 1.0
                         }
                       ]
                     }
@@ -1371,10 +1371,10 @@
               "sum": 2,
               "sumSq": 2
             },
-            "rating": {
+            "thumbs": {
               "n": 1,
-              "sum": 4,
-              "sumSq": 16
+              "sum": 1,
+              "sumSq": 1
             }
           },
           "sdk": "agent-sdk-ts/0.1.0"
@@ -1998,7 +1998,7 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
@@ -2119,13 +2119,13 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
                           "startTimeUnixNano": "1789221780000000000",
                           "timeUnixNano": "1789221840000000000",
-                          "asDouble": 4.0
+                          "asDouble": 1.0
                         }
                       ]
                     }
@@ -2214,10 +2214,10 @@
               "sum": 2,
               "sumSq": 2
             },
-            "rating": {
+            "thumbs": {
               "n": 1,
-              "sum": 4,
-              "sumSq": 16
+              "sum": 1,
+              "sumSq": 1
             }
           },
           "sdk": "agent-sdk-ts/0.1.0"
@@ -2296,10 +2296,10 @@
               "sum": 2,
               "sumSq": 2
             },
-            "rating": {
+            "thumbs": {
               "n": 1,
-              "sum": 4,
-              "sumSq": 16
+              "sum": 1,
+              "sumSq": 1
             }
           },
           "sdk": "agent-sdk-ts/0.1.0"
@@ -3242,7 +3242,7 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
@@ -3352,7 +3352,7 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
@@ -3473,13 +3473,13 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
                           "startTimeUnixNano": "1789221780000000000",
                           "timeUnixNano": "1789221840000000000",
-                          "asDouble": 4.0
+                          "asDouble": 1.0
                         },
                         {
                           "attributes": [
@@ -3583,13 +3583,13 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
                           "startTimeUnixNano": "1789221780000000000",
                           "timeUnixNano": "1789221840000000000",
-                          "asDouble": 4.0
+                          "asDouble": 1.0
                         }
                       ]
                     }
@@ -3678,10 +3678,10 @@
               "sum": 2,
               "sumSq": 2
             },
-            "rating": {
+            "thumbs": {
               "n": 1,
-              "sum": 4,
-              "sumSq": 16
+              "sum": 1,
+              "sumSq": 1
             }
           },
           "sdk": "agent-sdk-ts/0.1.0"
@@ -4627,7 +4627,7 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
@@ -4748,13 +4748,13 @@
                             {
                               "key": "airprompter.feedback.signal",
                               "value": {
-                                "stringValue": "rating"
+                                "stringValue": "thumbs"
                               }
                             }
                           ],
                           "startTimeUnixNano": "1789221780000000000",
                           "timeUnixNano": "1789221840000000000",
-                          "asDouble": 4.0
+                          "asDouble": 1.0
                         }
                       ]
                     }

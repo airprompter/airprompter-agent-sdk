@@ -6,7 +6,7 @@
     "openai": "3.60.0"
   },
   "kind": "handoff",
-  "note": "Three agents, a cycle: a hands off to b as a plain agent, b to c through handoff(), c back to a. One tool on a, then a -> b -> c -> a: five calls, each with its own agent's approved text, one run under one reference with three entries. A thumbs up and a 4-star rating on the final reference reach all three slots and raise no count.",
+  "note": "Three agents, a cycle: a hands off to b as a plain agent, b to c through handoff(), c back to a. One tool on a, then a -> b -> c -> a: five calls, each with its own agent's approved text, one run under one reference with three entries. A thumbs up on the final reference reaches all three slots and raises no count (AIR-2318).",
   "release": {
     "slots": [
       {
@@ -64,8 +64,7 @@
       "c": "slot-c"
     },
     "feedback": {
-      "thumbs": "up",
-      "rating": 4
+      "thumbs": "up"
     }
   },
   "input": {
@@ -170,11 +169,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4,
-            "sumSq": 16
           }
         }
       },
@@ -192,11 +186,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4,
-            "sumSq": 16
           }
         }
       },
@@ -211,11 +200,6 @@
           "thumbs": {
             "n": 1,
             "sum": 1
-          },
-          "rating": {
-            "n": 1,
-            "sum": 4,
-            "sumSq": 16
           }
         }
       }

@@ -105,7 +105,7 @@ default above (`daemon.md` › What an SDK does).
 
 A reader of 4.x ignores what it does not know. An uploader strips unknown fields, nested ones too, and serialises the line again, so no field it cannot vouch for leaves the host. It skips a row of an unknown `type` or `v`, or a `status` outside its row type's list, line by line, and counts those lines in one `dropped` row: `lines` holds the count and `segments` stays 0, because a line is not a segment. The row schemas are a writer's contract: a reader accepts any slug of 32 characters in `errorClass`, `usageSource` and `reason`. A member of the other row form is a crossed row and corrupt: `step` on a window row, or `tokensSq`, `count`, `outcomes` or `checks` on a step row. Only corruption quarantines a segment: a line that is not JSON, a row from another instance, or a known row whose fields do not fit.
 
-A reader checks each catalogue outcome against what its signal can reach (4.5.0). For `n` values of a signal whose one value lies in `[min, max]`, the totals hold `n·min ≤ sum ≤ n·max` and `n·min² ≤ sumSq ≤ n·max²`, both whole numbers for a whole-valued signal, and `n: 0` holds zeros. The ranges are the catalogue's (`schemas/feedback-signals.schema.json`): `rating` 1 to 5, whole; every boolean signal, `goldenPass` included, 0 to 1, whole; `editDistanceRatio` and `judgeScore` 0 to 1; `regenerations` and `timeToAcceptMs` 0 up, whole. An outcome that does not fit is dropped alone and counted as a stripped field (`outcomes.<name>`), and the row keeps its runs and its other outcomes. A feedback-only row left with no outcome is corruption. `thumbs` is checked as before: a `sum` that is not a whole number from 0 to `n` refuses the whole row. A custom name is never range-checked.
+A reader checks each catalogue outcome against what its signal can reach (4.5.0). For `n` values of a signal whose one value lies in `[min, max]`, the totals hold `n·min ≤ sum ≤ n·max` and `n·min² ≤ sumSq ≤ n·max²`, both whole numbers for a whole-valued signal, and `n: 0` holds zeros. The ranges are the catalogue's (`schemas/feedback-signals.schema.json`): every boolean signal, `goldenPass` included, 0 to 1, whole; `editDistanceRatio` and `judgeScore` 0 to 1; `regenerations` and `timeToAcceptMs` 0 up, whole. An outcome that does not fit is dropped alone and counted as a stripped field (`outcomes.<name>`), and the row keeps its runs and its other outcomes. A feedback-only row left with no outcome is corruption. `thumbs` is checked as before: a `sum` that is not a whole number from 0 to `n` refuses the whole row. A `rating` outcome (1 to 5 stars, retired from the catalogue in 4.5.0: a run is rated thumbs up or down only) fits no range, so a reader drops it the same way. A custom name is never range-checked.
 
 A field that changes a row's identity bumps `v`; a measure keeps it.
 
@@ -138,7 +138,7 @@ field or a row it does not know is under Readers.
  "tokens":{"input":493200,"cachedInput":329600,"output":103000},
  "tokensSq":{"input":6100000,"cachedInput":2700000,"output":270000,"inputOutput":1270000,"inputCached":3900000,"cachedOutput":870000},
  "checks":{"passed":405,"failed":7},
- "outcomes":{"accepted":{"n":388,"sum":362,"sumSq":362},"rating":{"n":41,"sum":171,"sumSq":761}},
+ "outcomes":{"accepted":{"n":388,"sum":362,"sumSq":362},"thumbs":{"n":41,"sum":33,"sumSq":33}},
  "sdk":"agent-sdk-ts/1.0.0"}
 ```
 

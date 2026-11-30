@@ -206,21 +206,21 @@ test("rollout events: baseline, new version, A/B start, dial-up on the signed ra
   assert.deepEqual(events.map((e) => [e.state, e.versionId, e.previousVersionId]), [["rolled_back", "ver_1", "ver_2"]]);
 });
 
-test("Report run: tokens and the error class on the run's slot, version and arm; rating as feedback; no prompt text leaves", async () => {
+test("Report run: tokens and the error class on the run's slot, version and arm; thumbs as feedback; no prompt text leaves", async () => {
   const h = harness();
   h.plane.promote([h.triage("Secret instructions {{ticket}}", "ver_1")]);
   const prompt = await h.client().getPrompt({ slot: "support.triage", variables: { ticket: "private customer words" } });
-  await h.client().reportRun({ runRef: prompt.runRef, inputTokens: 812, outputTokens: 96, latencyMs: 1500, rating: 4, thumbs: "up" });
+  await h.client().reportRun({ runRef: prompt.runRef, inputTokens: 812, outputTokens: 96, latencyMs: 1500, thumbs: "up" });
   await h.client().reportRun({ runRef: prompt.runRef, inputTokens: 10, outputTokens: 0, error: "429 Too Many Requests" });
   const uploaded = [...h.plane.objects.values()].map((bytes) => bytes.toString("utf8")).join("\n");
   assert.ok(uploaded.length > 0, "the rows were delivered");
   assert.doesNotMatch(uploaded, /Secret instructions|private customer words|Too Many Requests/);
   assert.match(uploaded, /812/, "input tokens arrived");
   assert.match(uploaded, /provider_rate_limited/, "the error's class arrived");
-  assert.match(uploaded, /rating/, "the rating arrived");
+  assert.match(uploaded, /thumbs/, "the thumbs arrived");
 
   await assert.rejects(h.client().reportRun({ runRef: "forged.ref" }), code("invalid_input"));
-  await assert.rejects(h.client().reportRun({ runRef: prompt.runRef, rating: 9 as 1 }), code("invalid_input"));
+  await assert.rejects(h.client().reportRun({ runRef: prompt.runRef, thumbs: "sideways" as "up" }), code("invalid_input"));
 });
 
 test("Report run with AirPrompter down fails retryably (the platform's retry resends it), then lands", async () => {

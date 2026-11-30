@@ -1,6 +1,6 @@
-"""AIR-2318: an end user's thumbs or 1 to 5 stars, sent with ``ap.feedback(run_ref, RunRating)``. TypeScript's
-``test/rating.test.ts``, the same cases: thumbs and stars land on the run's window as they always have; a value out of
-range, a sideways thumb or a comment writes nothing; and the text of a refused comment reaches no spool file and no
+"""AIR-2318: an end user rates a run with a thumbs up or down, ``ap.feedback(run_ref, RunRating)``. TypeScript's
+``test/rating.test.ts``, the same cases: thumbs land on the run's window and never count the run again; a star rating
+(any value), a sideways thumb or a comment writes nothing; and the text of a refused comment reaches no spool file and no
 log line.
 """
 
@@ -63,41 +63,41 @@ def outcomes_of(windows: list[dict]) -> dict:
     return merged
 
 
-def test_thumbs_and_a_rating_land_on_the_runs_window_and_raise_no_run_count():
+def test_a_thumbs_up_and_a_thumbs_down_land_on_the_runs_window_and_raise_no_run_count():
     filed: list[bool] = []
 
     def file(ap, run_ref):
-        thumbs: RunRating = {"thumbs": "up"}
-        stars: RunRating = {"rating": 4}
-        filed.extend([ap.feedback(run_ref, thumbs), ap.feedback(run_ref, stars)])
+        up: RunRating = {"thumbs": "up"}
+        down: RunRating = {"thumbs": "down"}
+        filed.extend([ap.feedback(run_ref, up), ap.feedback(run_ref, down)])
 
     windows, _, _ = rated(file)
     assert filed == [True, True]
     assert sum(row["count"] for row in windows) == 1, "one run, however many ratings"
-    assert outcomes_of(windows) == {"thumbs": {"n": 1, "sum": 1, "sumSq": 1}, "rating": {"n": 1, "sum": 4, "sumSq": 16}}
+    assert outcomes_of(windows) == {"thumbs": {"n": 2, "sum": 1, "sumSq": 1}}
 
 
-def test_a_rating_of_6_a_sideways_thumb_and_a_half_star_are_refused_and_write_nothing():
+def test_a_star_rating_a_sideways_thumb_and_a_custom_rating_are_refused_and_write_nothing():
     filed: list[bool] = []
 
     def file(ap, run_ref):
-        filed.extend([ap.feedback(run_ref, {"rating": 6}), ap.feedback(run_ref, {"thumbs": "sideways"}), ap.feedback(run_ref, {"rating": 3.5}), ap.feedback(run_ref, rating=True)])
+        filed.extend([ap.feedback(run_ref, {"rating": 4}), ap.feedback(run_ref, {"thumbs": "sideways"}), ap.feedback(run_ref, rating=5), ap.feedback(run_ref, custom={"rating": 5})])
 
     windows, _, events = rated(file)
     assert filed == [False, False, False, False]
     assert outcomes_of(windows) == {}, "no outcome reached the spool"
-    assert [event["rejected"] for event in events if event.get("event") == "feedback_rejected"] == [{"rating": "invalid_value"}, {"thumbs": "invalid_value"}, {"rating": "invalid_value"}, {"rating": "invalid_value"}]
+    assert [event["rejected"] for event in events if event.get("event") == "feedback_rejected"] == [{"rating": "unknown_signal"}, {"thumbs": "invalid_value"}, {"rating": "unknown_signal"}, {"custom.rating": "reserved_name"}]
 
 
 def test_a_comment_is_refused_as_unknown_signal_and_its_text_reaches_no_spool_file_and_no_log_line():
     filed: list[bool] = []
 
     def file(ap, run_ref):
-        filed.append(ap.feedback(run_ref, {"rating": 5, "comment": CANARY}))
+        filed.append(ap.feedback(run_ref, {"thumbs": "down", "comment": CANARY}))
 
     windows, text, events = rated(file)
-    assert filed == [True], "the rating beside it is still filed"
-    assert outcomes_of(windows) == {"rating": {"n": 1, "sum": 5, "sumSq": 25}}
+    assert filed == [True], "the thumbs beside it is still filed"
+    assert outcomes_of(windows) == {"thumbs": {"n": 1, "sum": 0, "sumSq": 0}}
     assert next(event["rejected"] for event in events if event.get("event") == "feedback_rejected") == {"comment": "unknown_signal"}
     assert CANARY not in text, "the spool never holds the comment"
     assert CANARY not in json.dumps(events), "no log line holds the comment"

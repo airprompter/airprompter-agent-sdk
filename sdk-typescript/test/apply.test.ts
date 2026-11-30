@@ -289,7 +289,8 @@ test("AIR-2610: a manifest held back after a rollback lifts nothing", async () =
   const [triage, reply] = slots(plane);
   const disable = { kind: "disable" as const, scope: "slot" as const, tag: "support.reply", issuedAt: new Date().toISOString() };
   plane.promote([triage!, reply!], { directives: [disable] });
-  const ap = await start(plane, stateDir);
+  // No edge pointer: a generation re-signed at the same number keeps the pointer's ETag, so the pass must go to the manifest.
+  const ap = await start(plane, stateDir, { sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" } });
   plane.promote([triage!, reply!], { directives: [disable] });
   await ap.syncNow();
   assert.equal(ap.generation, 2);

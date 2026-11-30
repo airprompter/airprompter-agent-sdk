@@ -293,7 +293,8 @@ def test_a_manifest_held_back_after_a_rollback_lifts_nothing(state_dir):
     triage, reply = slots(plane)
     disable = {"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": iso_ms(now_ms())}
     plane.promote([triage, reply], directives=[disable])
-    ap = start(plane, state_dir)
+    # No edge pointer: a generation re-signed at the same number keeps the pointer's ETag, so the pass must go to the manifest.
+    ap = start(plane, state_dir, sync=SyncOptions(mode="resident", poll_seconds=3600, root_url="https://edge.test/roots/prod/root.json"))
     plane.promote([triage, reply], directives=[disable])
     ap.sync_now()
     assert ap.generation == 2

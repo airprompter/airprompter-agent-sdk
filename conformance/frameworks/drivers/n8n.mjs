@@ -62,6 +62,10 @@ export async function driveRun({ fixture, load, host }) {
           const additional = Object.fromEntries(Object.entries({ error, latencyMs, thumbs }).filter(([, value]) => value !== undefined));
           await run({ operation: "reportRun", runRef, usageFrom: "fields", ...(inputTokens !== undefined ? { inputTokens } : {}), ...(outputTokens !== undefined ? { outputTokens } : {}), additional }, connection);
         },
+        // AIR-2318: Rate Run, from SDK 1.0.0-rc.6. A step with no thumbs leaves the field empty, as an unset expression does.
+        async rateRun({ runRef, thumbs }, connection) {
+          await run({ operation: "rateRun", runRef, thumbs: thumbs ?? "" }, connection);
+        },
       },
       // n8n shows a node error by its message and description; the description says whether retrying may help.
       errorOf: (error) => `${error?.name ?? "Error"}${/Retrying may help/.test(error?.description ?? "") ? " (retryable)" : ""}: ${error?.message ?? String(error)}`,

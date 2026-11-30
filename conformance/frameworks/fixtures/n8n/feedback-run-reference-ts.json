@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "2.47.2",
   "packages": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5"
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
   },
   "kind": "feedback",
   "note": "A thumbs up rides on the run reference Get prompt minted: it lands on that run's row. A reference with its MAC altered is refused and writes nothing. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so.",

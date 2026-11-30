@@ -3,10 +3,10 @@
   "language": "ts",
   "frameworkVersion": "2.47.2",
   "packages": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5"
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
   },
   "kind": "passthrough",
-  "note": "Get prompt places the run (the signed A/B split: a Subject is sticky on its arm, the approved text rendered with the step's variables, the pinned model and settings), and a step has no caller's prompt to pass through, so each reason the code-first adapters pass through surfaces as the step's own error: a slot absent from the release and a workflow slot (one slot per step) are unknown_slot, a disabled slot is refused, a required variable left empty is invalid_input. None of them writes a run row: Report run is the run's one count. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so. On SDK 1.0.0-rc.5, which this integration pins, the Get prompt whose required variable is empty still writes an error run row (render_missing_variable), against the counting ruling: the Steps core no longer does (AIR-2559, see steps/passthrough-reasons-ts.json). When the integration moves past rc.5 this case is re-recorded and its rows become [].",
+  "note": "Get prompt places the run (the signed A/B split: a Subject is sticky on its arm, the approved text rendered with the step's variables, the pinned model and settings), and a step has no caller's prompt to pass through, so each reason the code-first adapters pass through surfaces as the step's own error: a slot absent from the release and a workflow slot (one slot per step) are unknown_slot, a disabled slot is refused, a required variable left empty is invalid_input. None of them writes a run row: Report run is the run's one count. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so. Since SDK 1.0.0-rc.6, which this integration pins, the Get prompt whose required variable is empty is refused before the render and writes no row (AIR-2559); on rc.5 it wrote an error run row (render_missing_variable).",
   "release": {
     "slots": [
       {
@@ -141,19 +141,7 @@
       "count": 2,
       "entries": 1
     },
-    "rows": [
-      {
-        "tag": "support.reply",
-        "versionId": "ver_b",
-        "arm": "candidate",
-        "model": "gpt-5",
-        "status": "error",
-        "errorClass": "render_missing_variable",
-        "usageSource": "unavailable",
-        "count": 1,
-        "agentRun": 1
-      }
-    ],
+    "rows": [],
     "results": {
       "steps": [
         {
@@ -188,7 +176,7 @@
           "error": "NodeOperationError: Slot a.flow is not in the release serving dev (generation 1)."
         },
         {
-          "error": "NodeOperationError: render support.reply: missing required variable team"
+          "error": "NodeOperationError: Slot support.reply needs the required variable team."
         }
       ]
     },

@@ -8,6 +8,8 @@ No model ever runs on AirPrompter.
   the prompt text, the model and inference settings the version pins, the slot, version, A/B arm and a `runRef`.
 - **AirPrompter** › **Report Run** sends how the run went: input and output tokens (read from the model node's
   output), the error class, and a thumbs up or down, all keyed by that `runRef`.
+- **AirPrompter** › **Rate Run** files a thumbs up or down later, for a run Report Run already counted (a person's
+  verdict after the fact). The run is not counted again.
 - **AirPrompter Trigger** (polling) emits one item for each rollout change: a new version approved, a dial-up step,
   an A/B test started or ended, a rollback, or a slot disabled or enabled.
 
@@ -18,16 +20,16 @@ can name a **Subject**.
 > **Self-hosted n8n only at launch.** This package does not run on n8n Cloud: n8n Cloud installs only community
 > nodes that n8n has verified, and this one cannot be verified as built (see [n8n verification](#n8n-verification)).
 >
-> **Not yet published to npm.** Publishing waits for the remote QA run to execute this node in a real n8n
-> (AIR-2546).
+> **Built on `@airprompter/agent-sdk` 1.0.0-rc.6**, a release candidate of the SDK, pinned exactly. The node needs
+> Node.js 22 or later, as the SDK does.
 
 ## Install (self-hosted)
 
-Once it is published: **Settings › Community Nodes › Install** › `n8n-nodes-airprompter`. n8n runs npm, which
-installs the package with its one dependency, `@airprompter/agent-sdk`.
+**Settings › Community Nodes › Install** › `n8n-nodes-airprompter`. n8n runs npm, which installs the package with
+its one dependency, `@airprompter/agent-sdk`.
 
-Until then, pack it from this repository and install the tarball where n8n keeps community packages, the same way
-n8n's manual install works. Then restart n8n:
+To run a build from this repository instead, pack it and install the tarball where n8n keeps community packages, the
+same way n8n's manual install works. Then restart n8n:
 
 ```bash
 cd integrations/n8n && npm ci --legacy-peer-deps && npm run build && npm pack
@@ -43,7 +45,7 @@ Create an **AirPrompter Agent API** credential:
 | Agent ID | The agent in AirPrompter that holds the slots. |
 | Update Key | The agent's Update key (key kind "agent", bound to one agent and one environment). It reads approved releases and nothing more. |
 | Environment | The environment the key is bound to, such as `prod`. |
-| Root Public Key | Leave it empty for **Production** and **Dev**: the SDK this version depends on pins both roots (`HOSTED_ROOTS` in [`core/protocol/hostedRoots.ts`](https://github.com/airprompter/airprompter-agent-sdk/blob/main/sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts), since `1.0.0-rc.5`; prod key id `044af6e8…1793`). Only for **Staging** (ask AirPrompter for its root key; the SDK pins none) or a local `airprompter dev` registry (its `root.pub.json`): that root's public key, a JSON Web Key. A credential that holds the Production key from an earlier version keeps working, since it is the same key. Every release is verified against the root before it is stored or used. Production must be serving protocol 4.0.0 manifests, which this SDK reads; until it does, the credential test reports `protocol_unsupported`. |
+| Root Public Key | Leave it empty for **Production** and **Dev**: the SDK this version depends on pins both roots (`HOSTED_ROOTS` in [`core/protocol/hostedRoots.ts`](https://github.com/airprompter/airprompter-agent-sdk/blob/main/sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts), since `1.0.0-rc.5`; prod key id `044af6e8…1793`). Only for **Staging** (ask AirPrompter for its root key; the SDK pins none) or a local `airprompter dev` registry (its `root.pub.json`): that root's public key, a JSON Web Key. A credential that holds the Production key from an earlier version keeps working, since it is the same key. Every release is verified against the root before it is stored or used. This SDK speaks protocol 4.5.0 (major 4); a deployment that does not serve protocol 4 manifests fails the credential test with `protocol_unsupported`. |
 | API Base URL | `https://api.airprompter.com` by default. For testing, use a dev URL or a local `airprompter dev` registry. |
 | AirPrompter Deployment | The deployment that signs the releases: `prod`, `staging` or `dev`. This is not the agent's environment. |
 | Root Document URL | Optional. Defaults to *API Base URL*`/roots/<deployment>/root.json`. |
@@ -106,6 +108,16 @@ no Report Run is not counted today.
 
 If AirPrompter is unreachable, the report fails with a retryable error and nothing is recorded. Turn on **Retry On
 Fail** for the Report Run node.
+
+A Get Prompt that fails writes nothing either. A required variable left empty fails the step before the render
+("Slot support.triage needs the required variable ticket."), and since SDK 1.0.0-rc.6 it is not counted as an error
+run (AIR-2559).
+
+**Rate Run**: a thumbs up or down for a run Report Run already counted, such as a reviewer's verdict that arrives
+later in the workflow or in another execution. Give it the same **Run Reference** and choose **Up** or **Down**. The
+thumbs lands on the run's own minute in a feedback-only row, so the run still counts once. A reference that does not
+verify for this credential is refused and nothing is recorded. A run is rated thumbs up or down only; there is no
+1-to-5 rating.
 
 ## Where the release is kept
 

@@ -3,10 +3,10 @@
   "language": "ts",
   "frameworkVersion": "2.47.2",
   "packages": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5"
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
   },
   "kind": "root-pin",
-  "note": "With no root passed in, the client verifies against the Production root this build pins, reading the root document from its root URL (<baseUrl>/roots/prod/root.json): the harness's own root does not chain to it, so nothing is served or stored. With the harness's root passed in, the same URL is read and the step serves. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so.",
+  "note": "With no root passed in, the client verifies against the Production root this build pins, reading the root document from its root URL (<baseUrl>/roots/prod/root.json): the harness's own root does not chain to it, so nothing is served or stored. With the harness's root passed in, the same URL is read and the step serves. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so. Since SDK 1.0.0-rc.6 a root that does not verify is refused, not unreachable, so the error is not marked retryable (AIR-2565).",
   "release": {
     "slots": [
       {
@@ -61,7 +61,7 @@
     "results": {
       "steps": [
         {
-          "error": "NodeOperationError (retryable): AirPrompter could not be reached (refused: root_refused (root_signature_invalid)) and no verified copy is stored for this connection."
+          "error": "NodeOperationError: AirPrompter's answer does not verify against the prod root this version of the app pins (root_refused: root_signature_invalid), and no verified copy is stored for this connection. Check that the connection points at the AirPrompter environment this app is built for, or update the app."
         },
         {
           "prompt": "You answer the billing queue for Acme.",

@@ -39,6 +39,18 @@
 #   conformance/vX.Y.Z     npm publish of @airprompter/protocol-conformance
 #                          (the harness with the protocol's vectors bundled
 #                          at pack time), with provenance (S14).
+#   n8n/vX.Y.Z             npm publish of n8n-nodes-airprompter
+#                          (integrations/n8n) with provenance (OIDC trusted
+#                          publishing: repository airprompter/airprompter-agent-sdk,
+#                          workflow release.yml, no environment). n8n's
+#                          verification requires a community node published
+#                          from GitHub Actions with provenance, so a hand
+#                          publish never ships it. The tag must equal
+#                          package.json's version and integrations/n8n/CHANGELOG.md
+#                          must have its `## X.Y.Z — <date>` entry; a version
+#                          with a prerelease part goes out under `next`.
+#                          0.1.0 was published by hand (2026-11-30) and is
+#                          skipped as already on the registry.
 #
 # After the npm or pypi job publishes, `compat-tags` tags each agent SDK fork at the version this release tested,
 # as compat/<version> (AIR-2314, forks/README.md). It reads the tested versions from the release tag itself, never
@@ -64,6 +76,7 @@ on:
       - "sdk-python/v*"
       - "cli/v*"
       - "conformance/v*"
+      - "n8n/v*"
   workflow_dispatch:
 
 permissions:
@@ -211,6 +224,88 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           files: agent-sdk.spdx.json
+          generate_release_notes: true
+          prerelease: ${{ steps.channel.outputs.prerelease }}
+
+  n8n:
+    # The npm trusted publisher for n8n-nodes-airprompter (saved 2026-11-30) names repository
+    # airprompter/airprompter-agent-sdk, workflow release.yml and NO environment: this job must stay in this file and
+    # must not set `environment:`, or npm's OIDC check refuses the publish.
+    name: Publish n8n-nodes-airprompter
+    if: startsWith(github.ref, 'refs/tags/n8n/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing (OIDC) needs npm 11.5.1+; Node 22 ships npm 10, which publishes unauthenticated and gets a 404.
+      # A fixed version, the same one as ci.yml: npm@latest moved to 12 under a release and changed `npm pack --json`.
+      - run: npm install -g npm@11.21.2
+      # The same gates as ci.yml's integration-n8n job: the tests run against `airprompter dev`'s code from cli/src.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk-typescript
+      - run: npm run build
+        working-directory: sdk-typescript
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: cli
+      - run: npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps
+        working-directory: integrations/n8n
+      - run: npm run typecheck
+        working-directory: integrations/n8n
+      - run: npm run lint
+        working-directory: integrations/n8n
+      - run: npm test
+        working-directory: integrations/n8n
+      - name: Tag matches package.json
+        run: test "$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME#n8n/v}"
+        working-directory: integrations/n8n
+      - name: integrations/n8n/CHANGELOG.md describes this version
+        run: |
+          v="${GITHUB_REF_NAME#n8n/v}"
+          grep -Eq "^## ${v//./\\.} — " CHANGELOG.md || { echo "integrations/n8n/CHANGELOG.md has no '## $v — <date>' entry; write one before tagging"; exit 1; }
+        working-directory: integrations/n8n
+      # The package has no prepack: dist/ is what `files` publishes, so it is built here, then loaded as n8n loads it.
+      - name: Build, and the nodes load as n8n loads them
+        run: npm run build && node -e 'const p=require("./package.json"); for (const f of [...p.n8n.nodes, ...p.n8n.credentials]) { const m=require("./"+f); if (!Object.keys(m).length) process.exit(1); }'
+        working-directory: integrations/n8n
+      - name: SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: integrations/n8n
+          format: spdx-json
+          output-file: n8n-nodes-airprompter.spdx.json
+      - name: Prerelease or not
+        id: channel
+        # What is being published, never the tag. On its own line: inside `case` a failed read would be an empty
+        # version, and an empty version picks `latest`.
+        run: |
+          version=$(node -p "require('./package.json').version")
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT"; echo "dist-tag=next" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT"; echo "dist-tag=latest" >> "$GITHUB_OUTPUT" ;;
+          esac
+        working-directory: integrations/n8n
+      - name: Publish with provenance
+        # A version already on the registry is skipped (0.1.0 was published by hand), so a failed run can be re-run.
+        env:
+          DIST_TAG: ${{ steps.channel.outputs.dist-tag }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if npm view "n8n-nodes-airprompter@$v" version >/dev/null 2>&1; then
+            echo "n8n-nodes-airprompter@$v is already on the registry; skipped"
+          else
+            npm publish --provenance --access public --tag "$DIST_TAG"
+          fi
+        working-directory: integrations/n8n
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: n8n-nodes-airprompter.spdx.json
           generate_release_notes: true
           prerelease: ${{ steps.channel.outputs.prerelease }}
 

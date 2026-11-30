@@ -67,6 +67,9 @@ export function variablesOf(payload: ManifestPayload, tag: string): VariableInfo
       required: (held?.required ?? false) || variable.required,
       trust: held?.trust === "end_user" || variable.trust === "end_user" ? "end_user" : "operator",
       ...(held?.default !== undefined ? { default: held.default } : variable.default !== undefined ? { default: variable.default } : {}),
+      // 4.5.0: the base pin's type and choices, as for its default; a value is checked before the arm is picked.
+      ...(held ? (held.type !== undefined ? { type: held.type } : {}) : variable.type !== undefined && variable.type !== null ? { type: variable.type } : {}),
+      ...(held ? (held.choices !== undefined ? { choices: held.choices } : {}) : Array.isArray(variable.choices) ? { choices: [...variable.choices] } : {}),
     });
   }
   return [...byName.values()];

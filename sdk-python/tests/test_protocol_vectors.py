@@ -297,3 +297,12 @@ def test_signed_audience_vectors():
             for parsed in (parse_json(case["manifestText"]), json.loads(case["manifestText"])):
                 again = verify_manifest(manifest=parsed, root=case["root"], now=case["now"], scope=case["scope"], stored_generation=case["storedGeneration"])
                 assert again.ok == case["expected"]["ok"], f'{case["name"]} (manifestText)'
+
+
+def test_a_variables_type_and_choices_ride_the_release_digest_only_when_present():
+    """4.5.0: ``type`` and ``choices`` are in the digest input when present; a null is unset (canonical-json.md)."""
+    base = {"tag": "support.reply", "kind": "prompt", "artifactId": "art_1", "versionId": "ver_1", "versionOrdinal": 1, "contentHash": "sha256:" + "0" * 64, "byteLength": 1, "model": "m", "variables": [{"name": "due", "required": False, "trust": "operator"}]}
+    typed = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": "date", "choices": ["2026-11-29"]}]}
+    nulls = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": None, "choices": None}]}
+    assert release_digest([typed]) != release_digest([base])
+    assert release_digest([nulls]) == release_digest([base])

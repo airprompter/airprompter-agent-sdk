@@ -51,6 +51,7 @@ export type {
   SlotInference,
   SlotStep,
   SlotVariable,
+  SlotVariableType,
   SlotVariant,
   Target,
 } from "./index.js";

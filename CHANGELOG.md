@@ -10,6 +10,28 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Typed slot variables in the Steps core, Zapier and n8n (protocol 4.5.0)
+- **Both SDKs speak protocol 4.5.0 and implement `variable_details`.**
+  - `SlotVariable` (and the Python twin) gains optional `type` and `choices`, both in the release digest when present.
+  - The heartbeat lists `variable_details`.
+  - A slot that `requires` it is absent for a 4.4 reader.
+- **Steps core** (`@airprompter/agent-sdk/frameworks/steps`):
+  - `slotVariables()` returns each variable's `type` and `choices` (the base pin's when arms disagree).
+  - `getPrompt()` checks and normalises every given value with `normalizeVariableValue` (`protocol/variable-values.md`) before rendering. A value that reads is normalised, never refused: `"150 "` is `150`, `true` is `yes`, `29/11/2026` is `2026-11-29`. One that cannot be read fails with `invalid_input` and a plain message naming the variable, never repeating the value.
+  - Values are still rendered as text.
+  - `getPrompt`'s `variables` also takes numbers and booleans.
+  - New exports: `normalizeVariableValue`, `VARIABLE_TYPES`, `VariableType`.
+- **Zapier:** Get Prompt's variable fields take their type from the variable (`string`, `text`, `number`, `integer`, `boolean`, `datetime`) and offer its choices as a dropdown.
+  - An untyped variable is now a one-line `string` field (it was `text`).
+  - Takes effect when the app's SDK pin moves to this release.
+- **n8n:** the Variables resource mapper takes each field's type (`string`, `number`, `boolean`, `dateTime`, `url`, or `options` with the choices).
+  - A mapped date, number or boolean reaches the SDK as text (a Luxon date as its ISO text, not JSON with quotes).
+  - Takes effect when the node's SDK pin moves to this release.
+- Size budget `./frameworks/steps` 100 000 → 125 000 bytes (the value reader, ESM and CommonJS).
+
+### A refused key names the host it was sent to (AIR-2623)
+- **Both SDKs:** a 401 or 403 from the control plane names the `baseUrl` / `base_url` host it came from, never the key or a user:password: `started_without_release` reads "the control plane at api.airprompter.com refused this key for … (HTTP 401) … (check baseUrl)", and `sync_refused` (reason `unauthorized` / `forbidden`) and `heartbeat_refused` (HTTP 401/403) carry a new `host` field. A dev key sent to the default (production) host now says so. Python's `started_without_release` names a 401 and a 403 for the first time; before, it read "the sync ended unavailable". Size budget `.` 295 000 → 296 000 bytes; `agent.ts` line pin → 2597, `agent.py` → 2726.
+
 ### Govern an OpenAI Agents SDK agent and every agent it hands off to (AIR-2235)
 - **New adapter, both languages, outside the 1.0 promise while the framework is 0.x:** `@airprompter/agent-sdk/frameworks/openai-agents` (`governAgent(ap, agent, { slots, modelFor?, modelProvider?, now? })`, `heldStream`) and `airprompter_agent.frameworks.openai_agents` (`govern_agent(ap, agent, slots=..., model_for=None, model_provider=None, now=None)`, `held_stream`). It walks the handoff graph once, cycle-safe, and returns a copy of the entry agent; every reachable agent is copied, mapped or not, so no path leads back to an original, and the originals are never changed. Each copy's wrapped `Model` places the agent's slot on every model call, replaces the system text, runs the release's model (built by the provider you give your Runner, or `modelFor`) with the sealed temperature, top-p, output cap and reasoning effort, and measures usage into the run; a stop sequence has no Responses parameter and is reported once. Tool calls are counted from each copy's lifecycle events, which still reach your own listeners and hooks. Nothing reads tracing. The approved text is stripped from response and stream-event provider data, so a stored `RunState` never holds it (a canary fixture checks). A passthrough sends the Runner's request unchanged, the Runner's implicit settings for a named model included (byte for byte against a run without AirPrompter). Limits, in the READMEs: hosted tools are not counted, a custom tool error function counts as a call, a custom model provider is passed to the adapter too, Python's `RunConfig.model` runs ungoverned, and an agent is governed before `asTool`.
 - **`RunSession.hold()`** (TypeScript and Python): defers the run's end until the function it returns is called, once, with `{ errorClass }` when the work failed. For work that outlives `ap.run`, such as an Agents SDK stream returned out of it (`heldStream`, Python `held_stream`). A hold is not a scope: the idle sweep still ends a run nothing records on, and a release after that does nothing. `hold` is a new member of the `RunSession` interface: a test double that implements the interface itself needs one.

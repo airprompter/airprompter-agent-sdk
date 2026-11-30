@@ -1,5 +1,21 @@
 # Protocol changelog
 
+## 4.5.0 · A slot variable says what kind of value it takes (variable details)
+
+Additive, gated by a capability. A slot variable gains two optional members, and readers that know them check a value before rendering.
+
+- `slots[].variables[].type`: one of `text`, `long_text`, `number`, `integer`, `boolean`, `date`, `datetime`, `email`, `url`. Absent means `text`.
+  - It governs how a value is asked for and checked. Every value is still rendered as text.
+  - `variable-values.md` (NEW) defines the reading, the normalised text (`"150 "` is `150`, `True` is `yes`, `29 Nov 2026` is `2026-11-29`) and the refusals.
+- `slots[].variables[].choices`: 1–100 distinct strings, each 1–256 characters, in the author's order.
+  - Each fits the type.
+  - A hint for the asking UI: a runtime does not refuse a value outside it.
+- **Digest.** Both members are in the digest input when present (`canonical-json.md`), so a slot without them keeps its digest. Reference, TypeScript and Python agree, and a trust vector seals both.
+- **Capability `variable_details`.** A slot lists it in `requires` when any of its variables (or an arm override's for its tag) carries `type` or `choices`.
+  - A reader without it treats that slot as absent and serves the rest. It never serves a typed variable unchecked.
+  - Readers never recompute `releaseDigest`, so a 4.4 reader still verifies the manifest.
+- NEW `vectors/variable-values.json` (83 cases, `tools/gen_variable_value_vectors.py`) is the shared test for the Steps core and the service's run-start check.
+
 ## 4.4.0 · Signed per-slot variant rules by segment tags (AIR-2223)
 
 Additive, gated by a capability. A slot may carry ordered rules that serve another approved version of the same slot to runs whose tags match, sealed into the signed release and evaluated in the customer's process (`audiences.md` › Variant rules). Tag values never reach AirPrompter.
@@ -10,7 +26,7 @@ Additive, gated by a capability. A slot may carry ordered rules that serve anoth
 - Release digest (`canonical-json.md`): `variants` enters a slot's digest input only when present, in rule order, each pin projected as a slot is. A slot without variants keeps its digest.
 - Payload walkers: a servable variant pin is a referenced payload (M9), and a variant pin carrying `requires` is a position whose payload a store or a carrier may go without, like a slot or an arm override (`trust-chain.md` › M9).
 - Vectors: NEW `vectors/variants.json` (40 cases, `tools/gen_variant_vectors.mjs`, answers written by hand) and the conformance operation `resolveVariant` (`conformance/ADAPTER.md`); `vectors/manifest-verify.json` gains a digest case for a slot with variant rules and two carrier cases for variant pins. Four refused examples: variants without `variant_rules`, a `default` variantId, a variant pin with variants, an arm override with variants.
-- Vectors and examples carry `4.4.0`.
+- Vectors and examples carry `4.5.0`.
 
 Also in 4.4.0, every heartbeat report enum has a reader vector (AIR-2605; vectors only, no schema or capability change):
 

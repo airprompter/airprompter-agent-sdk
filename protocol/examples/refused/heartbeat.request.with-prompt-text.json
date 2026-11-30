@@ -2,7 +2,7 @@
   "schema": "heartbeat-request",
   "reason": "content-free by schema: no free-form members",
   "document": {
-    "protocol": "4.4.0",
+    "protocol": "4.5.0",
     "capabilities": [],
     "registration": {
       "tagKeys": [

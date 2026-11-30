@@ -105,6 +105,8 @@ export class FakeControlPlane {
       model: spec.model ?? "claude-sonnet-5",
       variables: spec.variables ?? [],
       ...(spec.inference ? { inference: spec.inference } : {}),
+      // 4.5.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
+      ...((spec.variables ?? []).some((v) => v.type !== undefined || v.choices !== undefined) ? { requires: ["variable_details"] } : {}),
     };
     if (spec.steps) {
       slot.steps = spec.steps.map((step, index) => {

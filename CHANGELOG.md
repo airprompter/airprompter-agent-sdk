@@ -10,6 +10,9 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Zapier and n8n examples (AIR-2316)
+- `examples/n8n/` (an importable workflow: AirPrompter Get Prompt, OpenAI's Message a Model, Report Run) and `examples/zapier/` (the Zap, step by step: Get Prompt, AI by Zapier, Report Run) on the new slot `examples/prompts/support/triage.md`. Neither integration is published yet; each README installs it from this repository. `examples/ci/check-automations.mjs` holds both against the integrations built from the same commit, in the n8n and Zapier CI jobs; the `examples` runtime job does not run them.
+
 ### `airprompter import-telemetry` sends a complete heartbeat (AIR-2609)
 - **CLI only, a fix:** the heartbeat `import-telemetry` sends for each offline instance now carries every key `heartbeat.schema.json` `$defs/request` requires. It lacked `heartbeatIntervalSeconds`, `catalog.variables`, `unlockRequestsSeen`, `disabled` and `applyPolicy`, so the platform refused it and nothing was imported. It reports a 3600 s cadence (an imported instance has none of its own), no unlock request seen, nothing disabled and an empty catalog.
 - `export-telemetry` writes the store's pinned `applyPolicy` (`effective`, `source` `pinned` or `operator`) and its `storageProtection` into the `.aptelemetry` file, and the import reports them. A file written before this, or by a host whose store the CLI could not open, reports `auto` from `manifest` and `custom`, where the import used to claim `file_key`. A value outside the protocol's enums falls back the same way.

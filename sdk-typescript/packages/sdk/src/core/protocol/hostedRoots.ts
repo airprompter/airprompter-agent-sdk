@@ -18,7 +18,7 @@ import { keyThumbprint } from "./trust.js";
  * Exactly as the ceremonies wrote them (`infrastructure/trust/agent-root/{environment}/root-public.jwk.json` in the
  * service repository). An environment with no ceremony has no entry: `staging` has none.
  */
-// Typed inline, not as `HostedRoots`: `/core` promises this constant, and its declared type must not name a type `/core`
+// Typed with names `/core` exports only: `/core` promises this constant, and its declared type must not name a type `/core`
 // does not export (`test/publicSurface.test.ts`).
 export const HOSTED_ROOTS: Readonly<Partial<Record<HostedEnvironment, Readonly<P256PublicJwk>>>> = Object.freeze({
   // Ceremony of 2026-09-14 (AIR-1935); key id 86267aa3dc49005a0c1474d5c9c06bd7e1d0e835da715a864c1eca706545df91.

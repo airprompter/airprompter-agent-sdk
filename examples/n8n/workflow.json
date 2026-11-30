@@ -1,0 +1,79 @@
+{
+  "name": "AirPrompter example: triage a ticket with the approved prompt",
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "id": "0d6f6c2e-6a1b-4c43-9b1e-2f1a7e3c0001",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "0d6f6c2e-6a1b-4c43-9b1e-2f1a7e3c0002",
+      "name": "Sample Ticket",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [220, 0],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"customerId\":\"customer-42\",\"ticket\":\"I was charged twice for order A-1001 and I want one of the payments back.\"}",
+        "options": {}
+      }
+    },
+    {
+      "id": "0d6f6c2e-6a1b-4c43-9b1e-2f1a7e3c0003",
+      "name": "Get Prompt",
+      "type": "n8n-nodes-airprompter.airPrompter",
+      "typeVersion": 1,
+      "position": [440, 0],
+      "parameters": {
+        "operation": "getPrompt",
+        "slot": "support.triage",
+        "variables": {
+          "mappingMode": "defineBelow",
+          "value": { "ticket": "={{ $json.ticket }}" },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "subject": "={{ $json.customerId }}"
+      }
+    },
+    {
+      "id": "0d6f6c2e-6a1b-4c43-9b1e-2f1a7e3c0004",
+      "name": "Message a Model",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [660, 0],
+      "parameters": {
+        "resource": "text",
+        "operation": "response",
+        "modelId": { "__rl": true, "mode": "id", "value": "={{ $json.model }}" },
+        "responses": { "values": [{ "type": "text", "role": "user", "content": "={{ $json.prompt }}" }] },
+        "simplify": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "0d6f6c2e-6a1b-4c43-9b1e-2f1a7e3c0005",
+      "name": "Report Run",
+      "type": "n8n-nodes-airprompter.airPrompter",
+      "typeVersion": 1,
+      "position": [880, 0],
+      "parameters": {
+        "operation": "reportRun",
+        "runRef": "={{ $('Get Prompt').item.json.runRef }}",
+        "usageFrom": "detect",
+        "additional": {}
+      }
+    }
+  ],
+  "connections": {
+    "Start": { "main": [[{ "node": "Sample Ticket", "type": "main", "index": 0 }]] },
+    "Sample Ticket": { "main": [[{ "node": "Get Prompt", "type": "main", "index": 0 }]] },
+    "Get Prompt": { "main": [[{ "node": "Message a Model", "type": "main", "index": 0 }]] },
+    "Message a Model": { "main": [[{ "node": "Report Run", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {}
+}

@@ -441,6 +441,9 @@ jobs:
       - name: The app loads as zapier-platform build would load it
         run: npm run build && node -e 'import("./index.js").then((m) => { if (!m.default.creates.get_prompt || !m.default.triggers.rollout_changed) process.exit(1); })'
         working-directory: integrations/zapier
+      # examples/zapier/ cannot run outside Zapier's cloud: its steps and README are held against the app just built.
+      - name: The Zapier example matches the app
+        run: node examples/ci/check-automations.mjs zapier
 
   integration-n8n:
     # The n8n nodes are a thin client of the SDK in this repository (a file: dependency), so the SDK is built first.
@@ -470,6 +473,9 @@ jobs:
       - name: The nodes load as n8n loads them
         run: npm run build && node -e 'const p=require("./package.json"); for (const f of [...p.n8n.nodes, ...p.n8n.credentials]) { const m=require("./"+f); if (!Object.keys(m).length) process.exit(1); }'
         working-directory: integrations/n8n
+      # examples/n8n/ needs a running n8n: its workflow and README are held against the nodes just built.
+      - name: The n8n example matches the nodes
+        run: node examples/ci/check-automations.mjs n8n
 
   deploy-manifests:
     name: Deploy manifests

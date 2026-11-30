@@ -14,7 +14,8 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 
-import type { Bundle } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
+import type { Bundle, Manifest } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
+import { referencedPayloads, slotHashes } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import { SlotStore, isStoreError } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
 import { fileKey } from "../../../sdk-typescript/packages/sdk/src/sync/store/keyProvider.js";
 import { join } from "node:path";
@@ -54,6 +55,16 @@ function printReport(out: Output, report: ChainReport): void {
   out.field("signingKeyId", report.signingKeyId, "signed by");
 }
 
+/**
+ * What a stored release names that the store does not hold: absent, not corrupt (M9, `store.load`). The payload count,
+ * and the tags of the slots whose own payload, step or golden set it is (an arm override or a variant pin names no tag here).
+ */
+function absentOf(manifest: Manifest, payloads: ReadonlyMap<string, Uint8Array>): { payloads: number; slots: string[] } {
+  const missing = new Set([...referencedPayloads(manifest.payload).keys()].filter((hash) => !payloads.has(hash)));
+  const slots = missing.size === 0 ? [] : [...new Set(manifest.payload.slots.filter((slot) => [...slotHashes(slot).keys()].some((hash) => missing.has(hash))).map((slot) => slot.tag))].sort();
+  return { payloads: missing.size, slots };
+}
+
 export async function verify(argv: string[], ctx: Context): Promise<number> {
   const parsed = parse(argv, VERIFY_OPTIONS);
   if (flag(parsed, "help") || parsed.positionals.length !== 1) {
@@ -86,9 +97,13 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
       if (!slot || (label === "staged" && slot === state.active)) continue;
       try {
         const loaded = store.load(slot, { now, root: state.root ?? trusted, ...(label === "active" ? { expectGeneration: state.generation } : {}) });
-        const report = verifyChain({ manifest: loaded.manifest, keySet: state.root, payloads: loaded.payloads, root, scope, now, storedGeneration: 0 });
-        results[label] = { slot, ...report, trustedRoot: undefined };
+        // The store's own reading of M9 (`store.load`): a payload only a `requires` slot names may be missing, and that
+        // slot is absent until the next sync fetches it. Strict M9 here reported payload_missing for a store the runtime serves.
+        const report = verifyChain({ manifest: loaded.manifest, keySet: state.root, payloads: loaded.payloads, root, scope, now, storedGeneration: 0, absentRequires: true });
+        const absent = absentOf(loaded.manifest, loaded.payloads);
+        results[label] = { slot, ...report, trustedRoot: undefined, ...(report.ok ? { absent } : {}) };
         out.line(`${label} slot ${slot}: ${report.ok ? "verified" : `REFUSED at ${report.step} (${report.reason})`}, generation ${loaded.generation}`);
+        if (report.ok && absent.payloads > 0) out.line(`${label} slot ${slot}: ${absent.payloads} payload${absent.payloads === 1 ? "" : "s"} not stored${absent.slots.length ? ` (${absent.slots.join(", ")})` : ""}: stored before this SDK could serve ${absent.payloads === 1 ? "it" : "them"}, absent until the next sync fetches ${absent.payloads === 1 ? "it" : "them"}`);
         if (!report.ok) allOk = false;
         // T34: the chain first; the cases only on a release that verified (the staged one is what an unlock would activate).
         else if (golden && (label === "staged" || !state.staged || state.staged === state.active)) {

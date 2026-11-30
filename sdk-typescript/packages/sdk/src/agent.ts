@@ -141,7 +141,7 @@ export interface StartOptions {
    * `pollSeconds`, else with a backoff of its own). `requireAtBoot: true` (opt-in) refuses to start instead
    * (`AgentStartError("datastore_unavailable")`) when the first read fails, disables.json included. A shared disable
    * survives a restart during an outage of both the datastore and the control plane only through store.json
-   * (`persistRefusedDisables`). Known gap: a fresh host with an empty disk, while both are down, has nothing that tells
+   * (`persistRefusedDisables`, on by default). Known gap: a fresh host with an empty disk, while both are down, has nothing that tells
    * it about a shared disable.
    */
   datastore?: { store: ReleaseDatastore; region?: string | null; pollSeconds?: number; requireAtBoot?: boolean };
@@ -251,7 +251,7 @@ export interface StartOptions {
    * AIR-2610: keep the disables of a verified release this host has not activated in store.json (format 3), so a
    * restart during an outage keeps them; at start they are re-verified against the trusted root, and one that fails is
    * dropped and logged (`refused_disables_rejected`). On by default (AIR-2631; readers shipped first). `false` writes no
-   * new record; one already kept is still honoured at start until a newer release replaces or supersedes it.
+   * new record and clears a kept one when a newer release replaces it; a kept record is honoured at start either way.
    */
   persistRefusedDisables?: boolean;
 }

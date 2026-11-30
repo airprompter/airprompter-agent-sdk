@@ -56,7 +56,8 @@ only (1.0.0-rc.6 and older) refuses a store holding the record with
 `store_newer`: it fails closed, since the record is a standing Freeze. It
 opens the store again once a release at or above the record's generation
 has activated (the store is format 2 again), or once an operator removes
-`refusedDisables` by hand, which drops that Freeze on purpose.
+`refusedDisables` by hand and sets `"version": 2` (an older reader refuses
+on the version alone), which drops that Freeze on purpose.
 
 ## Format 2
 

@@ -227,7 +227,7 @@ class DatastoreOptions:
     (on ``poll_seconds``, else with a backoff of its own). ``require_at_boot=True`` (opt-in) refuses to start instead
     (``AgentStartError("datastore_unavailable")``) when the first read fails, disables.json included. A shared disable
     survives a restart during an outage of both the datastore and the control plane only through store.json
-    (``persist_refused_disables``). Known gap: a fresh host with an empty disk, while both are down, has nothing that
+    (``persist_refused_disables``, on by default). Known gap: a fresh host with an empty disk, while both are down, has nothing that
     tells it about a shared disable."""
 
     store: ReleaseDatastore
@@ -766,8 +766,8 @@ class AirPrompterAgent:
         ``persist_refused_disables`` (AIR-2610) keeps the disables of a verified release this host has not activated in
         store.json (format 3), so a restart during an outage keeps them; at start they are re-verified against the trusted
         root, and one that fails is dropped and logged (``refused_disables_rejected``). On by default (AIR-2631): format-3
-        readers shipped first (readers before writers, ``protocol/store-format.md``). ``False`` writes no new record;
-        one already kept is still honoured at start until a newer release replaces or supersedes it.
+        readers shipped first (readers before writers, ``protocol/store-format.md``). ``False`` writes no new record and
+        clears a kept one when a newer release replaces it; a kept record is honoured at start either way.
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.

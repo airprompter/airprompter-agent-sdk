@@ -1029,7 +1029,7 @@ class AirPrompterAgent:
                     self._take_verified_disables(left, now)
                 store.discard_staged()
         # AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
-        # ``persist_refused_disables`` says: a staged Freeze survives an offline restart. Outside the load's try: a logger
+        # ``persist_refused_disables`` says: a staged Freeze survives an offline restart (a slot discarded above: rule 6). Outside the load's try: a logger
         # that raises here must never discard the staged release.
         if self._staged_manifest is not None and self._staged_manifest["payload"]["generation"] > (self._active.generation if self._active else 0):
             try:

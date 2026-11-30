@@ -971,7 +971,7 @@ export class AirPrompterAgent implements AgentRuntime {
       }
     }
     // AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
-    // `persistRefusedDisables` says: a staged Freeze survives an offline restart. Outside the load's try: a logger that
+    // `persistRefusedDisables` says: a staged Freeze survives an offline restart (a slot discarded above: rule 6). Outside the load's try: a logger that
     // throws here must never discard the staged release.
     if (this.stagedManifest && this.stagedManifest.payload.generation > (this.active?.generation ?? 0)) {
       try {

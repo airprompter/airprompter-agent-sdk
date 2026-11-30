@@ -105,9 +105,9 @@
           "$ref": "#/$defs/instanceId"
         },
         "step": {
-          "description": "An opaque name: a `<slotTag>#<ordinal>` step id, or a framework node or agent name. No framework concept reaches the wire. A name past STEP_BOUNDS is written as `other`.",
+          "description": "An opaque name: a `<slotTag>#<ordinal>` step id, or a framework node or agent name. No framework concept reaches the wire. A name past STEP_BOUNDS is written as `other`. 1 to 64 characters, no control character and no unpaired UTF-16 surrogate (AIR-2607).",
           "type": "string",
-          "pattern": "^[^\\u0000-\\u001f\\u007f]{1,64}$"
+          "pattern": "^(?:[^\\u0000-\\u001f\\u007f\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]){1,64}$"
         },
         "status": {
           "enum": [

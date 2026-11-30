@@ -79,6 +79,22 @@ test("manifest-verify.json", () => {
       assert.equal(result.directivesStand === true, c.expected.directivesStand === true, `${c.name}: directives stand`);
     }
   }
+  // AIR-2607: every arm with overrides carries the release it activates (the manifest's slots with its overrides in
+  // place), never a placeholder, so the Python twin can recompute it.
+  let armsChecked = 0;
+  for (const c of file.manifests) {
+    const payload = c.manifest.payload;
+    for (const experiment of Array.isArray(payload.experiments) ? payload.experiments : []) {
+      for (const arm of Array.isArray(experiment.arms) ? experiment.arms : []) {
+        if (!arm.overrides?.length) continue;
+        const byTag = new Map(payload.slots.map((slot: { tag: string }) => [slot.tag, slot]));
+        for (const override of arm.overrides) byTag.set(override.tag, override);
+        assert.equal(arm.releaseDigest, digestOf([...byTag.values()] as never), `${c.name}: arm ${arm.arm}`);
+        armsChecked += 1;
+      }
+    }
+  }
+  assert.ok(armsChecked >= 5, "the vector seals arms with overrides");
   for (const c of (file as unknown as { digests: Array<{ name: string; slots: never; releaseDigest: string }> }).digests) assert.equal(digestOf(c.slots), c.releaseDigest, c.name);
   for (const c of (file as unknown as { carriers: Array<{ name: string; payload: never; carried: Array<[string, number]>; optional: string[] }> }).carriers) {
     assert.deepEqual([...carriedPayloads(c.payload)].sort(([a], [b]) => (a < b ? -1 : 1)), c.carried, c.name);

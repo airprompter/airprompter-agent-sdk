@@ -8,6 +8,9 @@
 //   const verdict = verifyManifest({ manifest, root: rootJson, now, scope, storedGeneration, payloads });   // { ok, reason? } or { ok: true, signingKeyId, generation } per M1–M12
 
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { audiencePredicate, canonicalJson, sha256Prefixed } from "./reference.mjs";
 
@@ -46,13 +49,23 @@ const instant = (text) => {
   return ms;
 };
 
-/** The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. */
+// The protocol this kit checks: its own `./protocol/VERSION` in the packed kit (first, so a sibling package can never
+// answer), `../protocol/VERSION` in the repository. Neither is a packaging fault, named rather than papered over.
+const kitDir = dirname(fileURLToPath(import.meta.url));
+const versionFile = [join(kitDir, "protocol", "VERSION"), join(kitDir, "..", "protocol", "VERSION")].find((file) => existsSync(file));
+if (!versionFile) throw new Error(`conformance/trust.mjs: no protocol/VERSION beside ${kitDir} or above it`);
+const PROTOCOL_VERSION = readFileSync(versionFile, "utf8").trim();
+
+/**
+ * The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. It names the
+ * protocol this kit checks (AIR-2607; it said "0.0.0"): no rule reads it.
+ */
 export function trustedRootFromPinnedKey({ purpose, environment, pinnedRootJwk }) {
   const keyId = jwkThumbprint(pinnedRootJwk);
   return {
     signed: {
       type: "root",
-      protocol: "0.0.0",
+      protocol: PROTOCOL_VERSION,
       purpose,
       environment,
       version: 0,

@@ -8,6 +8,14 @@ No wire change: no manifest, heartbeat, row or datastore record moved, so `VERSI
 - Examples: `examples/store.v3.json`; refused `store.v3-without-record.json`, `store.v3-unsigned-record.json`, `store.v2-with-record.json`; `store.newer-format.json` is now format 4.
 - `trust-chain.md` › The apply policy is the customer's, rule 6 (owner ruling 2026-11-30): a verified envelope contributes its disables at once; a lift takes effect only once its release is staged. A refused, held-back or unstaged release, or a sync pass with a payload missing, contributes disables only; the next pass that stages it applies the lift. `capabilities.md` says the same for a manifest refused for a capability. Before, a sync pass and a bundle took every directive of a verified envelope before the stage, so a lift landed from a release the host never staged.
 
+## Unreleased · protocol hygiene, proposed 4.5.1 (AIR-2607)
+
+For the next protocol tag, proposed **4.5.1 (patch)** (AIR-2607). `VERSION` (and `openapi.yaml`'s `info.version`) stays 4.5.0 until the tag is cut, in the same commit. A writer may emit less than before, but nothing the service accepts is refused.
+
+- **No unpaired UTF-16 surrogate in a telemetry row's `step`, `versionId`, `model` or `sdk`.** `spool-rows.schema.json`'s `step` pattern gains the exclusion `heartbeat.schema.json` already has (tags 3.0.0 to 4.5.0 shipped without it), and `telemetry-window.schema.json`'s `versionId`, `model` and `sdk` (which `spool-rows` references) gain a well-formed-UTF-16 pattern. A lone surrogate has no UTF-8 form; the service already refuses one at ingest (`malformed_utf16`), and both SDKs already wrote `other` for such a step. A paired surrogate (one astral character) stays valid. `conformance/run.mjs` checks each field both ways.
+- **`vectors/manifest-verify.json`: every arm with overrides carries its real `releaseDigest`** (the manifest's slots with the arm's overrides in place), not a placeholder (`sha256:8888…` and the like, and one `sha256:yyyy…` that was not hex). Both SDKs' vector tests recompute them. Two cases whose candidate arm had no overrides but a digest of its own ("both arms must be countersigned", "bad weights") now give that arm an override, since an arm with none is the release itself; each is refused for the same reason as before. The one placeholder left is a countersignature over a deliberately different digest.
+- **The synthetic trusted root a runtime builds from a pinned key says the protocol its reader speaks**, not `"0.0.0"` (both SDKs' `trustedRootFromPinnedKey` and `conformance/trust.mjs`). No rule reads it.
+
 ## 4.5.0 · A slot variable says what kind of value it takes (variable details)
 
 Additive, gated by a capability. A slot variable gains two optional members, and readers that know them check a value before rendering.

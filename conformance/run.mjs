@@ -482,6 +482,31 @@ for (const c of sp.windows) {
     if (!spoolRowValidate(row)) fail(`windows: ${c.name} refusal validates against spool-rows`, ajv.errorsText(spoolRowValidate.errors));
   }
 }
+// AIR-2607: an unpaired UTF-16 surrogate has no UTF-8 form, and the service refuses it at ingest (malformed_utf16). The
+// schemas refuse it in a row's step, versionId, model and sdk; a paired surrogate (one astral character) stays valid.
+{
+  const windowRow = sp.windows.flatMap((c) => c.expectedWindows)[0];
+  const stepRow = sp.windows.flatMap((c) => c.expectedSteps)[0];
+  if (!windowRow || !stepRow) fail("lone surrogates", "the spool vectors carry no window row or no step row to vary");
+  else {
+    const cases = [
+      ["window", windowRow, "versionId", windowValidate],
+      ["window", windowRow, "model", windowValidate],
+      ["window", windowRow, "sdk", windowValidate],
+      ["step", stepRow, "step", spoolRowValidate],
+      ["step", stepRow, "versionId", spoolRowValidate],
+      ["step", stepRow, "model", spoolRowValidate],
+      ["step", stepRow, "sdk", spoolRowValidate],
+    ];
+    for (const [kind, row, field, validate] of cases) {
+      for (const [label, value, valid] of [["a lone high surrogate", "ver\uD800x", false], ["a lone low surrogate", "\uDC00", false], ["a reversed pair", "a\uDC00\uD800", false], ["a paired surrogate", "ver_\u{1F600}", true]]) {
+        const accepted = validate({ ...row, [field]: value });
+        if (accepted === valid) ok(`lone surrogates: a ${kind} row's ${field} with ${label} is ${valid ? "accepted" : "refused"}`);
+        else fail(`lone surrogates: a ${kind} row's ${field} with ${label}`, accepted ? "accepted" : ajv.errorsText(validate.errors));
+      }
+    }
+  }
+}
 for (const c of sp.tolerance) {
   const got = inspectLines(c);
   const sortStripped = (entry) => ({ ...entry, stripped: [...entry.stripped].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) });

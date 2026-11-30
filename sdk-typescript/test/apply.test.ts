@@ -299,7 +299,8 @@ test("AIR-2610: a manifest held back after a rollback lifts nothing", async () =
   // Generation 2 signed anew, lifting the slot's disable: the rollback holds it back, so its lift waits.
   plane.promote([triage!, reply!], { generation: 2, directives: [{ kind: "disable", scope: "slot", tag: "support.triage", issuedAt: new Date().toISOString() }] });
   await ap.syncNow();
-  assert.equal(ap.status().lastSyncOutcome, "held_back", JSON.stringify(ap.status()));
+  // Not lastSyncOutcome: a heartbeat-triggered pass may answer 304 after this one. The generation says it was held back.
+  assert.equal(ap.generation, 1, "held back below the rollback");
   assert.ok(ap.status().disabled.slots.includes("support.reply"), "the held-back manifest's lift did not land");
   await ap.stop();
   rmSync(stateDir, { recursive: true, force: true });

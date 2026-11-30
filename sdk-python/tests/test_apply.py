@@ -302,7 +302,8 @@ def test_a_manifest_held_back_after_a_rollback_lifts_nothing(state_dir):
     assert ap.generation == 1
     plane.promote([triage, reply], generation=2, directives=[{"kind": "disable", "scope": "slot", "tag": "support.triage", "issuedAt": iso_ms(now_ms())}])
     ap.sync_now()
-    assert ap.status().last_sync_outcome == "held_back"
+    # Not last_sync_outcome: a heartbeat-triggered pass may answer 304 after this one. The generation says it was held back.
+    assert ap.generation == 1, "held back below the rollback"
     assert "support.reply" in ap.status().disabled["slots"], "the held-back manifest's lift did not land"
     ap.stop()
 

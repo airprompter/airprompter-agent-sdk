@@ -704,7 +704,7 @@ section("datastore layout and records (datastore-format.md)");
   const recordValidate = validatorFor("datastore-record");
   for (const c of ds.keys) {
     const k = datastoreKeys(c.prefix, c.key);
-    const got = { releasesPrefix: k.releasesPrefix, release: k.release(c.generation), latest: k.latest, edge: k.edge, control: k.control };
+    const got = { releasesPrefix: k.releasesPrefix, release: k.release(c.generation), latest: k.latest, edge: k.edge, control: k.control, disables: k.disables };
     if (JSON.stringify(got) === JSON.stringify(c.expect)) ok(`keys: ${c.name}`);
     else fail(`keys: ${c.name}`, JSON.stringify(got));
   }

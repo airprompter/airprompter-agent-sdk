@@ -20,7 +20,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ..store.release_datastore import ReleaseDatastore, ReleaseKey, StoredReleaseRow, rollout_of
+from ..store.release_datastore import DisablesRecord, ReleaseDatastore, ReleaseKey, StoredReleaseRow, rollout_of
 from .pull_bundle import PullBundleResult, pull_bundle
 
 
@@ -33,6 +33,8 @@ class PullToDatastoreResult:
     pull: Optional[PullBundleResult] = None
     stage: Optional[str] = None
     detail: Optional[str] = None
+    #: AIR-2632: this pull wrote the refused release's disables to disables.json.
+    disables_shared: bool = False
 
 
 def pull_to_datastore(*, datastore: ReleaseDatastore, region: Optional[str] = None, scope: Any, **pull: Any) -> PullToDatastoreResult:
@@ -62,6 +64,19 @@ def pull_to_datastore(*, datastore: ReleaseDatastore, region: Optional[str] = No
         # Nothing written: the edge moves only when the origin confirmed nothing moved.
         if result.status in ("unchanged", "nothing_promoted"):
             datastore.put_edge(key, result.edge)
+        # AIR-2632: a release whose envelope verified but which could not be carried still disables what it disables, on
+        # every host, a fresh one included: its signed manifest goes to disables.json, forward only. Only a manifest with
+        # a disable is written, so the record can only ever disable; a later release that lifts it lifts it when staged.
+        verified = result.verified_manifest
+        put_disables = getattr(datastore, "put_disables", None)
+        if result.status == "refused" and verified is not None and put_disables is not None and _disables_of(verified) and verified["payload"]["generation"] > (held.generation if held else 0):
+            written = put_disables(key, DisablesRecord(generation=verified["payload"]["generation"], manifest=verified, recorded_at=pull["now"](), reason=result.reason))
+            return PullToDatastoreResult(status=result.status, key=key, stored=False, pull=result, disables_shared=bool(written))
     except Exception as error:  # noqa: BLE001
         return PullToDatastoreResult(status="datastore_unavailable", key=key, stored=False, pull=result, stage="write", detail=str(error)[:240])
     return PullToDatastoreResult(status=result.status, key=key, stored=False, pull=result)
+
+
+def _disables_of(manifest: dict[str, Any]) -> list[Any]:
+    directives = manifest.get("payload", {}).get("directives")
+    return [d for d in directives if isinstance(d, dict) and d.get("kind") == "disable"] if isinstance(directives, list) else []

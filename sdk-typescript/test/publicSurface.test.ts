@@ -271,6 +271,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "ApplyPolicyDecision",
       "ApplyPolicyPin",
       "DatastoreRollbackResult",
+      "DisablesRecord",
       "KeyProvider",
       "KvEntry",
       "KvPutCondition",

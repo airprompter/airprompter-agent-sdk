@@ -17,7 +17,8 @@
         "release": "airprompter/v1/org_1/agt_1/prod/global/releases/000000000042.json",
         "latest": "airprompter/v1/org_1/agt_1/prod/global/latest.json",
         "edge": "airprompter/v1/org_1/agt_1/prod/global/edge.json",
-        "control": "airprompter/v1/org_1/agt_1/prod/global/control.json"
+        "control": "airprompter/v1/org_1/agt_1/prod/global/control.json",
+        "disables": "airprompter/v1/org_1/agt_1/prod/global/disables.json"
       }
     },
     {
@@ -35,7 +36,8 @@
         "release": "airprompter/v1/org_1/agt_1/prod/region.eu-west-1/releases/000000000001.json",
         "latest": "airprompter/v1/org_1/agt_1/prod/region.eu-west-1/latest.json",
         "edge": "airprompter/v1/org_1/agt_1/prod/region.eu-west-1/edge.json",
-        "control": "airprompter/v1/org_1/agt_1/prod/region.eu-west-1/control.json"
+        "control": "airprompter/v1/org_1/agt_1/prod/region.eu-west-1/control.json",
+        "disables": "airprompter/v1/org_1/agt_1/prod/region.eu-west-1/disables.json"
       }
     },
     {
@@ -53,7 +55,8 @@
         "release": "airprompter/v1/org_1/agt_1/staging/region.global/releases/000000000007.json",
         "latest": "airprompter/v1/org_1/agt_1/staging/region.global/latest.json",
         "edge": "airprompter/v1/org_1/agt_1/staging/region.global/edge.json",
-        "control": "airprompter/v1/org_1/agt_1/staging/region.global/control.json"
+        "control": "airprompter/v1/org_1/agt_1/staging/region.global/control.json",
+        "disables": "airprompter/v1/org_1/agt_1/staging/region.global/disables.json"
       }
     },
     {
@@ -71,7 +74,8 @@
         "release": "tenants/acme/v1/org%2F7/agt%2E4/dev/region.z%C3%BCrich%2F1%20%25x/releases/999999999999.json",
         "latest": "tenants/acme/v1/org%2F7/agt%2E4/dev/region.z%C3%BCrich%2F1%20%25x/latest.json",
         "edge": "tenants/acme/v1/org%2F7/agt%2E4/dev/region.z%C3%BCrich%2F1%20%25x/edge.json",
-        "control": "tenants/acme/v1/org%2F7/agt%2E4/dev/region.z%C3%BCrich%2F1%20%25x/control.json"
+        "control": "tenants/acme/v1/org%2F7/agt%2E4/dev/region.z%C3%BCrich%2F1%20%25x/control.json",
+        "disables": "tenants/acme/v1/org%2F7/agt%2E4/dev/region.z%C3%BCrich%2F1%20%25x/disables.json"
       }
     },
     {
@@ -89,7 +93,8 @@
         "release": "v1/org_1/agt_1/prod/region.us-east-1/releases/000000000012.json",
         "latest": "v1/org_1/agt_1/prod/region.us-east-1/latest.json",
         "edge": "v1/org_1/agt_1/prod/region.us-east-1/edge.json",
-        "control": "v1/org_1/agt_1/prod/region.us-east-1/control.json"
+        "control": "v1/org_1/agt_1/prod/region.us-east-1/control.json",
+        "disables": "v1/org_1/agt_1/prod/region.us-east-1/disables.json"
       }
     }
   ],
@@ -276,6 +281,71 @@
       "text": "{\"format\":1,\"generation\":41,\"heldBackBelow\":42,\"kind\":\"control\",\"reason\":\"INC-4312: élevated refusals\",\"setAt\":\"2026-09-20T03:00:00.000Z\",\"setBy\":\"ops@example.com\"}"
     },
     {
+      "name": "the disables of a release the puller could not carry (4.6.0)",
+      "fields": {
+        "kind": "disables",
+        "generation": 43,
+        "recordedAt": "2026-09-20T04:00:00.000Z",
+        "manifest": {
+          "payload": {
+            "protocol": "4.5.0",
+            "organizationId": "org_1",
+            "agentId": "agt_1",
+            "target": "prod",
+            "generation": 43,
+            "applyPolicy": "auto",
+            "directives": [
+              {
+                "kind": "disable",
+                "scope": "slot",
+                "tag": "support.reply"
+              }
+            ]
+          },
+          "signatures": [
+            {
+              "keyId": "ak_0123456789abcdef",
+              "sig": "c2lnbmF0dXJlLW5vdC1yZWFs"
+            }
+          ]
+        }
+      },
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"agentId\":\"agt_1\",\"applyPolicy\":\"auto\",\"directives\":[{\"kind\":\"disable\",\"scope\":\"slot\",\"tag\":\"support.reply\"}],\"generation\":43,\"organizationId\":\"org_1\",\"protocol\":\"4.5.0\",\"target\":\"prod\"},\"signatures\":[{\"keyId\":\"ak_0123456789abcdef\",\"sig\":\"c2lnbmF0dXJlLW5vdC1yZWFs\"}]},\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}"
+    },
+    {
+      "name": "the disables of a release the puller could not carry, with the reason (4.6.0)",
+      "fields": {
+        "kind": "disables",
+        "generation": 43,
+        "recordedAt": "2026-09-20T04:00:00.000Z",
+        "manifest": {
+          "payload": {
+            "protocol": "4.5.0",
+            "organizationId": "org_1",
+            "agentId": "agt_1",
+            "target": "prod",
+            "generation": 43,
+            "applyPolicy": "auto",
+            "directives": [
+              {
+                "kind": "disable",
+                "scope": "slot",
+                "tag": "support.reply"
+              }
+            ]
+          },
+          "signatures": [
+            {
+              "keyId": "ak_0123456789abcdef",
+              "sig": "c2lnbmF0dXJlLW5vdC1yZWFs"
+            }
+          ]
+        },
+        "reason": "payload_missing"
+      },
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"agentId\":\"agt_1\",\"applyPolicy\":\"auto\",\"directives\":[{\"kind\":\"disable\",\"scope\":\"slot\",\"tag\":\"support.reply\"}],\"generation\":43,\"organizationId\":\"org_1\",\"protocol\":\"4.5.0\",\"target\":\"prod\"},\"signatures\":[{\"keyId\":\"ak_0123456789abcdef\",\"sig\":\"c2lnbmF0dXJlLW5vdC1yZWFs\"}]},\"reason\":\"payload_missing\",\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}"
+    },
+    {
       "name": "a rollback with neither reason nor author",
       "fields": {
         "kind": "control",
@@ -333,6 +403,42 @@
       "name": "a hold past the last plan step",
       "kind": "edge",
       "text": "{\"format\":1,\"holds\":[{\"atStepIndex\":8,\"experimentId\":\"exp_1\"}],\"holdsFetchedAt\":\"2026-09-20T01:00:00.000Z\",\"kind\":\"edge\",\"lastOriginAt\":null,\"manifestEtag\":null,\"pointerEtag\":null,\"pointerUrl\":null}",
+      "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables whose manifest names another generation",
+      "kind": "disables",
+      "text": "{\"format\":1,\"generation\":44,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"generation\":43}},\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}",
+      "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables without a manifest",
+      "kind": "disables",
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":null,\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}",
+      "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables whose manifest payload is an array",
+      "kind": "disables",
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":[43]},\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}",
+      "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables whose recordedAt is a date, not a time",
+      "kind": "disables",
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"generation\":43}},\"recordedAt\":\"2026-09-20\"}",
+      "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables a newer writer wrote: a writer stops rather than overwrite",
+      "kind": "disables",
+      "text": "{\"format\":2,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"generation\":43}},\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}",
+      "code": "datastore_record_newer"
+    },
+    {
+      "name": "disables without recordedAt",
+      "kind": "disables",
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"generation\":43}}}",
       "code": "datastore_record_invalid"
     },
     {

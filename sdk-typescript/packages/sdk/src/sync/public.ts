@@ -35,4 +35,4 @@ export type { UpdateWindow, WindowDay, WindowState } from "./index.js";
 export { MemoryKvStore, checkKvStore, fsKvStore } from "./index.js";
 export type { KvEntry, KvPutCondition, KvStore, KvStoreReport } from "./index.js";
 export { MemoryReleaseDatastore, clearDatastoreRollback, kvReleaseDatastore, pruneDatastore, pullToDatastore, rollbackDatastore } from "./index.js";
-export type { DatastoreRollbackResult, KvReleaseDatastore, PullToDatastoreInput, PullToDatastoreResult, ReleaseControl, ReleaseDatastore, ReleaseKey, ReleaseRollout, RolloutExperiment, StoredReleaseRow } from "./index.js";
+export type { DatastoreRollbackResult, DisablesRecord, KvReleaseDatastore, PullToDatastoreInput, PullToDatastoreResult, ReleaseControl, ReleaseDatastore, ReleaseKey, ReleaseRollout, RolloutExperiment, StoredReleaseRow } from "./index.js";

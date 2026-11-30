@@ -1,5 +1,13 @@
 # Protocol changelog
 
+## Unreleased · disables.json in the customer's datastore, proposed 4.6.0 (AIR-2632)
+
+For the next protocol tag, proposed **4.6.0 (minor, additive)**: a new datastore record kind. The datastore stays on format 1, and no capability is added. `VERSION` (and `openapi.yaml`'s `info.version`) stays as it is until the tag is cut, in the same commit, as for 4.5.1 (AIR-2607).
+
+- `datastore-format.md`, `schemas/datastore-record.schema.json`: **`disables.json`** `{ format: 1, kind: "disables", generation, manifest, recordedAt, reason? }`, the signed manifest of the newest generation whose envelope the puller verified and could not carry, written only when it has a `disable`. Only the puller writes it, forward only (`ifAbsent` / `ifVersion`; the same or a higher generation, or a newer format, stops the writer); it is never deleted to lift. Every reader re-verifies the manifest against its own pinned root and scope, applies its disables only, and ignores it once it has staged a release at or above `generation`.
+- A reader before 4.6.0 never reads the key, so nothing it serves changes. Postgres, Redis and S3 carry it through their `KvStore`; a DynamoDB adapter is a separate ticket.
+- `vectors/datastore.json`: every key case gains `disables`; two new records (with and without `reason`) and six new refusals (one a newer format, `datastore_record_newer`). `recordedAt` is RFC 3339 with a time and an offset. `conformance/datastore.mjs` and both SDKs encode and decode them.
+
 ## Unreleased · store.json format 3, and a lift waits for its release to be staged (AIR-2610)
 
 No wire change: no manifest, heartbeat, row or datastore record moved, so `VERSION` stays.

@@ -25,7 +25,7 @@ const vectors = JSON.parse(readFileSync(new URL("../../protocol/vectors/datastor
 test("the layout and the records match the protocol's vectors byte for byte; every refusal is refused with its code", () => {
   for (const c of vectors.keys) {
     const keys = datastoreKeys(c.prefix, c.key);
-    assert.deepEqual({ releasesPrefix: keys.releasesPrefix, release: keys.release(c.generation), latest: keys.latest, edge: keys.edge, control: keys.control }, c.expect, c.name);
+    assert.deepEqual({ releasesPrefix: keys.releasesPrefix, release: keys.release(c.generation), latest: keys.latest, edge: keys.edge, control: keys.control, disables: keys.disables }, c.expect, c.name);
   }
   for (const c of vectors.records) {
     assert.equal(encodeDatastoreRecord(c.fields), c.text, c.name);

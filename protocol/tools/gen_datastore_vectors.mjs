@@ -21,7 +21,7 @@ const scopes = [
 
 const keys = scopes.map(({ name, prefix, key, generation }) => {
   const k = datastoreKeys(prefix, key);
-  return { name, prefix, key, generation, expect: { releasesPrefix: k.releasesPrefix, release: k.release(generation), latest: k.latest, edge: k.edge, control: k.control } };
+  return { name, prefix, key, generation, expect: { releasesPrefix: k.releasesPrefix, release: k.release(generation), latest: k.latest, edge: k.edge, control: k.control, disables: k.disables } };
 });
 
 const PROTOCOL = readFileSync(join(here, "..", "VERSION"), "utf8").trim();
@@ -30,6 +30,13 @@ const rollout = {
   applyPolicy: "auto",
   experiments: [{ experimentId: "exp_1", tag: "support.reply", arms: [{ arm: "control", weightBps: 9000 }, { arm: "candidate", weightBps: 1000 }], ramp: [{ notBefore: "2026-09-20T02:00:00Z", weightBps: [7500, 2500] }, { notBefore: "2026-09-21T02:00:00Z", weightBps: [5000, 5000] }] }],
   disabled: { agent: false, slots: [], arms: [{ arm: "candidate", experimentId: null }] },
+};
+
+// A signed manifest as the record carries it: the reader re-verifies it against its own pinned root, so the vector
+// pins only the canonical text and the shape (the signature here is not a real one).
+const disablesManifest = {
+  payload: { protocol: PROTOCOL, organizationId: "org_1", agentId: "agt_1", target: "prod", generation: 43, applyPolicy: "auto", directives: [{ kind: "disable", scope: "slot", tag: "support.reply" }] },
+  signatures: [{ keyId: "ak_0123456789abcdef", sig: "c2lnbmF0dXJlLW5vdC1yZWFs" }],
 };
 
 const recordInputs = [
@@ -41,6 +48,8 @@ const recordInputs = [
   { name: "the edge state with the rollout holds the puller read (4.2.0)", fields: { kind: "edge", pointerUrl: "https://edge.airprompter.com/p/agt_1/prod/generation.json", pointerEtag: '"abd"', manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z", holds: [{ experimentId: "exp_1", atStepIndex: 2 }, { experimentId: "exp_2", atStepIndex: 0 }], holdsFetchedAt: "2026-09-20T01:05:00.000Z" } },
   { name: "the edge state with an empty holds list: read, and nothing held", fields: { kind: "edge", pointerUrl: null, pointerEtag: null, manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z", holds: [], holdsFetchedAt: "2026-09-20T01:00:00.000Z" } },
   { name: "a rollback with its reason", fields: { kind: "control", generation: 41, heldBackBelow: 42, setAt: "2026-09-20T03:00:00.000Z", reason: "INC-4312: élevated refusals", setBy: "ops@example.com" } },
+  { name: "the disables of a release the puller could not carry (4.6.0)", fields: { kind: "disables", generation: 43, recordedAt: "2026-09-20T04:00:00.000Z", manifest: disablesManifest } },
+  { name: "the disables of a release the puller could not carry, with the reason (4.6.0)", fields: { kind: "disables", generation: 43, recordedAt: "2026-09-20T04:00:00.000Z", manifest: disablesManifest, reason: "payload_missing" } },
   { name: "a rollback with neither reason nor author", fields: { kind: "control", generation: 3, heldBackBelow: 5, setAt: "2026-09-20T03:00:00.000Z" } },
 ];
 const records = recordInputs.map(({ name, fields }) => ({ name, fields, text: encodeRecord(fields) }));
@@ -54,6 +63,12 @@ const refused = [
   { name: "holds without holdsFetchedAt", kind: "edge", text: '{"format":1,"holds":[{"atStepIndex":1,"experimentId":"exp_1"}],"kind":"edge","lastOriginAt":null,"manifestEtag":null,"pointerEtag":null,"pointerUrl":null}', code: "datastore_record_invalid" },
   { name: "holdsFetchedAt without holds", kind: "edge", text: '{"format":1,"holdsFetchedAt":"2026-09-20T01:00:00.000Z","kind":"edge","lastOriginAt":null,"manifestEtag":null,"pointerEtag":null,"pointerUrl":null}', code: "datastore_record_invalid" },
   { name: "a hold past the last plan step", kind: "edge", text: '{"format":1,"holds":[{"atStepIndex":8,"experimentId":"exp_1"}],"holdsFetchedAt":"2026-09-20T01:00:00.000Z","kind":"edge","lastOriginAt":null,"manifestEtag":null,"pointerEtag":null,"pointerUrl":null}', code: "datastore_record_invalid" },
+  { name: "disables whose manifest names another generation", kind: "disables", text: '{"format":1,"generation":44,"kind":"disables","manifest":{"payload":{"generation":43}},"recordedAt":"2026-09-20T04:00:00.000Z"}', code: "datastore_record_invalid" },
+  { name: "disables without a manifest", kind: "disables", text: '{"format":1,"generation":43,"kind":"disables","manifest":null,"recordedAt":"2026-09-20T04:00:00.000Z"}', code: "datastore_record_invalid" },
+  { name: "disables whose manifest payload is an array", kind: "disables", text: '{"format":1,"generation":43,"kind":"disables","manifest":{"payload":[43]},"recordedAt":"2026-09-20T04:00:00.000Z"}', code: "datastore_record_invalid" },
+  { name: "disables whose recordedAt is a date, not a time", kind: "disables", text: '{"format":1,"generation":43,"kind":"disables","manifest":{"payload":{"generation":43}},"recordedAt":"2026-09-20"}', code: "datastore_record_invalid" },
+  { name: "disables a newer writer wrote: a writer stops rather than overwrite", kind: "disables", text: '{"format":2,"generation":43,"kind":"disables","manifest":{"payload":{"generation":43}},"recordedAt":"2026-09-20T04:00:00.000Z"}', code: "datastore_record_newer" },
+  { name: "disables without recordedAt", kind: "disables", text: '{"format":1,"generation":43,"kind":"disables","manifest":{"payload":{"generation":43}}}', code: "datastore_record_invalid" },
   { name: "generation zero", kind: "latest", text: '{"format":1,"generation":0,"kind":"latest"}', code: "datastore_record_invalid" },
   { name: "a release under another generation's key", kind: "release", keyGeneration: 43, text: records[0].text, code: "datastore_record_invalid" },
   { name: "a release without its bundle", kind: "release", keyGeneration: 1, text: '{"bundle":null,"createdAt":"2026-09-20T01:00:00.000Z","format":1,"generation":1,"kind":"release","notAfter":"2026-12-19T01:00:00.000Z","releaseDigest":"sha256:0101010101010101010101010101010101010101010101010101010101010101","rollout":{}}', code: "datastore_record_invalid" },

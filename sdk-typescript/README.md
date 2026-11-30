@@ -384,10 +384,12 @@ The console can **request** an unlock (a signed, expiring
 lists the open ones and your hook receives it as `staged.unlockRequest`.
 A **Freeze** (`disable` directive) is honoured from any manifest whose
 signature verifies — before staging or anti-rollback decide anything — so a
-frozen fleet stops rendering even when nobody ever unlocks. A lift lands only
-with a release this host stages: a manifest it holds back, refuses (a model
-it cannot call, a payload the origin cannot serve, a capability it lacks) or
-fails to write to disk adds its disables and lifts none. A lapsed lease
+frozen fleet stops rendering even when nobody ever unlocks. A lift (and an
+unlock request) lands only with a release this host stages, and a lift of the
+served release's own disable only once that release is served: a manifest it
+holds back, refuses (a model it cannot call, a payload the origin cannot
+serve, a capability it lacks) or fails to write to disk adds its disables and
+lifts nothing a staged or active release holds. A lapsed lease
 reports stale and keeps serving: an agent never stops because of AirPrompter.
 
 Every `heartbeatSeconds` the runtime reports the protocol's heartbeat

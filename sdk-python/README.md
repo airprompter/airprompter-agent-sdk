@@ -386,9 +386,11 @@ refused over a model.
 A `disable` directive (a Freeze from the console) is honoured from any
 manifest whose signature verifies — even one left staged — and
 `render()` raises `RenderRefusedError("disabled")` until a manifest whose
-release this host stages lifts it: one it holds back, refuses (a model it
-cannot call, a payload the origin cannot serve, a capability it lacks) or
-fails to write to disk adds its disables and lifts none. A lapsed lease means the agent is stale: it
+release this host stages lifts it (a lift of the served release's own disable
+waits until that release is served; an unlock request waits for the stage
+too): one it holds back, refuses (a model it cannot call, a payload the
+origin cannot serve, a capability it lacks) or fails to write to disk adds
+its disables and lifts nothing a staged or active release holds. A lapsed lease means the agent is stale: it
 keeps serving the last verified release, reports it (`healthz` degrades with
 `lease_expired`, the spool carries one `lease_expired` refusal row), and never
 stops a render.

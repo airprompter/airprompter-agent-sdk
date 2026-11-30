@@ -1,5 +1,9 @@
 # Protocol changelog
 
+## Unreleased
+
+- **Directive precedence, clarified (AIR-2610; no wire change).** A `disable` on any manifest whose envelope verifies (signature, scope, generation not below the stored one) is still honoured before the apply decision, on every carrier. A lift (a disable the manifest no longer carries) and a `request_unlock` stand only once the runtime has staged that manifest's release: a manifest held back, refused for a model, a payload or a capability, or whose stage failed, adds its disables and lifts nothing a staged or active release holds. Each such manifest replaces the disables the last one added. While a newer release is only staged, the active release's own disables stay in force until it activates. This amends the T9 line below ("a `request_unlock` on any manifest whose envelope verifies").
+
 ## 4.5.0 · A slot variable says what kind of value it takes (variable details)
 
 Additive, gated by a capability. A slot variable gains two optional members, and readers that know them check a value before rendering.

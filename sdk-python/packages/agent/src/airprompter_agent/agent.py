@@ -598,12 +598,15 @@ class AirPrompterAgent:
         #: T40: what the last hydration from the customer's datastore found, and its poll timer.
         self._datastore_status: Optional[dict[str, Any]] = None
         self._datastore_timer = _Timer()
-        # T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
-        # held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
-        self._standing_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
+        # T9: what is in force (``_standing()``): the accepted manifest's directives, plus the disables of any newer manifest
+        # whose envelope verified, even one held back, refused or not yet staged. A Freeze reaches a fleet that never
+        # unlocks; a lift waits for a stage (AIR-2610).
+        self._standing_cache: Optional[tuple[Any, Any, Any, Optional[tuple[int, list[Mapping[str, Any]]]]]] = None
         # AIR-2610: the directives of the newest manifest taken whole (staged or activated): what a manifest that is only
         # verified, or refused, adds its disables to. Never lifted by one.
         self._accepted_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
+        # AIR-2610: the disables of the newest verified manifest not staged, while it is newer than the accepted one.
+        self._pending_disables: Optional[tuple[int, list[Mapping[str, Any]]]] = None
         self._resolver_for: Optional[tuple[Any, Any, ReleaseResolver]] = None
         #: S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged.
         self._manifest_apply_policy: Optional[tuple[int, str]] = None
@@ -873,7 +876,9 @@ class AirPrompterAgent:
             if missing:
                 self._unavailable_models = list(missing)
                 self.spool.refusal(at=now, reason="model_unavailable", generation=generation, tag=None, at_ms=self._now_ms())
-                # Verified, never staged: its disables stand, its lifts do not (AIR-2610).
+                # Verified, never staged: its policy (it only pins or tightens) and its disables stand, its lifts do not (AIR-2610).
+                if updating:
+                    self._take_apply_policy(contents["manifest"]["payload"])
                 self._take_disables(contents["manifest"]["payload"])
                 self._log({"event": f"{source}_refused", "reason": "model_unavailable", "bundleGeneration": generation, "models": missing})
                 self._last_refusal = "model_unavailable"
@@ -972,6 +977,9 @@ class AirPrompterAgent:
         if staged and staged != active_slot:
             try:
                 self._staged_manifest = store.load(staged, **self._verify_options(now)).manifest
+                # A Freeze or an unlock request in a release left staged stands across a restart, before any sync (AIR-2610).
+                if self._staged_manifest["payload"]["generation"] > (self._active.generation if self._active else 0):
+                    self._take_directives(self._staged_manifest["payload"])
             except Exception as error:  # noqa: BLE001
                 self._log({"event": "staged_slot_unusable", "slot": staged, "reason": str(error)})
                 store.discard_staged()
@@ -1452,7 +1460,7 @@ class AirPrompterAgent:
 
     def _open_unlock_requests(self, payload: Optional[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
         """Unexpired ``request_unlock`` directives from the latest verified manifest (or the active one before any sync)."""
-        standing = self._standing_directives
+        standing = self._standing()
         if standing and (payload is None or standing[0] >= payload["generation"]):
             directives = standing[1]
         else:
@@ -1625,12 +1633,13 @@ class AirPrompterAgent:
         return self._effective_apply_policy()
 
     def _take_directives(self, payload: Mapping[str, Any]) -> None:
-        """T9: a verified manifest's directives stand from the moment its envelope verifies; a Freeze is honoured before anything else."""
-        if self._standing_directives and self._standing_directives[0] > payload["generation"]:
+        """T9 and AIR-2610: a manifest whose release this host staged (or activated): its directives stand whole, lifts and
+        unlock requests included, before the apply decision, so a Freeze in a release left staged still stops serving. It
+        becomes the accepted set even when a newer unstaged manifest's disables stand above it."""
+        if self._accepted_directives and self._accepted_directives[0] > payload["generation"]:
             return
         before = self._disabled_now()
-        self._standing_directives = (payload["generation"], list(payload.get("directives", [])))
-        self._accepted_directives = self._standing_directives
+        self._accepted_directives = (payload["generation"], list(payload.get("directives", [])))
         after = self._disabled_now()
         if before != after:
             self._log({"event": "disabled_by_directive" if after["agent"] or after["slots"] or after.get("arms") else "disable_lifted", "generation": payload["generation"], **after})
@@ -1640,26 +1649,51 @@ class AirPrompterAgent:
 
     def _take_disables(self, payload: Mapping[str, Any]) -> None:
         """A manifest whose signature, scope and generation verified but whose release is not staged (yet, or ever: refused
-        for a capability this SDK lacks, a model, a payload, held back, or a disk that refused the stage): its disables
-        stand and nothing else moves, so an emergency disable reaches a host that cannot take the release. The accepted
-        release's own directives (the newest staged or active one) plus this manifest's disables: each such manifest
-        replaces the last, so a lift undoes what an unstaged generation added and never what a staged or active release
-        says (AIR-2610)."""
+        for a capability this SDK lacks, a model or a payload, held back, or a disk that refused the stage): its disables
+        join what is in force and nothing else moves, so an emergency disable reaches a host that cannot take the release.
+        Each such manifest replaces the last one's disables; none lifts what a staged or active release says (AIR-2610)."""
         with self._lock:
-            standing = self._standing_directives
-            if standing and standing[0] > payload["generation"]:
+            if self._pending_disables and self._pending_disables[0] > payload["generation"]:
+                return
+            if self._accepted_directives and self._accepted_directives[0] >= payload["generation"]:
                 return
             before = self._disabled_now()
-            active_own = (self._active.generation, list(self._active.manifest["payload"].get("directives") or [])) if self._active else None
-            accepted = self._accepted_directives if self._accepted_directives and (active_own is None or self._accepted_directives[0] >= active_own[0]) else active_own
-            own = list(accepted[1]) if accepted else []
             directives = payload.get("directives")
             disables = [d for d in (directives if isinstance(directives, list) else []) if isinstance(d, Mapping) and d.get("kind") == "disable"]
-            seen = {json.dumps(d, sort_keys=True) for d in own}
-            self._standing_directives = (payload["generation"], [*own, *[d for d in disables if json.dumps(d, sort_keys=True) not in seen]])
+            self._pending_disables = (payload["generation"], disables)
             after = self._disabled_now()
         if before != after:
             self._log({"event": "disabled_by_directive", "generation": payload["generation"], **after})
+
+    def _standing(self) -> Optional[tuple[int, list[Mapping[str, Any]]]]:
+        """The standing set, derived from its parts on read (so an activation, an unlock or a rollback never leaves it
+        stale): the accepted manifest's directives (the active release's own until one is accepted), the active release's
+        own disables while a newer release is only staged (a staged lift waits for the release it lifts to be served), and
+        the newest unstaged manifest's disables while it is newer than the accepted one. None when nothing but the active
+        release's own stands. Cached by its inputs, so the resolver is rebuilt only when one moves."""
+        cache = self._standing_cache
+        if cache is not None and cache[0] is self._active and cache[1] is self._accepted_directives and cache[2] is self._pending_disables:
+            return cache[3]
+        value = self._compute_standing()
+        self._standing_cache = (self._active, self._accepted_directives, self._pending_disables, value)
+        return value
+
+    def _compute_standing(self) -> Optional[tuple[int, list[Mapping[str, Any]]]]:
+        active_own = (self._active.generation, list(self._active.manifest["payload"].get("directives") or [])) if self._active else None
+        accepted = self._accepted_directives if self._accepted_directives and (active_own is None or self._accepted_directives[0] >= active_own[0]) else active_own
+        pending = self._pending_disables if self._pending_disables and (accepted is None or self._pending_disables[0] > accepted[0]) else None
+        if pending is None and accepted is active_own:
+            return None
+        stale_active = [d for d in active_own[1] if isinstance(d, Mapping) and d.get("kind") == "disable"] if active_own and accepted and accepted[0] > active_own[0] else []
+        directives = list(accepted[1]) if accepted else []
+        seen = {json.dumps(d, sort_keys=True) for d in directives}
+        for directive in [*stale_active, *(pending[1] if pending else [])]:
+            key = json.dumps(directive, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            directives.append(directive)
+        return (max(accepted[0] if accepted else 0, pending[0] if pending else 0), directives)
 
     def _ramp_statuses(self, manifest: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
         """S9/S16: every experiment's plan as this host walks it — per slot, each on its own clock and retreat."""
@@ -1690,7 +1724,7 @@ class AirPrompterAgent:
     def _disabled_now(self) -> dict[str, Any]:
         """What is disabled right now: the standing directives when they are as new as the active manifest, else the active manifest's own."""
         if self._active is None:
-            standing = self._standing_directives
+            standing = self._standing()
             return disabled_from(standing[1]).as_dict() if standing else {"agent": False, "slots": [], "arms": []}
         return self._resolver().disabled().as_dict()
 
@@ -1708,7 +1742,8 @@ class AirPrompterAgent:
                 raise AgentStartError("no_verified_release", f"no active release: generation {self._staged_manifest['payload']['generation']} is staged under unlock_required and waiting for an unlock")
             raise AgentStartError("no_verified_release", "no active release")
         cached = self._resolver_for
-        if cached is not None and cached[0] is release and cached[1] is self._standing_directives:
+        standing = self._standing()
+        if cached is not None and cached[0] is release and cached[1] is standing:
             return cached[2]
         resolver = ReleaseResolver(
             release=release,
@@ -1719,12 +1754,12 @@ class AirPrompterAgent:
             instance_id=self._own_instance_id,
             now_ms=self._now_ms,
             delimiters=self._o.get("delimiters"),
-            standing_directives=self._standing_directives,
+            standing_directives=standing,
             hold_observation=lambda: self._hold_observation,
             auto_advance=lambda: self._o.get("auto_advance") or "on",
             ramp_steps=self._ramp_steps,
         )
-        self._resolver_for = (release, self._standing_directives, resolver)
+        self._resolver_for = (release, standing, resolver)
         return resolver
 
     def _fetch_root(self, url: str) -> Optional[dict[str, Any]]:

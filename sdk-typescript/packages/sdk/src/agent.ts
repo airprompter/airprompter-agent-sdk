@@ -518,6 +518,9 @@ export function isAgentStartError(error: unknown): error is AgentStartError {
   return errorNamed<AgentStartError["code"]>(error, "AgentStartError");
 }
 
+/** A manifest generation and the directives that stand for it (AIR-2610). */
+type GenerationDirectives = { readonly generation: number; readonly directives: Directive[] };
+
 export class AirPrompterAgent implements AgentRuntime {
   private active: LoadedSlot | null = null;
   private source: ReleaseSource = "store";
@@ -547,15 +550,18 @@ export class AirPrompterAgent implements AgentRuntime {
   private datastoreStatus: DatastoreStatus | null = null;
   private datastoreTimer: ReturnType<typeof setInterval> | null = null;
   /**
-   * T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
-   * held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
+   * T9: what is in force (`standing()`): the accepted manifest's directives, plus the disables of any newer manifest whose
+   * envelope verified, even one held back, refused or not yet staged. A Freeze reaches a fleet that never unlocks; a lift
+   * waits for a stage (AIR-2610).
    */
-  private standingDirectives: { generation: number; directives: Directive[] } | null = null;
+  private standingCache: { active: LoadedSlot | null; accepted: GenerationDirectives | null; pending: GenerationDirectives | null; value: GenerationDirectives | null } | null = null;
   /**
    * AIR-2610: the directives of the newest manifest taken whole (staged or activated): what a manifest that is only
    * verified, or refused, adds its disables to. Never lifted by one.
    */
-  private acceptedDirectives: { generation: number; directives: Directive[] } | null = null;
+  private acceptedDirectives: GenerationDirectives | null = null;
+  /** AIR-2610: the disables of the newest verified manifest not staged, while it is newer than the accepted one. */
+  private pendingDisables: GenerationDirectives | null = null;
   private strandedTried: number | null = null;
   /**
    * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
@@ -815,7 +821,8 @@ export class AirPrompterAgent implements AgentRuntime {
       if (missing.length > 0) {
         this.unavailableModels = [...missing];
         this.spool.refusal({ at: now, reason: "model_unavailable", generation, tag: null }, this.nowMs());
-        // Verified, never staged: its disables stand, its lifts do not (AIR-2610).
+        // Verified, never staged: its policy (it only pins or tightens) and its disables stand, its lifts do not (AIR-2610).
+        if (updating) this.takeApplyPolicy(contents.manifest.payload);
         this.takeDisables(contents.manifest.payload);
         this.log({ event: `${source}_refused`, reason: "model_unavailable", bundleGeneration: generation, models: missing });
         this.lastRefusal = "model_unavailable";
@@ -918,6 +925,8 @@ export class AirPrompterAgent implements AgentRuntime {
     if (state.staged && state.staged !== state.active) {
       try {
         this.stagedManifest = store.load(state.staged, verifyOptions).manifest;
+        // A Freeze or an unlock request in a release left staged stands across a restart, before any sync (AIR-2610).
+        if (this.stagedManifest.payload.generation > (this.active?.generation ?? 0)) this.takeDirectives(this.stagedManifest.payload);
       } catch (error) {
         this.log({ event: "staged_slot_unusable", slot: state.staged, reason: (error as Error).message });
         store.discardStaged();
@@ -1383,7 +1392,8 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /** Unexpired `request_unlock` directives from the latest verified manifest (or the active one before any sync). */
   private openUnlockRequests(payload: Manifest["payload"] | null): Array<Extract<Directive, { kind: "request_unlock" }>> {
-    const directives = this.standingDirectives && (!payload || this.standingDirectives.generation >= payload.generation) ? this.standingDirectives.directives : (payload?.directives ?? []);
+    const standing = this.standing();
+    const directives = standing && (!payload || standing.generation >= payload.generation) ? standing.directives : (payload?.directives ?? []);
     const now = this.nowMs();
     return directives.flatMap((d) => (d.kind === "request_unlock" && instant(d.expiresAt) > now ? [d] : []));
   }
@@ -1536,12 +1546,15 @@ export class AirPrompterAgent implements AgentRuntime {
     return this.effectiveApplyPolicy();
   }
 
-  /** T9: a verified manifest's directives stand from the moment its envelope verifies; a Freeze is honoured before anything else. */
+  /**
+   * T9 and AIR-2610: a manifest whose release this host staged (or activated): its directives stand whole, lifts and
+   * unlock requests included, before the apply decision, so a Freeze in a release left staged still stops serving.
+   * It becomes the accepted set even when a newer unstaged manifest's disables stand above it.
+   */
   private takeDirectives(payload: Manifest["payload"]): void {
-    if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
+    if (this.acceptedDirectives && this.acceptedDirectives.generation > payload.generation) return;
     const before = this.disabledNow();
-    this.standingDirectives = { generation: payload.generation, directives: [...payload.directives] };
-    this.acceptedDirectives = this.standingDirectives;
+    this.acceptedDirectives = { generation: payload.generation, directives: [...payload.directives] };
     const after = this.disabledNow();
     if (before.agent !== after.agent || before.slots.join(",") !== after.slots.join(",") || before.arms.join(",") !== after.arms.join(",")) this.log({ event: after.agent || after.slots.length || after.arms.length ? "disabled_by_directive" : "disable_lifted", generation: payload.generation, ...after });
     const requests = this.openUnlockRequests(payload);
@@ -1550,30 +1563,58 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /**
    * A manifest whose signature, scope and generation verified but whose release is not staged (yet, or ever: refused
-   * for a capability this SDK lacks, a model, a payload, held back, or a disk that refused the stage): its disables
+   * for a capability this SDK lacks, a model or a payload, held back, or a disk that refused the stage): its disables
    * join what is in force and nothing else moves, so an emergency disable reaches a host that cannot take the release.
-   * Only reductions: a disable lifted there stays in force here until a manifest this host stages lifts it (AIR-2610).
+   * Each such manifest replaces the last one's disables; none lifts what a staged or active release says (AIR-2610).
    */
   private takeDisables(payload: Manifest["payload"]): void {
-    if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
+    if (this.pendingDisables && this.pendingDisables.generation > payload.generation) return;
+    if (this.acceptedDirectives && this.acceptedDirectives.generation >= payload.generation) return;
     const before = this.disabledNow();
-    // The accepted release's own directives (the newest staged or active one) plus this manifest's disables: each such
-    // manifest replaces the last, so a lift undoes what an unstaged generation added and never what a staged or active
-    // release says.
-    const activeOwn = this.active ? { generation: this.active.generation, directives: this.active.manifest.payload.directives } : null;
-    const accepted = this.acceptedDirectives && (!activeOwn || this.acceptedDirectives.generation >= activeOwn.generation) ? this.acceptedDirectives : activeOwn;
-    const own = accepted?.directives ?? [];
     const disables = (Array.isArray(payload.directives) ? payload.directives : []).filter((directive) => directive?.kind === "disable");
-    const seen = new Set(own.map((directive) => JSON.stringify(directive)));
-    this.standingDirectives = { generation: payload.generation, directives: [...own, ...disables.filter((directive) => !seen.has(JSON.stringify(directive)))] };
+    this.pendingDisables = { generation: payload.generation, directives: disables };
     const after = this.disabledNow();
     if (JSON.stringify(before) !== JSON.stringify(after)) this.log({ event: "disabled_by_directive", generation: payload.generation, ...after });
+  }
+
+  /**
+   * The standing set, derived from its parts on read (so an activation, an unlock or a rollback never leaves it stale):
+   * the accepted manifest's directives (the active release's own until one is accepted), the active release's own
+   * disables while a newer release is only staged (a staged lift waits for the release it lifts to be served), and the
+   * newest unstaged manifest's disables while it is newer than the accepted one. Null when nothing but the active
+   * release's own stands. Cached by its inputs, so the resolver is rebuilt only when one moves.
+   */
+  private standing(): GenerationDirectives | null {
+    const cache = this.standingCache;
+    if (cache && cache.active === this.active && cache.accepted === this.acceptedDirectives && cache.pending === this.pendingDisables) return cache.value;
+    const value = this.computeStanding();
+    this.standingCache = { active: this.active, accepted: this.acceptedDirectives, pending: this.pendingDisables, value };
+    return value;
+  }
+
+  private computeStanding(): GenerationDirectives | null {
+    const activeOwn = this.active ? { generation: this.active.generation, directives: this.active.manifest.payload.directives } : null;
+    const accepted = this.acceptedDirectives && (!activeOwn || this.acceptedDirectives.generation >= activeOwn.generation) ? this.acceptedDirectives : activeOwn;
+    const pending = this.pendingDisables && (!accepted || this.pendingDisables.generation > accepted.generation) ? this.pendingDisables : null;
+    if (!pending && accepted === activeOwn) return null;
+    const staleActive = activeOwn && accepted && accepted.generation > activeOwn.generation ? activeOwn.directives.filter((directive) => directive.kind === "disable") : [];
+    const base = accepted?.directives ?? [];
+    const seen = new Set(base.map((directive) => JSON.stringify(directive)));
+    const directives = [...base];
+    for (const directive of [...staleActive, ...(pending?.directives ?? [])]) {
+      const key = JSON.stringify(directive);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      directives.push(directive);
+    }
+    return { generation: Math.max(accepted?.generation ?? 0, pending?.generation ?? 0), directives };
   }
 
   /** What is disabled right now: the standing directives when they are as new as the active manifest, else the active manifest's own. */
   private disabledNow(): { agent: boolean; slots: string[]; arms: string[] } {
     // The public shape (status, heartbeat) is agent / slots / arms; the per-experiment detail stays in the resolver.
-    const detail = !this.active ? (this.standingDirectives ? disabledFrom(this.standingDirectives.directives) : null) : this.resolver().disabled();
+    const standing = this.standing();
+    const detail = !this.active ? (standing ? disabledFrom(standing.directives) : null) : this.resolver().disabled();
     if (!detail) return { agent: false, slots: [], arms: [] };
     return { agent: detail.agent, slots: detail.slots, arms: Object.values(detail.armsByExperiment).flat() };
   }
@@ -1590,7 +1631,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private resolver(): ReleaseResolver {
     const release = this.active;
     if (!release) throw new AgentStartError("no_verified_release", this.stagedManifest ? `no active release: generation ${this.stagedManifest.payload.generation} is staged under unlock_required and waiting for an unlock` : "no active release");
-    if (this.resolverFor?.release === release && this.resolverFor.standing === this.standingDirectives) return this.resolverFor.resolver;
+    if (this.resolverFor?.release === release && this.resolverFor.standing === this.standing()) return this.resolverFor.resolver;
     const resolver = new ReleaseResolver({
       release,
       runRefKey: this.runRefKey,
@@ -1600,12 +1641,12 @@ export class AirPrompterAgent implements AgentRuntime {
       nowMs: () => this.nowMs(),
       tags: () => this.audienceTags,
       ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}),
-      standingDirectives: this.standingDirectives,
+      standingDirectives: this.standing(),
       holdObservation: () => this.holdObservation,
       autoAdvance: () => this.autoAdvanceMode,
       rampSteps: this.rampSteps,
     });
-    this.resolverFor = { release, standing: this.standingDirectives, resolver };
+    this.resolverFor = { release, standing: this.standing(), resolver };
     return resolver;
   }
 

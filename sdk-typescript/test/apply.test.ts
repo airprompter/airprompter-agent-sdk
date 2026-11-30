@@ -238,6 +238,72 @@ test("AIR-2610: a Freeze in a release left staged is not lifted by a newer manif
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2610: a staged release's Freeze stands across a restart, offline, and a refused manifest after the restart does not lift it", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  plane.promote([triage!, reply!]);
+  const first = await start(plane, stateDir, { models: { "gpt-5": { provider: "openai" } } });
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required", directives: [{ kind: "disable", scope: "agent", issuedAt: new Date().toISOString() }] });
+  await first.syncNow();
+  assert.equal(first.status().disabled.agent, true);
+  await first.stop();
+  // Offline restart: the staged release's Freeze is read from the store, before any sync.
+  const offline = await AirPrompterAgent.start({ ...scope, stateDir, root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "offline" } });
+  assert.equal(offline.status().applyState, "awaiting_unlock");
+  assert.equal(offline.status().disabled.agent, true, "the Freeze survives the restart");
+  assert.throws(() => offline.prompt("support.reply").render({}), (e: unknown) => e instanceof RenderRefusedError && e.reason === "disabled");
+  await offline.stop();
+  // Online restart, and the next manifest is refused: still frozen.
+  const online = await start(plane, stateDir, { models: { "gpt-5": { provider: "openai" } } });
+  plane.promote([{ ...triage!, model: "claude-haiku-4-5", modelRequired: true }, reply!], { applyPolicy: "unlock_required" });
+  await online.syncNow();
+  assert.equal(online.status().lastRefusal, "model_unavailable");
+  assert.equal(online.status().disabled.agent, true, "a refused manifest after a restart does not lift the staged Freeze");
+  await online.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("AIR-2610: a lift in a release only staged waits for it to be served: the active release's own disable stands until it activates", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  plane.promote([triage!, reply!], { directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: new Date().toISOString() }] });
+  const ap = await start(plane, stateDir);
+  assert.deepEqual(ap.status().disabled.slots, ["support.reply"]);
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required" });
+  await ap.syncNow();
+  assert.equal(ap.status().applyState, "awaiting_unlock");
+  assert.deepEqual(ap.status().disabled.slots, ["support.reply"], "generation 1 is still served, and generation 1 disables the slot");
+  await ap.unlock();
+  assert.equal(ap.generation, 2);
+  assert.deepEqual(ap.status().disabled.slots, [], "served, so its lift lands");
+  assert.equal(ap.prompt("support.reply").render({ name: "Ada" }).generation, 2);
+  await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("AIR-2610: a manifest held back after a rollback lifts nothing", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  const disable = { kind: "disable" as const, scope: "slot" as const, tag: "support.reply", issuedAt: new Date().toISOString() };
+  plane.promote([triage!, reply!], { directives: [disable] });
+  const ap = await start(plane, stateDir);
+  plane.promote([triage!, reply!], { directives: [disable] });
+  await ap.syncNow();
+  assert.equal(ap.generation, 2);
+  await ap.rollback();
+  assert.equal(ap.generation, 1);
+  // Generation 2 signed anew, lifting the slot's disable: the rollback holds it back, so its lift waits.
+  plane.promote([triage!, reply!], { generation: 2, directives: [{ kind: "disable", scope: "slot", tag: "support.triage", issuedAt: new Date().toISOString() }] });
+  await ap.syncNow();
+  assert.equal(ap.status().lastSyncOutcome, "held_back", JSON.stringify(ap.status()));
+  assert.ok(ap.status().disabled.slots.includes("support.reply"), "the held-back manifest's lift did not land");
+  await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
 test("the heartbeat: the protocol's body, content-free; the cadence is adopted from the answer; a refusal is reported, never thrown; a runtime without a key sends none", async () => {
   const stateDir = tempDir();
   const plane = new FakeControlPlane(scope);

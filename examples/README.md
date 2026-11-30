@@ -108,7 +108,9 @@ install .`), and points the framework
 at a fake provider ([`ci/fake-provider.mjs`](ci/fake-provider.mjs)) that
 plays one recorded tool loop. No provider key is used. It checks that the
 approved prompt and the release's model reached the provider on every call,
-and that the spool holds one run with `count: 1` for the whole request,
+and that the run reported one run row with `count: 1` for the whole request
+(uploaded to `airprompter dev`, which writes it under
+`prompts/.airprompter-dev/telemetry/`),
 with its model calls and tool calls (the AI SDK's middleware wraps the
 model, not the tools, so its row counts none and says so).
 Then it edits the prompt while the registry runs and runs the example

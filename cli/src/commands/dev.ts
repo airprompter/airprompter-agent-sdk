@@ -39,6 +39,11 @@
  *   (`baseUrl`, the edge pointer, the root) with a short `pollSeconds`, and
  *   every promotion reaches it within one poll. (`--daemon` was removed in
  *   0.3.0 with the release-serving daemon: `protocol/daemon.md`.)
+ * - **Runs report locally (AIR-2626).** Every heartbeat answers an upload grant that points at this listener
+ *   (`http://`, the one place a grant is not `https://`: the registry is on the machine), so `ap.reportRun`, a
+ *   flush at `stop()`, the resident uploader and the n8n and Zapier Report Run steps deliver here as they do to the
+ *   hosted service. Each segment is checked as the hosted ingest checks it (`devTelemetry.ts`), its rows written
+ *   under `<dir>/.airprompter-dev/telemetry/<instanceId>/`, and one line logged: runs and tokens.
  * - **Nothing here is trusted beyond the machine.** The API key is a
  *   fixed dev key (`apa_dev_local`), the root is self-made, the listener is
  *   loopback unless `--host` says otherwise; a manifest signed here never
@@ -58,11 +63,13 @@ import { join, relative, sep } from "node:path";
 import type { ManifestPayload, ManifestSlot, P256PrivateJwk, SlotVariable, Target } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { sha256Prefixed } from "../../../sdk-typescript/packages/sdk/src/core/protocol/canonicalJson.js";
 import { publicJwkOf } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import type { FetchLike } from "../../../sdk-typescript/packages/sdk/src/core/index.js";
 import { FakeControlPlane, serveOverHttp } from "../../../sdk-typescript/packages/sdk/src/core/testing/controlPlane.js";
 
 import { COMMON_OPTIONS, TARGET, TARGET_USAGE, flag, helpFor, parse, str, type OptionSpec } from "../args.js";
 import { EXIT, Output, usage, type Context } from "../io.js";
 import { CLI_VERSION, PROTOCOL_VERSION } from "../version.js";
+import { devIngestEvent, ingestDevSegment, type DevIngestResult } from "./devTelemetry.js";
 
 export const DEV_API_KEY = "apa_dev_local";
 export const DEV_DIR = ".airprompter-dev";
@@ -262,8 +269,47 @@ export function loadOrCreateDevKeys(dir: string, target: Target): { keys: DevKey
 }
 
 /** The plane behind `airprompter dev`: the fake control plane with persisted keys and the directory's release. */
-export function devPlane(input: { scope: { organizationId: string; agentId: string; target: Target }; keys: DevKeys; release: DevRelease; overrides?: { applyPolicy?: "auto" | "unlock_required"; leaseSeconds?: number }; generation?: number }): FakeControlPlane {
-  const plane = new FakeControlPlane(input.scope, DEV_API_KEY, input.keys);
+/** How often a runtime may upload to the dev registry: the protocol's floor (`uploadIntervalSeconds` ≥ 10), so a run shows up while you watch. */
+export const DEV_UPLOAD_INTERVAL_SECONDS = 10;
+
+/**
+ * The fake control plane as a long-running local registry (AIR-2626). Once `grantBaseUrl` is set (the listener's own
+ * origin) every heartbeat answers an upload grant pointing at it. With `onUpload` set (the `dev` command sets it), each
+ * object the bucket side accepts is handed to it once and not kept in memory, and what a test plane records for its
+ * assertions (requests, heartbeats, lapsed grants) is trimmed, so a registry left running for days holds no growing
+ * lists. Without it (the Steps and Zapier tests' registry) the plane keeps everything, as the fake does.
+ */
+export class DevControlPlane extends FakeControlPlane {
+  onUpload: ((upload: { key: string; bytes: Buffer }) => void) | null = null;
+
+  override fetch(): FetchLike {
+    const inner = super.fetch();
+    return async (url, init) => {
+      // The grant names the origin the client reached this registry by (its Host header), so a client in a container
+      // that calls it `host.docker.internal` posts there too, not to the listen address. Set before the fake answers
+      // the heartbeat, which it does without yielding, so concurrent requests cannot swap it.
+      if (this.onUpload && this.grantBaseUrl) this.grantBaseUrl = new URL(url).origin;
+      const response = await inner(url, init);
+      if (!this.onUpload) return response;
+      this.requests.length = 0;
+      this.heartbeats.length = 0;
+      const now = this.now();
+      for (let index = this.grants.length - 1; index >= 0; index -= 1) if (Date.parse(this.grants[index]!.expiresAt) <= now) this.grants.splice(index, 1);
+      // Drain every accepted object (not only this request's): two POSTs in flight are each handed over exactly once.
+      while (this.uploads.length > 0) {
+        const key = this.uploads.shift()!;
+        const bytes = this.objects.get(key);
+        this.objects.delete(key);
+        if (bytes) this.onUpload({ key, bytes });
+      }
+      return response;
+    };
+  }
+}
+
+export function devPlane(input: { scope: { organizationId: string; agentId: string; target: Target }; keys: DevKeys; release: DevRelease; overrides?: { applyPolicy?: "auto" | "unlock_required"; leaseSeconds?: number }; generation?: number }): DevControlPlane {
+  const plane = new DevControlPlane(input.scope, DEV_API_KEY, input.keys);
+  plane.uploadIntervalSeconds = DEV_UPLOAD_INTERVAL_SECONDS;
   plane.requireCountersign = input.release.requireCountersign;
   promoteRelease(plane, input.release, input.overrides, input.generation);
   return plane;
@@ -481,11 +527,25 @@ export async function dev(argv: string[], ctx: Context): Promise<number> {
   writeFileSync(counterPath, `${plane.generation}\n`);
 
   const server = await serveOverHttp(plane, { host, port });
+  // Uploads (AIR-2626): every heartbeat answers a grant to this listener; what it takes is ingested under the state dir.
+  const stateDir = join(dir, DEV_DIR);
+  plane.grantBaseUrl = server.baseUrl;
+  plane.onUpload = ({ key, bytes }) => {
+    let result: DevIngestResult;
+    try {
+      result = ingestDevSegment({ key, bytes, scope, stateDir, nowMs: ctx.now() });
+    } catch (error) {
+      log({ event: "upload_failed", key, reason: (error as Error).message });
+      return;
+    }
+    log(devIngestEvent(result));
+  };
   out.field("baseUrl", server.baseUrl, "registry");
   out.field("apiKey", DEV_API_KEY, "agent key (AIRPROMPTER_AGENT_KEY)");
   out.field("root", rootPubPath, "root to pin (--root)");
   out.field("edgePointerUrl", `${server.baseUrl}/edge/${scope.agentId}/${scope.target}/generation.json`, "edge pointer");
   out.field("rootUrl", `${server.baseUrl}/roots/${scope.target}/root.json`, "root url");
+  out.field("telemetry", join(stateDir, "telemetry"), "uploaded runs");
   out.field("generation", plane.generation);
   out.field("slots", release.slots.map((s) => `${s.tag} (${s.model}, ${s.variables.length} vars)`));
   out.field("applyPolicy", overrides.applyPolicy ?? release.options.applyPolicy ?? "auto", "apply policy");

@@ -200,7 +200,7 @@ test("AIR-2406: the Steps core owes its own vectors in every language it ships i
   assert.deepEqual(gaps.filter((g) => g.framework === "steps").map((g) => g.kind).sort(), core);
   // The vectors are language-neutral: plain data in the program, the expectations in the core's error codes.
   for (const { fixture } of loadFixtures().filter((e) => e.folder === "steps")) {
-    for (const step of fixture.agent.steps) assert.ok(["getPrompt", "reportRun", "rolloutEvents", "offline", "online", "advance", "publish", "rootDocument"].includes(step.op), `${fixture.kind}: ${step.op}`);
+    for (const step of fixture.agent.steps) assert.ok(["getPrompt", "reportRun", "rateRun", "rolloutEvents", "offline", "online", "advance", "publish", "rootDocument"].includes(step.op), `${fixture.kind}: ${step.op}`);
     for (const answer of fixture.expect.results.steps) if (answer.error !== undefined) assert.match(answer.error, /^[a-z_]+$/, `${fixture.kind}: a step's error is the core's code, never an exception's text`);
   }
   const { runSteps } = await import("../frameworks/drivers/step-program.mjs");

@@ -15,11 +15,55 @@
  */
 
 import type { Bundle, ZObject } from "zapier-platform-core";
-import type { GetPromptResult, RolloutCursor } from "@airprompter/agent-sdk/frameworks/steps";
+import type { GetPromptResult, RolloutCursor, VariableInfo } from "@airprompter/agent-sdk/frameworks/steps";
 import { clientFor, withClient, zapierError } from "./connection.js";
 
 /** Variable fields are prefixed so a variable called `slot` or `subject` cannot shadow the step's own fields. */
 export const VARIABLE_PREFIX = "var__";
+
+/**
+ * A slot variable as the SDK serves it from protocol 4.5.0: `type` and `choices` are optional, and an SDK before 4.5.0
+ * serves neither, so every field is then a plain text field.
+ */
+export type TypedVariable = VariableInfo & { type?: string; choices?: string[] };
+
+/** The Zapier field type for each variable type (`protocol/variable-values.md`). Email and links stay `string`: the SDK's Get prompt checks them. */
+const ZAPIER_TYPE: Record<string, "string" | "text" | "number" | "integer" | "boolean" | "datetime"> = {
+  text: "string",
+  long_text: "text",
+  number: "number",
+  integer: "integer",
+  boolean: "boolean",
+  date: "datetime",
+  datetime: "datetime",
+  email: "string",
+  url: "string",
+};
+
+const TYPE_HINT: Record<string, string> = {
+  integer: "A whole number.",
+  number: "A number.",
+  boolean: "Yes or no.",
+  date: "A date; sent as YYYY-MM-DD.",
+  datetime: "A date and time.",
+  email: "An email address.",
+  url: "A link starting with https:// or http://.",
+};
+
+/** One Get Prompt input field for a slot variable: its type, its choices as a dropdown, its default as the placeholder. */
+export function variableField(variable: TypedVariable) {
+  const hint = variable.type ? TYPE_HINT[variable.type] : undefined;
+  const base = variable.trust === "end_user" ? "Text from the person this step serves; AirPrompter fences it when rendering." : variable.default !== undefined ? `Optional; \`${variable.default}\` when left empty.` : "A variable of this prompt.";
+  return {
+    key: `${VARIABLE_PREFIX}${variable.name}`,
+    label: variable.name,
+    required: variable.required,
+    type: ZAPIER_TYPE[variable.type ?? "text"] ?? "string",
+    ...(variable.choices && variable.choices.length > 0 ? { choices: variable.choices.map((choice) => ({ value: choice, sample: choice, label: choice })) } : {}),
+    ...(variable.default !== undefined ? { placeholder: variable.default } : {}),
+    helpText: hint ? `${base} ${hint}` : base,
+  };
+}
 
 const flatten = (result: GetPromptResult) => ({
   id: result.runRef,
@@ -68,14 +112,7 @@ export const getPrompt = {
         const slot = String((bundle.inputData as Record<string, unknown>).slot ?? "");
         if (!slot) return [];
         const variables = await withClient(z, bundle, (client) => client.slotVariables(slot));
-        return variables.map((variable) => ({
-          key: `${VARIABLE_PREFIX}${variable.name}`,
-          label: variable.name,
-          required: variable.required,
-          type: "text",
-          ...(variable.default !== undefined ? { placeholder: variable.default } : {}),
-          helpText: variable.trust === "end_user" ? "Text from the person this step serves; AirPrompter fences it when rendering." : variable.default !== undefined ? `Optional; \`${variable.default}\` when left empty.` : "A variable of this prompt.",
-        }));
+        return (variables as TypedVariable[]).map(variableField);
       },
       { key: "subject", label: "Subject", required: false, type: "string", helpText: "Optional. The same subject (a customer or ticket id) always gets the same A/B arm. Leave empty for a random arm on every run, split by the approved weights." },
     ],
@@ -83,6 +120,7 @@ export const getPrompt = {
       const input = bundle.inputData as Record<string, unknown>;
       const variables: Record<string, string> = {};
       for (const [key, value] of Object.entries(input)) {
+        // A number or boolean field arrives typed; Get prompt reads it as text and checks it for the variable's type.
         if (key.startsWith(VARIABLE_PREFIX) && value !== undefined && value !== null) variables[key.slice(VARIABLE_PREFIX.length)] = String(value);
       }
       const subject = typeof input.subject === "string" ? input.subject : input.subject === undefined || input.subject === null ? undefined : String(input.subject);

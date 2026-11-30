@@ -253,7 +253,7 @@
       "./frameworks/langchain": 30000,
       "./frameworks/langgraph": 40000,
       "./frameworks/mastra": 36000,
-      "./frameworks/steps": 100000
+      "./frameworks/steps": 125000
     }
   },
   "publishConfig": {

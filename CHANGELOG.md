@@ -16,6 +16,25 @@ may change a public shape and says so here.
 - **TypeScript:** no twin. LiteLLM is a Python library.
 - Conformance: the LiteLLM fixtures run `instrument` against the real `litellm` 1.111.0 over its OpenAI path on a recorded transport (`client=`), with the openai twins' expectations, plus `streaming-async-py.json`; the callback's stream cases are `streaming-callback-in-run`, `streaming-callback-no-run` and `model-mismatch-callback-stream`, and now read the provider's recorded usage. The driver no longer imports the contract, so the known gap in `conformance/test/frameworks.test.mjs` is gone.
 
+### Typed slot variables in the Steps core, Zapier and n8n (protocol 4.5.0)
+- **Both SDKs speak protocol 4.5.0 and implement `variable_details`.**
+  - `SlotVariable` (and the Python twin) gains optional `type` and `choices`, both in the release digest when present.
+  - The heartbeat lists `variable_details`.
+  - A slot that `requires` it is absent for a 4.4 reader.
+- **Steps core** (`@airprompter/agent-sdk/frameworks/steps`):
+  - `slotVariables()` returns each variable's `type` and `choices` (the base pin's when arms disagree).
+  - `getPrompt()` checks and normalises every given value with `normalizeVariableValue` (`protocol/variable-values.md`) before rendering. A value that reads is normalised, never refused: `"150 "` is `150`, `true` is `yes`, `29/11/2026` is `2026-11-29`. One that cannot be read fails with `invalid_input` and a plain message naming the variable, never repeating the value.
+  - Values are still rendered as text.
+  - `getPrompt`'s `variables` also takes numbers and booleans.
+  - New exports: `normalizeVariableValue`, `VARIABLE_TYPES`, `VariableType`.
+- **Zapier:** Get Prompt's variable fields take their type from the variable (`string`, `text`, `number`, `integer`, `boolean`, `datetime`) and offer its choices as a dropdown.
+  - An untyped variable is now a one-line `string` field (it was `text`).
+  - Takes effect when the app's SDK pin moves to this release.
+- **n8n:** the Variables resource mapper takes each field's type (`string`, `number`, `boolean`, `dateTime`, `url`, or `options` with the choices).
+  - A mapped date, number or boolean reaches the SDK as text (a Luxon date as its ISO text, not JSON with quotes).
+  - Takes effect when the node's SDK pin moves to this release.
+- Size budget `./frameworks/steps` 100 000 → 125 000 bytes (the value reader, ESM and CommonJS).
+
 ### A refused key names the host it was sent to (AIR-2623)
 - **Both SDKs:** a 401 or 403 from the control plane names the `baseUrl` / `base_url` host it came from, never the key or a user:password: `started_without_release` reads "the control plane at api.airprompter.com refused this key for … (HTTP 401) … (check baseUrl)", and `sync_refused` (reason `unauthorized` / `forbidden`) and `heartbeat_refused` (HTTP 401/403) carry a new `host` field. A dev key sent to the default (production) host now says so. Python's `started_without_release` names a 401 and a 403 for the first time; before, it read "the sync ended unavailable". Size budget `.` 295 000 → 296 000 bytes; `agent.ts` line pin → 2597, `agent.py` → 2726.
 

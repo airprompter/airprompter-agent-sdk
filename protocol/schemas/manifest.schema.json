@@ -411,6 +411,33 @@
             "caller",
             "runtime"
           ]
+        },
+        "type": {
+          "description": "4.5.0 (`variable_details`): how a value is asked for and checked; it is always rendered as text. Absent means `text`. A value that can be read is normalised (`variable-values.md`); one that cannot fails the render's caller with a message naming the variable. In the digest input when present. A slot whose variables carry `type` or `choices` lists `variable_details` in its `requires`.",
+          "type": "string",
+          "enum": [
+            "text",
+            "long_text",
+            "number",
+            "integer",
+            "boolean",
+            "date",
+            "datetime",
+            "email",
+            "url"
+          ]
+        },
+        "choices": {
+          "description": "4.5.0 (`variable_details`): the values a caller offers to pick from (a dropdown), in the author's order. Each fits the variable's `type`. A hint to the asking UI; a runtime does not refuse a value outside it. In the digest input when present.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
         }
       },
       "if": {

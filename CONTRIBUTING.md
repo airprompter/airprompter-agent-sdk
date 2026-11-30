@@ -112,7 +112,7 @@ release. The rules are in the header of
   `FRAMEWORK_COMPANIONS`; TypeScript pins are also exact devDependencies.
 - A section in the SDK READMEs (*Use with your framework*).
 - A runnable example in `examples/<framework>-<language>/`, once the adapter
-  is released ([`examples/README.md`](examples/README.md) › Adding an
+  is merged ([`examples/README.md`](examples/README.md) › Adding an
   example).
 - The framework's section in prompt-haven's public `frameworks.mdx`
   (AIR-2239).

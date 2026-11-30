@@ -17,7 +17,7 @@ import { generateX25519KeyPair } from "../packages/sdk/src/core/bundle/hpke.js";
 import { SyncClient } from "../packages/sdk/src/core/control/client.js";
 import { publicJwkOf, trustedRootFromPinnedKey, releaseDigest } from "../packages/sdk/src/core/protocol/trust.js";
 import { pullToDatastore } from "../packages/sdk/src/sync/sync/pullToDatastore.js";
-import { MemoryReleaseDatastore, clearDatastoreRollback, resolveHydration, rollbackDatastore, type ReleaseKey } from "../packages/sdk/src/sync/store/releaseDatastore.js";
+import { MemoryReleaseDatastore, clearDatastoreRollback, resolveHydration, rollbackDatastore, rolloutOf, type ReleaseKey } from "../packages/sdk/src/sync/store/releaseDatastore.js";
 import { FakeControlPlane } from "./helpers/controlPlane.js";
 
 const scope: { organizationId: string; agentId: string; target: "dev" | "staging" | "prod" } = { organizationId: "org_1", agentId: "agt_1", target: "prod" };
@@ -231,4 +231,17 @@ test("a datastore that cannot be read leaves the runtime serving what it holds; 
   assert.equal(again.generation, 1);
   await again.stop();
   rmSync(dir, { recursive: true, force: true });
+});
+
+// AIR-2610: a puller carries releases it cannot read, so the rollout summary takes only what it can read. The same
+// manifest and summary are pinned in sdk-python/tests/test_datastore.py.
+const UNREADABLE_ROLLOUT_MANIFEST = {"payload": {"applyPolicy": "auto", "slots": [{"tag": "support.reply", "kind": "prompt", "artifactId": "art_1", "versionId": "ver_1", "versionOrdinal": 1, "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "byteLength": 1, "model": "m", "variables": []}], "experiments": [{"experimentId": "exp_object_arms", "tag": "support.reply", "subjectKey": "request", "arms": {"control": 5000}}, {"experimentId": "exp_null_arms", "tag": "support.reply", "subjectKey": "request", "arms": null}, {"experimentId": "exp_string_arm", "tag": "support.reply", "subjectKey": "request", "arms": ["control", {"arm": "candidate", "weightBps": 10000}]}, {"experimentId": "exp_bad_ramp", "tag": "support.reply", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 10000}], "ramp": {"step": 1}}, {"experimentId": "exp_ok", "tag": "support.reply", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 9000}, {"arm": "candidate", "weightBps": 1000}], "ramp": [{"notBefore": "2026-09-20T02:00:00Z", "weightBps": [5000, 5000]}]}], "directives": ["junk", null, {"kind": "disable", "scope": "slot", "tag": "support.reply"}, {"kind": "disable", "scope": "arm", "arm": "candidate", "experimentId": "exp_ok"}]}};
+const UNREADABLE_ROLLOUT_SUMMARY = {"applyPolicy":"auto","experiments":[{"experimentId":"exp_ok","tag":"support.reply","arms":[{"arm":"control","weightBps":9000},{"arm":"candidate","weightBps":1000}],"ramp":[{"notBefore":"2026-09-20T02:00:00Z","weightBps":[5000,5000]}]}],"disabled":{"agent":false,"slots":["support.reply"],"arms":[{"arm":"candidate","experimentId":"exp_ok"}]}};
+
+test("rolloutOf leaves out an experiment or directive it cannot read and never throws: the datastore is never stranded on its last row", () => {
+  assert.deepEqual(rolloutOf(UNREADABLE_ROLLOUT_MANIFEST as never), UNREADABLE_ROLLOUT_SUMMARY);
+  assert.deepEqual(rolloutOf({ payload: { ...UNREADABLE_ROLLOUT_MANIFEST.payload, experiments: {}, directives: {} } } as never), { applyPolicy: "auto", experiments: [], disabled: { agent: false, slots: [], arms: [] } });
+  // A whole number written as a float (10000.0) is the integer both languages read: the same row from either puller.
+  const floats = { payload: { ...UNREADABLE_ROLLOUT_MANIFEST.payload, directives: [], experiments: [{ experimentId: "exp_float", tag: "support.reply", subjectKey: "request", arms: [{ arm: "control", weightBps: 10000.0 }], ramp: [{ notBefore: "2026-09-20T02:00:00Z", weightBps: [10000.0] }] }] } };
+  assert.deepEqual(rolloutOf(floats as never).experiments, [{ experimentId: "exp_float", tag: "support.reply", arms: [{ arm: "control", weightBps: 10000 }], ramp: [{ notBefore: "2026-09-20T02:00:00Z", weightBps: [10000] }] }]);
 });

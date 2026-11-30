@@ -1478,6 +1478,8 @@ class AirPrompterAgent:
             def on_root_accepted() -> None:
                 with self._lock:
                     self._root_refusal = None
+                    # AIR-2610: trusted from here on, so the apply decision in this pass (a golden set loading the staged slot) verifies against it.
+                    self._trusted_root = (self._store.state.get("root") if self._store is not None else None) or self._trusted_root
 
             def on_model_unavailable(models: list[str], generation: int) -> None:
                 self._unavailable_models = list(models)

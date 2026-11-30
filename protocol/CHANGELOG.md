@@ -16,6 +16,12 @@ Additive, gated by a capability. A slot variable gains two optional members, and
   - Readers never recompute `releaseDigest`, so a 4.4 reader still verifies the manifest.
 - NEW `vectors/variable-values.json` (83 cases, `tools/gen_variable_value_vectors.py`) is the shared test for the Steps core and the service's run-start check.
 
+Also in 4.5.0, every heartbeat report enum has a reader vector (AIR-2605; vectors only, no schema or capability change):
+
+- `README.md` › Versioning already says a reader takes an unknown report enum value as unknown, never as a refusal. Until now the vectors pinned that only for `refusal` and `applyState`, and the hosted reader refused a later `instanceClass`, `host.os`, `syncMode`, `storageProtection` or `applyPolicy` value, which costs the host its grant.
+- `vectors/heartbeat-readers.json` gains six cases, one per field (`applyPolicy.effective` and `applyPolicy.source` apart), each failing the writer schema and accepted by a reader.
+- A case may now carry `reads`: what the reader holds afterwards, by dotted path into the request (`"host.os": "unknown"`), with a known sibling read as itself. The six new cases, `a new refusal` and `a later applyState` carry it. A runner that only checks `reader` and `writerSchema` is unchanged.
+
 ## 4.4.0 · Signed per-slot variant rules by segment tags (AIR-2223)
 
 Additive, gated by a capability. A slot may carry ordered rules that serve another approved version of the same slot to runs whose tags match, sealed into the signed release and evaluated in the customer's process (`audiences.md` › Variant rules). Tag values never reach AirPrompter.

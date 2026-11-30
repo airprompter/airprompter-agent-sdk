@@ -217,7 +217,8 @@ def resolve_hydration(datastore: ReleaseDatastore, key: ReleaseKey) -> Hydration
     if newest_row is None:
         return HydrationPlan(row=None, newest=0, **_read_disables(datastore, [key, key.global_key()] if regional else [key]))
     edge = _edge_or_none(datastore, rows_key)
-    shared = _read_disables(datastore, [rows_key])
+    # A region serving the global rows reads its own record too: its puller may have refused before writing any row.
+    shared = _read_disables(datastore, [key, rows_key] if regional and rows_from == "global" else [rows_key])
     control, scope = datastore.control(key), ("region" if regional else "global")
     if control is None and regional:
         control, scope = datastore.control(key.global_key()), "global"

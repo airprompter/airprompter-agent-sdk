@@ -233,7 +233,8 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
   }
   if (!newestRow) return { row: null, newest: 0, control: null, rowsFrom: null, ...(await readDisables(datastore, regional ? [key, globalKeyOf(key)] : [key])) };
   const edge = await datastore.edge(rowsKey).catch(() => null);
-  const shared = await readDisables(datastore, [rowsKey]);
+  // A region serving the global rows reads its own record too: its puller may have refused before writing any row.
+  const shared = await readDisables(datastore, rowsFrom === "global" && regional ? [key, rowsKey] : [rowsKey]);
   let control: HydrationPlan["control"] = null;
   const own = await datastore.control(key);
   if (own) control = { ...own, scope: regional ? "region" : "global" };
@@ -249,8 +250,8 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
 }
 
 /**
- * AIR-2632: the newest disables record under `keys` (the rows' own key; with no rows, the region's and the global
- * one). A record that cannot be read never blocks the rows: it is reported, and the runtime's own floor holds.
+ * AIR-2632: the newest disables record under `keys` (the rows' own key; a region without rows of its own, its own and
+ * the global one). A record that cannot be read never blocks the rows: it is reported, and the runtime's own floor holds.
  */
 async function readDisables(datastore: ReleaseDatastore, keys: ReleaseKey[]): Promise<Pick<HydrationPlan, "disables" | "disablesUnreadable">> {
   if (!datastore.disables) return { disables: null };

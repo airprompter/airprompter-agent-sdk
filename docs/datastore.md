@@ -119,7 +119,9 @@ store. Without `pollSeconds` the host reads the datastore again on its
 own (5 seconds, doubling to 5 minutes) until it answers. To refuse to
 start instead when the first read fails (`disables.json` included), opt
 in with `datastore: { requireAtBoot: true }` (`require_at_boot=True`):
-`start()` throws `AgentStartError` with code `datastore_unavailable`.
+`start()` throws `AgentStartError` with code `datastore_unavailable`. A
+`disables.json` written in a newer format than this SDK reads counts as
+unreadable there too: update the SDK.
 
 ### A disable reaches the whole fleet
 
@@ -142,7 +144,9 @@ verify; the release in hand keeps serving), `datastore_disables_unreadable`
 
 A newer refused generation with disables replaces the record, as a newer
 refused release replaces the last one on a host (`protocol/trust-chain.md`
-rule 6); a refused generation with no disable is not written. Anyone who
+rule 6); a refused generation with no disable is not written, so a host that saw
+that generation itself has lifted the older disable while a host that
+only reads the datastore keeps it until it stages a release. Anyone who
 can write to the datastore can delete `disables.json`; only a host's own
 `store.json` keeps the disable then.
 

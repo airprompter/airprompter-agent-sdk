@@ -10,6 +10,10 @@ when Zapier should retry the step later. `frameworkVersion` is the
 the app pins. `../../../test/frameworks.test.mjs` holds both to the app's
 package files.
 
-On 1.0.0-rc.5, the passthrough case's empty required variable still writes an
-error run row. The core no longer does (AIR-2559). When the app moves past
-rc.5, re-record: that case's `rows` becomes `[]`.
+Recorded on 1.0.0-rc.6. The passthrough case's empty required variable writes
+no row (AIR-2559; on rc.5 it wrote an error run row), and a root that does not
+verify is refused (`AppError refused`), not a `ThrottledError` (AIR-2565).
+`feedback-rate-run-ts.json` is the app's Rate Run (AIR-2318) in the minute
+Report Run counted: this driver reads the wall clock, so the later minute is
+held by
+[`../steps/feedback-rate-run-later-ts.json`](../steps/feedback-rate-run-later-ts.json).

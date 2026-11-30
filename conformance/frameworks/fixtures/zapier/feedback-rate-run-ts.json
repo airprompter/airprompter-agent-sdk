@@ -1,0 +1,128 @@
+{
+  "framework": "zapier",
+  "language": "ts",
+  "frameworkVersion": "19.3.0",
+  "packages": {
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
+  },
+  "kind": "feedback",
+  "note": "AIR-2318, Rate Run (from SDK 1.0.0-rc.6): a person gives the run a thumbs down after Report Run counted it. It files a feedback-only row (count 0) on the run's own minute, so the run still counts once; a reference with its MAC altered, and a Rate Run with no thumbs, are refused and write nothing. Zapier's driver reads the wall clock, so the rating lands in the same minute; steps/feedback-rate-run-later-ts.json holds the later minute. Run as the Zapier app's steps (app tester), errors in Zapier's terms: an app error with its code, ThrottledError for one Zapier retries later.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer the {{team}} queue for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "steps": [
+      {
+        "op": "getPrompt",
+        "as": "a",
+        "slot": "support.reply",
+        "variables": {
+          "team": "billing"
+        }
+      },
+      {
+        "op": "reportRun",
+        "run": "a",
+        "inputTokens": 40,
+        "outputTokens": 8
+      },
+      {
+        "op": "rateRun",
+        "run": "a",
+        "thumbs": "down"
+      },
+      {
+        "op": "rateRun",
+        "forged": "a",
+        "thumbs": "up"
+      },
+      {
+        "op": "rateRun",
+        "run": "a"
+      }
+    ]
+  },
+  "input": {},
+  "recorded": {
+    "turns": [
+      {
+        "content": "unused: the model runs in the platform's own AI step"
+      }
+    ]
+  },
+  "expect": {
+    "calls": [],
+    "runRef": {
+      "count": 1,
+      "entries": 1
+    },
+    "results": {
+      "steps": [
+        {
+          "prompt": "You answer the billing queue for Acme.",
+          "model": "gpt-5",
+          "versionId": "ver_a",
+          "arm": "none",
+          "servedFrom": "network",
+          "inference": {}
+        },
+        {
+          "reported": true
+        },
+        {
+          "rated": true
+        },
+        {
+          "error": "AppError invalid_input"
+        },
+        {
+          "error": "AppError invalid_input"
+        }
+      ]
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "arm": "none",
+        "status": "ok",
+        "usageSource": "reported",
+        "count": 1,
+        "agentRun": 1,
+        "tokens": {
+          "input": 40,
+          "output": 8
+        }
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "arm": "none",
+        "status": "ok",
+        "count": 0,
+        "agentRun": 0,
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 0,
+            "sumSq": 0
+          }
+        }
+      }
+    ]
+  }
+}

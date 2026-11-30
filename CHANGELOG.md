@@ -10,12 +10,19 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Zapier: the app moves to SDK 1.0.0-rc.6 and gains Rate Run (AIR-2392, AIR-2318)
+- **`@airprompter/zapier` pins `@airprompter/agent-sdk` 1.0.0-rc.6** (was rc.5), from npm. It already needed Node.js 22 or later.
+- **Get Prompt with a required variable left empty writes no run row** (AIR-2559, from the Steps core). It still fails the step, now with "Slot <slot> needs the required variable <name>." `test/zapier.test.ts` checks that nothing reaches the bucket, and fails on rc.5.
+- **A root that does not verify is refused, not retryable** (AIR-2565): the step stops with an app error (`refused`) instead of a `ThrottledError` Zapier would retry.
+- **New Rate Run action** (`rate_run`): a thumbs up or down for a run Report Run already counted, with the same Run Reference and a required Up or Down. It files a feedback-only row on the run's minute with no second count; a forged reference and a missing thumbs are refused. Get Prompt's typed variable fields (protocol 4.5.0) take effect with this pin.
+- **Conformance:** the Zapier fixtures are re-recorded on rc.6 (`passthrough-reasons-ts.json`'s `rows` are `[]`; `root-pin-prod-ts.json`'s `AppError refused`), and `zapier/feedback-rate-run-ts.json` drives Rate Run through the app (`drivers/zapier.mjs` gains `rateRun`). Not pushed to Zapier.
+
 ### n8n: the node moves to SDK 1.0.0-rc.6 and gains Rate Run (AIR-2393, AIR-2318)
 - **`n8n-nodes-airprompter` pins `@airprompter/agent-sdk` 1.0.0-rc.6** (was rc.5), from npm, and needs Node.js 22 or later, as the SDK does.
 - **Get Prompt with a required variable left empty writes no run row** (AIR-2559, from the Steps core). It still fails the step, now with "Slot <slot> needs the required variable <name>." `test/n8n/nodes.test.ts` checks that nothing reaches the bucket, and fails on rc.5.
 - **A root that does not verify is refused, not retryable** (AIR-2565): the node error no longer says AirPrompter could not be reached.
 - **New Rate Run operation:** a thumbs up or down for a run Report Run already counted, with the same Run Reference. It files a feedback-only row on the run's minute with no second count; a forged reference and a missing thumbs are refused. The node's typed Variables fields (protocol 4.5.0) take effect with this pin.
-- **Conformance:** the n8n fixtures are re-recorded on rc.6 (`passthrough-reasons-ts.json`'s `rows` are `[]`; `root-pin-prod-ts.json`'s refusal), and `n8n/feedback-rate-run-ts.json` drives Rate Run through the node (`drivers/n8n.mjs` gains `rateRun`). Zapier still pins rc.5.
+- **Conformance:** the n8n fixtures are re-recorded on rc.6 (`passthrough-reasons-ts.json`'s `rows` are `[]`; `root-pin-prod-ts.json`'s refusal), and `n8n/feedback-rate-run-ts.json` drives Rate Run through the node (`drivers/n8n.mjs` gains `rateRun`).
 
 ## 1.0.0-rc.6 — 2026-11-30 (protocol 4.5.0)
 

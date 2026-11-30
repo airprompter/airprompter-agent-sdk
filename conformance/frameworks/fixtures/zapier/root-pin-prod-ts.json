@@ -3,10 +3,10 @@
   "language": "ts",
   "frameworkVersion": "19.3.0",
   "packages": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5"
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
   },
   "kind": "root-pin",
-  "note": "With no root passed in, the client verifies against the Production root this build pins, reading the root document from its root URL (<baseUrl>/roots/prod/root.json): the harness's own root does not chain to it, so nothing is served or stored. With the harness's root passed in, the same URL is read and the step serves. Run as the Zapier app's steps (app tester), errors in Zapier's terms: an app error with its code, ThrottledError for one Zapier retries later.",
+  "note": "With no root passed in, the client verifies against the Production root this build pins, reading the root document from its root URL (<baseUrl>/roots/prod/root.json): the harness's own root does not chain to it, so nothing is served or stored. With the harness's root passed in, the same URL is read and the step serves. Run as the Zapier app's steps (app tester), errors in Zapier's terms: an app error with its code, ThrottledError for one Zapier retries later. Since SDK 1.0.0-rc.6 a root that does not verify is refused, not unreachable, so the step stops with an app error instead of a ThrottledError that Zapier would retry (AIR-2565).",
   "release": {
     "slots": [
       {
@@ -61,7 +61,7 @@
     "results": {
       "steps": [
         {
-          "error": "ThrottledError"
+          "error": "AppError refused"
         },
         {
           "prompt": "You answer the billing queue for Acme.",

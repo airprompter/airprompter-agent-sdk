@@ -11,7 +11,8 @@
  * - retryable (AirPrompter unreachable with nothing usable stored, a report not delivered, a lapsed lease, storage
  *   down) → `ThrottledError` with a delay, so Zapier runs the step again later instead of dropping it;
  * - everything else (a slot that is not in the release, a missing variable, a disabled slot, a tampered copy with
- *   AirPrompter answering) → `z.errors.Error` with the code: the step fails with a sentence that says what to fix.
+ *   AirPrompter answering, and since SDK 1.0.0-rc.6 a root that does not verify, `refused`, AIR-2565) →
+ *   `z.errors.Error` with the code: the step fails with a sentence that says what to fix, and Zapier does not retry it.
  *
  * @example
  * ```ts

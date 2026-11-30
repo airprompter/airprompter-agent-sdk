@@ -227,6 +227,22 @@ def test_a_sticky_fallback_records_no_call_the_pinned_model_never_sent(fx):
     assert sorted(row["modelCalls"] for row in rows(fx, ap)) == [0, 1], "the second run sent nothing on the pinned model"
 
 
+def test_a_model_another_capability_wraps_after_it_is_still_measured(fx):
+    from pydantic_ai.capabilities import AbstractCapability
+    from pydantic_ai.models.wrapper import WrapperModel
+
+    class Wrapping(AbstractCapability[Any]):  # listed after AirPrompter: Pydantic AI asks it to wrap first
+        def get_wrapper_model(self, model: Any) -> Any:
+            return WrapperModel(model)
+
+    ap = promoted(fx)
+    script = Script([{"content": "hi", "input": 30, "output": 5}])
+    Agent(script.model(), capabilities=[AirPrompter(ap, slots=TAG), Wrapping()]).run_sync("hi")
+    assert script.texts() == [(TEXT, [])]
+    [row] = rows(fx, ap)
+    assert (row["modelCalls"], row["tokens"]["input"]) == (1, 30)
+
+
 def test_a_system_prompt_reinjected_per_run_still_never_reaches_the_model(fx):
     from pydantic_ai.capabilities import ReinjectSystemPrompt
 

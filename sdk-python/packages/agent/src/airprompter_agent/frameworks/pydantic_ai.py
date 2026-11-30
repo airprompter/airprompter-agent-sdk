@@ -54,9 +54,8 @@ _Step = namedtuple("_Step", "slot placed model name ours dropped swapped written
 
 
 def _read(response: Any) -> dict:  # usage, finish reason, a text turn's text (read once for checks, never kept); None: no usage
-    usage, shaped = getattr(response, "usage", None), {"stop_reason": getattr(response, "finish_reason", None)}
-    if usage is not None:
-        shaped["usage"] = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens, "input_tokens_details": {"cached_tokens": usage.cache_read_tokens}}
+    usage = getattr(response, "usage", None)
+    shaped = {"stop_reason": getattr(response, "finish_reason", None), **({"usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens, "input_tokens_details": {"cached_tokens": usage.cache_read_tokens}}} if usage is not None else {})}
     if response is not None and not any(isinstance(part, ToolCallPart) for part in response.parts):
         shaped["content"] = [{"text": text} for text in [getattr(response, "text", None)] if isinstance(text, str)]
     return shaped
@@ -186,14 +185,11 @@ class AirPrompter(AbstractCapability[Any]):
             return request_context
         name = getattr(getattr(ctx, "agent", None), "name", None)
         try:
-            slot = run.slot_for(self._slots, name)
-            if slot is None:
-                return request_context
             if self._input is not None and (tags := (await self._input_of(ctx)).tags):  # late tags; pinned slots stay
                 run.set_tags(tags)
-            placed = await run.place_async(slot)  # every variable source, a coroutine one awaited, under run_sync too
-            if placed.kind != "approved":
-                return request_context  # a passthrough: the request goes out untouched
+            # place_async: every variable source, a coroutine one awaited, under run_sync too. A passthrough goes out untouched.
+            if (slot := run.slot_for(self._slots, name)) is None or (placed := await run.place_async(slot)).kind != "approved":
+                return request_context
             pinned = slot
             model = self._model(run, slot, placed, request_context.model)
             return request_context if model is None else self._placed(request_context, _Step(slot, placed, model, name, None, (), {}, {}))
@@ -263,7 +259,10 @@ class AirPrompter(AbstractCapability[Any]):
                                    messages=[step.swapped[id(m)][1] if id(m) in step.swapped and step.swapped[id(m)][0] is m else m for m in request_context.messages])
 
     def get_wrapper_model(self, model: Any) -> Any:  # after every prepare hook: the model that really sends this attempt
-        if self._step is None or self._run is None or model is not self._step.model:
+        inner = model  # a capability listed after this one may have wrapped it already: ours goes outside, measuring it all
+        while self._step is not None and inner is not self._step.model and isinstance(inner, WrapperModel):
+            inner = inner.wrapped
+        if self._step is None or self._run is None or inner is not self._step.model:
             return None
         (wrapper := _Measured(model))._owner = self
         return wrapper

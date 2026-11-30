@@ -44,13 +44,15 @@ export type SlotName = "A" | "B";
  * S8: store.json is a cross-package contract (`protocol/store-format.md`) — the daemon binary writes it, the application's
  * SDK reads it, and they deploy on different days. A reader at format N accepts N and N-1, writes N, migrates an N-1 file
  * forward on its first write, and refuses N+1 with `store_newer` naming the writer. Format 2 adds the writer and the S4 pin.
+ * Format 3 (AIR-2610) adds `refusedDisables`, and a writer writes it only while the file holds one: every other write
+ * stays format 2, so a format-2 reader (an SDK or CLI rolled back) still opens a store that holds no such record.
  */
-export const STORE_FORMAT_VERSION = 2 as const;
-export const STORE_FORMATS_READ: ReadonlySet<number> = new Set([1, 2]);
+export const STORE_FORMAT_VERSION = 3 as const;
+export const STORE_FORMATS_READ: ReadonlySet<number> = new Set([1, 2, 3]);
 
 export interface StoreFile {
-  /** The format (S8): 1 or 2 on disk, 2 once this runtime has written. */
-  version: 1 | 2;
+  /** The format (S8): 1, 2 or 3 on disk; once this runtime has written, 3 while `refusedDisables` is held, else 2. */
+  version: 1 | 2 | 3;
   /** Format 2: the package that last wrote the file, so a reader that meets a newer format can name what wrote it. */
   writer?: { name: string; version: string };
   agentId: string;
@@ -77,7 +79,21 @@ export interface StoreFile {
    * and is recorded as such. Absent until the first manifest verifies.
    */
   applyPolicyPin?: ApplyPolicyPin;
+  /**
+   * Format 3 (AIR-2610): the signed manifest of the newest generation this host verified and has not activated — refused,
+   * held back, not yet staged, or staged and waiting for its unlock — whose `disable` directives stand on top of the
+   * active release. Kept as signed so a restart re-verifies it against the trusted root before its disables apply
+   * again; only its disables ever apply from here (never a lift). Absent when nothing newer carries a disable.
+   */
+  refusedDisables?: RefusedDisables;
   updatedAt: string;
+}
+
+/** Format 3: a verified, not-activated manifest whose disables stand across a restart (re-verified at boot). */
+export interface RefusedDisables {
+  /** The manifest as signed (envelope and signatures), never rewritten; its generation is `manifest.payload.generation`. */
+  manifest: Manifest;
+  recordedAt: string;
 }
 
 /** S4: what store.json says about the apply policy — the value, who set it, and when. */
@@ -202,7 +218,7 @@ export class SlotStore {
         throw new StoreError("kek_unavailable", `the key provider could not wrap the store key: ${(error as Error).message}`);
       }
       const file: StoreFile = {
-        version: STORE_FORMAT_VERSION,
+        version: 2,
         writer: input.hooks?.writer ?? DEFAULT_WRITER,
         agentId: input.agentId,
         target: input.target,
@@ -227,7 +243,7 @@ export class SlotStore {
     if (typeof file.version === "number" && Number.isInteger(file.version) && file.version > STORE_FORMAT_VERSION) {
       // N+1: written by something newer than this reader. Never guessed at; the writer is named so the operator knows what to update.
       const writer = file.writer && typeof file.writer === "object" ? `${file.writer.name} ${file.writer.version}` : "an unknown writer";
-      throw new StoreError("store_newer", `store.json is format ${file.version}, written by ${writer}; this runtime reads formats ${[...STORE_FORMATS_READ].join(" and ")} — update it, or roll the writer back before its next write`, writer);
+      throw new StoreError("store_newer", `store.json is format ${file.version}, written by ${writer}; this runtime reads formats ${[...STORE_FORMATS_READ].join(", ")} — update it, or roll the writer back before its next write`, writer);
     }
     if (!STORE_FORMATS_READ.has(file.version) || file.agentId !== input.agentId || file.target !== input.target) {
       throw new StoreError("store_corrupt", "store.json belongs to another agent or target");
@@ -269,6 +285,21 @@ export class SlotStore {
   /** Persist a newly accepted root document (the caller verified it). */
   acceptRoot(root: RootMetadata): void {
     this.write({ ...this.file, root });
+  }
+
+  /**
+   * AIR-2610: keep a verified, not-activated manifest whose disables stand (format 3), so a restart during an outage
+   * keeps them. The caller verified it; every reader re-verifies it before its disables apply again.
+   */
+  recordRefusedDisables(manifest: Manifest): void {
+    this.write({ ...this.file, refusedDisables: { manifest, recordedAt: new Date().toISOString() } });
+  }
+
+  /** AIR-2610: drop the record (superseded by an activation, replaced by a newer manifest without disables, or rejected at boot). */
+  clearRefusedDisables(): void {
+    if (this.file.refusedDisables === undefined) return;
+    const { refusedDisables: _cleared, ...rest } = this.file;
+    this.write(rest as StoreFile);
   }
 
   /** S4: record the apply policy this host holds (the caller decided it may change — see `AirPrompterAgent.takeApplyPolicy`). */
@@ -433,9 +464,13 @@ export class SlotStore {
     }
   }
 
-  /** S8: what this reader would write — an N-1 file migrates forward here, on the first write, never on open (the rollback window). */
+  /**
+   * S8: what this reader would write — an older file migrates forward here, on the first write, never on open (the
+   * rollback window). Format 3 only while the file holds `refusedDisables`; format 2 otherwise, so a format-2 reader
+   * keeps reading every store that has nothing only format 3 can say.
+   */
   private write(next: StoreFile): void {
-    const file: StoreFile = { ...next, version: STORE_FORMAT_VERSION, writer: this.hooks?.writer ?? DEFAULT_WRITER, updatedAt: new Date().toISOString() };
+    const file: StoreFile = { ...next, version: next.refusedDisables !== undefined ? 3 : 2, writer: this.hooks?.writer ?? DEFAULT_WRITER, updatedAt: new Date().toISOString() };
     replaceFileAtomically(this.fs, join(this.dir, "store.json"), Buffer.from(JSON.stringify(file, null, 2), "utf8"), this.hooks);
     this.file = file;
   }

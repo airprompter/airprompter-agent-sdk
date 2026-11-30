@@ -234,9 +234,22 @@ host runs under is the host's, recorded in `store.json`
    whole manifest (M13, `directive_unknown`) — a runtime never obeys a
    manifest by halves. A manifest refused for naming a capability does
    deliver its disables (M8b).
+6. **A disable lands on a verified envelope; a lift waits for the stage**
+   (AIR-2610, owner ruling 2026-11-30). A manifest whose signature, scope
+   and generation verify contributes its `disable` directives at once, on
+   top of the active release's own, on a sync pass, a bundle or a datastore
+   read, whatever the pass decides next. Every other directive of it, a
+   lift (a disable the active release has and it does not) included, takes
+   effect only once its release is staged in this store. A release refused
+   (a capability, a payload missing or not matching, a required model, the
+   store refusing the stage), held back, or not yet staged contributes
+   disables only, and the next pass that stages it applies the lift. The
+   release in hand keeps serving throughout. A runtime may keep those
+   disables across a restart (`store-format.md` › Format 3).
 
 Vectors: `sdk-typescript/test/policy.test.ts`, `sdk-python/tests/test_policy.py`,
-`cli/test/cli.test.ts` "S4", and
+`cli/test/cli.test.ts` "S4", `sdk-typescript/test/refusedDisables.test.ts` and
+`sdk-python/tests/test_refused_disables.py` (rule 6), and
 `vectors/manifest-verify.json` "a directive of a kind the runtime does not
 honour".
 

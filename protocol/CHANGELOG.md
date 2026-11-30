@@ -1,5 +1,13 @@
 # Protocol changelog
 
+## Unreleased · store.json format 3, and a lift waits for its release to be staged (AIR-2610)
+
+No wire change: no manifest, heartbeat, row or datastore record moved, so `VERSION` stays.
+
+- `store-format.md`, `schemas/store.schema.json`: **format 3** adds `refusedDisables` `{ manifest, recordedAt }`, the signed manifest of the newest generation a host verified and has not activated whose disables stand. A restart re-verifies its envelope against the trusted root before the disables apply again; a record that fails is dropped and logged, and the release in hand serves. Readers accept formats 1, 2 and 3 and refuse 4 with `store_newer`. A writer writes format 3 only while the file holds the record, format 2 otherwise, so a rolled-back format-2 reader still opens every store without one. Readers ship first: the SDKs record only with `persistRefusedDisables` / `persist_refused_disables` until a later release turns it on.
+- Examples: `examples/store.v3.json`; refused `store.v3-without-record.json`, `store.v3-unsigned-record.json`, `store.v2-with-record.json`; `store.newer-format.json` is now format 4.
+- `trust-chain.md` › The apply policy is the customer's, rule 6 (owner ruling 2026-11-30): a verified envelope contributes its disables at once; a lift takes effect only once its release is staged. A refused, held-back or unstaged release, or a sync pass with a payload missing, contributes disables only; the next pass that stages it applies the lift. `capabilities.md` says the same for a manifest refused for a capability. Before, a sync pass and a bundle took every directive of a verified envelope before the stage, so a lift landed from a release the host never staged.
+
 ## 4.5.0 · A slot variable says what kind of value it takes (variable details)
 
 Additive, gated by a capability. A slot variable gains two optional members, and readers that know them check a value before rendering.

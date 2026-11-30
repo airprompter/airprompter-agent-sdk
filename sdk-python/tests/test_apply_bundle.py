@@ -180,9 +180,9 @@ def test_compromised_store_cannot_poison_a_runtime():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def test_bundle_refused_at_stage_keeps_its_verified_directives_and_stages_nothing():
-    """AIR-2610: a bundle refused at store.stage keeps the directives of its verified manifest, as a sync pass does from
-    the verified envelope on, and stages nothing. The twin of the TypeScript test in applyBundle.test.ts."""
+def test_bundle_refused_at_stage_keeps_its_disables_not_its_lift_and_stages_nothing():
+    """AIR-2610: a bundle refused at store.stage keeps its disables and not its lift (owner ruling a1), and stages
+    nothing. The twin of the TypeScript test in applyBundle.test.ts."""
     plane = FakeControlPlane(SCOPE)
     slot = plane.slot(tag="support.reply", text="v1", version_id="ver_1")
     plane.promote([slot], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T11:00:00Z"}])
@@ -208,9 +208,9 @@ def test_bundle_refused_at_stage_keeps_its_verified_directives_and_stages_nothin
         assert any(e.get("event") == "applied_bundle_unusable" for e in events), events
         assert ap.generation == 1
         assert (ap._store.state.get("staged"), ap._store.state["generation"]) == (None, 1)
-        # Pinned as the implementation behaves, not as protocol text (which says nothing about a lift); AIR-2610 asks the
-        # owner whether a lift should wait until its release is staged.
-        assert ap.status().disabled["slots"] == []
+        # Owner ruling a1 (2026-11-30): a lift takes effect only once its release is staged. This one never was.
+        assert ap.status().disabled["slots"] == ["support.reply"]
+        assert not any(e.get("event") == "disable_lifted" for e in events), events
         ap.stop()
     finally:
         shutil.rmtree(d, ignore_errors=True)

@@ -10,6 +10,10 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### `airprompter import-telemetry` sends a complete heartbeat (AIR-2609)
+- **CLI only, a fix:** the heartbeat `import-telemetry` sends for each offline instance now carries every key `heartbeat.schema.json` `$defs/request` requires. It lacked `heartbeatIntervalSeconds`, `catalog.variables`, `unlockRequestsSeen`, `disabled` and `applyPolicy`, so the platform refused it and nothing was imported. It reports a 3600 s cadence (an imported instance has none of its own), no unlock request seen, nothing disabled and an empty catalog.
+- `export-telemetry` writes the store's pinned `applyPolicy` (`effective`, `source` `pinned` or `operator`) and its `storageProtection` into the `.aptelemetry` file, and the import reports them. A file written before this, or by a host whose store the CLI could not open, reports `auto` from `manifest` and `custom`, where the import used to claim `file_key`. A value outside the protocol's enums falls back the same way.
+
 ### A refused key names the host it was sent to (AIR-2623)
 - **Both SDKs:** a 401 or 403 from the control plane names the `baseUrl` / `base_url` host it came from, never the key or a user:password: `started_without_release` reads "the control plane at api.airprompter.com refused this key for … (HTTP 401) … (check baseUrl)", and `sync_refused` (reason `unauthorized` / `forbidden`) and `heartbeat_refused` (HTTP 401/403) carry a new `host` field. A dev key sent to the default (production) host now says so. Python's `started_without_release` names a 401 and a 403 for the first time; before, it read "the sync ended unavailable". Size budget `.` 295 000 → 296 000 bytes; `agent.ts` line pin → 2597, `agent.py` → 2726.
 

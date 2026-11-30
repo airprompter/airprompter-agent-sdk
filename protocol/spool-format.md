@@ -339,7 +339,9 @@ A host that never calls home carries its telemetry out as one document,
 {
   "kind": "airprompter-telemetry-export", "v": 1, "protocol": "0.2.5",
   "organizationId": "org_…", "agentId": "agt_…", "target": "prod",
-  "exportedAt": "2026-09-12T14:08:10.000Z", "generation": 12, "cli": "0.1.0",
+  "exportedAt": "2026-09-12T14:08:10.000Z", "generation": 12,
+  "applyPolicy": { "effective": "unlock_required", "source": "operator" }, "storageProtection": "file_key",
+  "cli": "0.1.0",
   "segments": [
     { "name": "seg-i-offlineAAAAAAA-29817383-0.ndjson", "instanceId": "i-offlineAAAAAAA", "bytes": "<base64url of the segment, verbatim>" }
   ]
@@ -351,7 +353,12 @@ the segment file's own, so the ingest processor sees exactly what the
 daemon would have posted. `import-telemetry` on a connected host
 heartbeats once per `instanceId` the file names (as that instance,
 `syncMode: "offline"`, `generation.active` = the exported generation,
-`spool.depthSegments` = that instance's segments in the file), takes the
+`spool.depthSegments` = that instance's segments in the file, and every
+other key `heartbeat.schema.json` `$defs/request` requires:
+`heartbeatIntervalSeconds: 3600`, no unlock request seen, nothing disabled,
+an empty catalog, and the exported store's `applyPolicy` and
+`storageProtection`; a file without them reports `auto` from `manifest`
+and `custom`), takes the
 grant to that instance's prefix and PUTs each segment under its own name.
 S3 PUT is idempotent by key, so importing a file twice leaves the same
 objects. The exporting host moves packed segments to

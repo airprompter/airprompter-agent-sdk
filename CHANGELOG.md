@@ -17,6 +17,9 @@ may change a public shape and says so here.
 - **`onDirectives` (sync loop, `/sync`)** is called twice for a manifest that gets staged: with `{ reduceOnly: true, pending: true, manifest }` when its envelope verifies, and without options once it is staged. Python's `on_directives` takes the same keywords. A caller that honoured `reduceOnly` already gets disables-only for an unstaged release.
 - Size budget for `.` 297 000 → 307 000 bytes; `agent.ts` and `agent.py` line pins move with the change.
 
+### `HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are back in `@airprompter/agent-sdk/core` (AIR-2630)
+- **`HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are exported from `/core` again**, as in rc.5 and as the TypeScript README says. rc.6's curated `/core` entry (AIR-2313) left them out by mistake, so `import { HOSTED_ROOTS } from "@airprompter/agent-sdk/core"` failed and only the Steps subpath, which is outside the 1.0 promise, had them. Python's `airprompter_agent.core` exported `HOSTED_ROOTS` and `hosted_environment_of_root` but kept them outside `__all__`, though its README names `HOSTED_ROOTS` there; both are now in `__all__`, so the two SDKs promise the same names. `test/publicSurface.test.ts` and `tests/test_package_shape.py` pin them, and the TypeScript README test imports `HOSTED_ROOTS` from the promised entry, not the layer's barrel.
+
 ### Zapier: the app moves to SDK 1.0.0-rc.6 and gains Rate Run (AIR-2392, AIR-2318)
 - **`@airprompter/zapier` pins `@airprompter/agent-sdk` 1.0.0-rc.6** (was rc.5), from npm. It already needed Node.js 22 or later.
 - **Get Prompt with a required variable left empty writes no run row** (AIR-2559, from the Steps core). It still fails the step, now with "Slot <slot> needs the required variable <name>." `test/zapier.test.ts` checks that nothing reaches the bucket, and fails on rc.5.

@@ -401,6 +401,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
     ],
     types: [
       "AiSdkMiddleware",
+      "AiSdkMiddlewareFor",
       "AiSdkMiddlewareOptions",
       "LanguageModelLike",
     ],

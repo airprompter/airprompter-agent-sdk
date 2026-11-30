@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { openai } from "@ai-sdk/openai";
 import { AirPrompterAgent } from "@airprompter/agent-sdk";
 import { airprompterMiddleware } from "@airprompter/agent-sdk/frameworks/ai-sdk";
-import { generateText, stepCountIs, tool, wrapLanguageModel, type LanguageModelMiddleware } from "ai";
+import { generateText, stepCountIs, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
 
 const registry = process.env.AIRPROMPTER_BASE_URL ?? "http://127.0.0.1:4180";
@@ -45,8 +45,7 @@ const lookupOrder = tool({
 });
 
 // The one line that adds AirPrompter. Name the model the release pins: the middleware declines a call to another.
-// The middleware is typed without the `ai` package, so `ai` 7's own type names it.
-const model = wrapLanguageModel({ model: openai("gpt-5-mini"), middleware: airprompterMiddleware(ap, { slot: "support.reply" }) as LanguageModelMiddleware });
+const model = wrapLanguageModel({ model: openai("gpt-5-mini"), middleware: airprompterMiddleware(ap, { slot: "support.reply" }) });
 
 const { text } = await ap.run({ subject: "customer-42" }, () => // your user's id: each user stays on one version
   generateText({

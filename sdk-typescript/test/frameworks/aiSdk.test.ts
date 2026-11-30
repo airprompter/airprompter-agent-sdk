@@ -41,7 +41,7 @@ function mock(modelId = "gpt-5") {
   return { model, calls };
 }
 
-const wrap = (inner: ReturnType<typeof mock>["model"], middleware: AiSdkMiddleware) => wrapLanguageModel({ model: inner, middleware: middleware as never });
+const wrap = (inner: ReturnType<typeof mock>["model"], middleware: AiSdkMiddleware) => wrapLanguageModel({ model: inner, middleware });
 
 test("ai hands wrapGenerate and the model the exact object transformParams returned", async () => {
   const { ap, rows } = await startAgent(slots);

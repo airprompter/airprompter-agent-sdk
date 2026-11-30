@@ -10,6 +10,9 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Zapier and n8n examples (AIR-2316)
+- `examples/n8n/` (an importable workflow: AirPrompter Get Prompt, OpenAI's Message a Model, Report Run) and `examples/zapier/` (the Zap, step by step: Get Prompt, AI by Zapier, Report Run) on the new slot `examples/prompts/support/triage.md`. Neither integration is published yet; each README installs it from this repository. `examples/ci/check-automations.mjs` holds both against the integrations built from the same commit, in the n8n and Zapier CI jobs; the `examples` runtime job does not run them.
+
 ### The AI SDK middleware is `ai`'s own `LanguageModelMiddleware` type, with no cast (AIR-2625)
 - **TypeScript only, types only:** `airprompterMiddleware(ap, { slot })` from `/frameworks/ai-sdk` now type-checks as AI SDK 7's and AI SDK 5's `LanguageModelMiddleware`, and with `version: "v3"` as AI SDK 6's (whose type requires `specificationVersion: "v3"`). Before, each hook resolved to `Promise<unknown>`, which no AI SDK's middleware type accepts, so `wrapLanguageModel` needed `as LanguageModelMiddleware`. The hooks now resolve to `any`, and the result carries the stamps `version` sets (new type `AiSdkMiddlewareFor<V>`); a `version` known only at run time gets `AiSdkMiddleware`. Nothing changes at run time: the stamps, placement and measurement are as before. `examples/ai-sdk` drops its cast.
 - A compile-only test, `sdk-typescript/test/types/aiSdkMiddleware.ts`, checks the middleware against `ai` 7, 6 and 5 on every `npm run typecheck` (AI SDK 5 and 6 are dev dependencies under the aliases `ai-v5` and `ai-v6`, for their types).

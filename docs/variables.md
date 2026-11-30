@@ -187,4 +187,4 @@ A variable can carry a `type` and `choices`, as set in AirPrompter: text, long t
 - The Zapier app and the n8n node show the matching field (a number field, a date picker, a dropdown for choices).
 - The Steps core's Get prompt checks each value first. `"150 "` becomes `150`, `True` becomes `yes`, and `29 Nov 2026` becomes `2026-11-29`. A value it can't read fails the step with a message naming the variable.
 - [`protocol/variable-values.md`](../protocol/variable-values.md) has the rules, and `protocol/vectors/variable-values.json` the cases.
-- A slot with typed variables `requires` the `variable_details` capability, so an SDK before 4.5.0 leaves that slot out instead of serving it unchecked.
+- A slot with typed variables `requires` the `variable_details` capability, so an SDK before 4.5.0 leaves that slot out instead of serving it unchecked. When only an experiment's candidate is typed, the candidate's override carries the requirement and the slot does not, so an SDK before 4.5.0 sits that experiment out and serves the current version.

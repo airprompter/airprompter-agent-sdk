@@ -14,12 +14,12 @@
   },
   "dependencies": {
     "@airprompter/agent-sdk": "1.0.0-rc.5",
-    "@mastra/core": "1.82.0",
+    "@mastra/core": "1.86.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "22.20.2",
-    "tsx": "4.23.13",
-    "typescript": "5.9.3"
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
   }
 }

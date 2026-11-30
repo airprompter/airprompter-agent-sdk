@@ -220,7 +220,7 @@ class SlotStore:
         for content_hash, data in payloads.items():
             aad = payload_aad(agent_id=self._file["agentId"], target=self._file["target"], generation=generation, content_hash=content_hash)
             _write_file_synced(os.path.join(slot_dir, "payloads", f"{content_hash.replace(':', '-')}.enc"), encrypt_payload(self._dek, data, aad))
-        _write_file_synced(os.path.join(slot_dir, "manifest.json"), json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
+        _replace_file_atomically(os.path.join(slot_dir, "manifest.json"), json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
         next_file = {**self._file, "staged": slot}
         if force and generation < self._file["generation"]:
             next_file["forcedDowngrade"] = True
@@ -347,6 +347,13 @@ class SlotStore:
             for name in files:
                 names.append(os.path.relpath(os.path.join(root_dir, name), base))
         return sorted(names)
+
+    def slot_manifest(self, slot: SlotName) -> Optional[dict[str, Any]]:
+        """A slot's manifest as written, unverified (the caller verifies it), or None when it is missing or unreadable."""
+        try:
+            return self._read_manifest(slot)
+        except StoreError:
+            return None
 
     def _read_manifest(self, slot: SlotName) -> dict[str, Any]:
         path = os.path.join(self.dir, "slots", slot, "manifest.json")

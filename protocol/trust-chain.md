@@ -243,17 +243,20 @@ host runs under is the host's, recorded in `store.json`
    lift (a disable the active release has and it does not) included, takes
    effect only once its release is staged in this store. A release refused
    (a capability, a payload missing or not matching, a required model, the
-   store refusing the stage), held back, or not yet staged contributes
+   store refusing the stage, a bundle past its `notAfter`), held back, or not yet staged contributes
    disables only, and the next pass that stages it applies the lift. The
    release in hand keeps serving throughout. An older release activated
    under a newer generation that was never staged keeps its own disables
    beside that generation's. A staged release's directives are taken again
-   at start; a datastore rollback that discards it discards them too. A runtime may keep a refused generation's disables across a
+   at start; when its slot cannot load (a stage that failed part-way), the
+   disables of the manifest left in the slot stand if its envelope verifies.
+   A datastore rollback that discards it discards them too. A runtime may keep a refused generation's disables across a
    restart (`store-format.md` › Format 3).
 
 Vectors: `sdk-typescript/test/policy.test.ts`, `sdk-python/tests/test_policy.py`,
 `cli/test/cli.test.ts` "S4", `sdk-typescript/test/refusedDisables.test.ts` and
-`sdk-python/tests/test_refused_disables.py` (rule 6), and
+`sdk-python/tests/test_refused_disables.py`, `sdk-typescript/test/bundleRefusedDisables.test.ts` and
+`sdk-python/tests/test_bundle_refused_disables.py` (rule 6), and
 `vectors/manifest-verify.json` "a directive of a kind the runtime does not
 honour".
 

@@ -335,7 +335,7 @@ export class SlotStore {
       const aad = payloadAad({ agentId: this.file.agentId, target: this.file.target, generation, contentHash: hash });
       writeFileSynced(this.fs, join(slotDir, "payloads", `${hash.replace(":", "-")}.enc`), encryptPayload(this.dek, bytes, aad));
     }
-    writeFileSynced(this.fs, join(slotDir, "manifest.json"), Buffer.from(JSON.stringify(input.manifest), "utf8"));
+    replaceFileAtomically(this.fs, join(slotDir, "manifest.json"), Buffer.from(JSON.stringify(input.manifest), "utf8"));
     this.write({ ...this.file, staged: slot, ...(input.force && generation < this.file.generation ? { forcedDowngrade: true } : {}) });
     return slot;
   }
@@ -452,6 +452,15 @@ export class SlotStore {
   listSlotFiles(slot: SlotName): string[] {
     const dir = join(this.dir, "slots", slot);
     return this.fs.listRecursive(dir);
+  }
+
+  /** A slot's manifest as written, unverified (the caller verifies it), or null when it is missing or unreadable. */
+  slotManifest(slot: SlotName): Manifest | null {
+    try {
+      return this.readManifest(slot);
+    } catch {
+      return null;
+    }
   }
 
   private readManifest(slot: SlotName): Manifest {

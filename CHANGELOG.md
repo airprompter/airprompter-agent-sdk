@@ -10,6 +10,9 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### `HOSTED_ROOTS` is back in `@airprompter/agent-sdk/core` (AIR-2630)
+- **`HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are exported from `/core` again**, as in rc.5 and as the TypeScript README says. rc.6's curated `/core` entry (AIR-2313) left them out by mistake, so `import { HOSTED_ROOTS } from "@airprompter/agent-sdk/core"` failed and only the Steps subpath, which is outside the 1.0 promise, had them. Python's `airprompter_agent.core` always exported `HOSTED_ROOTS` and `hosted_environment_of_root`; the two SDKs now promise the same names. `test/publicSurface.test.ts` pins both.
+
 ### Zapier: the app moves to SDK 1.0.0-rc.6 and gains Rate Run (AIR-2392, AIR-2318)
 - **`@airprompter/zapier` pins `@airprompter/agent-sdk` 1.0.0-rc.6** (was rc.5), from npm. It already needed Node.js 22 or later.
 - **Get Prompt with a required variable left empty writes no run row** (AIR-2559, from the Steps core). It still fails the step, now with "Slot <slot> needs the required variable <name>." `test/zapier.test.ts` checks that nothing reaches the bucket, and fails on rc.5.

@@ -6,7 +6,7 @@
     "openai": "3.60.0"
   },
   "kind": "handoff",
-  "note": "Three agents, a cycle: a hands off to b as a plain agent, b to c through handoff(), c back to a. One tool on a, then a -> b -> c -> a: five calls, each with its own agent's approved text, one run under one reference with three entries.",
+  "note": "Three agents, a cycle: a hands off to b as a plain agent, b to c through handoff(), c back to a. One tool on a, then a -> b -> c -> a: five calls, each with its own agent's approved text, one run under one reference with three entries. A thumbs up and a 4-star rating on the final reference reach all three slots and raise no count.",
   "release": {
     "slots": [
       {
@@ -62,6 +62,10 @@
       "a": "slot-a",
       "b": "slot-b",
       "c": "slot-c"
+    },
+    "feedback": {
+      "thumbs": "up",
+      "rating": 4
     }
   },
   "input": {
@@ -148,6 +152,9 @@
       "entries": 3,
       "count": 1
     },
+    "results": {
+      "feedback": true
+    },
     "rows": [
       {
         "tag": "slot-a",
@@ -158,7 +165,18 @@
           "calls": 1,
           "errors": 0
         },
-        "status": "ok"
+        "status": "ok",
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          },
+          "rating": {
+            "n": 1,
+            "sum": 4,
+            "sumSq": 16
+          }
+        }
       },
       {
         "tag": "slot-b",
@@ -169,7 +187,18 @@
           "calls": 0,
           "errors": 0
         },
-        "status": "ok"
+        "status": "ok",
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          },
+          "rating": {
+            "n": 1,
+            "sum": 4,
+            "sumSq": 16
+          }
+        }
       },
       {
         "tag": "slot-c",
@@ -177,7 +206,18 @@
         "count": 1,
         "agentRun": 0,
         "modelCalls": 1,
-        "status": "ok"
+        "status": "ok",
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          },
+          "rating": {
+            "n": 1,
+            "sum": 4,
+            "sumSq": 16
+          }
+        }
       }
     ]
   }

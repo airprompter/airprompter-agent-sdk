@@ -678,6 +678,14 @@ def tolerance_cases():
             line = line.replace(before, after, 1)
         return line
     case = lambda name, lines, rows, invalid=(), skipped=(), stripped=(): {"name": name, "instanceId": INSTANCE, "nowMs": T0, "lines": lines, "expected": {"rows": rows, "invalid": list(invalid), "skipped": list(skipped), "stripped": list(stripped)}}
+    # AIR-2318: catalogue totals its signal cannot reach. A run row keeps its runs; only the outcome goes, and is counted.
+    unreachable = {"rating": {"n": 1, "sum": 1e16, "sumSq": 1e32}, "judgeScore": {"n": 1, "sum": 7, "sumSq": 49}}
+    kept = {"accepted": {"n": 2, "sum": 1, "sumSq": 1}, "upsold": {"n": 1, "sum": 42, "sumSq": 1764}}
+    scored = {**run, "outcomes": {**unreachable, **kept}}
+    feedback_only = {**run, "count": 0, "agentRun": 0, "callsReportedRuns": 0, "modelCalls": 0, "latencyMs": {"buckets": [0] * len(EDGES), "sum": 0}, "tokens": {"input": 0, "output": 0}, "outcomeRunMinute": run["minute"]}
+    feedback_only.pop("tokensSq")
+    half_star = {**feedback_only, "outcomes": {"thumbs": {"n": 2, "sum": 1, "sumSq": 1}, "rating": {"n": 2, "sum": 7.5, "sumSq": 28.25}}}
+    only_unreachable = {**feedback_only, "outcomes": {"editDistanceRatio": {"n": 1, "sum": 1.5, "sumSq": 2.25}}}
     return [
         case("a clean row passes", [text(run)], [run]),
         case("unknown fields are stripped, nested ones too, and never leave the host", [text(with_fields)], [run], stripped=[{"line": 1, "field": "laterField"}, {"line": 1, "field": "tools.names"}, {"line": 1, "field": "tokens.laterToken"}]),
@@ -693,6 +701,10 @@ def tolerance_cases():
         case("a number with a zero fraction is that integer: count 1.0, modelCalls 1.0 and a latency sum 10.0 pass as 1, 1 and 10", [zero_fractions(text(run))], [run]),
         case("NaN is not JSON: corruption, not a number", [text(run).replace('"sum":10', '"sum":NaN', 1)], [], invalid=[{"line": 1, "reason": "not_json"}]),
         case("a row from another instance is corruption", [text({**run, "instanceId": "i-someone-else"})], [], invalid=[{"line": 1, "reason": "instance_mismatch"}]),
+        # AIR-2318 (spool-format.md › Readers, catalogue totals): n·min ≤ sum ≤ n·max and n·min² ≤ sumSq ≤ n·max², whole for a whole-valued signal.
+        case("a catalogue outcome its signal cannot reach is dropped alone and counted: the row keeps its runs and its other outcomes", [text(scored), text(half_star)], [{**run, "outcomes": kept}, {**feedback_only, "outcomes": {"thumbs": half_star["outcomes"]["thumbs"]}}], stripped=[{"line": 1, "field": "outcomes.rating"}, {"line": 1, "field": "outcomes.judgeScore"}, {"line": 2, "field": "outcomes.rating"}]),
+        case("a feedback-only row left with no outcome is corruption", [text(only_unreachable)], [], invalid=[{"line": 1, "reason": "outcomes:editDistanceRatio"}]),
+        case("thumbs above n still refuses the whole row", [text({**run, "outcomes": {"thumbs": {"n": 1, "sum": 2, "sumSq": 4}}})], [], invalid=[{"line": 1, "reason": "thumbs"}]),
     ]
 
 # ----------------------------------------------------------------------------- run references

@@ -98,7 +98,7 @@ from .render.template import (
     render_template,
     xml_delimiters,
 )
-from .telemetry.feedback import NormalizedFeedback, normalize_feedback
+from .telemetry.feedback import NormalizedFeedback, RunRating, normalize_feedback, outcome_totals_fit
 from .telemetry.rows import ERROR_CLASSES, LATENCY_BUCKET_EDGES_MS, SLOT_TAG, STEP_BOUNDS, STEP_STATUSES, USAGE_SOURCES, WINDOW_STATUSES, Observation, RunDimensions, RunTotals, SpoolRow, StepTotals, count_of, epoch_minute, latency_bucket_index, minute_of, step_name, utf16_length, valid_step_name
 from .telemetry.upload_sink import UploadOutcome, UploadSegment, UploadSink, sink_status
 
@@ -158,6 +158,7 @@ __all__ = [
     "ResolvedVariant",
     "RolloutHold",
     "RunDimensions",
+    "RunRating",
     "RunTotals",
     "SDK_VERSION",
     "STEP_BOUNDS",
@@ -196,6 +197,7 @@ __all__ = [
     "minute_of",
     "normalize_feedback",
     "open_bundle",
+    "outcome_totals_fit",
     "parse_golden_set",
     "parse_rollout_holds",
     "placeholders_of",

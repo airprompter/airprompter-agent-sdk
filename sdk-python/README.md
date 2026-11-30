@@ -188,6 +188,10 @@ ap.feedback(ref, thumbs="up")                       # files on every entry; `slo
 ap.explain(ref)                                     # the entries, or None for a reference that does not verify
 ```
 
+To let your users rate an answer (thumbs, or 1 to 5 stars), keep `ref` beside it and send
+`ap.feedback(ref, rating=4)` from your server: [Rate a run](../docs/telemetry.md#rate-a-run) says where each
+framework hands the reference back.
+
 At the end, each slot the run pinned writes one run row and a row per named
 step. `ap.prompt`, `ap.workflow` and `ap.observe` inside the block join the
 run. The current run lives in a context variable: a thread does not inherit it,

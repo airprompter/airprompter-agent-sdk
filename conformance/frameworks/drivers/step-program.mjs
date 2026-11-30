@@ -3,11 +3,12 @@
 // an n8n workflow runs them, and the host events between them. The platform driver supplies the calls in its own terms;
 // nothing here knows a platform or a language, so a Python Steps core is held to the same programs.
 //
-//   const { runRefs, results } = await runSteps({ fixture, origin, call: { getPrompt, reportRun, rolloutEvents? }, errorOf, clock? });
+//   const { runRefs, results } = await runSteps({ fixture, origin, call: { getPrompt, reportRun, rateRun?, rolloutEvents? }, errorOf, clock? });
 //
 // fixture.agent: { steps: [
 //   { op: "getPrompt", as: "a", slot, variables?, subject?, connection?: "pinned" | "hosted", storage? },
 //   { op: "reportRun", run: "a" | forged: "a", inputTokens?, outputTokens?, latencyMs?, error?, thumbs?, rating?, storage? },
+//   { op: "rateRun", run: "a" | forged: "a", thumbs?, rating?, storage? },  // AIR-2318: a rating later, never a count
 //   { op: "rolloutEvents", as: "c1", since?: "c0", storage? },  // the rollout poll; `since` names an earlier poll's cursor
 //   { op: "offline" } | { op: "online" },                      // AirPrompter stops / starts answering every request
 //   { op: "advance", ms },                                     // the fake clock moves
@@ -22,7 +23,7 @@
 //
 // results: { steps: [one answer per step], rootReads: [each root document URL read, in order], pinnedRoot }. A served
 // Get prompt answers { prompt, model, versionId, arm, servedFrom, inference, leaseExpiresAt? }, a delivered report
-// { reported: true }, a rollout poll { events: [{ slot, state, summary, generation, versionId, previousVersionId,
+// { reported: true }, a delivered rating { rated: true }, a rollout poll { events: [{ slot, state, summary, generation, versionId, previousVersionId,
 // experiment }] }, a host event {}, and a refused step { error } in the platform's own error terms (`errorOf`).
 // A rollout event's id and a cursor's digests are each SDK's own (opaque dedupe keys a platform keeps), so neither is
 // an answer. `pinnedRoot` is the key id of the Production root the step's SDK pins (044af6e8…: the root minted
@@ -69,6 +70,13 @@ export async function runSteps({ fixture, origin, call, errorOf, hostedRoot, clo
         const { op: _op, run: _run, forged: _forged, connection: _connection, storage: _storage, ...usage } = step;
         await call.reportRun({ runRef, ...usage }, connection, storageOf(step));
         answers.push({ reported: true });
+      } else if (step.op === "rateRun") {
+        if (!call.rateRun) throw new Error("this driver has no Rate run step");
+        const runRef = step.forged ? forge(refs[step.forged]) : refs[step.run];
+        if (typeof runRef !== "string") throw new Error(`rateRun names run ${step.run ?? step.forged}, which no getPrompt served`);
+        const { op: _op, run: _run, forged: _forged, connection: _connection, storage: _storage, ...rating } = step;
+        await call.rateRun({ runRef, ...rating }, connection, storageOf(step));
+        answers.push({ rated: true });
       } else if (step.op === "rolloutEvents") {
         if (!call.rolloutEvents) throw new Error("this driver has no rollout poll");
         if (step.since !== undefined && !(step.since in cursors)) throw new Error(`rolloutEvents since ${step.since}, which no earlier poll answered`);

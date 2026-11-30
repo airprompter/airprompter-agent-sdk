@@ -668,6 +668,8 @@ ap.feedback(answer.runRef, { rating: 2 }, { slot: "support.reply" }); // or on o
 ap.explain(answer.runRef);                                   // which version, arm and bucket each slot got
 ```
 
+To let your users rate an answer (thumbs, or 1 to 5 stars), keep `runRef` beside it and send `ap.feedback(runRef, { rating: 4 })` from your server: [Rate a run](../docs/telemetry.md#rate-a-run) says where each framework hands the reference back.
+
 - **`place` never throws.** When nothing can be served it answers `passthrough` with a reason (`no_verified_release`, `awaiting_unlock`, `slot_disabled`, `no_slot`, `slot_kind_unsupported`, `model_unresolved`, `variables_unfilled`) and your own prompt runs. A disable reaches a pinned slot at its next `place`; a ramp step or a new release reaches the next run.
 - **`runRef` is a getter.** It grows an entry per slot (up to eight) and keeps one run id. Re-read it after each `place`. `ap.prompt` inside a run renders with the run's reference, and `ap.observe` folds into the run.
 - **Rows.** Nothing is written until the run ends: then one run row per slot, `agentRun` 1 on the first, and a `step` row per named step. See [telemetry](../docs/telemetry.md#runs-and-steps-from-a-run-session).

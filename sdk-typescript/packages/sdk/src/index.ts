@@ -29,4 +29,4 @@ export type { FlushOutcome, HeartbeatReporterName, SpoolDirSource } from "./agen
 
 // The run: what an adapter and `ap.run` see.
 export type { AgentRuntime, ModelCallRecord, ModelResolver, Placement, RunInput, RunSession, TokenUsage, ToolCallRecord, UnavailableReason } from "./runtime/index.js";
-export type { RunRefEntry } from "./core/index.js";
+export type { RunRating, RunRefEntry } from "./core/index.js";

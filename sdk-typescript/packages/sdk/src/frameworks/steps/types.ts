@@ -119,6 +119,16 @@ export interface ReportRunInput {
   latencyMs?: number;
 }
 
+/**
+ * AIR-2318: a person's rating of a run already counted (by Report run, or by any SDK run): a thumbs, 1 to 5 stars, or
+ * both. It adds to the run's outcomes and never counts the run again, so it may come minutes or days later.
+ */
+export interface RateRunInput {
+  runRef: string;
+  thumbs?: "up" | "down";
+  rating?: 1 | 2 | 3 | 4 | 5;
+}
+
 /** The change a rollout event names: the SDK's `diffReleases` vocabulary. */
 export type RolloutState = SlotReleaseChange;
 
@@ -152,6 +162,8 @@ export interface AutomationClient {
   getPrompt(input: { slot: string; variables: Record<string, string | number | boolean | null | undefined>; subject?: string }): Promise<GetPromptResult>;
   /** The ONE place usage and quality leave for AirPrompter. Throws `AutomationError` (retryable) when they could not be delivered. */
   reportRun(input: ReportRunInput): Promise<void>;
+  /** AIR-2318: a thumbs or a 1 to 5 rating for a run Report run already counted; never a second count. Same errors as `reportRun`. */
+  rateRun(input: RateRunInput): Promise<void>;
   rolloutEvents(previous: RolloutCursor | null): Promise<{ events: RolloutEvent[]; cursor: RolloutCursor }>;
   testConnection(): Promise<{ ok: true; agentId: string; environment: string } | { ok: false; reason: string }>;
 }

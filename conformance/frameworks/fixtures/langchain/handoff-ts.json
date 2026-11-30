@@ -8,7 +8,7 @@
     "@langchain/openai": "1.8.5"
   },
   "kind": "handoff",
-  "note": "A triage agent hands the ticket to a nested reply agent through a tool, both with the one middleware and a slot map: one run, one reference with two entries, two run rows whose agentRun sums to 1, the reply slot on its experiment arm, and feedback on the final reference reaches both.",
+  "note": "A triage agent hands the ticket to a nested reply agent through a tool, both with the one middleware and a slot map: one run, one reference with two entries, two run rows whose agentRun sums to 1, the reply slot on its experiment arm, and feedback (a thumbs up and a 4-star rating, AIR-2318) on the final reference reaches both, and raises no count.",
   "release": {
     "slots": [
       {
@@ -70,7 +70,8 @@
       }
     },
     "feedback": {
-      "thumbs": "up"
+      "thumbs": "up",
+      "rating": 4
     }
   },
   "input": {
@@ -162,6 +163,11 @@
           "thumbs": {
             "n": 1,
             "sum": 1
+          },
+          "rating": {
+            "n": 1,
+            "sum": 4,
+            "sumSq": 16
           }
         }
       },
@@ -176,6 +182,11 @@
           "thumbs": {
             "n": 1,
             "sum": 1
+          },
+          "rating": {
+            "n": 1,
+            "sum": 4,
+            "sumSq": 16
           }
         }
       }

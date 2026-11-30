@@ -19,7 +19,7 @@ import openai
 from agents import Agent, OpenAIProvider, RunConfig, Runner, RunState, function_tool, handoff
 
 from airprompter_agent.frameworks.openai_agents import govern_agent, held_stream
-from drivers.program import run_input, seen_with_baseline
+from drivers.program import feedback_of, run_input, seen_with_baseline
 from drivers.recorded import openai_responses
 
 
@@ -105,10 +105,11 @@ async def drive_run(*, ap: Any, fixture: dict, clock: Any, **_: Any) -> dict:
     else:
         raise ValueError(f"openai-agents driver: no mode {mode}")
     state = json.loads(result.to_state().to_string())
+    results = feedback_of(ap, fixture, refs)
 
     baseline = None
     if spec.get("baseline"):
         baseline = openai_responses(fixture["recorded"]["turns"])
         bare = build({**spec, "setTags": None}, lambda: None)
         await Runner.run(bare, "hi", run_config=RunConfig(model_provider=provider_over(baseline), tracing_disabled=not spec.get("tracing"), group_id=GROUP))
-    return {"calls": seen_with_baseline(provider, baseline), "runRefs": refs, "state": state}
+    return {"calls": seen_with_baseline(provider, baseline), "runRefs": refs, "state": state, **({"results": results} if results else {})}

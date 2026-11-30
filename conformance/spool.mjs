@@ -301,6 +301,18 @@ export function inspectLines({ instanceId, lines, nowMs }) {
       invalid.push({ line: index + 1, reason: "callsReportedRuns" });
       return;
     }
+    // Thumbs totals no run of thumbs can reach refuse the whole row (the owner's call whether that changes, AIR-2318).
+    const thumbs = value.type === "window" ? value.outcomes?.thumbs : undefined;
+    if (thumbs && !(Number.isSafeInteger(thumbs.sum) && thumbs.sum >= 0 && thumbs.sum <= thumbs.n)) {
+      invalid.push({ line: index + 1, reason: "thumbs" });
+      return;
+    }
+    // AIR-2318: any other catalogue outcome whose totals its signal cannot reach goes alone, and is counted.
+    const unfit = value.type === "window" && value.outcomes && typeof value.outcomes === "object" ? Object.keys(value.outcomes).filter((name) => !totalsFit(name, value.outcomes[name])) : [];
+    if (unfit.length > 0 && unfit.length === Object.keys(value.outcomes).length && value.count === 0) {
+      invalid.push({ line: index + 1, reason: `outcomes:${unfit[0]}` });
+      return;
+    }
     const row = {};
     for (const [key, entry] of Object.entries(value)) {
       if (!known.fields.includes(key)) stripped.push({ line: index + 1, field: key });
@@ -310,6 +322,12 @@ export function inspectLines({ instanceId, lines, nowMs }) {
           return WINDOW_NESTED[key].includes(name);
         }));
       } else row[key] = entry;
+    }
+    if (unfit.length > 0) {
+      for (const name of unfit) stripped.push({ line: index + 1, field: `outcomes.${name}` });
+      const kept = Object.entries(row.outcomes).filter(([name]) => !unfit.includes(name));
+      if (kept.length === 0) delete row.outcomes;
+      else row.outcomes = Object.fromEntries(kept);
     }
     rows.push(row);
   });
@@ -327,6 +345,20 @@ export const COUNT_SIGNALS = ["regenerations", "timeToAcceptMs"];
 /** T34: written by the runtime on a window (a golden-set run), never accepted from ap.feedback(); reserved so custom cannot shadow it. */
 export const RUNTIME_SIGNALS = ["goldenPass"];
 export const CATALOGUE = new Set(["thumbs", "rating", "correctedValue", "custom", ...BOOLEAN_SIGNALS, ...UNIT_SIGNALS, ...COUNT_SIGNALS, ...RUNTIME_SIGNALS]);
+
+/**
+ * AIR-2318, written from spool-format.md › Readers: totals that `n` values of a catalogue signal can reach. Per value
+ * [min, max], whole or not; thumbs is checked by the row, and a custom name never is.
+ */
+const VALUE_RANGES = new Map([["rating", [1, 5, true]], ...[...BOOLEAN_SIGNALS, ...RUNTIME_SIGNALS].map((name) => [name, [0, 1, true]]), ...UNIT_SIGNALS.map((name) => [name, [0, 1, false]]), ...COUNT_SIGNALS.map((name) => [name, [0, Infinity, true]])]);
+export function totalsFit(name, { n, sum, sumSq }) {
+  const range = VALUE_RANGES.get(name);
+  if (!range) return true;
+  const [min, max, whole] = range;
+  if (n === 0) return sum === 0 && sumSq === 0;
+  if (whole && !(Number.isInteger(sum) && Number.isInteger(sumSq))) return false;
+  return n * min <= sum && sum <= n * max && n * min * min <= sumSq && sumSq <= n * max * max;
+}
 
 export function normalizeFeedback(signals) {
   const outcomes = {};

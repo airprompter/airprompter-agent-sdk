@@ -19,7 +19,7 @@
 
 export { createAutomationClient } from "./client.js";
 export { AutomationError, isAutomationError } from "./types.js";
-export type { AutomationClient, AutomationClientOptions, AutomationDatastore, AutomationErrorCode, GetPromptResult, InferenceSettings, ReportRunInput, RolloutCursor, RolloutEvent, RolloutState, SlotInfo, VariableInfo } from "./types.js";
+export type { AutomationClient, AutomationClientOptions, AutomationDatastore, AutomationErrorCode, GetPromptResult, InferenceSettings, RateRunInput, ReportRunInput, RolloutCursor, RolloutEvent, RolloutState, SlotInfo, VariableInfo } from "./types.js";
 export { HOSTED_ROOTS, connectionLabel, distributionKeyFor, pinnedRootFor, timedFetch } from "./trust.js";
 export { rolloutChanges, slotsOf, variablesOf } from "./rollout.js";
 export { errorClassOf, runReportOf } from "./usage.js";

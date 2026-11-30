@@ -61,7 +61,7 @@ export type { ControlPlaneRefusal, FetchLike, ManifestFetch, SyncClientOptions }
 export { LATENCY_BUCKET_EDGES_MS, STEP_BOUNDS, SLOT_TAG, WINDOW_STATUSES, STEP_STATUSES, USAGE_SOURCES, ERROR_CLASSES, countOf, latencyBucketIndex, minuteOf, epochMinute, stepName, validStepName } from "./telemetry/rows.js";
 export type { Observation, RunDimensions, RunTotals, StepTotals, TokenMoments, TokenTotals, UsageSource, WindowRow, StepRow, RefusalRow, DroppedRow, SpoolRow, ErrorClass } from "./telemetry/rows.js";
 export type { UploadSink, UploadSegment, UploadOutcome } from "./telemetry/uploadSink.js";
-export { normalizeFeedback, BOOLEAN_SIGNALS, UNIT_SIGNALS, COUNT_SIGNALS, RUNTIME_SIGNALS, CATALOGUE, OUTCOME_NAME, type NormalizedFeedback, type FeedbackRejection } from "./telemetry/feedback.js";
+export { normalizeFeedback, outcomeTotalsFit, BOOLEAN_SIGNALS, UNIT_SIGNALS, COUNT_SIGNALS, RUNTIME_SIGNALS, CATALOGUE, OUTCOME_NAME, type NormalizedFeedback, type FeedbackRejection, type RunRating } from "./telemetry/feedback.js";
 
 // Audience primitives live with assignment; never export observed values.
 export { AUDIENCE_LIMITS, validAudienceKey, validAudienceLabel, validAudienceIds, validAudienceSelector, matchesAudience, copyAudienceTags, validAudienceManifest, capturedAudienceIds } from "./protocol/assignment.js";

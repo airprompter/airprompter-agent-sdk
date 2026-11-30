@@ -16,6 +16,13 @@ Additive, gated by a capability. A slot variable gains two optional members, and
   - Readers never recompute `releaseDigest`, so a 4.4 reader still verifies the manifest.
 - NEW `vectors/variable-values.json` (83 cases, `tools/gen_variable_value_vectors.py`) is the shared test for the Steps core and the service's run-start check.
 
+Also in 4.5.0, a reader range-checks catalogue totals (AIR-2318; a reader rule and vectors, no schema, row or capability change):
+
+- `spool-format.md` › Readers: each catalogue outcome's `sum` and `sumSq` must be reachable by `n` values of its signal (`rating` 1 to 5 and whole, booleans 0 to 1 and whole, `editDistanceRatio` and `judgeScore` 0 to 1, the two counts 0 up and whole). One that is not is dropped alone and counted as a stripped field (`outcomes.rating`); the row keeps its runs and its other outcomes. A feedback-only row left with nothing is corruption.
+- Before, a reader took `rating {n:1, sum:1e16}` and `judgeScore {n:1, sum:7}` (a rollout gate would read a mean of 7 as 70,000 bps), while `thumbs {n:1, sum:2}` refused the whole row and its runs. `thumbs` keeps that rule for now.
+- `vectors/spool.json` `tolerance` gains three cases: a run row and a feedback-only row losing out-of-range outcomes (a rating of 1e16, a judge score of 7, a half star), a feedback-only row left with nothing, and thumbs above `n`. Both SDKs' uploaders and `conformance/spool.mjs` implement it; writers are unchanged, since none writes such totals.
+- Both SDKs type the two signals an end user gives (`RunRating`: `thumbs` up or down, `rating` 1 to 5) on `feedback`. No catalogue change: both have been in it since draft 1.
+
 Also in 4.5.0, every heartbeat report enum has a reader vector (AIR-2605; vectors only, no schema or capability change):
 
 - `README.md` › Versioning already says a reader takes an unknown report enum value as unknown, never as a refusal. Until now the vectors pinned that only for `refusal` and `applyState`, and the hosted reader refused a later `instanceClass`, `host.os`, `syncMode`, `storageProtection` or `applyPolicy` value, which costs the host its grant.

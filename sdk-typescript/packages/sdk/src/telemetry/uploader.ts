@@ -40,7 +40,7 @@
  * ```
  */
 
-import { validAudienceMinute } from "../core/index.js";
+import { outcomeTotalsFit, validAudienceMinute } from "../core/index.js";
 import { nodeFs, SLOT_TAG, STEP_STATUSES, validStepName, WINDOW_STATUSES } from "../core/index.js";
 import { fsFailureCode, type FsPort } from "../core/index.js";
 import { join } from "node:path";
@@ -205,7 +205,18 @@ export function validateSpoolRow(value: unknown): RowVerdict {
         if (thumbs && (!isObject(thumbs) || !Number.isSafeInteger(thumbs.sum) || Number(thumbs.sum) < 0 || Number(thumbs.sum) > Number(thumbs.n))) return { ok: false, reason: "thumbs" };
       }
       if (histogramTotal(latency) !== value.count) return { ok: false, reason: "histogram" };
-      return { ok: true, row: pickNested(pick(value, WINDOW_FIELDS, "", stripped), stripped) as unknown as SpoolRow, stripped };
+      const row = pickNested(pick(value, WINDOW_FIELDS, "", stripped), stripped);
+      // AIR-2318: a catalogue outcome whose totals its signal cannot reach goes alone, named in `stripped`; the row keeps
+      // its runs. A feedback-only row left with nothing is corruption.
+      if (isObject(row.outcomes)) {
+        const outcomes = row.outcomes as Record<string, { n: number; sum: number; sumSq: number }>;
+        const unfit = Object.keys(outcomes).filter((name) => !outcomeTotalsFit(name, outcomes[name]!));
+        if (unfit.length > 0 && unfit.length === Object.keys(outcomes).length && value.count === 0) return { ok: false, reason: `outcomes:${unfit[0]}` };
+        for (const name of unfit) stripped.push(`outcomes.${name}`);
+        if (unfit.length === Object.keys(outcomes).length && unfit.length > 0) delete row.outcomes;
+        else if (unfit.length > 0) row.outcomes = Object.fromEntries(Object.entries(outcomes).filter(([name]) => !unfit.includes(name)));
+      }
+      return { ok: true, row: row as unknown as SpoolRow, stripped };
     }
     case "step": {
       const crossed = WINDOW_ONLY_FIELDS.find((name) => name in value);

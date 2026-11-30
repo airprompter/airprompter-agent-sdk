@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Union
+from typing import Any, Literal, Mapping, TypedDict, Union
 
 BOOLEAN_SIGNALS = ("flagged", "accepted", "edited", "regenerated", "copied", "followUp", "escalated", "abandoned", "corrected", "resolved", "reopened", "converted", "refunded", "slaMet")
 UNIT_SIGNALS = ("editDistanceRatio", "judgeScore")
@@ -25,6 +25,54 @@ COUNT_SIGNALS = ("regenerations", "timeToAcceptMs")
 RUNTIME_SIGNALS = ("goldenPass",)
 CATALOGUE = frozenset({"thumbs", "rating", "correctedValue", "custom", *BOOLEAN_SIGNALS, *UNIT_SIGNALS, *COUNT_SIGNALS, *RUNTIME_SIGNALS})
 OUTCOME_NAME = re.compile(r"^[a-z][a-zA-Z0-9]{0,31}$")
+
+#: AIR-2318: what one value of each catalogue signal can add to an outcome, ``(min, max, whole)``, for a reader checking
+#: the totals a writer sent (``spool-format.md`` › Readers). ``thumbs`` is not here: totals it cannot reach still refuse
+#: the whole row.
+_OUTCOME_RANGES: dict[str, tuple[float, float, bool]] = {
+    "rating": (1, 5, True),
+    **{name: (0, 1, True) for name in (*BOOLEAN_SIGNALS, *RUNTIME_SIGNALS)},
+    **{name: (0, 1, False) for name in UNIT_SIGNALS},
+    **{name: (0, math.inf, True) for name in COUNT_SIGNALS},
+}
+
+
+def outcome_totals_fit(name: str, totals: Mapping[str, Any]) -> bool:
+    """Whether an outcome's totals could come from ``n`` values of its catalogue signal: ``n·min <= sum <= n·max`` and
+    ``n·min² <= sumSq <= n·max²``, both whole for a whole-valued signal. A custom name is never checked.
+
+    Example::
+
+        outcome_totals_fit("rating", {"n": 2, "sum": 9, "sumSq": 41})        # True: a 4 and a 5
+        outcome_totals_fit("rating", {"n": 1, "sum": 1e16, "sumSq": 1e32})   # False
+    """
+    bounds = _OUTCOME_RANGES.get(name)
+    if bounds is None:
+        return True
+    low, high, whole = bounds
+    n, total, squares = totals["n"], totals["sum"], totals["sumSq"]
+    if n == 0:
+        return total == 0 and squares == 0
+    if whole and not (float(total).is_integer() and float(squares).is_integer()):
+        return False
+    return n * low <= total <= n * high and n * low**2 <= squares <= n * high**2
+
+
+class RunRating(TypedDict, total=False):
+    """The two signals an end user gives most often, named so an editor offers them (AIR-2318): TypeScript's
+    ``RunRating``. ``ap.feedback`` still takes every other catalogue signal in the same mapping; ``rating`` is a whole
+    number of stars.
+
+    Example::
+
+        ap.feedback(run_ref, {"thumbs": "up"})
+        ap.feedback(run_ref, {"rating": 4})
+        ap.feedback(run_ref, rating=4)   # the same, as a keyword
+    """
+
+    thumbs: Literal["up", "down"]
+    rating: Literal[1, 2, 3, 4, 5]
+
 
 FeedbackRejection = str  # "invalid_value" | "invalid_name" | "reserved_name" | "unknown_signal" | "needs_slot_enum"
 

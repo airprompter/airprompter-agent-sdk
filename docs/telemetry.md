@@ -154,6 +154,77 @@ for a reference that does not verify under this agent's keys, a `slot` it
 does not name, a reference with several entries and no `slot`, or a
 count, latency or model out of range.
 
+## Rate a run
+
+Your app asks its users how an answer went: a thumbs up or down, or 1 to 5
+stars. Three steps, on any framework:
+
+1. **Read the run reference** where your framework hands it back (the table
+   below).
+2. **Keep it beside the answer**, in your own store, next to the message or
+   ticket the user will rate. It is content-free: it names the agent, the
+   versions and arms the run used and a random run id, never prompt text, output
+   or the user.
+3. **Send the rating** when the user gives it, from your server:
+
+```ts
+ap.feedback(runRef, { thumbs: "up" }); // or "down"
+ap.feedback(runRef, { rating: 4 });    // whole stars, 1 to 5
+```
+
+```python
+ap.feedback(run_ref, {"thumbs": "up"})
+ap.feedback(run_ref, rating=4)         # the same, as a keyword
+```
+
+`RunRating` (both languages) types the two keys, so `{ rating: 6 }` or
+`{ thumbs: "sideways" }` does not compile in TypeScript; at run time both are
+refused, logged by name (`feedback_rejected`, `invalid_value`) and write nothing.
+Any other catalogue signal can ride in the same call. A comment or other text is
+refused as `unknown_signal`, and its value reaches no spool file and no log
+line: only the number leaves your process.
+
+| Framework | Where the reference is |
+|---|---|
+| OpenAI, Anthropic, AI SDK clients, LiteLLM (Python) | inside `ap.run(input, async (run) => …)` / `with ap.run(...) as run:`, read `run.runRef` / `run.run_ref` after the call |
+| LangChain | the agent's result: `result.airprompter_run_ref` (the graph-state key the middleware writes) |
+| LangGraph (hand-built) | `run.runRef` / `run.run_ref` of the run you opened with `ap.openRun` / `ap.open_run` |
+| Mastra | the request context: `requestContext.get("airprompter.runRef")` after `agent.generate` |
+| OpenAI Agents SDK | inside `ap.run(...)`, the session's `runRef` / `run_ref` after `runner.run` |
+| Zapier, n8n | Get Prompt's **Run Reference** output, mapped into Report Run's thumbs or rating; a rating that comes later goes through the Steps core's `rateRun`, which never counts the run again |
+| Your own adapter | `ap.currentRun()?.runRef` / `ap.current_run().run_ref` inside the run; read it late, it grows as slots pin |
+
+The rule behind the table: an adapter exposes the reference where the
+framework returns its result or keeps its per-request state, and never caches
+it (`frameworks/contract.ts`, rule 1).
+
+**What a rating does.** It adds to `outcomes.thumbs` (1 for up, 0 for down) or
+`outcomes.rating` (the stars) on every slot the run used, each on its own
+version, arm and audience; `{ slot }` names one. It never adds to `count`: the
+run was counted once already. A rating filed after the run's minute writes a
+feedback-only row (`count: 0`) that carries the run's own minute
+(`outcomeRunMinute`), so it lands on the arm that served it however late it
+comes. Each call adds once: send one
+rating per answer from your app (a changed mind adds a second).
+
+**From another process.** The reference is checked against the agent's
+run-reference key. Every process that files ratings for an agent must share
+`runRefSecret` (`run_ref_secret`) with the processes that serve it, or the
+rating is refused (`feedback` returns false). On a short-lived process (a
+request handler, a function), the rating is written when the process stops:
+call `await ap.stop()` (`ap.stop()`) before it exits, or file inside
+`ap.invoke(...)`, which flushes at its end.
+
+**Keep the reference on your server.** The rating starts in a browser, but the
+call does not: post the user's choice to your own endpoint with your own id for
+the answer, look the reference up there, and call `ap.feedback`. The reference
+is signed and holds no text, but it names the version and arm, which a browser
+would show in its developer tools.
+
+**Rollouts.** A slot whose quality signal is `thumbs` or `rating` (Prompt
+settings in AirPrompter) is judged on the ratings each arm received, so a
+rollout needs enough people to answer, not only enough runs.
+
 ## Field → OpenTelemetry GenAI
 
 Window fields follow the OpenTelemetry GenAI semantic conventions where one

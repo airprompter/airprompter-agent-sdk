@@ -13,7 +13,7 @@
  *    with only the registry's and the fake's addresses in the environment. No provider key from the caller's shell
  *    reaches it. An example whose `engines.node` floor is above this Node is skipped, and says so.
  * 5. Checks that the provider received the approved prompt text and the release's model on every call, that the
- *    agent printed the recorded answer, and that the spool holds one window row with `count: 1` for the whole request.
+ *    agent printed the recorded answer, and that the run left one window row with `count: 1` for the whole request (delivered to the registry, or still in the spool).
  * 6. Edits the prompt while the registry runs, as the README's last step does, and runs the example again on the same
  *    state folder: every call must carry the edited text.
  *
@@ -150,14 +150,26 @@ const LOCAL = new Set(["node_modules", "package-lock.json", ".airprompter-dev", 
 const outside = (root) => (src) => !relative(root, src).split(sep).some((part) => LOCAL.has(part));
 
 /**
- * Every window row in the spool's closed segments. They are still there after `ap.stop()` because `airprompter dev`
- * issues no upload grant, so the agent's last upload pass leaves them; a registry that did would empty the spool.
+ * Every window row a run left: the spool's closed segments, and the segments it delivered. `airprompter dev` grants
+ * uploads (AIR-2626), so the agent's last upload pass at `ap.stop()` empties the spool into the registry, which writes
+ * each segment's rows to `<prompts>/.airprompter-dev/telemetry/<instanceId>/`; a released CLI from before that grants
+ * none and the rows stay in the spool. `seen` holds the delivered files earlier runs already counted.
  */
-function windowRows(spoolDir) {
-  if (!existsSync(spoolDir)) return [];
+function windowRows(spoolDir, telemetryDir, seen) {
+  const files = existsSync(spoolDir) ? readdirSync(spoolDir).filter((name) => /^seg-.*\.ndjson$/.test(name)).map((name) => join(spoolDir, name)) : [];
+  if (existsSync(telemetryDir)) {
+    for (const instance of readdirSync(telemetryDir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== "quarantine")) {
+      for (const name of readdirSync(join(telemetryDir, instance.name)).filter((file) => /^seg-.*\.ndjson$/.test(file))) {
+        const path = join(telemetryDir, instance.name, name);
+        if (seen.has(path)) continue;
+        seen.add(path);
+        files.push(path);
+      }
+    }
+  }
   const rows = [];
-  for (const file of readdirSync(spoolDir).filter((name) => /^seg-.*\.ndjson$/.test(name))) {
-    for (const line of readFileSync(join(spoolDir, file), "utf8").split("\n").filter(Boolean)) {
+  for (const file of files) {
+    for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
       try {
         rows.push(JSON.parse(line));
       } catch {
@@ -370,7 +382,7 @@ function check(name, { requests, unexpected }, result, rows, expected, registry)
   if (!result.stdout.includes(answer)) problems.push(`the agent did not print the recorded answer ${JSON.stringify(answer)}`);
   if (rows.some((row) => row.type === "unreadable")) problems.push("a spool segment holds a line that is not JSON");
   const runs = rows.filter((row) => row.type === "window" && row.count > 0);
-  if (runs.length !== 1) problems.push(`the spool holds ${runs.length} run rows; one request is one run: ${JSON.stringify(runs)}`);
+  if (runs.length !== 1) problems.push(`the run left ${runs.length} run rows (spool and delivered); one request is one run: ${JSON.stringify(runs)}`);
   const [row] = runs;
   if (row) {
     const want = { tag: expected.slot, count: 1, agentRun: 1, status: "ok", model: expected.model, modelCalls: turns.length };
@@ -385,12 +397,14 @@ function check(name, { requests, unexpected }, result, rows, expected, registry)
     return false;
   }
   const counted = expected.toolsCounted === false ? `${toolCalls} tool calls (not counted by this adapter)` : `${toolCalls} tool calls`;
-  console.log(`✓ ${name}: ${requests.length} model calls on the approved prompt and ${expected.model}, ${counted}, one run (count 1) in the spool`);
+  console.log(`✓ ${name}: ${requests.length} model calls on the approved prompt and ${expected.model}, ${counted}, one run (count 1) reported`);
   return true;
 }
 
 const work = mkdtempSync(join(tmpdir(), "ap-examples-"));
 let registry = null;
+/** The registry's delivered segment files already counted, so each run counts only its own. */
+const delivered = new Set();
 let ok = true;
 /** The registry stopped and the work folder gone, at the end or on Ctrl-C. */
 function cleanUp() {
@@ -453,7 +467,7 @@ try {
       } finally {
         await provider.close();
       }
-      return check(label, provider, result, windowRows(spoolDir), { ...expected, slot: example.slot, toolsCounted: example.toolsCounted }, registry);
+      return check(label, provider, result, windowRows(spoolDir, join(work, "prompts", ".airprompter-dev", "telemetry"), delivered), { ...expected, slot: example.slot, toolsCounted: example.toolsCounted }, registry);
     };
     const prompt = join(work, "prompts", example.prompt);
     const original = readFileSync(prompt, "utf8");

@@ -218,6 +218,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "SlotInference",
       "SlotStep",
       "SlotVariable",
+      "SlotVariableType",
       "SlotVariant",
       "SpoolRow",
       "StepRow",

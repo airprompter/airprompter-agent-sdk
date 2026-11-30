@@ -32,7 +32,14 @@ export interface SlotVariable {
   default?: string;
   /** Who the author expects to fill it: the code that renders, or a source the application registers. A hint; a runtime does not act on it. */
   source?: "caller" | "runtime";
+  /** 4.5.0 (`variable_details`): how a value is asked for and checked (`protocol/variable-values.md`); always rendered as text. Absent: `text`. */
+  type?: SlotVariableType;
+  /** 4.5.0 (`variable_details`): the values to offer, in the author's order. A hint; a value outside them is not refused. */
+  choices?: string[];
 }
+
+/** The nine variable types (`protocol/variable-values.md`); `text` is what an absent type means. */
+export type SlotVariableType = "text" | "long_text" | "number" | "integer" | "boolean" | "date" | "datetime" | "email" | "url";
 
 export interface SlotStep {
   stepId: string;

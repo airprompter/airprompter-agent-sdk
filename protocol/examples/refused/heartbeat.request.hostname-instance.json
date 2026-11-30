@@ -2,7 +2,7 @@
   "schema": "heartbeat-request",
   "reason": "instanceId is random and opaque, never a hostname",
   "document": {
-    "protocol": "4.4.0",
+    "protocol": "4.5.0",
     "capabilities": [],
     "registration": {
       "tagKeys": [

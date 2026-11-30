@@ -3,7 +3,7 @@
   "reason": "default names the slot's own pin and is never a variantId (4.4.0)",
   "document": {
     "payload": {
-      "protocol": "4.4.0",
+      "protocol": "4.5.0",
       "organizationId": "org_7d3f9a2b",
       "agentId": "agt_4e8c1b6d",
       "target": "prod",

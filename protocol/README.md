@@ -17,6 +17,7 @@ service, and by any self-hosted registry that implements it.
 | `schemas/latency-buckets.json` | The 23 fixed histogram edges every writer must use |
 | `schemas/feedback-signals.schema.json` | What `ap.feedback()` accepts |
 | `schemas/golden-set.schema.json` | The golden-set payload a manifest slot's `goldenSet.contentHash` names: 1–50 cases with expectations in the output-check grammar |
+| `variable-values.md` | A slot variable's `type` and `choices` (4.5.0): how a value is read, normalised and refused, and the field each type maps to in Zapier, n8n and JSON Schema |
 | `canonical-json.md` | Canonical JSON: the encoding under every release digest and every signature, and what the digest covers |
 | `trust-chain.md` | Root metadata acceptance (R1–R5), manifest verification (M1–M12), refusal vocabulary, rotation, and why expiry degrades instead of bricking |
 | `assignment-hash.md` | Sticky assignment: `SHA-256(salt ‖ subject)`, first 8 bytes big-endian mod 10000, cumulative arm weights |

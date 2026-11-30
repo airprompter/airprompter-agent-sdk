@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5",
+    "@airprompter/agent-sdk": "1.0.0-rc.6",
     "@openai/agents": "0.22.0",
     "zod": "4.6.7"
   },

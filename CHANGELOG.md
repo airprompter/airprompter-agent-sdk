@@ -10,6 +10,16 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+## 1.0.0-rc.6 — 2026-11-30 (protocol 4.5.0)
+
+The sixth release candidate. Both SDKs move from protocol 4.0.0 to 4.5.0 (major unchanged): a row says how many of its runs were measured (`callsReportedRuns`, 4.1.0), a rollout waits at each step until AirPrompter clears it (rollout holds and `autoAdvance`, 4.2.0), a refused root document is its own heartbeat field (`rootRefusal`, 4.3.0) instead of a refused release, signed per-slot variant rules by segment tags (4.4.0), and typed slot variables (4.5.0). New framework adapters: the OpenAI Agents SDK with handoffs (`RunSession.hold()`), LangGraph, Mastra, and LangChain middleware in Python. LiteLLM calls are placed and measured inside `ap.run` at call time. The 1.0 promise is written down (curated layer subpaths, [docs/stability.md](docs/stability.md)), and the Python SDK's HTTP client is its own `Transport` seam. Python moves in lockstep (`1.0.0rc6`).
+
+**Breaking for the rc line:** a run is rated thumbs up or down only (`RunRating`): the 1-to-5 `rating` signal leaves the feedback catalogue in both SDKs and the Steps core, and is refused as `unknown_signal`. Names removed from the layer subpaths, an `httpx.BaseTransport` passed as `transport=`, and `RunTotals`' new required `callsReported` are listed under their entries below.
+
+**The CLI moves with it (`cli/v1.0.0-rc.6`):** `airprompter dev` grants uploads, so Report Run works with no account (AIR-2626); `airprompter import-telemetry` sends a complete heartbeat (AIR-2609); `airprompter verify` reads stored slots as the runtime does; `airprompter dev` no longer misses a save; each release asset's `.sha256` names the bare file.
+
+**Zapier and n8n** still pin `1.0.0-rc.5` in this release. Their Rate Run step, typed variables and the `refused` outcome for a root that does not verify arrive when they move past rc.5; until then their conformance fixtures record rc.5's behaviour.
+
 ### Rate a run with a thumbs up or down: `RunRating`, Rate run in the Steps core, and catalogue totals range-checked (AIR-2318, protocol 4.5.0)
 - **A run is rated thumbs up or down only** (owner ruling 2026-11-30). **Breaking before 1.0:** `rating` (1 to 5 stars) leaves the feedback catalogue in both SDKs. `ap.feedback(runRef, { rating: 4 })` is now refused as `unknown_signal` and writes nothing; `custom: { rating }` is a reserved name. The Steps core's `ReportRunInput` loses `rating`, and the Zapier and n8n Report Run steps lose their Rating field.
 - **Both SDKs, types:** `RunRating` (`{ thumbs?: "up" | "down" }`; Python a `TypedDict`) from the root and `/core`. `ap.feedback(runRef, signals)` takes `RunRating & { rating?: never } & Record<string, unknown>` (Python `RunRating | Mapping[str, Any]`), so TypeScript refuses `{ thumbs: "sideways" }` and `{ rating: 4 }` at compile time.

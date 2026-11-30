@@ -748,7 +748,10 @@ def test_a_refused_manifest_older_than_what_stands_changes_nothing(state_dir):
         before = ap.status().disabled
         ap._take_verified({"generation": 4, "directives": [{"kind": "disable", "scope": "agent", "issuedAt": "2026-09-12T10:00:00Z"}]}, reduce_only=True)
         assert ap.status().disabled == before
+        # AIR-2610: generation 5 was taken as staged, so its own directives stand against a refused copy of it; a newer one replaces them.
         ap._take_verified({"generation": 5, "directives": "not a list"}, reduce_only=True)
+        assert ap.status().disabled == before
+        ap._take_verified({"generation": 6, "directives": "not a list"}, reduce_only=True)
         assert ap.status().disabled == {"agent": False, "slots": [], "arms": []}, "directives of no shape disable nothing, and replace the last"
     finally:
         ap.stop()

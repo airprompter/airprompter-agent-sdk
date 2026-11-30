@@ -601,6 +601,8 @@ class AirPrompterAgent:
         # T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
         # held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
         self._standing_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
+        #: AIR-2610: the standing directives are a staged release's own (lifts included), not an unstaged one's disables.
+        self._standing_staged = False
         self._resolver_for: Optional[tuple[Any, Any, ReleaseResolver]] = None
         #: S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged.
         self._manifest_apply_policy: Optional[tuple[int, str]] = None
@@ -701,6 +703,7 @@ class AirPrompterAgent:
         prompt_labels: Optional[Mapping[str,str]] = None,
         run_idle_timeout_ms: Optional[float] = None,
         auto_advance: str = "on",
+        persist_refused_disables: bool = False,
     ) -> "AirPrompterAgent":
         """``root`` is ``{"pinned": <P-256 public JWK>}`` for this environment, or a full root document (from the bundle or a previous accept).
         ``api_key`` absent means offline: serve the store or the vendored bundle, never call home.
@@ -719,6 +722,11 @@ class AirPrompterAgent:
         ``"off"`` never walks further: each experiment stays on the step this process last served for it, or serves the
         arm weights its signed manifest states (the step AirPrompter sealed) when it never served one, so only a new
         generation moves it on. ``ap.set_auto_advance()`` flips it while running; a retreat (``disable``) still lands.
+        ``persist_refused_disables`` (AIR-2610) keeps the disables of a verified release this host has not activated in
+        store.json (format 3), so a restart during an outage keeps them; at start they are re-verified against the trusted
+        root, and one that fails is dropped and logged (``refused_disables_rejected``). Off by default until format-3
+        readers have shipped (readers before writers, ``protocol/store-format.md``); every reader here already honours a
+        record it finds.
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -761,6 +769,7 @@ class AirPrompterAgent:
             "variables": variables,
             "run_idle_timeout_ms": run_idle_timeout_ms,
             "auto_advance": auto_advance,
+            "persist_refused_disables": persist_refused_disables is True,
         }
         # Where the signing keys are learned, before anything opens: a syncing runtime that could never verify refuses here.
         root_url, default_for, missing = _root_url_for(root, sync_options, api_key=api_key, base_url=base_url, vendored=vendored_bundle is not None or datastore is not None)
@@ -860,22 +869,27 @@ class AirPrompterAgent:
             scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
             full = verify_manifest(manifest=contents["manifest"], root=self._trusted_root, now=now, scope=scope, stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
             if not full.ok:
-                if full.directives_stand:
-                    self._take_disables(contents["manifest"]["payload"])
+                # AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
+                if full.directives_stand or (updating and self._envelope_refusal(contents["manifest"], now, int(store.state.get("generation", 0))) is None):
+                    self._take_disables(contents["manifest"]["payload"], contents["manifest"])
                 self._log({"event": f"{source}_refused", "reason": full.reason, "bundleGeneration": generation})
                 self._last_refusal = full.reason
                 return {"outcome": "refused", "generation": generation, "reason": full.reason}
             # T15: the models this application declared it can call gate a bundle exactly as they gate a release over the air.
             missing = required_models_missing(contents["manifest"]["payload"], self._declared_models())
             if missing:
+                if updating:
+                    self._take_disables(contents["manifest"]["payload"], contents["manifest"])
                 self._unavailable_models = list(missing)
                 self.spool.refusal(at=now, reason="model_unavailable", generation=generation, tag=None, at_ms=self._now_ms())
                 self._log({"event": f"{source}_refused", "reason": "model_unavailable", "bundleGeneration": generation, "models": missing})
                 self._last_refusal = "model_unavailable"
                 return {"outcome": "refused", "generation": generation, "reason": "model_unavailable", "detail": ", ".join(missing)}
             if updating:
-                self._take_verified(contents["manifest"]["payload"])
+                # AIR-2610 (owner ruling a1): its disables stand now; its lifts only once the release is staged.
+                self._take_verified(contents["manifest"]["payload"], reduce_only=True, pending=True, manifest=contents["manifest"])
                 store.stage(manifest=contents["manifest"], payloads=payloads)
+                self._take_verified(contents["manifest"]["payload"])
                 decision = self._apply_policy(contents["manifest"])
                 if decision == "staged":
                     self._log({"event": f"{source}_staged", "generation": generation})
@@ -967,6 +981,7 @@ class AirPrompterAgent:
             except Exception as error:  # noqa: BLE001
                 self._log({"event": "staged_slot_unusable", "slot": staged, "reason": str(error)})
                 store.discard_staged()
+        self._restore_refused_disables(now)
         if self._o.get("datastore") is not None:
             self._take_datastore(now)
         if self._o.get("vendored_bundle") is not None:
@@ -1292,6 +1307,7 @@ class AirPrompterAgent:
         return lambda: self._change_listeners.remove(listener) if listener in self._change_listeners else None
 
     def _emit_change(self) -> None:
+        self._settle_refused_disables()
         change = ReleaseChange(self.generation, self.status().staged_generation)
         for listener in list(self._change_listeners):
             listener(change)
@@ -1549,11 +1565,14 @@ class AirPrompterAgent:
             return None
         return list(models_option) if isinstance(models_option, (list, tuple)) else list(models_option.keys())
 
-    def _take_verified(self, payload: Mapping[str, Any], *, reduce_only: bool = False) -> None:
-        """Every manifest whose envelope verified, before the pass decides anything: the policy pin, then the directives.
-        ``reduce_only``: a manifest refused for a capability this SDK lacks, of which only the disables stand."""
+    def _take_verified(self, payload: Mapping[str, Any], *, reduce_only: bool = False, pending: bool = False, manifest: Optional[Mapping[str, Any]] = None) -> None:
+        """A manifest whose envelope verified. ``reduce_only``: not (yet) staged, so only its disables stand, never a lift
+        (AIR-2610, owner ruling a1); ``pending`` when it may still be staged (the policy pin may tighten), absent for a
+        capability this SDK lacks. Without it, the release is staged: the policy pin, then every directive."""
         if reduce_only:
-            self._take_disables(payload)
+            if pending:
+                self._take_apply_policy(payload)
+            self._take_disables(payload, manifest)
             return
         self._take_apply_policy(payload)
         self._take_directives(payload)
@@ -1615,11 +1634,12 @@ class AirPrompterAgent:
         return self._effective_apply_policy()
 
     def _take_directives(self, payload: Mapping[str, Any]) -> None:
-        """T9: a verified manifest's directives stand from the moment its envelope verifies; a Freeze is honoured before anything else."""
+        """T9: a STAGED release's directives, a lift included (AIR-2610 a1); its disables stood from its envelope on (``_take_disables``)."""
         if self._standing_directives and self._standing_directives[0] > payload["generation"]:
             return
         before = self._disabled_now()
         self._standing_directives = (payload["generation"], list(payload.get("directives", [])))
+        self._standing_staged = True
         after = self._disabled_now()
         if before != after:
             self._log({"event": "disabled_by_directive" if after["agent"] or after["slots"] or after.get("arms") else "disable_lifted", "generation": payload["generation"], **after})
@@ -1627,14 +1647,16 @@ class AirPrompterAgent:
         if requests:
             self._log({"event": "unlock_requested", "generation": payload["generation"], "requests": [{"releaseDigest": r.get("releaseDigest"), "expiresAt": r.get("expiresAt"), "requestedBy": r.get("requestedBy")} for r in requests]})
 
-    def _take_disables(self, payload: Mapping[str, Any]) -> None:
-        """A manifest refused whole, whose signature, scope and generation verified: its disables stand and nothing else
-        moves, so an emergency disable reaches a host that cannot read the release. The active release's own directives
-        plus this manifest's disables: each refused manifest replaces the last, so a lift undoes what a refused generation
-        added and never what the active release says."""
+    def _take_disables(self, payload: Mapping[str, Any], manifest: Optional[Mapping[str, Any]] = None, *, restoring: bool = False) -> None:
+        """A verified manifest this host has not staged (refused, held back, a payload missing, or about to be staged): its
+        disables stand and nothing else moves; its lifts wait for the stage (AIR-2610, owner ruling a1). The active
+        release's own directives plus this manifest's disables: each such manifest replaces the last."""
         with self._lock:
             standing = self._standing_directives
             if standing and standing[0] > payload["generation"]:
+                return
+            # The same generation already staged: every directive of it stands; its disables alone would undo its lifts.
+            if standing and standing[0] == payload["generation"] and self._standing_staged:
                 return
             before = self._disabled_now()
             own = list(self._active.manifest["payload"].get("directives") or []) if self._active else []
@@ -1642,9 +1664,90 @@ class AirPrompterAgent:
             disables = [d for d in (directives if isinstance(directives, list) else []) if isinstance(d, Mapping) and d.get("kind") == "disable"]
             seen = {json.dumps(d, sort_keys=True) for d in own}
             self._standing_directives = (payload["generation"], [*own, *[d for d in disables if json.dumps(d, sort_keys=True) not in seen]])
+            self._standing_staged = False
             after = self._disabled_now()
         if before != after:
             self._log({"event": "disabled_by_directive", "generation": payload["generation"], **after})
+        if not restoring:
+            self._keep_refused_disables(payload, manifest if disables else None)
+
+    def _keep_refused_disables(self, payload: Mapping[str, Any], manifest: Optional[Mapping[str, Any]]) -> None:
+        """AIR-2610 (b1): store.json keeps the newest verified, unactivated manifest with a disable (with
+        ``persist_refused_disables``); one without clears it; an older one changes nothing."""
+        store = self._store
+        if store is None:
+            return
+        record = store.state.get("refusedDisables")
+        held = record["manifest"]["payload"]["generation"] if record else None
+        if held is not None and held > payload["generation"]:
+            return
+
+        def write() -> None:
+            if manifest is not None and self._o.get("persist_refused_disables") is True:
+                if held != payload["generation"]:
+                    store.record_refused_disables(manifest)
+            else:
+                store.clear_refused_disables()
+
+        self._store_write(payload["generation"], write)
+
+    def _store_write(self, generation: Optional[int], write: Callable[[], None]) -> None:
+        """A store that cannot be written never stops a disable in memory: logged, and it stands for this process."""
+        try:
+            write()
+        except Exception as error:  # noqa: BLE001
+            self._log({"event": "refused_disables_unsaved", "generation": generation, "reason": str(error)})
+
+    def _settle_refused_disables(self) -> None:
+        """AIR-2610: an active release at or above the kept generation supersedes the record."""
+        store = self._store
+        record = store.state.get("refusedDisables") if store else None
+        if store is None or not record or self._active is None:
+            return
+        held = record["manifest"]["payload"]["generation"]
+        if self._active.generation >= held:
+            self._store_write(held, store.clear_refused_disables)
+
+    def _restore_refused_disables(self, now: str) -> None:
+        """AIR-2610 (b1), at start: the kept manifest's envelope is re-verified against the trusted root before its disables
+        stand again; one that fails is dropped and logged. Never raises."""
+        store = self._store
+        assert store is not None
+        record = store.state.get("refusedDisables")
+        if record is None:
+            return
+        manifest = record.get("manifest") if isinstance(record, Mapping) else None
+        payload = manifest.get("payload") if isinstance(manifest, Mapping) else None
+        generation = payload.get("generation") if isinstance(payload, Mapping) else None
+        if not isinstance(generation, int) or isinstance(generation, bool):
+            generation = None
+        try:
+            reason = "schema_invalid" if generation is None else self._envelope_refusal(manifest, now, int(store.state.get("generation", 0)))
+        except Exception:  # noqa: BLE001 — a record that cannot even be read is rejected, never raised
+            reason = "schema_invalid"
+        if reason is None and self._active is not None and generation <= self._active.generation:
+            reason = "superseded"
+        if reason is not None:
+            self._store_write(generation, store.clear_refused_disables)
+            if reason == "superseded":
+                self._log({"event": "refused_disables_superseded", "generation": generation, "activeGeneration": self._active.generation})
+            else:
+                self._log({"event": "refused_disables_rejected", "reason": reason, "generation": generation, "message": "the disables kept in store.json did not verify against the trusted root and were dropped; the release in hand keeps serving"})
+            return
+        self._take_disables(payload, manifest, restoring=True)
+        self._log({"event": "refused_disables_restored", "generation": generation, **self._disabled_now()})
+
+    def _envelope_refusal(self, manifest: Mapping[str, Any], now: str, stored_generation: int) -> Optional[str]:
+        """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable."""
+        scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
+        lapsed_ok = {**self._trusted_root, "signed": {**self._trusted_root["signed"], "expires": "9999-12-31T23:59:59Z"}}
+        for root in (self._trusted_root, lapsed_ok):
+            verdict = verify_manifest(manifest=manifest, root=root, now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+            if verdict.ok or verdict.directives_stand:
+                return None
+            if verdict.reason != "root_expired":
+                return verdict.reason or "signature_invalid"
+        return "root_expired"
 
     def _ramp_statuses(self, manifest: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
         """S9/S16: every experiment's plan as this host walks it — per slot, each on its own clock and retreat."""

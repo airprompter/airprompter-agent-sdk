@@ -57,7 +57,7 @@ def test_n_minus_one_is_read_and_migrates_forward_on_first_write(state_dir):
     assert on_disk(directory)["version"] == 1, "opening never rewrites: the rollback window"
     store.pin_apply_policy(value="unlock_required", source="manifest", generation=1, set_at="2026-09-13T12:00:00Z")
     written = on_disk(directory)
-    assert written["version"] == STORE_FORMAT_VERSION
+    assert written["version"] == 2, "nothing only format 3 can say: written as format 2"
     assert written["writer"] == {"name": "agent-sdk-python", "version": SDK_VERSION}
     assert written["applyPolicyPin"]["value"] == "unlock_required"
     assert written["instanceId"] == v1["instanceId"], "everything the N-1 file said is kept"
@@ -75,26 +75,42 @@ def test_n_is_read_as_written_and_a_fresh_store_is_format_two(state_dir):
     fresh = tempfile.mkdtemp(prefix="ap-storefmt-fresh-")
     try:
         created = SlotStore.open(state_dir=fresh, **KW, key_provider=file_key(os.path.join(SlotStore.path(state_dir=fresh, **KW), "store.key")))
-        assert created.state["version"] == STORE_FORMAT_VERSION and created.state["writer"] == {"name": "agent-sdk-python", "version": SDK_VERSION}
-        assert sorted(STORE_FORMATS_READ) == [1, 2]
+        assert created.state["version"] == 2 and created.state["writer"] == {"name": "agent-sdk-python", "version": SDK_VERSION}
+        assert STORE_FORMAT_VERSION == 3
+        assert sorted(STORE_FORMATS_READ) == [1, 2, 3]
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
 
 
 def test_n_plus_one_is_refused_naming_the_writer(state_dir):
     v2 = example("store.v2.json")
-    directory, provider = write_store(state_dir, {**v2, "version": 3, "writer": {"name": "airprompterd", "version": "0.9.0"}, "active": None, "staged": None, "generation": 0, "someFutureField": {"a": 1}})
+    directory, provider = write_store(state_dir, {**v2, "version": 4, "writer": {"name": "airprompterd", "version": "0.9.0"}, "active": None, "staged": None, "generation": 0, "someFutureField": {"a": 1}})
     with pytest.raises(StoreError) as refused:
         SlotStore.open(state_dir=state_dir, **KW, key_provider=provider)
     assert refused.value.code == "store_newer" and refused.value.detail == "airprompterd 0.9.0"
-    assert "format 3, written by airprompterd 0.9.0; this runtime reads formats 1 and 2" in str(refused.value)
-    assert on_disk(directory)["version"] == 3, "untouched"
+    assert "format 4, written by airprompterd 0.9.0; this runtime reads formats 1, 2, 3" in str(refused.value)
+    assert on_disk(directory)["version"] == 4, "untouched"
     plane = FakeControlPlane(SCOPE)
     plane.promote([plane.slot(tag="support.reply", text="Reply.")])
     with pytest.raises(AgentStartError) as start:
         AirPrompterAgent.start(organization_id="org_1", **KW, api_key=plane.api_key, base_url="https://api.test", state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(root_url="https://edge.test/roots/prod/root.json"), transport=plane.transport())
     assert start.value.code == "store_newer" and "airprompterd 0.9.0" in str(start.value)
-    write_store(state_dir, {**v2, "version": 3, "active": None, "staged": None, "generation": 0, "writer": None})
+    write_store(state_dir, {**v2, "version": 4, "active": None, "staged": None, "generation": 0, "writer": None})
     with pytest.raises(StoreError) as unknown:
         SlotStore.open(state_dir=state_dir, **KW, key_provider=provider)
     assert unknown.value.code == "store_newer" and unknown.value.detail == "an unknown writer"
+
+
+def test_format_three_is_read_as_written_kept_while_it_holds_the_record_and_written_as_two_once_it_clears(state_dir):
+    """AIR-2610: format 3 holds refusedDisables; every other write stays format 2, which a rolled-back reader opens."""
+    v3 = example("store.v3.json")
+    directory, provider = write_store(state_dir, {**v3, "active": None, "staged": None, "generation": 0})
+    store = SlotStore.open(state_dir=state_dir, **KW, key_provider=provider)
+    assert store.state["version"] == 3
+    assert store.state["refusedDisables"]["manifest"]["payload"]["generation"] == v3["refusedDisables"]["manifest"]["payload"]["generation"]
+    assert on_disk(directory)["version"] == 3, "opening never rewrites"
+    store.pin_apply_policy(value="auto", source="operator", generation=1, set_at="2026-09-13T12:00:00Z")
+    assert on_disk(directory)["version"] == 3 and "refusedDisables" in on_disk(directory), "another write keeps the record and the format"
+    store.clear_refused_disables()
+    cleared = on_disk(directory)
+    assert cleared["version"] == 2 and "refusedDisables" not in cleared

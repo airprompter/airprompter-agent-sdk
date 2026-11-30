@@ -346,7 +346,8 @@ refused = {
     "edge-pointer.generation-zero.json": {"schema": "edge-pointer", "reason": "the pointer exists only after the first promotion", "document": {**edge_pointer, "generation": 0}},
 }
 
-# S8: store.json, the host's record. Format 1 and format 2 (the writer, the S4 pin).
+# S8: store.json, the host's record. Format 1, format 2 (the writer, the S4 pin) and format 3 (AIR-2610: the signed
+# manifest of a verified, not-activated generation whose disables stand across a restart).
 store_v1 = {
     "version": 1,
     "agentId": "agt_7Qx2mN9pLk3sRt4v",
@@ -361,8 +362,12 @@ store_v1 = {
     "updatedAt": "2026-09-12T10:03:00Z",
 }
 store_v2 = {**store_v1, "version": 2, "writer": {"name": "airprompterd", "version": "0.1.0"}, "applyPolicyPin": {"value": "unlock_required", "source": "manifest", "generation": 41, "setAt": "2026-09-12T10:03:00Z"}}
+store_v3 = {**store_v2, "version": 3, "writer": {"name": "agent-sdk-typescript", "version": "1.0.0-rc.7"}, "refusedDisables": {"manifest": manifest, "recordedAt": "2026-09-12T10:31:00Z"}}
 refused.update({
-    "store.newer-format.json": {"schema": "store", "reason": "a reader at format 2 refuses format 3 with store_newer, naming the writer (S8)", "document": {**store_v2, "version": 3}},
+    "store.newer-format.json": {"schema": "store", "reason": "a reader at format 3 refuses format 4 with store_newer, naming the writer (S8)", "document": {**store_v3, "version": 4}},
+    "store.v3-without-record.json": {"schema": "store", "reason": "format 3 is written only while the file holds refusedDisables; without it the file is format 2", "document": {k: v for k, v in store_v3.items() if k != "refusedDisables"}},
+    "store.v3-unsigned-record.json": {"schema": "store", "reason": "the kept manifest is the signed one, so a restart can re-verify it", "document": {**store_v3, "refusedDisables": {**store_v3["refusedDisables"], "manifest": {**manifest, "signatures": []}}}},
+    "store.v2-with-record.json": {"schema": "store", "reason": "a format-2 file carries no refusedDisables: a format-2 reader would drop it unseen", "document": {**store_v2, "refusedDisables": store_v3["refusedDisables"]}},
     "store.v2-without-writer.json": {"schema": "store", "reason": "format 2 names its writer", "document": {k: v for k, v in store_v2.items() if k != "writer"}},
     "store.unknown-field.json": {"schema": "store", "reason": "store.json carries no prompt text and no free-form members", "document": {**store_v2, "lastPrompt": "You are..."}},
 })
@@ -451,6 +456,9 @@ REFUSED_AT = {
     "heartbeat.response.http-grant.json": ("/uploadGrant/url", "schema_invalid"),
     "edge-pointer.generation-zero.json": ("/generation", "schema_invalid"),
     "store.newer-format.json": ("/version", "schema_invalid"),
+    "store.v3-without-record.json": ("", "schema_invalid"),
+    "store.v3-unsigned-record.json": ("/refusedDisables/manifest/signatures", "schema_invalid"),
+    "store.v2-with-record.json": ("", "schema_invalid"),
     "store.v2-without-writer.json": ("", "schema_invalid"),
     "store.unknown-field.json": ("", "schema_invalid"),
     "daemon.newer-format.json": ("/format", "schema_invalid"),
@@ -480,6 +488,7 @@ write("heartbeat.response.throttled.json", heartbeat_throttled)
 write("edge-pointer.json", edge_pointer)
 write("store.v1.json", store_v1)
 write("store.v2.json", store_v2)
+write("store.v3.json", store_v3)
 write("daemon.json", daemon_discovery)
 write("spool-manifest.json", spool_manifest)
 for name, entry in refused.items():

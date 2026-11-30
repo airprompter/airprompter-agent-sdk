@@ -237,6 +237,13 @@ export interface StartOptions {
    * retreat (`disable`) still lands either way.
    */
   autoAdvance?: AutoAdvance;
+  /**
+   * AIR-2610: keep the disables of a verified release this host has not activated in store.json (format 3), so a
+   * restart during an outage keeps them; at start they are re-verified against the trusted root, and one that fails is
+   * dropped and logged (`refused_disables_rejected`). Off by default until format-3 readers have shipped (readers
+   * before writers, `protocol/store-format.md`); every reader here already honours a record it finds.
+   */
+  persistRefusedDisables?: boolean;
 }
 
 export type HeartbeatSdkName = NonNullable<StartOptions["sdk"]>["name"];
@@ -551,6 +558,8 @@ export class AirPrompterAgent implements AgentRuntime {
    * held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
    */
   private standingDirectives: { generation: number; directives: Directive[] } | null = null;
+  /** AIR-2610: the standing directives are a staged release's own (lifts included), not an unstaged one's disables. */
+  private standingStaged = false;
   private strandedTried: number | null = null;
   /**
    * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
@@ -800,7 +809,8 @@ export class AirPrompterAgent implements AgentRuntime {
       // fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
       const verdict = verifyManifest({ manifest: contents.manifest, root: this.trustedRoot, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: updating ? store.state.generation : 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
       if (!verdict.ok) {
-        if (verdict.directivesStand) this.takeDisables(contents.manifest.payload);
+        // AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
+        if (verdict.directivesStand || (updating && this.envelopeRefusal(contents.manifest, now, store.state.generation) === null)) this.takeDisables(contents.manifest.payload, contents.manifest);
         this.log({ event: `${source}_refused`, reason: verdict.reason, bundleGeneration: generation });
         this.lastRefusal = verdict.reason;
         return { outcome: "refused", generation, reason: verdict.reason };
@@ -808,6 +818,7 @@ export class AirPrompterAgent implements AgentRuntime {
       // T15: the models this application declared it can call gate a bundle exactly as they gate a release over the air.
       const missing = requiredModelsMissing(contents.manifest.payload, this.declaredModels());
       if (missing.length > 0) {
+        if (updating) this.takeDisables(contents.manifest.payload, contents.manifest);
         this.unavailableModels = [...missing];
         this.spool.refusal({ at: now, reason: "model_unavailable", generation, tag: null }, this.nowMs());
         this.log({ event: `${source}_refused`, reason: "model_unavailable", bundleGeneration: generation, models: missing });
@@ -816,8 +827,10 @@ export class AirPrompterAgent implements AgentRuntime {
       }
       if (updating) {
         this.takeApplyPolicy(contents.manifest.payload);
-        this.takeDirectives(contents.manifest.payload);
+        // AIR-2610 (owner ruling a1): its disables stand now; its lifts only once the release is staged.
+        this.takeDisables(contents.manifest.payload, contents.manifest);
         store.stage({ manifest: contents.manifest, payloads });
+        this.takeDirectives(contents.manifest.payload);
         const decision = await this.applyPolicy(contents.manifest);
         if (decision === "staged") {
           this.log({ event: `${source}_staged`, generation });
@@ -913,6 +926,7 @@ export class AirPrompterAgent implements AgentRuntime {
         store.discardStaged();
       }
     }
+    this.restoreRefusedDisables(now);
     if (this.options.datastore) await this.takeDatastore(now, verifyOptions);
     if (this.options.vendoredBundle) await this.takeVendoredBundle(now, verifyOptions);
     if (!this.active && this.client) {
@@ -1246,6 +1260,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   private emitChange(): void {
+    this.settleRefusedDisables();
     const change: ReleaseChange = { generation: this.generation, stagedGeneration: this.status().stagedGeneration };
     for (const listener of this.changeListeners) listener(change);
   }
@@ -1420,7 +1435,10 @@ export class AirPrompterAgent implements AgentRuntime {
           this.trustedRoot = this.store?.state.root ?? this.trustedRoot;
         },
         onDirectives: (payload, options) => {
-          if (options?.reduceOnly) return this.takeDisables(payload);
+          if (options?.reduceOnly) {
+            if (options.pending) this.takeApplyPolicy(payload);
+            return this.takeDisables(payload, options.manifest);
+          }
           this.takeApplyPolicy(payload);
           this.takeDirectives(payload);
         },
@@ -1524,11 +1542,12 @@ export class AirPrompterAgent implements AgentRuntime {
     return this.effectiveApplyPolicy();
   }
 
-  /** T9: a verified manifest's directives stand from the moment its envelope verifies; a Freeze is honoured before anything else. */
+  /** T9: a STAGED release's directives, a lift included (AIR-2610 a1); its disables stood from its envelope on (`takeDisables`). */
   private takeDirectives(payload: Manifest["payload"]): void {
     if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
     const before = this.disabledNow();
     this.standingDirectives = { generation: payload.generation, directives: [...payload.directives] };
+    this.standingStaged = true;
     const after = this.disabledNow();
     if (before.agent !== after.agent || before.slots.join(",") !== after.slots.join(",") || before.arms.join(",") !== after.arms.join(",")) this.log({ event: after.agent || after.slots.length || after.arms.length ? "disabled_by_directive" : "disable_lifted", generation: payload.generation, ...after });
     const requests = this.openUnlockRequests(payload);
@@ -1536,12 +1555,13 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * A manifest refused for a capability this SDK lacks, whose signature, scope and generation verified: its disables
-   * join what is in force and nothing else moves, so an emergency disable reaches a host that cannot read the release.
-   * Only reductions: a disable lifted there stays in force here until a manifest this SDK can read lifts it.
+   * A verified manifest this host has not staged (refused, held back, a payload missing, or about to be staged): its
+   * disables join what is in force and nothing else moves; its lifts wait for the stage (AIR-2610, owner ruling a1).
    */
-  private takeDisables(payload: Manifest["payload"]): void {
+  private takeDisables(payload: Manifest["payload"], manifest?: Manifest, options: { restoring?: true } = {}): void {
     if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
+    // The same generation already staged: every directive of it stands; its disables alone would undo its lifts.
+    if (this.standingDirectives && this.standingDirectives.generation === payload.generation && this.standingStaged) return;
     const before = this.disabledNow();
     // The active release's own directives plus this manifest's disables: each refused manifest replaces the last, so a
     // lift undoes what a refused generation added and never what the active release says.
@@ -1549,8 +1569,70 @@ export class AirPrompterAgent implements AgentRuntime {
     const disables = (Array.isArray(payload.directives) ? payload.directives : []).filter((directive) => directive?.kind === "disable");
     const seen = new Set(own.map((directive) => JSON.stringify(directive)));
     this.standingDirectives = { generation: payload.generation, directives: [...own, ...disables.filter((directive) => !seen.has(JSON.stringify(directive)))] };
+    this.standingStaged = false;
     const after = this.disabledNow();
     if (JSON.stringify(before) !== JSON.stringify(after)) this.log({ event: "disabled_by_directive", generation: payload.generation, ...after });
+    if (!options.restoring) this.keepRefusedDisables(payload, disables.length > 0 ? manifest : undefined);
+  }
+
+  /** AIR-2610 (b1): store.json keeps the newest verified, unactivated manifest with a disable (with `persistRefusedDisables`); one without clears it. */
+  private keepRefusedDisables(payload: Manifest["payload"], manifest: Manifest | undefined): void {
+    const store = this.store;
+    const held = store?.state.refusedDisables?.manifest.payload.generation;
+    if (!store || (held !== undefined && held > payload.generation)) return;
+    this.storeWrite(payload.generation, () => {
+      if (manifest && this.options.persistRefusedDisables === true) {
+        if (held !== payload.generation) store.recordRefusedDisables(manifest);
+      } else store.clearRefusedDisables();
+    });
+  }
+
+  /** A store that cannot be written never stops a disable in memory: logged, and it stands for this process. */
+  private storeWrite(generation: number | null, write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      this.log({ event: "refused_disables_unsaved", generation, reason: (error as Error).message });
+    }
+  }
+
+  /** AIR-2610: an active release at or above the kept generation supersedes the record. */
+  private settleRefusedDisables(): void {
+    const held = this.store?.state.refusedDisables?.manifest.payload.generation;
+    if (held !== undefined && this.active && this.active.generation >= held) this.storeWrite(held, () => this.store!.clearRefusedDisables());
+  }
+
+  /** AIR-2610 (b1), at start: the kept manifest's envelope is re-verified against the trusted root before its disables stand again; one that fails is dropped and logged. Never throws. */
+  private restoreRefusedDisables(now: string): void {
+    const store = this.store!;
+    const manifest = store.state.refusedDisables?.manifest;
+    if (manifest === undefined) return;
+    const generation = typeof manifest?.payload?.generation === "number" ? manifest.payload.generation : null;
+    let reason: string | null;
+    try {
+      reason = generation === null ? "schema_invalid" : this.envelopeRefusal(manifest, now, store.state.generation);
+    } catch {
+      reason = "schema_invalid";
+    }
+    if (reason === null && this.active && generation! <= this.active.generation) reason = "superseded";
+    if (reason !== null) {
+      this.storeWrite(generation, () => store.clearRefusedDisables());
+      if (reason === "superseded") this.log({ event: "refused_disables_superseded", generation, activeGeneration: this.active!.generation });
+      else this.log({ event: "refused_disables_rejected", reason, generation, message: "the disables kept in store.json did not verify against the trusted root and were dropped; the release in hand keeps serving" });
+      return;
+    }
+    this.takeDisables(manifest.payload, manifest, { restoring: true });
+    this.log({ event: "refused_disables_restored", generation, ...this.disabledNow() });
+  }
+
+  /** Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable. */
+  private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number): string | null {
+    for (const root of [this.trustedRoot, { ...this.trustedRoot, signed: { ...this.trustedRoot.signed, expires: "9999-12-31T23:59:59Z" } }]) {
+      const verdict = verifyManifest({ manifest, root, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+      if (verdict.ok || verdict.directivesStand) return null;
+      if (verdict.reason !== "root_expired") return verdict.reason;
+    }
+    return "root_expired";
   }
 
   /** What is disabled right now: the standing directives when they are as new as the active manifest, else the active manifest's own. */

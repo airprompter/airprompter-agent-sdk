@@ -93,9 +93,11 @@ class StoreHooks:
 
 
 #: S8: store.json is a cross-package contract (``protocol/store-format.md``): a reader at format N accepts N and N-1, writes N,
-#: migrates an N-1 file forward on its first write, and refuses N+1 with ``store_newer`` naming the writer.
-STORE_FORMAT_VERSION = 2
-STORE_FORMATS_READ = frozenset({1, 2})
+#: migrates an N-1 file forward on its first write, and refuses N+1 with ``store_newer`` naming the writer. Format 3 (AIR-2610)
+#: adds ``refusedDisables`` and is written only while the file holds one: every other write stays format 2, so a format-2
+#: reader (an SDK or CLI rolled back) still opens a store that holds no such record.
+STORE_FORMAT_VERSION = 3
+STORE_FORMATS_READ = frozenset({1, 2, 3})
 DEFAULT_WRITER = {"name": "agent-sdk-python", "version": SDK_VERSION}
 
 
@@ -124,7 +126,7 @@ class SlotStore:
             except Exception as error:  # noqa: BLE001 — whatever the provider raised is the reason
                 raise StoreError("kek_unavailable", f"the key provider could not wrap the store key: {error}") from error
             file: dict[str, Any] = {
-                "version": STORE_FORMAT_VERSION,
+                "version": 2,
                 "writer": dict(hooks.writer) if hooks and hooks.writer else dict(DEFAULT_WRITER),
                 "agentId": agent_id,
                 "target": target,
@@ -149,7 +151,7 @@ class SlotStore:
             # N+1: written by something newer than this reader. Never guessed at; the writer is named so the operator knows what to update.
             writer = file.get("writer")
             named = f"{writer.get('name')} {writer.get('version')}" if isinstance(writer, Mapping) else "an unknown writer"
-            raise StoreError("store_newer", f"store.json is format {version}, written by {named}; this runtime reads formats {' and '.join(str(v) for v in sorted(STORE_FORMATS_READ))} — update it, or roll the writer back before its next write", named)
+            raise StoreError("store_newer", f"store.json is format {version}, written by {named}; this runtime reads formats {', '.join(str(v) for v in sorted(STORE_FORMATS_READ))} — update it, or roll the writer back before its next write", named)
         if version not in STORE_FORMATS_READ or file.get("agentId") != agent_id or file.get("target") != target:
             raise StoreError("store_corrupt", "store.json belongs to another agent or target")
         try:
@@ -180,6 +182,17 @@ class SlotStore:
     def accept_root(self, root: Mapping[str, Any]) -> None:
         """Persist a newly accepted root document (the caller verified it)."""
         self._write({**self._file, "root": dict(root)})
+
+    def record_refused_disables(self, manifest: Mapping[str, Any]) -> None:
+        """AIR-2610: keep a verified, not-activated manifest whose disables stand (format 3), so a restart during an outage
+        keeps them. The caller verified it; every reader re-verifies it before its disables apply again."""
+        self._write({**self._file, "refusedDisables": {"manifest": dict(manifest), "recordedAt": iso_ms(now_ms())}})
+
+    def clear_refused_disables(self) -> None:
+        """AIR-2610: drop the record (superseded by an activation, replaced by a newer manifest without disables, or rejected at start)."""
+        if "refusedDisables" not in self._file:
+            return
+        self._write({k: v for k, v in self._file.items() if k != "refusedDisables"})
 
     def pin_apply_policy(self, *, value: str, source: str, generation: int, set_at: str) -> None:
         """S4: record the apply policy this host holds — ``{"value", "source": "manifest" | "operator", "generation", "setAt"}``."""
@@ -346,7 +359,8 @@ class SlotStore:
             raise StoreError("slot_corrupt", f"slot {slot} manifest is unreadable", "schema_invalid") from error
 
     def _write(self, next_file: dict[str, Any]) -> None:
-        # S8: what this reader would write — an N-1 file migrates forward here, on the first write, never on open (the rollback window).
-        file = {**next_file, "version": STORE_FORMAT_VERSION, "writer": dict(self._hooks.writer) if self._hooks and self._hooks.writer else dict(DEFAULT_WRITER), "updatedAt": iso_ms(now_ms())}
+        # S8: what this reader would write — an older file migrates forward here, on the first write, never on open (the rollback
+        # window). Format 3 only while the file holds refusedDisables; format 2 otherwise, which a format-2 reader keeps reading.
+        file = {**next_file, "version": 3 if "refusedDisables" in next_file else 2, "writer": dict(self._hooks.writer) if self._hooks and self._hooks.writer else dict(DEFAULT_WRITER), "updatedAt": iso_ms(now_ms())}
         _replace_file_atomically(os.path.join(self.dir, "store.json"), json.dumps(file, indent=2).encode("utf-8"), self._hooks.before_rename if self._hooks else None)
         self._file = file

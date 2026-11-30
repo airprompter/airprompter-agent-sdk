@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://airprompter.com/protocol/4/store.schema.json",
   "title": "AirPrompter slot store — store.json",
-  "description": "The host's record of what it holds (D35, S8): the active and staged slots, the generation, the accepted root document, the wrapped store key, and — from format 2 — the apply-policy pin (S4) and the writer. store.json is a cross-package contract: the daemon binary writes it and the application's SDK reads it, and they deploy on different days. The N/N-1 rule (store-format.md): a reader at format N accepts N and N-1, writes N, migrates an N-1 file forward on its first write, and refuses N+1 with `store_newer` naming the writer. No prompt text is ever in store.json; the slots' manifests and encrypted payloads live beside it.",
+  "description": "The host's record of what it holds (D35, S8): the active and staged slots, the generation, the accepted root document, the wrapped store key, and — from format 2 — the apply-policy pin (S4) and the writer; from format 3, the signed manifest whose disables stand while it is not activated (`refusedDisables`). store.json is a cross-package contract: the daemon binary writes it and the application's SDK reads it, and they deploy on different days. The N/N-1 rule (store-format.md): a reader at format N accepts N and N-1, writes N (format 3 only while the file holds `refusedDisables`, else format 2), migrates an N-1 file forward on its first write, and refuses N+1 with `store_newer` naming the writer. No prompt text is ever in store.json; the slots' manifests and encrypted payloads live beside it.",
   "$defs": {
     "slotName": { "type": "string", "enum": ["A", "B"] },
     "target": { "$ref": "manifest.schema.json#/$defs/target" },
@@ -27,6 +27,16 @@
         "source": { "type": "string", "enum": ["manifest", "operator"] },
         "generation": { "type": "integer", "minimum": 0 },
         "setAt": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "refusedDisables": {
+      "description": "Format 3 (AIR-2610): the newest generation this host verified and has not activated whose disable directives stand on top of the active release, kept as signed so a restart re-verifies it against the trusted root before its disables apply again. Only its disables ever apply from here, never a lift.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest", "recordedAt"],
+      "properties": {
+        "manifest": { "$ref": "manifest.schema.json" },
+        "recordedAt": { "$ref": "#/$defs/timestamp" }
       }
     },
     "common": {
@@ -78,7 +88,25 @@
           }
         }
       ]
+    },
+    "v3": {
+      "description": "Format 3 (AIR-2610): format 2 plus `refusedDisables`. A writer writes format 3 only while the file holds the record, so a format-2 reader still opens every store without one.",
+      "allOf": [
+        { "$ref": "#/$defs/common" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["writer", "refusedDisables"],
+          "properties": {
+            "version": { "const": 3 },
+            "agentId": true, "target": true, "instanceId": true, "wrappedDek": true, "storageProtection": true, "active": true, "staged": true, "generation": true, "root": true, "forcedDowngrade": true, "heldBackBelow": true, "updatedAt": true,
+            "writer": { "$ref": "#/$defs/writer" },
+            "applyPolicyPin": { "$ref": "#/$defs/applyPolicyPin" },
+            "refusedDisables": { "$ref": "#/$defs/refusedDisables" }
+          }
+        }
+      ]
     }
   },
-  "oneOf": [{ "$ref": "#/$defs/v1" }, { "$ref": "#/$defs/v2" }]
+  "oneOf": [{ "$ref": "#/$defs/v1" }, { "$ref": "#/$defs/v2" }, { "$ref": "#/$defs/v3" }]
 }

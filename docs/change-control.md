@@ -136,7 +136,15 @@ your unlock like any release.
 - **Freeze** (console): a signed `disable` directive rides the next
   manifest and is honoured from any manifest whose signature verifies —
   before staging or anti-rollback decide anything — so a frozen fleet
-  stops rendering even when nobody unlocks.
+  stops rendering even when nobody unlocks. Lifting a Freeze is slower on
+  purpose: a lift takes effect only once its release is staged on the
+  host, so a release the host refused or could not fetch whole never
+  loosens what it serves (`protocol/trust-chain.md` › rule 6). With
+  `persistRefusedDisables` (`persist_refused_disables`) a host keeps a
+  Freeze from a release it has not activated in `store.json` and
+  re-verifies it at restart, so a restart during an outage keeps it
+  (`protocol/store-format.md` › Format 3; off by default until format-3
+  readers have shipped).
 - **Rollback**: `airprompter rollback` / `ap.rollback()` flips to the
   other slot instantly — the previous release, never a release that is
   staged and waiting for an unlock (that is refused: a rollback is not a

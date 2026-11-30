@@ -10,8 +10,8 @@ may change a public shape and says so here.
 
 ## Unreleased
 
-### `HOSTED_ROOTS` is back in `@airprompter/agent-sdk/core` (AIR-2630)
-- **`HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are exported from `/core` again**, as in rc.5 and as the TypeScript README says. rc.6's curated `/core` entry (AIR-2313) left them out by mistake, so `import { HOSTED_ROOTS } from "@airprompter/agent-sdk/core"` failed and only the Steps subpath, which is outside the 1.0 promise, had them. Python's `airprompter_agent.core` always exported `HOSTED_ROOTS` and `hosted_environment_of_root`; the two SDKs now promise the same names. `test/publicSurface.test.ts` pins both.
+### `HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are back in `@airprompter/agent-sdk/core` (AIR-2630)
+- **`HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are exported from `/core` again**, as in rc.5 and as the TypeScript README says. rc.6's curated `/core` entry (AIR-2313) left them out by mistake, so `import { HOSTED_ROOTS } from "@airprompter/agent-sdk/core"` failed and only the Steps subpath, which is outside the 1.0 promise, had them. Python's `airprompter_agent.core` exported `HOSTED_ROOTS` and `hosted_environment_of_root` but kept them outside `__all__`, though its README names `HOSTED_ROOTS` there; both are now in `__all__`, so the two SDKs promise the same names. `test/publicSurface.test.ts` and `tests/test_package_shape.py` pin them, and the TypeScript README test imports `HOSTED_ROOTS` from the promised entry, not the layer's barrel.
 
 ### Zapier: the app moves to SDK 1.0.0-rc.6 and gains Rate Run (AIR-2392, AIR-2318)
 - **`@airprompter/zapier` pins `@airprompter/agent-sdk` 1.0.0-rc.6** (was rc.5), from npm. It already needed Node.js 22 or later.

@@ -10,6 +10,13 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### n8n: the node moves to SDK 1.0.0-rc.6 and gains Rate Run (AIR-2393, AIR-2318)
+- **`n8n-nodes-airprompter` pins `@airprompter/agent-sdk` 1.0.0-rc.6** (was rc.5), from npm, and needs Node.js 22 or later, as the SDK does.
+- **Get Prompt with a required variable left empty writes no run row** (AIR-2559, from the Steps core). It still fails the step, now with "Slot <slot> needs the required variable <name>." `test/n8n/nodes.test.ts` checks that nothing reaches the bucket, and fails on rc.5.
+- **A root that does not verify is refused, not retryable** (AIR-2565): the node error no longer says AirPrompter could not be reached.
+- **New Rate Run operation:** a thumbs up or down for a run Report Run already counted, with the same Run Reference. It files a feedback-only row on the run's minute with no second count; a forged reference and a missing thumbs are refused. The node's typed Variables fields (protocol 4.5.0) take effect with this pin.
+- **Conformance:** the n8n fixtures are re-recorded on rc.6 (`passthrough-reasons-ts.json`'s `rows` are `[]`; `root-pin-prod-ts.json`'s refusal), and `n8n/feedback-rate-run-ts.json` drives Rate Run through the node (`drivers/n8n.mjs` gains `rateRun`). Zapier still pins rc.5.
+
 ## 1.0.0-rc.6 — 2026-11-30 (protocol 4.5.0)
 
 The sixth release candidate. Both SDKs move from protocol 4.0.0 to 4.5.0 (major unchanged): a row says how many of its runs were measured (`callsReportedRuns`, 4.1.0), a rollout waits at each step until AirPrompter clears it (rollout holds and `autoAdvance`, 4.2.0), a refused root document is its own heartbeat field (`rootRefusal`, 4.3.0) instead of a refused release, signed per-slot variant rules by segment tags (4.4.0), and typed slot variables (4.5.0). New framework adapters: the OpenAI Agents SDK with handoffs (`RunSession.hold()`), LangGraph, Mastra, and LangChain middleware in Python. LiteLLM calls are placed and measured inside `ap.run` at call time. The 1.0 promise is written down (curated layer subpaths, [docs/stability.md](docs/stability.md)), and the Python SDK's HTTP client is its own `Transport` seam. Python moves in lockstep (`1.0.0rc6`).

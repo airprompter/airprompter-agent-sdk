@@ -10,6 +10,9 @@ description says retrying may help. `frameworkVersion` is the `n8n-workflow`
 the package's lockfile installs. `packages` names the SDK the package pins.
 `../../../test/frameworks.test.mjs` holds both to the package files.
 
-On 1.0.0-rc.5, the passthrough case's empty required variable still writes an
-error run row. The core no longer does (AIR-2559). When the package moves past
-rc.5, re-record: that case's `rows` becomes `[]`.
+Recorded on 1.0.0-rc.6. The passthrough case's empty required variable writes
+no row (AIR-2559; on rc.5 it wrote an error run row), and a root that does not
+verify is refused, not retryable (AIR-2565). `feedback-rate-run-ts.json` is the
+node's Rate Run (AIR-2318) in the minute Report Run counted: this driver reads
+the wall clock, so the later minute is held by
+[`../steps/feedback-rate-run-later-ts.json`](../steps/feedback-rate-run-later-ts.json).

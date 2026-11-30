@@ -25,7 +25,7 @@
     "email": "support@airprompter.com"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "files": [
     "dist/nodes",
@@ -54,7 +54,7 @@
     ]
   },
   "dependencies": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5"
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
   },
   "peerDependencies": {
     "n8n-workflow": "*"

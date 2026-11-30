@@ -53,7 +53,7 @@ test("the credential declares the fields the nodes read, and its test verifies t
     const unpinned = await node.methods.credentialTest.airPrompterAgentApiTest.call({} as never, { id: "c", name: "c", type: "airPrompterAgentApi", data: { ...credentialsFor(h.plane, server.baseUrl), rootKey: "", hostedEnvironment: "staging" } } as never);
     assert.equal(unpinned.status, "Error");
     assert.match(unpinned.message, /root key is pinned/i);
-    // The credential text says Production and Dev need no key: the SDK this node depends on (1.0.0-rc.5) pins both, and
+    // The credential text says Production and Dev need no key: the SDK this node depends on (1.0.0-rc.6) pins both, and
     // not Staging. A prod credential with no key uses the pinned prod root, so against this fake plane (signed by its
     // own root) the test fails on verification, never on a missing root.
     assert.ok(HOSTED_ROOTS.prod && HOSTED_ROOTS.dev && !HOSTED_ROOTS.staging, "the SDK pins prod and dev, not staging, as the credential text says");
@@ -103,6 +103,61 @@ test("Get Prompt then Report Run, as two n8n executions, with usage detected fro
     assert.deepEqual(out.airprompter.reported, true);
     assert.equal(out.airprompter.inputTokens, 321);
     assert.equal(out.airprompter.outputTokens, 12);
+  } finally {
+    await server.close();
+  }
+});
+
+/** Every window row the plane's bucket holds, from every uploaded segment. */
+function uploadedRows(plane: FakeControlPlane): Array<Record<string, unknown>> {
+  return [...plane.objects.values()].flatMap((body) => body.toString("utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)).filter((row) => row.type === "window");
+}
+
+test("SDK 1.0.0-rc.6 (AIR-2559): Get Prompt with a required variable left empty fails and writes no run row", async () => {
+  const h = harness();
+  h.plane.promote([h.triage("Triage {{ticket}}", "ver_1")]);
+  const server = await served(h.plane);
+  const wf = workflow();
+  const credentials = credentialsFor(h.plane, server.baseUrl);
+  const params = { operation: "getPrompt", slot: "support.triage", variables: { mappingMode: "defineBelow", value: { ticket: "" } } };
+  try {
+    await assert.rejects(node.execute.call(executeContext({ wf, credentials, params }) as never), (error: Error) => error.constructor.name === "NodeOperationError" && /needs the required variable ticket/.test(error.message));
+    // On rc.5 the failed render was flushed at stop() as an error run row (render_missing_variable); now nothing goes out.
+    assert.deepEqual(uploadedRows(h.plane), [], "a failed Get Prompt is not a run");
+    // Control: the same connection's served and reported run does reach the bucket, as its one row.
+    const [got] = await node.execute.call(executeContext({ wf, credentials, params: { ...params, variables: { mappingMode: "defineBelow", value: { ticket: "t" } } } }) as never);
+    await node.execute.call(executeContext({ wf, credentials, items: [{}], params: { operation: "reportRun", runRef: (got![0]!.json as { runRef: string }).runRef, usageFrom: "none" } }) as never);
+    const rows = uploadedRows(h.plane);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.count, 1);
+    assert.equal(rows[0]!.status, "ok");
+  } finally {
+    await server.close();
+  }
+});
+
+test("Rate Run (AIR-2318): a thumbs filed later lands on the run Report Run counted, with no second count; a forged reference is refused", async () => {
+  const h = harness();
+  h.plane.promote([h.triage("Triage {{ticket}}", "ver_1")]);
+  const server = await served(h.plane);
+  const wf = workflow();
+  const credentials = credentialsFor(h.plane, server.baseUrl);
+  try {
+    const [got] = await node.execute.call(executeContext({ wf, credentials, params: { operation: "getPrompt", slot: "support.triage", variables: { mappingMode: "defineBelow", value: { ticket: "t" } } } }) as never);
+    const runRef = (got![0]!.json as { runRef: string }).runRef;
+    await node.execute.call(executeContext({ wf, credentials, items: [{}], params: { operation: "reportRun", runRef, usageFrom: "fields", inputTokens: 40, outputTokens: 8 } }) as never);
+    const [rated] = await node.execute.call(executeContext({ wf, credentials, items: [{ keep: 1 }], params: { operation: "rateRun", runRef, thumbs: "down" } }) as never);
+    assert.deepEqual(rated![0]!.json, { keep: 1, airprompter: { rated: true, runRef, thumbs: "down" } });
+    const rows = uploadedRows(h.plane);
+    assert.equal(rows.reduce((sum, row) => sum + Number(row.count), 0), 1, "the run is counted once, by Report Run");
+    const feedback = rows.find((row) => row.count === 0);
+    assert.ok(feedback, "the thumbs is a feedback-only row");
+    assert.ok(JSON.stringify(feedback!.outcomes).includes("thumbs"), "it carries the thumbs");
+    const forged = `${runRef.slice(0, -3)}${runRef.endsWith("AAA") ? "BBB" : "AAA"}`;
+    await assert.rejects(node.execute.call(executeContext({ wf, credentials, params: { operation: "rateRun", runRef: forged, thumbs: "up" } }) as never), (error: Error) => error.constructor.name === "NodeOperationError" && /does not verify/.test(error.message));
+    assert.equal(uploadedRows(h.plane).length, rows.length, "a refused Rate Run writes nothing");
+    const description = node.description.properties.find((p) => p.name === "thumbs" && p.displayOptions?.show?.operation?.includes("rateRun"));
+    assert.deepEqual(description?.options?.map((o) => (o as { value: string }).value), ["up", "down"], "thumbs only: no 1-to-5 rating");
   } finally {
     await server.close();
   }

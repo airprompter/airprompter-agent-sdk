@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "2.47.2",
   "packages": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5"
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
   },
   "kind": "report-run",
   "note": "Three Get prompts, two Report runs: one window row per Report run, on the version and arm Get prompt served, its usage or error class attached once; the Get prompt nobody reported writes nothing. Run as the n8n node's execute, errors as n8n shows them: the node error's message, marked retryable when its description says so.",

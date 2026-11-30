@@ -2,7 +2,8 @@
  * The AirPrompter node: one slot per step. **Get Prompt** returns the approved, signed version AirPrompter serves
  * for the slot — rendered with the step's variables, on the A/B arm the Subject lands on — with its pinned model and
  * inference settings, for an n8n model node to run. **Report Run** sends how that run went (tokens, error class,
- * a thumbs up or down) against the run reference Get Prompt returned.
+ * a thumbs up or down) against the run reference Get Prompt returned. **Rate Run** files a thumbs up or down later, for a
+ * run Report Run already counted (a person's verdict after the fact), with no second count.
  *
  * Nothing about a rollout is editable here: versions, approvals, A/B arms, dial-up, rollback and the lease live in
  * AirPrompter. The release is kept on the n8n side (see the credential) so the step serves while AirPrompter is down.
@@ -58,7 +59,7 @@ export class AirPrompter implements INodeType {
     icon: { light: "file:airprompter.svg", dark: "file:airprompter.dark.svg" },
     group: ["transform"],
     version: 1,
-    subtitle: '={{ $parameter["operation"] === "reportRun" ? "Report run" : "Get prompt: " + $parameter["slot"] }}',
+    subtitle: '={{ $parameter["operation"] === "reportRun" ? "Report run" : $parameter["operation"] === "rateRun" ? "Rate run" : "Get prompt: " + $parameter["slot"] }}',
     description: "Get the approved prompt version for a slot from AirPrompter Agents, and report how the run went",
     defaults: { name: "AirPrompter" },
     inputs: [NodeConnectionTypes.Main],
@@ -74,6 +75,7 @@ export class AirPrompter implements INodeType {
         default: "getPrompt",
         options: [
           { name: "Get Prompt", value: "getPrompt", action: "Get the approved prompt for a slot", description: "Render the version AirPrompter serves for a slot, with its pinned model and settings" },
+          { name: "Rate Run", value: "rateRun", action: "Rate a run with a thumbs up or down", description: "Give a run Report Run already counted a thumbs up or down later, without counting it again" },
           { name: "Report Run", value: "reportRun", action: "Report how a run went", description: "Send token usage, an error and a thumbs up or down for a Get Prompt run" },
         ],
       },
@@ -125,8 +127,22 @@ export class AirPrompter implements INodeType {
         type: "string",
         default: "={{ $json.runRef }}",
         required: true,
-        displayOptions: { show: { operation: ["reportRun"] } },
+        displayOptions: { show: { operation: ["reportRun", "rateRun"] } },
         description: 'The runRef from the Get Prompt step, e.g. {{ $(\'AirPrompter\').item.JSON.runRef }}',
+      },
+      // ── Rate Run ──
+      {
+        displayName: "Thumbs",
+        name: "thumbs",
+        type: "options",
+        default: "up",
+        required: true,
+        displayOptions: { show: { operation: ["rateRun"] } },
+        options: [
+          { name: "Up", value: "up" },
+          { name: "Down", value: "down" },
+        ],
+        description: "The verdict on the run. It lands on the run Report Run counted; the run is not counted again.",
       },
       {
         displayName: "Token Usage",
@@ -266,6 +282,12 @@ export class AirPrompter implements INodeType {
             if (additional.thumbs === "up" || additional.thumbs === "down") input.thumbs = additional.thumbs;
             await client.reportRun(input);
             out.push({ json: { ...items[i]!.json, airprompter: { reported: true, runRef, inputTokens: input.inputTokens ?? null, outputTokens: input.outputTokens ?? null } }, pairedItem: { item: i } });
+          } else if (operation === "rateRun") {
+            const runRef = this.getNodeParameter("runRef", i) as string;
+            const thumbs = this.getNodeParameter("thumbs", i) as string;
+            // The core refuses a Rate run with no thumbs (invalid_input); anything but up or down is that.
+            await client.rateRun({ runRef, ...(thumbs === "up" || thumbs === "down" ? { thumbs } : {}) });
+            out.push({ json: { ...items[i]!.json, airprompter: { rated: true, runRef, thumbs } }, pairedItem: { item: i } });
           } else {
             throw new NodeOperationError(this.getNode(), `Unknown operation ${operation}`);
           }

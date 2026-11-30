@@ -26,6 +26,8 @@ export { errorClassOf, runReportOf } from "./usage.js";
 export type { UsageInput } from "./usage.js";
 export { usageFrom } from "./usageShapes.js";
 export { kvAutomationDatastore, seedDatastoreFromBundle } from "./datastore.js";
+export { VARIABLE_TYPES, normalizeVariableValue, valueText, variableValueMessage } from "./values.js";
+export type { VariableType, VariableValueOutcome, VariableValueRefusal } from "./values.js";
 
 // What a platform's storage and credential code needs from the layers below, so it never imports them itself.
 export { MemoryKvStore, fsKvStore, kvReleaseDatastore } from "../../sync/index.js";

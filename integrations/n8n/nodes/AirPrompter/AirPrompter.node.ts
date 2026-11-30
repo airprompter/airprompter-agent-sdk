@@ -36,6 +36,8 @@ import type { ReportRunInput } from "@airprompter/agent-sdk/frameworks/steps";
 import { clientFor } from "../../src/n8n/connect";
 import type { AirPrompterCredentials, N8nStorageContext } from "../../src/n8n/connect";
 import { toNodeError } from "../../src/n8n/errors";
+import { variableField, variableText } from "../../src/n8n/variables";
+import type { TypedVariable } from "../../src/n8n/variables";
 
 const CREDENTIAL = "airPrompterAgentApi";
 
@@ -217,16 +219,7 @@ export class AirPrompter implements INodeType {
         try {
           const variables = await (await clientFor(await credentialsOf(this), this as unknown as N8nStorageContext)).slotVariables(slot);
           return {
-            fields: variables.map((variable) => ({
-              id: variable.name,
-              displayName: variable.trust === "end_user" ? `${variable.name} (end-user text)` : variable.name,
-              required: variable.required,
-              defaultMatch: false,
-              canBeUsedToMatch: false,
-              display: true,
-              type: "string",
-              ...(variable.default !== undefined ? { defaultValue: variable.default } : {}),
-            })),
+            fields: (variables as TypedVariable[]).map(variableField),
             emptyFieldsNotice: "This slot's approved version has no variables",
           };
         } catch (error) {
@@ -263,7 +256,8 @@ export class AirPrompter implements INodeType {
             const slot = this.getNodeParameter("slot", i) as string;
             const mapped = (this.getNodeParameter("variables.value", i, {}) as IDataObject | null) ?? {};
             const variables: Record<string, string> = {};
-            for (const [name, value] of Object.entries(mapped)) if (value !== null && value !== undefined && value !== "") variables[name] = typeof value === "string" ? value : JSON.stringify(value);
+            // A mapped number, boolean or date reaches Get prompt as text, which checks it for the variable's type.
+            for (const [name, value] of Object.entries(mapped)) if (value !== null && value !== undefined && value !== "") variables[name] = variableText(value);
             const subject = (this.getNodeParameter("subject", i, "") as string) || undefined;
             const result = await client.getPrompt({ slot, variables, ...(subject ? { subject } : {}) });
             out.push({ json: result as unknown as IDataObject, pairedItem: { item: i } });

@@ -40,6 +40,7 @@ import { rolloutChanges, slotsOf, variablesOf } from "./rollout.js";
 import { distributionKeyFor, pinnedRootFor, timedFetch } from "./trust.js";
 import { AutomationError, isAutomationError, type AutomationClient, type AutomationClientOptions, type GetPromptResult, type InferenceSettings, type ReportRunInput } from "./types.js";
 import { runReportOf } from "./usage.js";
+import { normalizeVariableValue, valueText, variableValueMessage } from "./values.js";
 
 const ORGANIZATION_NOTE = "organizationId";
 const USER_AGENT = `airprompter-automation/${SDK_VERSION}`;
@@ -289,12 +290,23 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
         if (!declared) throw new AutomationError("unknown_slot", `Slot ${input.slot} is not in the release serving ${environment} (generation ${s.payload.generation}).`, false);
         // Only the slot's declared names; an empty optional field is "not given" (its default applies).
         const values: Record<string, string> = {};
+        const unreadable: string[] = [];
         for (const variable of declared) {
-          const value = input.variables[variable.name];
-          if (value === undefined || value === null) continue;
-          if (value === "" && !variable.required) continue;
-          values[variable.name] = String(value);
+          const given = input.variables[variable.name];
+          if (given === undefined || given === null) continue;
+          const value = valueText(given);
+          if (variable.type === undefined || variable.type === "text" || variable.type === "long_text") {
+            if (value === "" && !variable.required) continue;
+            values[variable.name] = value;
+            continue;
+          }
+          // A typed value is read and normalised (protocol/variable-values.md); it is still rendered as text.
+          const read = normalizeVariableValue(variable.type, value);
+          if (!read.ok) unreadable.push(variableValueMessage(variable.name, read.reason));
+          else if (read.absent) continue;
+          else values[variable.name] = read.text;
         }
+        if (unreadable.length > 0) throw new AutomationError("invalid_input", unreadable.join(" "), false);
         const subject = input.subject?.trim() ? input.subject.trim() : undefined;
         let rendered;
         try {

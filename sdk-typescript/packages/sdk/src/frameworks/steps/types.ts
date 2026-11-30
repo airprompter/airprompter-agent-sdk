@@ -16,7 +16,7 @@
  */
 
 import { errorNamed } from "../../core/index.js";
-import type { FetchLike, HostedEnvironment, P256PublicJwk, SlotReleaseChange, SlotReleaseState } from "../../core/index.js";
+import type { FetchLike, HostedEnvironment, P256PublicJwk, SlotReleaseChange, SlotReleaseState, SlotVariableType } from "../../core/index.js";
 import type { ReleaseDatastore } from "../../sync/index.js";
 
 /**
@@ -74,6 +74,10 @@ export interface VariableInfo {
   /** `end_user`: text from the person the step serves, fenced when rendered. */
   trust: "operator" | "end_user";
   default?: string;
+  /** How a value is asked for and checked (`protocol/variable-values.md`); absent means text. Values are always rendered as text. */
+  type?: SlotVariableType;
+  /** The values to offer as a dropdown, in the author's order. A value outside them is not refused. */
+  choices?: string[];
 }
 
 /** The inference settings the release pins, in the units a model step takes. */
@@ -141,7 +145,11 @@ export interface RolloutCursor {
 export interface AutomationClient {
   listSlots(): Promise<SlotInfo[]>;
   slotVariables(slot: string): Promise<VariableInfo[]>;
-  getPrompt(input: { slot: string; variables: Record<string, string>; subject?: string }): Promise<GetPromptResult>;
+  /**
+   * Each given value is checked for its variable's type and normalised before the render (`normalizeVariableValue`);
+   * one that cannot be read fails with `invalid_input`, naming the variable. A number, boolean or date is read as its text.
+   */
+  getPrompt(input: { slot: string; variables: Record<string, string | number | boolean | null | undefined>; subject?: string }): Promise<GetPromptResult>;
   /** The ONE place usage and quality leave for AirPrompter. Throws `AutomationError` (retryable) when they could not be delivered. */
   reportRun(input: ReportRunInput): Promise<void>;
   rolloutEvents(previous: RolloutCursor | null): Promise<{ events: RolloutEvent[]; cursor: RolloutCursor }>;

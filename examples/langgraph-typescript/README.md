@@ -19,7 +19,7 @@ maps node names to slots.
 `langchain` is in `package.json` because the release's model is built with
 its `initChatModel` when it differs from yours, as it does here.
 
-You need **Node 20 or later** and an OpenAI API key. You do not need an
+You need **Node 22 or later** and an OpenAI API key. You do not need an
 AirPrompter account: the prompt comes from a local registry.
 
 ## Run it

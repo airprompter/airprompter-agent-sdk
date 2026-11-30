@@ -79,8 +79,7 @@ at [`../ci/fake-provider.mjs`](../ci/fake-provider.mjs), which plays a
 recorded tool loop through `OPENAI_BASE_URL`. Mastra's model router reads it. No
 provider key is used. The job checks that every model call carried the
 approved prompt and `gpt-5-mini`, and that the spool holds one run with
-`count: 1` and the four tool calls. The job's Node 20 leg skips this
-example, which is below Mastra's floor. Every week `wrap-latest.yml`
+`count: 1` and the four tool calls. Every week `wrap-latest.yml`
 runs it again against the newest Mastra releases, and as published.
 
 To run the same check yourself, from the repository root:

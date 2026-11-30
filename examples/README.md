@@ -100,9 +100,8 @@ copying the folder.
 ## How CI runs them
 
 The [`examples` CI job](../.github/workflows/ci.yml) runs every example
-unchanged with [`ci/run.mjs`](ci/run.mjs), on Node 20 with Python 3.10 and
-Node 22 with Python 3.12 (an example whose own Node floor is higher, Mastra's
-22.13, runs on the second only). It serves `prompts/` with `airprompter dev`
+unchanged with [`ci/run.mjs`](ci/run.mjs), on Node 22 with Python 3.11 and
+Node 24 with Python 3.13. It serves `prompts/` with `airprompter dev`
 built from the same commit, installs the SDK packed from that commit in
 place of the pin (a Python example: the wheel built from it, then `pip
 install .`), and points the framework

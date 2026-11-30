@@ -25,7 +25,7 @@ Two things differ from the LangChain examples:
 The `as LanguageModelMiddleware` cast is there because the middleware is
 typed without the `ai` package; `ai` 7's own type names it.
 
-You need **Node 20 or later** and an OpenAI API key. You do not need an
+You need **Node 22 or later** and an OpenAI API key. You do not need an
 AirPrompter account: the prompt comes from a local registry.
 
 ## Run it

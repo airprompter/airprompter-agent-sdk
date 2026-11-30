@@ -211,7 +211,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.12"]
+        python: ["3.11", "3.13"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -386,11 +386,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floors the example READMEs state, and the versions the other jobs use. An example whose package.json
-        # names a higher Node floor (Mastra: 22.13) is skipped on Node 20, and says so.
+        # The floors the packages and the example READMEs state (Node 22, Python 3.11), and the current releases.
         include:
-          - { node: 20, python: "3.10" }
-          - { node: 22, python: "3.12" }
+          - { node: 22, python: "3.11" }
+          - { node: 24, python: "3.13" }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

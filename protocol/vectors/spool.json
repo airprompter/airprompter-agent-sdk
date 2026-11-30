@@ -12090,22 +12090,95 @@
       }
     },
     {
-      "name": "thumbs above n still refuses the whole row",
+      "name": "thumbs above n is dropped alone and counted: the row keeps its runs",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "nowMs": 1789221790000,
       "lines": [
-        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"outcomes\":{\"thumbs\":{\"n\":1,\"sum\":2,\"sumSq\":4}}}"
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"outcomes\":{\"thumbs\":{\"n\":1,\"sum\":2,\"sumSq\":4},\"accepted\":{\"n\":1,\"sum\":1,\"sumSq\":1}}}"
       ],
       "expected": {
-        "rows": [],
-        "invalid": [
+        "rows": [
           {
-            "line": 1,
-            "reason": "thumbs"
+            "type": "window",
+            "v": 5,
+            "artifactId": "prm_support_triage",
+            "minute": "2026-09-12T14:03:00Z",
+            "instanceId": "i-7f3aQx9kLmN2pQ",
+            "instanceClass": "resident",
+            "tag": "support.triage",
+            "versionId": "ver_1",
+            "arm": "none",
+            "model": "gpt-5",
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "count": 1,
+            "modelCalls": 1,
+            "agentRun": 1,
+            "callsReportedRuns": 1,
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            },
+            "latencyMs": {
+              "buckets": [
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "sum": 10
+            },
+            "tokens": {
+              "input": 0,
+              "output": 0
+            },
+            "sdk": "agent-sdk-ts/0.1.0",
+            "tokensSq": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0,
+              "inputOutput": 0,
+              "inputCached": 0,
+              "cachedOutput": 0
+            },
+            "outcomes": {
+              "accepted": {
+                "n": 1,
+                "sum": 1,
+                "sumSq": 1
+              }
+            }
           }
         ],
+        "invalid": [],
         "skipped": [],
-        "stripped": []
+        "stripped": [
+          {
+            "line": 1,
+            "field": "outcomes.thumbs"
+          }
+        ]
       }
     }
   ]

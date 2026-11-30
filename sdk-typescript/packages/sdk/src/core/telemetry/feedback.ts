@@ -42,12 +42,12 @@ export type RunRating = {
 
 /**
  * AIR-2318: what one value of each catalogue signal can add to an outcome, for a reader checking the totals a writer
- * sent (`spool-format.md` › Readers). `thumbs` is not here: totals it cannot reach still refuse the whole row. A retired
- * signal (`rating`) fits no range.
+ * sent (`spool-format.md` › Readers). `thumbs` counts 1 for up and 0 for down, like a boolean. A retired signal (`rating`)
+ * fits no range.
  */
 type OutcomeRange = { min: number; max: number; whole: boolean };
 const OUTCOME_RANGES: ReadonlyMap<string, OutcomeRange> = new Map<string, OutcomeRange>([
-  ...[...BOOLEAN_SIGNALS, ...RUNTIME_SIGNALS].map((name): [string, OutcomeRange] => [name, { min: 0, max: 1, whole: true }]),
+  ...["thumbs", ...BOOLEAN_SIGNALS, ...RUNTIME_SIGNALS].map((name): [string, OutcomeRange] => [name, { min: 0, max: 1, whole: true }]),
   ...UNIT_SIGNALS.map((name): [string, OutcomeRange] => [name, { min: 0, max: 1, whole: false }]),
   ...COUNT_SIGNALS.map((name): [string, OutcomeRange] => [name, { min: 0, max: Number.POSITIVE_INFINITY, whole: true }]),
 ]);

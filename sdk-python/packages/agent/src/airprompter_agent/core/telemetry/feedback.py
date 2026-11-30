@@ -30,10 +30,9 @@ _RETIRED_SIGNALS = frozenset({"rating"})
 OUTCOME_NAME = re.compile(r"^[a-z][a-zA-Z0-9]{0,31}$")
 
 #: AIR-2318: what one value of each catalogue signal can add to an outcome, ``(min, max, whole)``, for a reader checking
-#: the totals a writer sent (``spool-format.md`` › Readers). ``thumbs`` is not here: totals it cannot reach still refuse
-#: the whole row.
+#: the totals a writer sent (``spool-format.md`` › Readers). ``thumbs`` counts 1 for up and 0 for down, like a boolean.
 _OUTCOME_RANGES: dict[str, tuple[float, float, bool]] = {
-    **{name: (0, 1, True) for name in (*BOOLEAN_SIGNALS, *RUNTIME_SIGNALS)},
+    **{name: (0, 1, True) for name in ("thumbs", *BOOLEAN_SIGNALS, *RUNTIME_SIGNALS)},
     **{name: (0, 1, False) for name in UNIT_SIGNALS},
     **{name: (0, math.inf, True) for name in COUNT_SIGNALS},
 }

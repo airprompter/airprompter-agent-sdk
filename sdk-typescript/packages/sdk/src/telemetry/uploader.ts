@@ -201,8 +201,6 @@ export function validateSpoolRow(value: unknown): RowVerdict {
         for (const [name, entry] of Object.entries(outcomes)) {
           if (!OUTCOME_NAME.test(name) || !isObject(entry) || !isNonNegativeInt(entry.n) || typeof entry.sum !== "number" || !Number.isFinite(entry.sum) || !isMoment(entry.sumSq)) return { ok: false, reason: `outcomes:${name}` };
         }
-        const thumbs = outcomes.thumbs;
-        if (thumbs && (!isObject(thumbs) || !Number.isSafeInteger(thumbs.sum) || Number(thumbs.sum) < 0 || Number(thumbs.sum) > Number(thumbs.n))) return { ok: false, reason: "thumbs" };
       }
       if (histogramTotal(latency) !== value.count) return { ok: false, reason: "histogram" };
       const row = pickNested(pick(value, WINDOW_FIELDS, "", stripped), stripped);

@@ -301,13 +301,7 @@ export function inspectLines({ instanceId, lines, nowMs }) {
       invalid.push({ line: index + 1, reason: "callsReportedRuns" });
       return;
     }
-    // Thumbs totals no run of thumbs can reach refuse the whole row (the owner's call whether that changes, AIR-2318).
-    const thumbs = value.type === "window" ? value.outcomes?.thumbs : undefined;
-    if (thumbs && !(Number.isSafeInteger(thumbs.sum) && thumbs.sum >= 0 && thumbs.sum <= thumbs.n)) {
-      invalid.push({ line: index + 1, reason: "thumbs" });
-      return;
-    }
-    // AIR-2318: any other catalogue outcome whose totals its signal cannot reach goes alone, and is counted.
+    // AIR-2318: a catalogue outcome whose totals its signal cannot reach (thumbs included) goes alone, and is counted.
     const unfit = value.type === "window" && value.outcomes && typeof value.outcomes === "object" ? Object.keys(value.outcomes).filter((name) => !totalsFit(name, value.outcomes[name])) : [];
     if (unfit.length > 0 && unfit.length === Object.keys(value.outcomes).length && value.count === 0) {
       invalid.push({ line: index + 1, reason: `outcomes:${unfit[0]}` });
@@ -351,9 +345,9 @@ export const RETIRED_SIGNALS = new Set(["rating"]);
 
 /**
  * AIR-2318, written from spool-format.md › Readers: totals that `n` values of a catalogue signal can reach. Per value
- * [min, max], whole or not; thumbs is checked by the row, a retired signal fits nothing, and a custom name is never checked.
+ * [min, max], whole or not; thumbs counts 1 or 0, a retired signal fits nothing, and a custom name is never checked.
  */
-const VALUE_RANGES = new Map([...[...BOOLEAN_SIGNALS, ...RUNTIME_SIGNALS].map((name) => [name, [0, 1, true]]), ...UNIT_SIGNALS.map((name) => [name, [0, 1, false]]), ...COUNT_SIGNALS.map((name) => [name, [0, Infinity, true]])]);
+const VALUE_RANGES = new Map([...["thumbs", ...BOOLEAN_SIGNALS, ...RUNTIME_SIGNALS].map((name) => [name, [0, 1, true]]), ...UNIT_SIGNALS.map((name) => [name, [0, 1, false]]), ...COUNT_SIGNALS.map((name) => [name, [0, Infinity, true]])]);
 export function totalsFit(name, { n, sum, sumSq }) {
   if (RETIRED_SIGNALS.has(name)) return false;
   const range = VALUE_RANGES.get(name);

@@ -703,7 +703,7 @@ def tolerance_cases():
         # AIR-2318 (spool-format.md › Readers, catalogue totals): n·min ≤ sum ≤ n·max and n·min² ≤ sumSq ≤ n·max², whole for a whole-valued signal.
         case("a catalogue outcome its signal cannot reach, or the retired star rating, is dropped alone and counted: the row keeps its runs and its other outcomes", [text(scored), text(half_step)], [{**run, "outcomes": kept}, {**feedback_only, "outcomes": {"thumbs": half_step["outcomes"]["thumbs"]}}], stripped=[{"line": 1, "field": "outcomes.rating"}, {"line": 1, "field": "outcomes.judgeScore"}, {"line": 2, "field": "outcomes.regenerations"}]),
         case("a feedback-only row left with no outcome is corruption", [text(only_unreachable)], [], invalid=[{"line": 1, "reason": "outcomes:editDistanceRatio"}]),
-        case("thumbs above n still refuses the whole row", [text({**run, "outcomes": {"thumbs": {"n": 1, "sum": 2, "sumSq": 4}}})], [], invalid=[{"line": 1, "reason": "thumbs"}]),
+        case("thumbs above n is dropped alone and counted: the row keeps its runs", [text({**run, "outcomes": {"thumbs": {"n": 1, "sum": 2, "sumSq": 4}, "accepted": {"n": 1, "sum": 1, "sumSq": 1}}})], [{**run, "outcomes": {"accepted": {"n": 1, "sum": 1, "sumSq": 1}}}], stripped=[{"line": 1, "field": "outcomes.thumbs"}]),
     ]
 
 # ----------------------------------------------------------------------------- run references

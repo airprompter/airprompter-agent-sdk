@@ -78,7 +78,6 @@ _DATE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z
 _SLUG = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _ROW_VERSIONS = {"window": 5, "step": 2, "refusal": 1, "dropped": 1}
 _TOKEN_MOMENTS = ("input", "cachedInput", "output", "inputOutput", "inputCached", "cachedOutput")
-_MAX_SAFE_INTEGER = 2**53 - 1
 _WINDOW_FIELDS = ("type", "v", "artifactId", "audienceIds", "outcomeRunMinute", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "errorClass", "usageSource", "toolsReported", "count", "modelCalls", "agentRun", "callsReportedRuns", "tools", "latencyMs", "tokens", "tokensSq", "checks", "outcomes", "sdk")
 _STEP_FIELDS = ("type", "v", "artifactId", "audienceIds", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "step", "status", "errorClass", "usageSource", "toolsReported", "modelCalls", "latencyMs", "tokens", "tools", "sdk")
 _WINDOW_ONLY_FIELDS = ("tokensSq", "count", "outcomes", "checks")
@@ -221,9 +220,6 @@ def _window_reason(value: Mapping[str, Any]) -> Optional[str]:
         for name, entry in outcomes.items():
             if not _OUTCOME_NAME.fullmatch(name) or not isinstance(entry, Mapping) or not _is_int(entry.get("n")) or not _is_finite(entry.get("sum")) or not _is_moment(entry.get("sumSq")):
                 return f"outcomes:{name}"
-        thumbs = outcomes.get("thumbs")
-        if thumbs and (thumbs["sum"] != int(thumbs["sum"]) or not 0 <= thumbs["sum"] <= min(thumbs["n"], _MAX_SAFE_INTEGER)):
-            return "thumbs"
     if sum(latency["buckets"]) != count:
         return "histogram"
     return None

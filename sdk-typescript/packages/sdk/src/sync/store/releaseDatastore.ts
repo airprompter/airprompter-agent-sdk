@@ -122,23 +122,43 @@ export interface ReleaseDatastore {
   prune?(key: ReleaseKey, keep: number): Promise<number>;
 }
 
-/** The rollout summary of a manifest — what the signed payload says, copied as data. */
+/**
+ * The rollout summary of a manifest — what the signed payload says, copied as data. A puller carries releases it cannot
+ * read (a `requiredCapabilities` it lacks skips M13–M15), so the summary takes only what it can read as the
+ * `datastore-record` schema says it: an experiment whose arms or ramp are another shape, and a directive that is not an
+ * object, are left out. A summary that threw stranded the fleet's datastore on its last row (AIR-2610).
+ */
 export function rolloutOf(manifest: Manifest): ReleaseRollout {
   const payload = manifest.payload;
-  const experiments: RolloutExperiment[] = servableExperiments(payload).map((experiment) => ({
-    experimentId: experiment.experimentId,
-    tag: experiment.tag,
-    arms: experiment.arms.map((arm) => ({ arm: arm.arm, weightBps: arm.weightBps })),
-    ramp: (experiment.ramp ?? []).map((step) => ({ notBefore: step.notBefore, weightBps: [...step.weightBps] })),
-  }));
+  const experiments: RolloutExperiment[] = servableExperiments(payload).flatMap((experiment) => {
+    const summary = rolloutExperimentOf(experiment);
+    return summary ? [summary] : [];
+  });
   const disabled: ReleaseRollout["disabled"] = { agent: false, slots: [], arms: [] };
-  for (const directive of payload.directives) {
-    if (directive.kind !== "disable") continue;
+  for (const directive of Array.isArray(payload.directives) ? (payload.directives as unknown[]) : []) {
+    if (!isRecord(directive) || directive.kind !== "disable") continue;
     if (directive.scope === "agent") disabled.agent = true;
-    else if (directive.scope === "slot" && directive.tag) disabled.slots.push(directive.tag);
-    else if (directive.scope === "arm" && directive.arm) disabled.arms.push({ arm: directive.arm, experimentId: directive.experimentId ?? null });
+    else if (directive.scope === "slot" && typeof directive.tag === "string" && directive.tag) disabled.slots.push(directive.tag);
+    else if (directive.scope === "arm" && typeof directive.arm === "string" && directive.arm) disabled.arms.push({ arm: directive.arm, experimentId: typeof directive.experimentId === "string" ? directive.experimentId : null });
   }
   return { applyPolicy: payload.applyPolicy, experiments, disabled };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isWeight = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10_000;
+
+/** One experiment as the summary records it, or null when any part of it is a shape this reader cannot read. */
+function rolloutExperimentOf(experiment: unknown): RolloutExperiment | null {
+  if (!isRecord(experiment) || typeof experiment.experimentId !== "string" || !experiment.experimentId || typeof experiment.tag !== "string") return null;
+  if (!Array.isArray(experiment.arms) || !experiment.arms.every((arm) => isRecord(arm) && typeof arm.arm === "string" && arm.arm !== "" && isWeight(arm.weightBps))) return null;
+  const ramp = experiment.ramp ?? [];
+  if (!Array.isArray(ramp) || !ramp.every((step) => isRecord(step) && typeof step.notBefore === "string" && Array.isArray(step.weightBps) && step.weightBps.every(isWeight))) return null;
+  return {
+    experimentId: experiment.experimentId,
+    tag: experiment.tag,
+    arms: (experiment.arms as Array<{ arm: string; weightBps: number }>).map((arm) => ({ arm: arm.arm, weightBps: arm.weightBps })),
+    ramp: (ramp as Array<{ notBefore: string; weightBps: number[] }>).map((step) => ({ notBefore: step.notBefore, weightBps: [...step.weightBps] })),
+  };
 }
 
 /** The global key a regional one falls back to. */

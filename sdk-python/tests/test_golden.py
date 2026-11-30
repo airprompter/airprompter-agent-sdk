@@ -130,6 +130,20 @@ def test_stage_runs_the_set_before_deciding(state_dir):
     assert "guarantee" not in json.dumps(windows)
 
 
+def test_first_sync_with_a_golden_set_under_a_pinned_root(state_dir):
+    """AIR-2610: nothing in the store, the pinned key the only trust; the golden set loads the staged slot against the
+    root the pass just fetched, not the bare pinned key (unknown_signing_key), and the release activates."""
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([golden_slot(plane)])
+    answers = {"billing": '{"category":"billing"}', "shipping": '{"category":"shipping","order":1234}', "no-guarantee": "No promises."}
+    events: list[dict] = []
+    ap = start(plane, state_dir, golden=GoldenOptions(invoke=lambda call: answers[call.case_id]), telemetry={"sink": "memory"}, logger=events.append)
+    assert [e for e in events if e.get("event") == "sync_refused"] == []
+    assert ap.generation == 1
+    assert ap.status().golden["met"] is True
+    ap.stop()
+
+
 def test_judge_files_only_the_score(state_dir):
     plane = FakeControlPlane(SCOPE)
     plane.promote([golden_slot(plane)])

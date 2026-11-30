@@ -1416,6 +1416,8 @@ export class AirPrompterAgent implements AgentRuntime {
         onRootRefusal: (reason) => this.refuseRoot(reason),
         onRootAccepted: () => {
           this.rootRefusal = null;
+          // AIR-2610: trusted from here on, so the apply decision in this pass (a golden set loading the staged slot) verifies against it.
+          this.trustedRoot = this.store?.state.root ?? this.trustedRoot;
         },
         onDirectives: (payload, options) => {
           if (options?.reduceOnly) return this.takeDisables(payload);

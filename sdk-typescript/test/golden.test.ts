@@ -138,6 +138,20 @@ test("on stage the runtime runs the set before deciding: below the floor the rel
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2610: a first sync whose release carries a golden set, under a pinned root key, runs the set against the root it just fetched and activates", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  plane.promote([{ ...goldenSlot(plane, SET), versionId: "ver_1" }]);
+  const events: Record<string, unknown>[] = [];
+  // Nothing in the store: the pinned key is the only trust, and the release is signed by the targets key the fetched root names.
+  const ap = await start(plane, stateDir, { golden: { invoke: async ({ caseId }) => ({ billing: '{"category":"billing"}', shipping: '{"category":"shipping","order":1234}', "no-guarantee": "No promises." })[caseId]! }, logger: (e) => events.push(e) });
+  assert.equal(events.some((e) => e.event === "sync_refused"), false, JSON.stringify(events.filter((e) => e.event === "sync_refused")));
+  assert.equal(ap.generation, 1, "the golden set loaded the staged slot against the accepted root, not the bare pinned key");
+  assert.equal(ap.status().golden?.met, true);
+  await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
 test("ap.judge() asks the customer's model with the rubric and files only the score; the prompt's own criteria read like the hosted judge's", async () => {
   const stateDir = tempDir();
   const plane = new FakeControlPlane(scope);

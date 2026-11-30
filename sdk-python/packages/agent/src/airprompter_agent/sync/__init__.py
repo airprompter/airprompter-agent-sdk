@@ -23,6 +23,7 @@ from .store.datastore_records import (
 from .store.kv_store import FileKvStore, KvEntry, KvStore, KvStoreReport, MemoryKvStore, check_kv_store
 from .store.release_datastore import (
     DatastoreRollbackResult,
+    DisablesRecord,
     HydrationPlan,
     KvReleaseDatastore,
     MemoryReleaseDatastore,
@@ -47,6 +48,7 @@ from .sync.loop import required_models_missing
 # imported above is the layer's own, for the layers above it, and not public.
 __all__ = [
     "DatastoreRollbackResult",
+    "DisablesRecord",
     "FileKvStore",
     "KeyProvider",
     "KvEntry",

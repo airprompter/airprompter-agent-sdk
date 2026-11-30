@@ -48,6 +48,8 @@ class DatastoreKeys:
     latest: str
     edge: str
     control: str
+    # 4.6.0 (proposed, AIR-2632): the disables of a release the puller verified and could not carry.
+    disables: str
 
     def release(self, generation: int) -> str:
         return f"{self.releases_prefix}{generation:012d}.json"
@@ -57,7 +59,7 @@ def datastore_keys(prefix: str, key: Any) -> DatastoreKeys:
     """``key`` is a ``ReleaseKey`` (``organization_id``, ``agent_id``, ``target``, ``region``)."""
     scope = "global" if key.region is None else f"region.{encode_key_segment(key.region)}"
     base = f"{prefix}v1/{encode_key_segment(key.organization_id)}/{encode_key_segment(key.agent_id)}/{encode_key_segment(key.target)}/{scope}/"
-    return DatastoreKeys(base=base, releases_prefix=f"{base}releases/", latest=f"{base}latest.json", edge=f"{base}edge.json", control=f"{base}control.json")
+    return DatastoreKeys(base=base, releases_prefix=f"{base}releases/", latest=f"{base}latest.json", edge=f"{base}edge.json", control=f"{base}control.json", disables=f"{base}disables.json")
 
 
 _RELEASE_NAME = re.compile(r"^(\d{12})\.json$")
@@ -75,6 +77,7 @@ _FIELDS = {
     "latest": ("generation",),
     "edge": ("pointerUrl", "pointerEtag", "manifestEtag", "lastOriginAt"),
     "control": ("generation", "heldBackBelow", "setAt"),
+    "disables": ("generation", "manifest", "recordedAt"),
 }
 _OPTIONAL = {"edge": ("holds", "holdsFetchedAt"), "control": ("reason", "setBy")}
 
@@ -115,7 +118,7 @@ def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] 
     for name in _FIELDS[kind]:
         if name not in record:
             raise DatastoreRecordError("datastore_record_invalid", f"the {kind} record lacks {name}")
-    if kind in ("release", "latest", "control") and not _generation_ok(record["generation"]):
+    if kind in ("release", "latest", "control", "disables") and not _generation_ok(record["generation"]):
         raise DatastoreRecordError("datastore_record_invalid", f"the {kind} record's generation is not a positive integer")
     if kind == "control" and not _generation_ok(record["heldBackBelow"]):
         raise DatastoreRecordError("datastore_record_invalid", "the control record's heldBackBelow is not a positive integer")
@@ -124,6 +127,18 @@ def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] 
             raise DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout")
         if key_generation is not None and record["generation"] != key_generation:
             raise DatastoreRecordError("datastore_record_invalid", f"a generation {record['generation']} release under the key of generation {key_generation}")
+    # 4.6.0 (proposed): a signed manifest of the record's own generation. Its signature is the reader's to check.
+    if kind == "disables":
+        manifest = record["manifest"]
+        payload = manifest.get("payload") if isinstance(manifest, dict) else None
+        if not isinstance(payload, dict):
+            raise DatastoreRecordError("datastore_record_invalid", "the disables record lacks its manifest")
+        if not _generation_ok(payload.get("generation")) or payload.get("generation") != record["generation"]:
+            raise DatastoreRecordError("datastore_record_invalid", f"a generation {payload.get('generation')} manifest in a generation {record['generation']} disables record")
+        try:
+            instant(record["recordedAt"] if isinstance(record["recordedAt"], str) else "")
+        except ValueError:
+            raise DatastoreRecordError("datastore_record_invalid", "the disables record's recordedAt is not a time") from None
     # 4.2.0: the rollout holds the puller last read, and when: together or not at all.
     if kind == "edge" and ("holds" in record or "holdsFetchedAt" in record):
         holds = record.get("holds")

@@ -52,6 +52,8 @@ export interface DatastoreKeys {
   latest: string;
   edge: string;
   control: string;
+  /** 4.6.0 (proposed, AIR-2632): the disables of a release the puller verified and could not carry. */
+  disables: string;
 }
 
 export function datastoreKeys(prefix: string, key: ReleaseKey): DatastoreKeys {
@@ -64,6 +66,7 @@ export function datastoreKeys(prefix: string, key: ReleaseKey): DatastoreKeys {
     latest: `${base}latest.json`,
     edge: `${base}edge.json`,
     control: `${base}control.json`,
+    disables: `${base}disables.json`,
   };
 }
 
@@ -78,13 +81,15 @@ export type DatastoreRecord =
   | { kind: "release"; generation: number; releaseDigest: string; createdAt: string; notAfter: string; bundle: Record<string, unknown>; rollout: Record<string, unknown> }
   | { kind: "latest"; generation: number }
   | { kind: "edge"; pointerUrl: string | null; pointerEtag: string | null; manifestEtag: string | null; lastOriginAt: string | null; holds?: Array<{ experimentId: string; atStepIndex: number }>; holdsFetchedAt?: string }
-  | { kind: "control"; generation: number; heldBackBelow: number; setAt: string; reason?: string; setBy?: string };
+  | { kind: "control"; generation: number; heldBackBelow: number; setAt: string; reason?: string; setBy?: string }
+  | { kind: "disables"; generation: number; manifest: Record<string, unknown>; recordedAt: string };
 
 const FIELDS: Record<DatastoreRecord["kind"], readonly string[]> = {
   release: ["generation", "releaseDigest", "createdAt", "notAfter", "bundle", "rollout"],
   latest: ["generation"],
   edge: ["pointerUrl", "pointerEtag", "manifestEtag", "lastOriginAt"],
   control: ["generation", "heldBackBelow", "setAt"],
+  disables: ["generation", "manifest", "recordedAt"],
 };
 const OPTIONAL: Partial<Record<DatastoreRecord["kind"], readonly string[]>> = { edge: ["holds", "holdsFetchedAt"], control: ["reason", "setBy"] };
 
@@ -113,11 +118,19 @@ export function decodeDatastoreRecord<K extends DatastoreRecord["kind"]>(text: s
   if (record.kind !== kind) throw new DatastoreRecordError("datastore_record_invalid", `a ${String(record.kind)} record where a ${kind} record belongs`);
   for (const name of FIELDS[kind]) if (!(name in record)) throw new DatastoreRecordError("datastore_record_invalid", `the ${kind} record lacks ${name}`);
   const generationOk = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1;
-  if ((kind === "release" || kind === "latest" || kind === "control") && !generationOk(record.generation)) throw new DatastoreRecordError("datastore_record_invalid", `the ${kind} record's generation is not a positive integer`);
+  if ((kind === "release" || kind === "latest" || kind === "control" || kind === "disables") && !generationOk(record.generation)) throw new DatastoreRecordError("datastore_record_invalid", `the ${kind} record's generation is not a positive integer`);
   if (kind === "control" && !generationOk(record.heldBackBelow)) throw new DatastoreRecordError("datastore_record_invalid", "the control record's heldBackBelow is not a positive integer");
   if (kind === "release") {
     if (typeof record.bundle !== "object" || record.bundle === null || typeof record.rollout !== "object" || record.rollout === null) throw new DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout");
     if (keyGeneration !== undefined && record.generation !== keyGeneration) throw new DatastoreRecordError("datastore_record_invalid", `a generation ${String(record.generation)} release under the key of generation ${keyGeneration}`);
+  }
+  // 4.6.0 (proposed): a signed manifest of the record's own generation. Its signature is the reader's to check.
+  if (kind === "disables") {
+    const manifest = record.manifest as Record<string, unknown> | null;
+    const payload = manifest && typeof manifest === "object" && !Array.isArray(manifest) ? (manifest.payload as Record<string, unknown> | null) : null;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new DatastoreRecordError("datastore_record_invalid", "the disables record lacks its manifest");
+    if (payload.generation !== record.generation) throw new DatastoreRecordError("datastore_record_invalid", `a generation ${String(payload.generation)} manifest in a generation ${String(record.generation)} disables record`);
+    if (typeof record.recordedAt !== "string" || !Number.isFinite(Date.parse(record.recordedAt))) throw new DatastoreRecordError("datastore_record_invalid", "the disables record's recordedAt is not a time");
   }
   // 4.2.0: the rollout holds the puller last read, and when: together or not at all.
   if (kind === "edge" && ("holds" in record || "holdsFetchedAt" in record)) {

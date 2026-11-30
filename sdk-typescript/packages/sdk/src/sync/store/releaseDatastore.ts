@@ -44,7 +44,7 @@
 import { servableExperiments } from "../../core/index.js";
 import type { ApplyPolicy, Manifest, Target } from "../../core/index.js";
 import type { PullEdgeState } from "../sync/pullBundle.js";
-import { datastoreKeys, decodeDatastoreRecord, encodeDatastoreRecord, generationOfReleaseKey, type DatastoreRecord } from "./datastoreRecords.js";
+import { datastoreKeys, decodeDatastoreRecord, encodeDatastoreRecord, generationOfReleaseKey, isDatastoreRecordError, type DatastoreRecord } from "./datastoreRecords.js";
 import { MemoryKvStore, type KvStore } from "./kvStore.js";
 
 /** Where a row lives: the signed scope, and the region the customer deploys to (`null`: every region without its own). */
@@ -95,6 +95,18 @@ export interface ReleaseControl {
 }
 
 /**
+ * 4.6.0 (proposed, AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
+ * (a payload missing, a payload refused), whose disables stand fleet-wide. A carrier like every row: each reader
+ * re-verifies the manifest against its own pinned root and scope and takes its disables only; a reader that has staged
+ * a release at or above `generation` ignores it. Never deleted to lift.
+ */
+export interface DisablesRecord {
+  generation: number;
+  manifest: Manifest;
+  recordedAt: string;
+}
+
+/**
  * What the puller writes and every runtime reads. Every method may throw (the datastore is down): the puller reports
  * it, a runtime keeps serving what it holds. No method needs a transaction: the puller writes the row
  * (`putRelease`), then the edge state (`putEdge`) — an edge is never saved before its row, so an ETag can never hide a
@@ -118,6 +130,13 @@ export interface ReleaseDatastore {
    * happens only if the control is still that — `false` when another operator changed it first.
    */
   setControl(key: ReleaseKey, control: ReleaseControl | null, expected?: ReleaseControl | null): Promise<boolean>;
+  /**
+   * Optional (AIR-2632): the shared disables record for exactly this key, null when none. A datastore without it has
+   * none: its runtimes keep only their own store.json floor.
+   */
+  disables?(key: ReleaseKey): Promise<DisablesRecord | null>;
+  /** Optional (AIR-2632): the puller's write, forward only — a record at or above `record.generation` already held wins. */
+  putDisables?(key: ReleaseKey, record: DisablesRecord): Promise<void>;
   /** Optional: delete all but the newest `keep` rows, never the one a rollback names. Returns how many went. */
   prune?(key: ReleaseKey, keep: number): Promise<number>;
 }
@@ -183,6 +202,13 @@ export interface HydrationPlan {
    * none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
    */
   edge?: PullEdgeState | null;
+  /**
+   * AIR-2632: the shared disables record beside the rows (the region's own, else the global one), unverified: the
+   * runtime checks its signature before a disable applies. Null when there is none, the datastore keeps none, or it
+   * could not be read (`disablesUnreadable` says why) — rows still serve.
+   */
+  disables?: DisablesRecord | null;
+  disablesUnreadable?: string;
 }
 
 /**
@@ -200,8 +226,9 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
     rowsFrom = "global";
     newestRow = await datastore.latest(rowsKey);
   }
-  if (!newestRow) return { row: null, newest: 0, control: null, rowsFrom: null };
+  if (!newestRow) return { row: null, newest: 0, control: null, rowsFrom: null, ...(await readDisables(datastore, key.region !== null ? [key, globalKeyOf(key)] : [key])) };
   const edge = await datastore.edge(rowsKey).catch(() => null);
+  const shared = await readDisables(datastore, [rowsKey]);
   let control: HydrationPlan["control"] = null;
   const own = await datastore.control(key);
   if (own) control = { ...own, scope: regional ? "region" : "global" };
@@ -209,11 +236,28 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
     const global = await datastore.control(globalKeyOf(key));
     if (global) control = { ...global, scope: "global" };
   }
-  if (!control || newestRow.generation > control.heldBackBelow) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, edge };
-  if (control.generation === newestRow.generation) return { row: newestRow, newest: newestRow.generation, control, rowsFrom, edge };
+  if (!control || newestRow.generation > control.heldBackBelow) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, edge, ...shared };
+  if (control.generation === newestRow.generation) return { row: newestRow, newest: newestRow.generation, control, rowsFrom, edge, ...shared };
   const target = await datastore.get(rowsKey, control.generation);
-  if (!target) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, missingRollbackGeneration: control.generation, edge };
-  return { row: target, newest: newestRow.generation, control, rowsFrom, edge };
+  if (!target) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, missingRollbackGeneration: control.generation, edge, ...shared };
+  return { row: target, newest: newestRow.generation, control, rowsFrom, edge, ...shared };
+}
+
+/**
+ * AIR-2632: the first disables record found under `keys` (the rows' own key; with no rows, the region's then the
+ * global one). A record that cannot be read never blocks the rows: it is reported, and the runtime's own floor holds.
+ */
+async function readDisables(datastore: ReleaseDatastore, keys: ReleaseKey[]): Promise<Pick<HydrationPlan, "disables" | "disablesUnreadable">> {
+  if (!datastore.disables) return { disables: null };
+  try {
+    for (const key of keys) {
+      const record = await datastore.disables(key);
+      if (record) return { disables: record };
+    }
+    return { disables: null };
+  } catch (error) {
+    return { disables: null, disablesUnreadable: String((error as Error).message ?? error).slice(0, 240) };
+  }
 }
 
 export type DatastoreRollbackResult = { ok: true; control: ReleaseControl } | { ok: false; reason: "no_release" | "no_previous_release" | "generation_missing" | "not_a_rollback" | "conflict" };
@@ -383,6 +427,35 @@ export class KvReleaseDatastore implements ReleaseDatastore {
     }
     const text = encodeDatastoreRecord({ kind: "control", ...control });
     return this.kv.put(controlKey, text, current ? { ifVersion: current.version } : { ifAbsent: true });
+  }
+
+  async disables(key: ReleaseKey): Promise<DisablesRecord | null> {
+    const entry = await this.kv.get(this.keys(key).disables);
+    if (!entry) return null;
+    const record = decodeDatastoreRecord(entry.value, "disables");
+    return { generation: record.generation, manifest: record.manifest as unknown as Manifest, recordedAt: record.recordedAt };
+  }
+
+  async putDisables(key: ReleaseKey, record: DisablesRecord): Promise<void> {
+    const disablesKey = this.keys(key).disables;
+    const text = encodeDatastoreRecord({ kind: "disables", generation: record.generation, manifest: record.manifest as unknown as Record<string, unknown>, recordedAt: record.recordedAt });
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+      const current = await this.kv.get(disablesKey);
+      // Forward only: a record at or above this generation already holds, and so does one a newer writer wrote in a
+      // format this one cannot read. A record that is not valid is replaced.
+      if (current) {
+        let held: number | null = null;
+        try {
+          held = decodeDatastoreRecord(current.value, "disables").generation;
+        } catch (error) {
+          if (isDatastoreRecordError(error) && error.code === "datastore_record_newer") return;
+          held = null;
+        }
+        if (held !== null && held >= record.generation) return;
+      }
+      if (await this.kv.put(disablesKey, text, current ? { ifVersion: current.version } : { ifAbsent: true })) return;
+    }
+    throw new Error(`disables.json kept moving under ${MAX_CAS_ATTEMPTS} attempts to advance it to ${record.generation}`);
   }
 
   async prune(key: ReleaseKey, keep: number): Promise<number> {

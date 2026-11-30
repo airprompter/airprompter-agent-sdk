@@ -218,11 +218,20 @@ class DatastoreOptions:
     the runtime hydrates from it: the row for its ``region`` (else the global rows), verified through the same chain as
     OTA, with the datastore's rollback in force. The signed manifest inside the row carries the ramp plan and the
     directives, so dial-up percentages walk on this host's clock exactly as signed. ``ap.hydrate()`` re-reads it;
-    ``poll_seconds`` re-reads it on a timer. Every sealed row is opened with ``distribution_key``."""
+    ``poll_seconds`` re-reads it on a timer. Every sealed row is opened with ``distribution_key``.
+
+    AIR-2632: the datastore also carries ``disables.json``, the signed manifest of a release the puller verified and
+    could not carry. Its signature is checked against this host's own pinned root and scope, and only its disables
+    apply; a host that has staged a release at or above its generation ignores it. When the datastore cannot be read
+    the host keeps serving the last verified release, reports ``datastore.last_outcome == "unavailable"`` and retries
+    (on ``poll_seconds``, else with a backoff of its own). ``require_at_boot=True`` (opt-in) refuses to start instead
+    (``AgentStartError("datastore_unavailable")``) when the first read fails. Known gap: a fresh host with an empty
+    disk, while both the datastore and the control plane are down, has nothing that tells it about a shared disable."""
 
     store: ReleaseDatastore
     region: Optional[str] = None
     poll_seconds: Optional[float] = None
+    require_at_boot: bool = False
 
 
 @dataclass
@@ -357,7 +366,7 @@ class RenderRefusedError(Exception):
 
 
 class AgentStartError(Exception):
-    def __init__(self, code: str, message: str):  # "no_verified_release" | "kek_unavailable" | "store_corrupt" | "store_newer"
+    def __init__(self, code: str, message: str):  # "no_verified_release" | "kek_unavailable" | "store_corrupt" | "store_newer" | "datastore_unavailable"
         super().__init__(message)
         self.code = code
 
@@ -618,6 +627,9 @@ class AirPrompterAgent:
         #: T40: what the last hydration from the customer's datastore found, and its poll timer.
         self._datastore_status: Optional[dict[str, Any]] = None
         self._datastore_timer = _Timer()
+        #: AIR-2632: the retry after a datastore read failed, when no ``poll_seconds`` re-reads it anyway.
+        self._datastore_retry_timer = _Timer()
+        self._datastore_retry_seconds = 0.0
         # T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
         # held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
         self._standing_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
@@ -1019,7 +1031,9 @@ class AirPrompterAgent:
                     pass
         self._restore_refused_disables(now)
         if self._o.get("datastore") is not None:
-            self._take_datastore(now)
+            hydrated = self._take_datastore(now)
+            if hydrated["outcome"] == "unavailable" and self._o["datastore"].require_at_boot:
+                raise AgentStartError("datastore_unavailable", f"the datastore could not be read at start and datastore.require_at_boot is set: {hydrated.get('detail') or 'no detail'}")
         if self._o.get("vendored_bundle") is not None:
             self._take_vendored_bundle(now)
         if self._active is None and self._client is not None:
@@ -1094,6 +1108,59 @@ class AirPrompterAgent:
         with self._sync_lock:
             return self._take_datastore(self._now_iso())
 
+    def _take_shared_disables(self, plan: HydrationPlan, now: str) -> None:
+        """AIR-2632: the datastore's ``disables.json``, re-verified against this host's own root and scope; its disables
+        only, and only above the generation this host has staged or activated. A record that fails is logged and
+        ignored: the release in hand keeps serving. Never raises."""
+        try:
+            region = self._o["datastore"].region
+            if plan.disables_unreadable is not None:
+                self._log({"event": "datastore_disables_unreadable", "region": region, "reason": plan.disables_unreadable})
+            shared = plan.disables
+            if shared is None:
+                return
+            generation = shared.generation
+            held = max(self._active.generation if self._active is not None else 0, self._staged_manifest["payload"]["generation"] if self._staged_manifest is not None else 0)
+            if generation <= held:
+                return
+            # Already standing from this very generation or a newer one (a sync, store.json, the last hydrate): nothing moves.
+            standing = self._standing_directives
+            if standing and standing[0] >= generation:
+                return
+            manifest = shared.manifest
+            payload = manifest.get("payload") if isinstance(manifest, Mapping) else None
+            try:
+                reason = "schema_invalid" if not isinstance(payload, Mapping) or payload.get("generation") != generation else self._envelope_refusal(manifest, now, int(self._store.state.get("generation", 0)) if self._store is not None else 0)
+            except Exception:  # noqa: BLE001 — a record that cannot even be read is rejected, never raised
+                reason = "schema_invalid"
+            if reason is not None:
+                self._log({"event": "datastore_disables_rejected", "region": region, "generation": generation, "reason": reason, "message": "the datastore's disables.json did not verify against this host's root and scope and was ignored; the release in hand keeps serving"})
+                return
+            self._take_disables(payload, manifest)
+            self._log({"event": "datastore_disables_applied", "region": region, "generation": generation, **self._disabled_now()})
+        except Exception as error:  # noqa: BLE001 — never a reason to stop serving
+            try:
+                self._log({"event": "datastore_disables_unusable", "reason": str(error)})
+            except Exception:  # noqa: BLE001 — the logger itself is what failed
+                pass
+
+    def _schedule_datastore_retry(self, failed: bool) -> None:
+        """AIR-2632: after a failed read, read again — 5 s, doubling to 5 min — unless ``poll_seconds`` already re-reads on
+        a timer. A read that answers resets it."""
+        if not failed:
+            self._datastore_retry_seconds = 0.0
+            return
+        options: Optional[DatastoreOptions] = self._o.get("datastore")
+        if self._stopped or options is None or options.poll_seconds or self._datastore_retry_timer.armed:
+            return
+        self._datastore_retry_seconds = min(self._datastore_retry_seconds * 2 if self._datastore_retry_seconds else 5.0, 300.0)
+
+        def tick() -> None:
+            self._datastore_retry_timer.thread = None
+            self.hydrate()
+
+        self._datastore_retry_timer.thread = self._arm(self._datastore_retry_seconds, tick)
+
     def _datastore_key(self) -> ReleaseKey:
         options: DatastoreOptions = self._o["datastore"]
         return ReleaseKey(self._o["organization_id"], self._o["agent_id"], self._o["target"], options.region)
@@ -1110,6 +1177,11 @@ class AirPrompterAgent:
         key = self._datastore_key()
 
         def record(plan: Optional[HydrationPlan], outcome: dict[str, Any]) -> dict[str, Any]:
+            # AIR-2632: the shared disables apply after the row is taken, whatever became of it: a host that refused the
+            # row, or holds none, still disables what the fleet's puller verified.
+            if plan is not None:
+                self._take_shared_disables(plan, now)
+            self._schedule_datastore_retry(outcome["outcome"] == "unavailable")
             previous = self._datastore_status or {}
             rollback = previous.get("rollback")
             if plan is not None:
@@ -2850,6 +2922,7 @@ class AirPrompterAgent:
         self._spool_timer.cancel()
         self._heartbeat_timer.cancel()
         self._datastore_timer.cancel()
+        self._datastore_retry_timer.cancel()
         # AIR-2261: the uploader first. A pass in flight finishes here (it cannot see a segment closed after it listed the
         # folder), so the last pass below sees every segment.
         with self._placing:

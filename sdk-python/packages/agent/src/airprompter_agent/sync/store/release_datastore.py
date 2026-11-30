@@ -38,7 +38,7 @@ from typing import Any, Mapping, Optional, Protocol
 from airprompter_agent.core import servable_experiments
 
 from ..sync.pull_bundle import PullEdgeState
-from .datastore_records import datastore_keys, decode_datastore_record, encode_datastore_record, generation_of_release_key
+from .datastore_records import DatastoreRecordError, datastore_keys, decode_datastore_record, encode_datastore_record, generation_of_release_key
 from .kv_store import KvStore, MemoryKvStore
 
 
@@ -81,6 +81,18 @@ class ReleaseControl:
 
 #: ``set_control``'s "no expectation": write whatever the control is now.
 UNSET: Any = object()
+
+
+@dataclass(frozen=True)
+class DisablesRecord:
+    """4.6.0 (proposed, AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
+    (a payload missing, a payload refused), whose disables stand fleet-wide. A carrier like every row: each reader
+    re-verifies the manifest against its own pinned root and scope and takes its disables only; a reader that has
+    staged a release at or above ``generation`` ignores it. Never deleted to lift."""
+
+    generation: int
+    manifest: dict[str, Any]
+    recorded_at: str
 
 
 class ReleaseDatastore(Protocol):
@@ -160,6 +172,26 @@ class HydrationPlan:
     #: 4.2.0: the edge state beside the rows served (its ``holds`` and ``holds_fetched_at`` are a hold read); None when
     #: there is none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
     edge: Optional[PullEdgeState] = None
+    #: AIR-2632: the shared disables record beside the rows (the region's own, else the global one), unverified: the
+    #: runtime checks its signature before a disable applies. None when there is none, the datastore keeps none, or it
+    #: could not be read (``disables_unreadable`` says why) — rows still serve.
+    disables: Optional[DisablesRecord] = None
+    disables_unreadable: Optional[str] = None
+
+
+def _read_disables(datastore: ReleaseDatastore, keys: list[ReleaseKey]) -> dict[str, Any]:
+    """AIR-2632: the first disables record under ``keys``. A record that cannot be read never blocks the rows."""
+    reader = getattr(datastore, "disables", None)
+    if reader is None:
+        return {}
+    try:
+        for key in keys:
+            record = reader(key)
+            if record is not None:
+                return {"disables": record}
+        return {}
+    except Exception as error:  # noqa: BLE001 — the rows still serve; the runtime's own floor holds
+        return {"disables_unreadable": str(error)[:240]}
 
 
 def _edge_or_none(datastore: ReleaseDatastore, key: ReleaseKey) -> Optional[PullEdgeState]:
@@ -179,19 +211,20 @@ def resolve_hydration(datastore: ReleaseDatastore, key: ReleaseKey) -> Hydration
         rows_key, rows_from = key.global_key(), "global"
         newest_row = datastore.latest(rows_key)
     if newest_row is None:
-        return HydrationPlan(row=None, newest=0)
+        return HydrationPlan(row=None, newest=0, **_read_disables(datastore, [key, key.global_key()] if regional else [key]))
     edge = _edge_or_none(datastore, rows_key)
+    shared = _read_disables(datastore, [rows_key])
     control, scope = datastore.control(key), ("region" if regional else "global")
     if control is None and regional:
         control, scope = datastore.control(key.global_key()), "global"
     if control is None or newest_row.generation > control.held_back_below:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, edge=edge)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, edge=edge, **shared)
     if control.generation == newest_row.generation:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge, **shared)
     target = datastore.get(rows_key, control.generation)
     if target is None:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, missing_rollback_generation=control.generation, edge=edge)
-    return HydrationPlan(row=target, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, missing_rollback_generation=control.generation, edge=edge, **shared)
+    return HydrationPlan(row=target, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge, **shared)
 
 
 @dataclass
@@ -352,6 +385,34 @@ class KvReleaseDatastore:
             return True
         text = encode_datastore_record(_control_fields(control))
         return self.kv.put(control_key, text, **({"if_version": current.version} if current is not None else {"if_absent": True}))
+
+    def disables(self, key: ReleaseKey) -> Optional[DisablesRecord]:
+        """AIR-2632: the shared disables record for exactly this key, None when none."""
+        entry = self.kv.get(self._keys(key).disables)
+        if entry is None:
+            return None
+        record = decode_datastore_record(entry.value, "disables")
+        return DisablesRecord(generation=record["generation"], manifest=record["manifest"], recorded_at=record["recordedAt"])
+
+    def put_disables(self, key: ReleaseKey, record: DisablesRecord) -> None:
+        """AIR-2632: the puller's write, forward only — a record at or above ``record.generation`` already held wins, and
+        so does one a newer writer wrote in a format this one cannot read. A record that is not valid is replaced."""
+        disables_key = self._keys(key).disables
+        text = encode_datastore_record({"kind": "disables", "generation": record.generation, "manifest": record.manifest, "recordedAt": record.recorded_at})
+        for _ in range(_MAX_CAS_ATTEMPTS):
+            current = self.kv.get(disables_key)
+            if current is not None:
+                try:
+                    held: Optional[int] = decode_datastore_record(current.value, "disables")["generation"]
+                except DatastoreRecordError as error:
+                    if error.code == "datastore_record_newer":
+                        return
+                    held = None
+                if held is not None and held >= record.generation:
+                    return
+            if self.kv.put(disables_key, text, **({"if_version": current.version} if current is not None else {"if_absent": True})):
+                return
+        raise RuntimeError(f"disables.json kept moving under {_MAX_CAS_ATTEMPTS} attempts to advance it to {record.generation}")
 
     def prune(self, key: ReleaseKey, keep: int) -> int:
         keys = self._keys(key)

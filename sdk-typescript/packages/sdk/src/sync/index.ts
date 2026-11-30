@@ -34,7 +34,7 @@ export { MemoryKvStore, fsKvStore, checkKvStore } from "./store/kvStore.js";
 export type { KvStore, KvEntry, KvPutCondition, KvStoreReport } from "./store/kvStore.js";
 export { DATASTORE_FORMAT, DatastoreRecordError, isDatastoreRecordError, datastoreKeys, encodeKeySegment, encodeDatastoreRecord, decodeDatastoreRecord, generationOfReleaseKey } from "./store/datastoreRecords.js";
 export type { DatastoreKeys, DatastoreRecord, DatastoreRecordErrorCode } from "./store/datastoreRecords.js";
-export type { ReleaseDatastore, ReleaseKey, StoredReleaseRow, ReleaseControl, ReleaseRollout, RolloutExperiment, HydrationPlan, DatastoreRollbackResult } from "./store/releaseDatastore.js";
+export type { ReleaseDatastore, ReleaseKey, StoredReleaseRow, ReleaseControl, ReleaseRollout, RolloutExperiment, HydrationPlan, DatastoreRollbackResult, DisablesRecord } from "./store/releaseDatastore.js";
 export type { SyncPassInput, SyncPassOutput, SyncPassResult, ApplyPolicyDecision } from "./sync/loop.js";
 
 export { parseWindow, validateWindow, isKnownTimeZone, windowState } from "./apply/window.js";

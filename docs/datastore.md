@@ -112,7 +112,32 @@ policy decides (`auto` activates, `unlock_required` stages). An **older**
 row is never applied on its own — a stale replica or a restored backup
 cannot move a host backwards. The datastore being down is `unavailable`:
 the host keeps serving what it holds, and a restart serves from its own
-store.
+store. Without `pollSeconds` the host reads the datastore again on its
+own (5 seconds, doubling to 5 minutes) until it answers. To refuse to
+start instead when the first read fails, opt in with
+`datastore: { requireAtBoot: true }` (`require_at_boot=True`): `start()`
+throws `AgentStartError` with code `datastore_unavailable`.
+
+### A disable reaches the whole fleet
+
+When the puller verifies a release's signature but cannot carry it (a
+payload missing or refused), it cannot write a row, yet the release's
+`disable` directives still stand. The puller writes them to
+`disables.json` beside the rows: the signed manifest, forward only (a
+higher generation wins). Every runtime that hydrates checks that
+manifest against its own pinned root and its own agent and target, and
+takes its disables only — never a lift. A host that has staged a release
+at or above that generation ignores the record. The record is never
+deleted; a later release that lifts the disable lifts it when staged.
+So a host that never saw the refused release, a fresh one with an empty
+disk included, still disables what the fleet disabled. Logged:
+`datastore_disables_applied`, `datastore_disables_rejected` (did not
+verify; the release in hand keeps serving), `datastore_disables_unreadable`.
+
+Known gap: a fresh host with an empty disk, started while both the
+datastore and the control plane are down, has nothing that tells it
+about a shared disable. It serves its vendored bundle, if it has one,
+until either comes back.
 
 ## Rollback, fleet-wide
 

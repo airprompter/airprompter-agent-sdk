@@ -43,7 +43,7 @@ def _key_of(key: dict) -> ReleaseKey:
 def test_layout_and_records_match_the_protocol_vectors_byte_for_byte():
     for case in VECTORS["keys"]:
         keys = datastore_keys(case["prefix"], _key_of(case["key"]))
-        got = {"releasesPrefix": keys.releases_prefix, "release": keys.release(case["generation"]), "latest": keys.latest, "edge": keys.edge, "control": keys.control}
+        got = {"releasesPrefix": keys.releases_prefix, "release": keys.release(case["generation"]), "latest": keys.latest, "edge": keys.edge, "control": keys.control, "disables": keys.disables}
         assert got == case["expect"], case["name"]
     for case in VECTORS["records"]:
         fields = case["fields"]

@@ -133,8 +133,16 @@ export interface StartOptions {
    * manifest inside the row carries the ramp plan and the directives, so dial-up percentages walk on this host's
    * clock exactly as signed. `ap.hydrate()` re-reads it (on your `LISTEN`, your bus); `pollSeconds` re-reads it on a
    * timer. Every sealed row is opened with `distributionKey`.
+   *
+   * AIR-2632: the datastore also carries `disables.json`, the signed manifest of a release the puller verified and could
+   * not carry. Its signature is checked against this host's own pinned root and scope, and only its disables apply;
+   * a host that has staged a release at or above its generation ignores it. When the datastore cannot be read the
+   * host keeps serving the last verified release, reports `datastore.lastOutcome: "unavailable"` and retries (on
+   * `pollSeconds`, else with a backoff of its own). `requireAtBoot: true` (opt-in) refuses to start instead
+   * (`AgentStartError("datastore_unavailable")`) when the first read fails. Known gap: a fresh host with an empty disk,
+   * while both the datastore and the control plane are down, has nothing that tells it about a shared disable.
    */
-  datastore?: { store: ReleaseDatastore; region?: string | null; pollSeconds?: number };
+  datastore?: { store: ReleaseDatastore; region?: string | null; pollSeconds?: number; requireAtBoot?: boolean };
   /**
    * The fleet's X25519 distribution private key: opens every sealed bundle this host is handed — the vendored one
    * and every `applyBundle()` — when neither names its own. Held by runtimes, never by the puller.
@@ -512,7 +520,7 @@ export type HydrateOutcome =
 
 export class AgentStartError extends Error {
   constructor(
-    readonly code: "no_verified_release" | "kek_unavailable" | "store_corrupt" | "store_newer" | "invalid_options",
+    readonly code: "no_verified_release" | "kek_unavailable" | "store_corrupt" | "store_newer" | "invalid_options" | "datastore_unavailable",
     message: string,
   ) {
     super(message);
@@ -573,6 +581,9 @@ export class AirPrompterAgent implements AgentRuntime {
   private bundleNotAfter: string | null = null;
   private datastoreStatus: DatastoreStatus | null = null;
   private datastoreTimer: ReturnType<typeof setInterval> | null = null;
+  /** AIR-2632: the retry after a datastore read failed, when no `pollSeconds` re-reads it anyway. */
+  private datastoreRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private datastoreRetryMs = 0;
   /**
    * T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
    * held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
@@ -966,7 +977,12 @@ export class AirPrompterAgent implements AgentRuntime {
       }
     }
     this.restoreRefusedDisables(now);
-    if (this.options.datastore) await this.takeDatastore(now, verifyOptions);
+    if (this.options.datastore) {
+      const hydrated = await this.takeDatastore(now, verifyOptions);
+      if (hydrated.outcome === "unavailable" && this.options.datastore.requireAtBoot === true) {
+        throw new AgentStartError("datastore_unavailable", `the datastore could not be read at start and datastore.requireAtBoot is set: ${hydrated.detail ?? "no detail"}`);
+      }
+    }
     if (this.options.vendoredBundle) await this.takeVendoredBundle(now, verifyOptions);
     if (!this.active && this.client) {
       // Nothing verified locally: one synchronous sync before serving is the only time the SDK waits on the network.
@@ -1036,6 +1052,10 @@ export class AirPrompterAgent implements AgentRuntime {
     const store = this.store!;
     const key = this.datastoreKey();
     const record = (plan: HydrationPlan | null, outcome: HydrateOutcome): HydrateOutcome => {
+      // AIR-2632: the shared disables apply after the row is taken, whatever became of it: a host that refused the row,
+      // or holds none, still disables what the fleet's puller verified.
+      if (plan) this.takeSharedDisables(plan, now);
+      this.scheduleDatastoreRetry(outcome.outcome === "unavailable");
       this.datastoreStatus = {
         region: key.region,
         lastHydrateAt: now,
@@ -1087,6 +1107,61 @@ export class AirPrompterAgent implements AgentRuntime {
     }
     store.holdBack(control.heldBackBelow);
     return record(plan, outcome);
+  }
+
+  /**
+   * AIR-2632: the datastore's `disables.json`, re-verified against this host's own root and scope; its disables only, and
+   * only above the generation this host has staged or activated. A record that fails is logged and ignored: the
+   * release in hand keeps serving. Never throws.
+   */
+  private takeSharedDisables(plan: HydrationPlan, now: string): void {
+    try {
+      const region = this.options.datastore?.region ?? null;
+      if (plan.disablesUnreadable !== undefined) this.log({ event: "datastore_disables_unreadable", region, reason: plan.disablesUnreadable });
+      const shared = plan.disables;
+      if (!shared) return;
+      const generation = shared.generation;
+      const held = Math.max(this.active?.generation ?? 0, this.stagedManifest?.payload.generation ?? 0);
+      if (generation <= held) return;
+      // Already standing from this very manifest (a sync, a restart's store.json, or the last hydrate): nothing moves.
+      if (this.standingDirectives && this.standingDirectives.generation >= generation) return;
+      let reason: string | null;
+      try {
+        reason = shared.manifest?.payload?.generation !== generation ? "schema_invalid" : this.envelopeRefusal(shared.manifest, now, this.store?.state.generation ?? 0);
+      } catch {
+        reason = "schema_invalid";
+      }
+      if (reason !== null) {
+        this.log({ event: "datastore_disables_rejected", region, generation, reason, message: "the datastore's disables.json did not verify against this host's root and scope and was ignored; the release in hand keeps serving" });
+        return;
+      }
+      this.takeDisables(shared.manifest.payload, shared.manifest);
+      this.log({ event: "datastore_disables_applied", region, generation, ...this.disabledNow() });
+    } catch (error) {
+      try {
+        this.log({ event: "datastore_disables_unusable", reason: (error as Error).message });
+      } catch {
+        // The logger itself is what failed.
+      }
+    }
+  }
+
+  /**
+   * AIR-2632: after a failed read, read again — 5 s, doubling to 5 min — unless `pollSeconds` already re-reads on a
+   * timer. A read that answers resets it.
+   */
+  private scheduleDatastoreRetry(failed: boolean): void {
+    if (!failed) {
+      this.datastoreRetryMs = 0;
+      return;
+    }
+    if (this.stopped || this.options.datastore?.pollSeconds || this.datastoreRetryTimer) return;
+    this.datastoreRetryMs = Math.min(this.datastoreRetryMs ? this.datastoreRetryMs * 2 : 5_000, 300_000);
+    this.datastoreRetryTimer = setTimeout(() => {
+      this.datastoreRetryTimer = null;
+      void this.hydrate();
+    }, this.datastoreRetryMs);
+    this.datastoreRetryTimer.unref?.();
   }
 
   /** T40: the datastore's rollback below what the host holds — the whole chain, then a forced step down and a hold. */
@@ -2631,6 +2706,8 @@ export class AirPrompterAgent implements AgentRuntime {
     this.spoolTimer = null;
     if (this.datastoreTimer) clearInterval(this.datastoreTimer);
     this.datastoreTimer = null;
+    if (this.datastoreRetryTimer) clearTimeout(this.datastoreRetryTimer);
+    this.datastoreRetryTimer = null;
     if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
     this.heartbeatTimer = null;
     // AIR-2261: one bound from here covers the waits and the last pass; at it every request in flight is aborted.

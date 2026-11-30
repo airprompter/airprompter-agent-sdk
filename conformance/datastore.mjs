@@ -35,6 +35,7 @@ export function datastoreKeys(prefix, key) {
     latest: `${base}latest.json`,
     edge: `${base}edge.json`,
     control: `${base}control.json`,
+    disables: `${base}disables.json`,
   };
 }
 
@@ -43,6 +44,7 @@ const FIELDS = {
   latest: ["generation"],
   edge: ["pointerUrl", "pointerEtag", "manifestEtag", "lastOriginAt"],
   control: ["generation", "heldBackBelow", "setAt"],
+  disables: ["generation", "manifest", "recordedAt"],
 };
 const OPTIONAL = { edge: ["holds", "holdsFetchedAt"], control: ["reason", "setBy"] };
 
@@ -72,10 +74,17 @@ export function decodeRecord(text, kind, generation) {
   if (record.kind !== kind) throw refuse("datastore_record_invalid", `kind ${record.kind}, expected ${kind}`);
   for (const name of FIELDS[kind]) if (!(name in record)) throw refuse("datastore_record_invalid", `missing ${name}`);
   const generationOk = (value) => Number.isInteger(value) && value >= 1;
-  if ((kind === "release" || kind === "latest" || kind === "control") && !generationOk(record.generation)) throw refuse("datastore_record_invalid", "generation");
+  if ((kind === "release" || kind === "latest" || kind === "control" || kind === "disables") && !generationOk(record.generation)) throw refuse("datastore_record_invalid", "generation");
   if (kind === "control" && !generationOk(record.heldBackBelow)) throw refuse("datastore_record_invalid", "heldBackBelow");
   if (kind === "release" && (typeof record.bundle !== "object" || record.bundle === null || typeof record.rollout !== "object" || record.rollout === null)) throw refuse("datastore_record_invalid", "bundle or rollout");
   if (kind === "release" && generation !== undefined && record.generation !== generation) throw refuse("datastore_record_invalid", `generation ${record.generation} under the key of ${generation}`);
+  // 4.6.0 (proposed): the signed manifest of a release the puller verified and could not carry, whose disables stand.
+  if (kind === "disables") {
+    const manifest = record.manifest;
+    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || !manifest.payload || typeof manifest.payload !== "object" || Array.isArray(manifest.payload)) throw refuse("datastore_record_invalid", "manifest");
+    if (manifest.payload.generation !== record.generation) throw refuse("datastore_record_invalid", `a generation ${manifest.payload.generation} manifest in a generation ${record.generation} record`);
+    if (typeof record.recordedAt !== "string" || !Number.isFinite(Date.parse(record.recordedAt))) throw refuse("datastore_record_invalid", "recordedAt");
+  }
   // 4.2.0: the rollout holds the puller last read, and when. Together or not at all.
   if (kind === "edge" && ("holds" in record || "holdsFetchedAt" in record)) {
     const holdOk = (hold) => hold && typeof hold === "object" && !Array.isArray(hold) && Object.keys(hold).length === 2 && typeof hold.experimentId === "string" && hold.experimentId.length > 0 && Number.isInteger(hold.atStepIndex) && hold.atStepIndex >= 0 && hold.atStepIndex <= 7;

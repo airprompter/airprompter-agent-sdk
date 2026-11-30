@@ -20,6 +20,7 @@
  * ```
  */
 
+import type { Directive, Manifest } from "../../core/index.js";
 import { pullBundle, type PullBundleInput, type PullBundleResult } from "./pullBundle.js";
 import { rolloutOf, type ReleaseDatastore, type ReleaseKey, type StoredReleaseRow } from "../store/releaseDatastore.js";
 
@@ -30,7 +31,7 @@ export interface PullToDatastoreInput extends Omit<PullBundleInput, "edge" | "mi
 }
 
 export type PullToDatastoreResult =
-  | (PullBundleResult & { key: ReleaseKey; stored: boolean })
+  | (PullBundleResult & { key: ReleaseKey; stored: boolean; /** AIR-2632: the refused release's disables went to disables.json. */ disablesShared?: true })
   | { status: "datastore_unavailable"; key: ReleaseKey; stage: "read" | "write"; detail: string; stored: false };
 
 export async function pullToDatastore(input: PullToDatastoreInput): Promise<PullToDatastoreResult> {
@@ -61,8 +62,17 @@ export async function pullToDatastore(input: PullToDatastoreInput): Promise<Pull
     }
     // Nothing written: the edge moves only when the origin confirmed nothing moved (the pointer's ETag, the contact).
     if (result.status === "unchanged" || result.status === "nothing_promoted") await datastore.putEdge(key, result.edge);
+    // AIR-2632: a release whose envelope verified but which could not be carried still disables what it disables, on
+    // every host, a fresh one included: its signed manifest goes to disables.json, forward only. Only a manifest with a
+    // disable is written, so the record can only ever disable; a later release that lifts it lifts it when staged.
+    if (result.status === "refused" && result.envelopeVerified && datastore.putDisables && disablesOf(result.envelopeVerified).length > 0 && result.envelopeVerified.payload.generation > (held?.generation ?? 0)) {
+      await datastore.putDisables(key, { generation: result.envelopeVerified.payload.generation, manifest: result.envelopeVerified, recordedAt: input.now() });
+      return { ...result, key, stored: false, disablesShared: true };
+    }
   } catch (error) {
     return { status: "datastore_unavailable", key, stage: "write", detail: String((error as Error).message ?? error).slice(0, 240), stored: false };
   }
   return { ...result, key, stored: false };
 }
+
+const disablesOf = (manifest: Manifest): Directive[] => (Array.isArray(manifest.payload.directives) ? manifest.payload.directives : []).filter((directive) => directive?.kind === "disable");

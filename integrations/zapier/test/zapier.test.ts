@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import zapier from "zapier-platform-core";
 import App from "../src/zapier/app.js";
-import { VARIABLE_PREFIX } from "../src/zapier/steps.js";
+import { VARIABLE_PREFIX, variableField } from "../src/zapier/steps.js";
 import { hostedEnvironmentOf, PRODUCTION_API } from "../src/zapier/connection.js";
 import { DEV_API_KEY, SCOPE, abRelease, startRegistry, type Registry } from "../../../sdk-typescript/test/frameworks/steps/registry.js";
 
@@ -174,4 +174,30 @@ test("the SDK this app pins carries AirPrompter's prod and dev roots, not stagin
   const { HOSTED_ROOTS } = await import("@airprompter/agent-sdk/frameworks/steps");
   assert.ok(HOSTED_ROOTS.prod && HOSTED_ROOTS.dev, "a Production or Dev connection needs no root key");
   assert.equal(HOSTED_ROOTS.staging, undefined, "Staging still needs its root pasted into the advanced field");
+});
+
+test("4.5.0: a variable's type picks its Zapier field type, its choices a dropdown; no type is a one-line string", () => {
+  const field = (type?: string, extra: Record<string, unknown> = {}) => variableField({ name: "v", required: false, trust: "operator", ...(type ? { type } : {}), ...extra });
+  const expected: Array<[string | undefined, string]> = [
+    [undefined, "string"],
+    ["text", "string"],
+    ["long_text", "text"],
+    ["number", "number"],
+    ["integer", "integer"],
+    ["boolean", "boolean"],
+    ["date", "datetime"],
+    ["datetime", "datetime"],
+    ["email", "string"],
+    ["url", "string"],
+    ["a_later_type", "string"],
+  ];
+  for (const [type, zapierType] of expected) assert.equal(field(type).type, zapierType, `${type ?? "no type"} → ${zapierType}`);
+  assert.match(field("date").helpText, /YYYY-MM-DD/);
+  assert.match(field("email").helpText, /email address/);
+  const tone = field("text", { default: "warm", choices: ["warm", "formal", "playful"] });
+  assert.deepEqual(tone.choices, [{ value: "warm", sample: "warm", label: "warm" }, { value: "formal", sample: "formal", label: "formal" }, { value: "playful", sample: "playful", label: "playful" }]);
+  assert.equal(tone.placeholder, "warm");
+  assert.equal(tone.key, `${VARIABLE_PREFIX}v`);
+  assert.equal("choices" in field("text", { choices: [] }), false, "no empty dropdown");
+  assert.match(variableField({ name: "ticket", required: true, trust: "end_user", type: "long_text" }).helpText, /^Text from the person this step serves/);
 });

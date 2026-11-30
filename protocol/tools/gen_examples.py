@@ -32,7 +32,7 @@ def digest_input(slots):
     for s in sorted(slots, key=lambda s: s["tag"]):
         p = {k: s[k] for k in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model")}
         # default and source are digest-bound when present.
-        p["variables"] = [{"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {})} for v in s["variables"]]
+        p["variables"] = [{"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {}), **({"type": v["type"]} if v.get("type") is not None else {}), **({"choices": v["choices"]} if v.get("choices") is not None else {})} for v in s["variables"]]
         if "steps" in s:
             p["steps"] = [{**{k: st[k] for k in ("stepId", "ordinal", "promptArtifactId", "promptVersionId", "contentHash", "byteLength")}, **({"inference": inference_input(st["inference"])} if st.get("inference") is not None else {})} for st in s["steps"]]
         if s.get("inference") is not None:
@@ -314,6 +314,9 @@ refused = {
     "manifest.variable-default-on-required.json": {"schema": "manifest", "reason": "a default belongs to an optional variable ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "default": "there"}]}]}}},
     "manifest.variable-default-on-end-user.json": {"schema": "manifest", "reason": "an end-user variable never carries a default ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[0], "variables": [{"name": "ticket_body", "required": False, "trust": "end_user", "default": "no ticket"}]}]}}},
     "manifest.variable-source-unknown.json": {"schema": "manifest", "reason": "a variable's source is caller or runtime ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "source": "seal"}]}]}}},
+    # 4.5.0: a type is one of nine words; choices are distinct, non-empty strings.
+    "manifest.variable-type-unknown.json": {"schema": "manifest", "reason": "a variable's type is one of the nine in variable-values.md ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "type": "file"}]}]}}},
+    "manifest.variable-choices-repeated.json": {"schema": "manifest", "reason": "a variable's choices are distinct ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "choices": ["warm", "warm"]}]}]}}},
     "manifest.slot-disable-without-tag.json": {"schema": "manifest", "reason": "a slot-scoped disable names the slot", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "slot", "issuedAt": "2026-09-12T10:00:00Z"}]}}},
     "manifest.arm-disable-without-arm.json": {"schema": "manifest", "reason": "an arm-scoped disable names the arm (S9)", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "arm", "issuedAt": "2026-09-12T10:00:00Z"}]}}},
     "manifest.arm-disable-without-experiment.json": {"schema": "manifest", "reason": "an arm-scoped disable names its experiment: arm names repeat across experiments", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "arm", "arm": "candidate", "issuedAt": "2026-09-12T10:00:00Z"}]}}},
@@ -419,6 +422,8 @@ REFUSED_AT = {
     "manifest.variable-default-on-required.json": ("/payload/slots/0", "schema_invalid"),
     "manifest.variable-default-on-end-user.json": ("/payload/slots/0", "schema_invalid"),
     "manifest.variable-source-unknown.json": ("/payload/slots/0", "schema_invalid"),
+    "manifest.variable-type-unknown.json": ("/payload/slots/0", "schema_invalid"),
+    "manifest.variable-choices-repeated.json": ("/payload/slots/0", "schema_invalid"),
     "manifest.slot-disable-without-tag.json": ("/payload/directives/0", "schema_invalid"),
     "manifest.arm-disable-without-arm.json": ("/payload/directives/0", "schema_invalid"),
     "manifest.arm-disable-without-experiment.json": {"schema": "manifest", "reason": "an arm-scoped disable names its experiment: arm names repeat across experiments", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "arm", "arm": "candidate", "issuedAt": "2026-09-12T10:00:00Z"}]}}},

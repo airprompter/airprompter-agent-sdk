@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from .._util import b64url_decode, b64url_encode, instant, js_numbers
 from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, valid_audience_manifest, validate_ramp
+from ._version import PROTOCOL_VERSION
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
 SUPPORTED_PROTOCOL_MAJORS = frozenset({4})
@@ -103,12 +104,13 @@ def trusted_root_from_pinned_key(*, purpose: Literal["platform"], environment: H
 def trusted_root_from_pinned_key(*, purpose: Literal["countersign"], environment: str, pinned_root: Mapping[str, Any]) -> dict[str, Any]: ...
 def trusted_root_from_pinned_key(*, purpose: str, environment: str, pinned_root: Mapping[str, Any]) -> dict[str, Any]:
     """The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. A platform
-    root belongs to a deployment; a customer's countersign root belongs to the stage it signs for, any target slug."""
+    root belongs to a deployment; a customer's countersign root belongs to the stage it signs for, any target slug. It
+    says the protocol this SDK speaks (AIR-2607; it said ``0.0.0``): no rule reads it, but a version it names is real."""
     key_id = key_thumbprint(pinned_root)
     return {
         "signed": {
             "type": "root",
-            "protocol": "0.0.0",
+            "protocol": PROTOCOL_VERSION,
             "purpose": purpose,
             "environment": environment,
             "version": 0,

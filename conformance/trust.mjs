@@ -8,6 +8,9 @@
 //   const verdict = verifyManifest({ manifest, root: rootJson, now, scope, storedGeneration, payloads });   // { ok, reason? } or { ok: true, signingKeyId, generation } per M1–M12
 
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { audiencePredicate, canonicalJson, sha256Prefixed } from "./reference.mjs";
 
@@ -46,13 +49,21 @@ const instant = (text) => {
   return ms;
 };
 
-/** The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. */
+// The protocol this kit checks: `../protocol/VERSION` in the repository, `./protocol/VERSION` in the packed kit.
+const kitDir = dirname(fileURLToPath(import.meta.url));
+const versionFile = [join(kitDir, "..", "protocol", "VERSION"), join(kitDir, "protocol", "VERSION")].find((file) => existsSync(file));
+const PROTOCOL_VERSION = versionFile ? readFileSync(versionFile, "utf8").trim() : "0.0.0";
+
+/**
+ * The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. It names the
+ * protocol this kit checks (AIR-2607; it said "0.0.0"): no rule reads it.
+ */
 export function trustedRootFromPinnedKey({ purpose, environment, pinnedRootJwk }) {
   const keyId = jwkThumbprint(pinnedRootJwk);
   return {
     signed: {
       type: "root",
-      protocol: "0.0.0",
+      protocol: PROTOCOL_VERSION,
       purpose,
       environment,
       version: 0,

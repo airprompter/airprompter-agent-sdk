@@ -67,7 +67,9 @@
     },
     "versionId": {
       "type": "string",
-      "maxLength": 128
+      "maxLength": 128,
+      "description": "No unpaired UTF-16 surrogate (AIR-2607): it has no UTF-8 form, and the service refuses it as malformed_utf16.",
+      "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$"
     },
     "arm": {
       "type": "string",
@@ -77,7 +79,9 @@
     },
     "model": {
       "type": "string",
-      "maxLength": 128
+      "maxLength": 128,
+      "description": "No unpaired UTF-16 surrogate (AIR-2607).",
+      "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$"
     },
     "status": {
       "enum": [
@@ -290,7 +294,8 @@
     "sdk": {
       "type": "string",
       "maxLength": 64,
-      "description": "writer name/version, e.g. agent-sdk-ts/1.0.0 or a third-party writer"
+      "description": "writer name/version, e.g. agent-sdk-ts/1.0.0 or a third-party writer. No unpaired UTF-16 surrogate (AIR-2607).",
+      "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$"
     },
     "audienceIds": {
       "type": "array",

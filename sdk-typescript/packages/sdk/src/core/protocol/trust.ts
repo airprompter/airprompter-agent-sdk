@@ -17,6 +17,7 @@ import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, veri
 
 import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, validateRamp, validAudienceManifest } from "./assignment.js";
 import { canonicalBytes, canonicalJson, sha256Prefixed } from "./canonicalJson.js";
+import { PROTOCOL_VERSION } from "./version.js";
 import { DIRECTIVE_KINDS, experimentConflict, type HostedEnvironment, type Manifest, type ManifestPayload, type ManifestSlot, type P256PrivateJwk, type P256PublicJwk, type RefusalCode, type RootMetadata, type RootMetadataSigned, type Signature, type SlotInference, type Target } from "./types.js";
 
 export const SUPPORTED_PROTOCOL_MAJORS: ReadonlySet<number> = new Set([4]);
@@ -55,13 +56,17 @@ export function instant(text: string): number {
   return ms;
 }
 
-/** The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. */
+/**
+ * The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. It says the
+ * protocol this SDK speaks (AIR-2607; it said "0.0.0"): no rule reads it, but a document that names a version names a
+ * real one.
+ */
 export function trustedRootFromPinnedKey(input: ({ purpose: "platform"; environment: HostedEnvironment } | { purpose: "countersign"; environment: Target }) & { pinnedRoot: P256PublicJwk }): RootMetadata {
   const keyId = keyThumbprint(input.pinnedRoot);
   return {
     signed: {
       type: "root",
-      protocol: "0.0.0",
+      protocol: PROTOCOL_VERSION,
       ...(input.purpose === "platform" ? { purpose: input.purpose, environment: input.environment } : { purpose: input.purpose, environment: input.environment }),
       version: 0,
       expires: "9999-12-31T23:59:59Z",

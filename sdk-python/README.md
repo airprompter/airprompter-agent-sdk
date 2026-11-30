@@ -446,7 +446,7 @@ The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`
 | `anthropic` (`Anthropic` / `AsyncAnthropic`) | `airprompter_agent.frameworks.anthropic` | `anthropic = instrument(Anthropic(), ap, slot="support.reply")` |
 | LangChain (`create_agent`) | `airprompter_agent.frameworks.langchain` | `create_agent(model, tools, middleware=[airprompter(ap, slots="support.reply")])`, listed last |
 | LangGraph, a hand-built graph | `airprompter_agent.frameworks.langgraph` | `model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots="support.reply")` ([below](#langgraph)) |
-| LiteLLM | `airprompter_agent.frameworks.litellm` | inside `ap.run`: `measure_call(run, slot, lambda: litellm.completion(**litellm_params(placed), ...))`; outside: `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]` with `metadata=litellm_metadata(rendered)` |
+| LiteLLM (`completion` / `acompletion`) | `airprompter_agent.frameworks.litellm` | `llm = instrument(litellm, ap, slot="support.reply")` ([below](#litellm)) |
 | OpenAI Agents SDK (`openai-agents`) | `airprompter_agent.frameworks.openai_agents` | `governed = govern_agent(ap, triage, slots={"triage": "triage", "billing": "billing-reply"})` (below) |
 
 ```python
@@ -476,8 +476,9 @@ What every adapter does, the same as in TypeScript:
   setting when the client sends API version `2026-10-21` or later (2.14's default, or an `anthropic-version` you set in
   `default_headers` or a call's `extra_headers`): it is left off with reason `client` and the call goes out. Every
   setting left off is logged once per slot, method and model, with its reason and the client's version
-  (`clientVersion`). `litellm_params` sends a Claude model one sampling parameter (the temperature, never `top_p`
-  beside it), logged once per slot and model through `logger=ap.log` or the registered `AirPrompterLiteLLMCallback`.
+  (`clientVersion`). Through LiteLLM a Claude model gets one sampling parameter (the temperature, never `top_p`
+  beside it), logged once per slot and model; `litellm_params` does the same, logging through `logger=ap.log` or the
+  registered `AirPrompterLiteLLMCallback`.
   Whether a model takes a value is the provider's answer.
 - **Troubleshooting: a sealed setting the model refuses.** AirPrompter refuses a release whose sealed settings its
   model is known to refuse, at seal and at promote (AIR-2564). A model its table does not know yet can still refuse
@@ -535,37 +536,43 @@ middleware, joins the run; it never ends it.
 - **Interrupts:** a pause and a resume in the same process are one run. A resume after the idle sweep, or on another
   host, is a new run on the same subject: it keeps its arm and counts again.
 
-**LiteLLM: the callback cannot measure a call made inside `ap.run`.** LiteLLM logs a call after it returns (on a
-thread pool, or a logging worker for async calls), usually after the run has ended, and an ended run takes no more
-records. Inside a run, measure the call where you make it:
+### LiteLLM
 
 ```python
-from airprompter_agent.frameworks.contract import measure_call
-from airprompter_agent.frameworks.litellm import litellm_params
+import litellm
+from airprompter_agent.frameworks.litellm import instrument
 
-with ap.run(subject=user_id) as run:
-    placed = run.place("support.reply")
-    if placed.kind == "approved":
-        messages = [{"role": "system", "content": placed.instructions}, *history]
-        reply = measure_call(run, "support.reply", lambda: litellm.completion(messages=messages, **litellm_params(placed)), model=placed.model)
-    else:
-        reply = litellm.completion(model=own_model, messages=history)  # nothing to serve: your own prompt and model
+llm = instrument(litellm, ap, slot="support.reply")
+with ap.run(subject=user_id):
+    reply = llm.completion(model="gpt-5", messages=[{"role": "user", "content": question}])
+
+async with ap.run(subject=user_id):   # async calls and streams alike
+    async for chunk in await llm.acompletion(model="gpt-5", messages=messages, stream=True):
+        ...
 ```
 
-(`litellm_params(placed)` is the release's model and sealed settings; `measure_call` is from the adapter contract,
-outside the 1.0 promise.) `measure_call` settles when the call returns, so for `stream=True` it would miss the stream's
-usage: for a stream, pass `metadata=litellm_metadata((run, slot))` and consume it inside the run (below). The callback, `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]`, is for calls made
-outside any run, with `metadata=litellm_metadata(rendered)`: each is a one-call row. It reads only
-`metadata["airprompter"]`: the slot's tag and a signed run reference, which is the authority (a reference that does
-not verify, or names no entry for that tag, files nothing; a call sent under another model is not counted). If you do
-pass `metadata=litellm_metadata((run, slot))` inside a run, a record that reaches the live run is recorded into it and
-one that arrives after the run ended is dropped with one `adapter_late_record` log: the run is counted once, and that
-call's tokens and latency are not measured. The row says so: the callback's pre-call hook opens the call on the run,
-so a run that ends before its log is written as not measured (`callsReportedRuns` 0, protocol 4.1.0), never as a run
-that made no call. Use `measure_call` or the run's metadata for a call, never both. A prompt
-rendered inside `ap.run` carries that run's reference, so `litellm_metadata(rendered)` there behaves
-as `(run, slot)` does. A call you send under another id for the release's model (a deployment, a Bedrock id, a Router
-model group) names it: `litellm_metadata((run, slot), model=sent_id)`; LiteLLM's stripped provider prefix still matches.
+`instrument` is the openai adapter's proxy over LiteLLM's module functions: each `completion` and `acompletion` call,
+streamed or not, is placed and measured when you make it (an async call places with `place_async`). The approved text
+goes in the system position, the release's model and sealed settings go on the call, and the call is measured into the
+open run, a stream to its end; with no run open, the call is a one-call run. A stream's usage is what LiteLLM asks the
+provider for (1.111 does so on its OpenAI path), so you need not pass `stream_options`. A call naming the release's model, bare or with LiteLLM's provider
+prefix (`openai/gpt-5` for `gpt-5`), or naming none, runs on it; another id (a deployment, a Bedrock id, a gateway
+alias) needs `model_for=lambda release_model_id, caller_model: ...`, or the slot declines and your call goes out as you
+wrote it. A call with `fallbacks` (or `context_window_fallback_dict`) declines too: another model could answer it.
+Only `completion` and `acompletion` on the instrumented module are wrapped: calls made on `litellm` itself, a `Router`,
+`text_completion`, `responses` or `batch_completion` are not placed. Python only: TypeScript has no LiteLLM, so there
+is no twin.
+
+**The callback, for calls made outside any run.** `litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]`, with
+`metadata=litellm_metadata(rendered)` on the call: each is a one-call row. It reads only `metadata["airprompter"]`: the
+slot's tag and a signed run reference, which is the authority (a reference that does not verify, or names no entry for
+that tag, files nothing; a call sent under another model is not counted). Don't use it to measure inside `ap.run`:
+LiteLLM logs a call after it returns (on a thread pool, or a logging worker for async calls), usually after the run has
+ended. With `metadata=litellm_metadata((run, slot))` a record that reaches the live run is recorded into it, and one
+that arrives later is dropped with one `adapter_late_record` log; the run's row then says its call was not measured
+(`callsReportedRuns` 0, protocol 4.1.0), never that it made none. An instrumented call drops `metadata["airprompter"]`,
+so the callback never counts it twice. `litellm_params(placed)` is the release's model and settings as keyword
+arguments, for a call you place yourself.
 
 ### OpenAI Agents SDK
 
@@ -699,6 +706,6 @@ a `run_ref` minted there).
 | Apply control: update window (DST-safe), `on_staged` hook, Freeze precedence, heartbeat | ✓ | ✓ (`zoneinfo`) |
 | `observe()`: OpenAI / Anthropic / Bedrock usage, error classes | ✓ | ✓ + SDK objects, async variant |
 | Variable sources (`variables`, `needs()`, `status().variables`, fenced by the stricter trust, workflow steps) | ✓ (`renderAsync`) | ✓ (`render()` runs plain callables on threads; `render_async()` awaits coroutine functions) |
-| Framework adapters on one contract (`frameworks/contract`) | openai, Anthropic, Vercel AI SDK, LangChain | openai, anthropic (sync + async), LiteLLM callback, LangChain (sync + async) |
+| Framework adapters on one contract (`frameworks/contract`) | openai, Anthropic, Vercel AI SDK, LangChain | openai, anthropic (sync + async), LiteLLM (`instrument`, sync + async; a callback outside runs), LangChain (sync + async) |
 | Spool upload on hosts | `airprompterd` uploads every writer's segments under that writer's own report (T26); with no live daemon the runtime uploads its own (S5) | ✓ (`SpoolUploader`, `upload_now()`, `TelemetryOptions(upload=False)`) |
 | Serverless flush under the runtime's own grant (`flushTelemetry`, `requestUploadGrant`) | ✓, awaited before `invoke()` returns (S5) | ✓ (`flush_telemetry()`, `request_upload_grant()`, `TelemetryOptions(flush="background")` opt-out) |

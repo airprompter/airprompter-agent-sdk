@@ -366,3 +366,103 @@ def test_litellm_a_log_that_lands_after_the_run_ended_writes_the_run_as_not_meas
         litellm.callbacks = []
     rows = windows()
     assert [(r["count"], r["modelCalls"], r["usageSource"], r["callsReportedRuns"]) for r in rows] == [(1, 0, "unavailable", 0)], rows
+
+
+def litellm_openai(litellm, handler):
+    """LiteLLM's real OpenAI path over the recorded transport: ``client=`` is LiteLLM's own option for a provider client."""
+    openai = load("openai")
+    return openai.OpenAI(api_key="sk-test", http_client=httpx.Client(transport=httpx.MockTransport(handler)), max_retries=0), openai.AsyncOpenAI(api_key="sk-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), max_retries=0)
+
+
+def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_nothing_waits_for_the_logger(state_dir):
+    # AIR-2545: instrument(litellm, ap, slot=...) places and measures at call time. No metadata, no measure_call: the four
+    # shapes (sync, sync stream, async, async stream) inside one run are that run's four calls, each with its tokens.
+    litellm = load("litellm")
+    from airprompter_agent.frameworks.litellm import instrument as instrument_litellm
+
+    handler, seen = recorded(openai_routes())
+    sync_client, async_client = litellm_openai(litellm, handler)
+    ap, windows = start_agent(state_dir)
+    llm = instrument_litellm(litellm, ap, slot="support.triage")
+    assert llm.completion is not litellm.completion and llm.ModelResponse is litellm.ModelResponse, "only the call functions are wrapped"
+    messages = [{"role": "system", "content": "the caller's own prompt"}, {"role": "user", "content": "hello"}]
+    usage = {"stream_options": {"include_usage": True}}
+
+    async def one_run() -> None:
+        async with ap.run(subject="u1"):
+            plain = llm.completion(model="gpt-5", messages=messages, client=sync_client)
+            assert plain.choices[0].message.content == "Regards, us"
+            # No stream_options: LiteLLM asks the provider for the stream's usage itself.
+            streamed = "".join((c.choices[0].delta.content or "") if c.choices else "" for c in llm.completion(model="gpt-5", messages=messages, client=sync_client, stream=True))
+            assert streamed == "Regards, us"
+            assert (await llm.acompletion(model="openai/gpt-5", messages=messages, client=async_client)).choices[0].message.content == "Regards, us"
+            text = ""
+            async for chunk in await llm.acompletion(model="gpt-5", messages=messages, client=async_client, stream=True, **usage):
+                text += (chunk.choices[0].delta.content or "") if chunk.choices else ""
+            assert text == "Regards, us"
+
+    asyncio.run(one_run())
+    # With no run open, a call is a one-call run that ends when it settles; positional arguments are placed too.
+    llm.completion("gpt-5", messages, client=sync_client)
+    assert len(seen) == 5
+    assert all(body["messages"][0] == {"role": "system", "content": "Triage this ticket."} for _, body in seen), "the approved text reached the wire"
+    assert [body["model"] for _, body in seen] == ["gpt-5"] * 5, "openai/gpt-5 is the release's model, sent through LiteLLM's openai provider"
+    assert seen[1][1]["stream_options"] == {"include_usage": True}, "LiteLLM 1.111 asked for the stream's usage itself"
+    rows = windows()
+    # The sync stream's recording ends on a length finish: that call is truncated, so the run is an error row.
+    assert [(r["count"], r["agentRun"], r["modelCalls"], r["callsReportedRuns"], r["usageSource"], r["tokens"]) for r in rows] == [
+        (1, 1, 4, 1, "reported", {"input": 40, "cachedInput": 8, "output": 16}),
+        (1, 1, 1, 1, "reported", {"input": 10, "cachedInput": 2, "output": 4}),
+    ], rows
+    assert [(r["status"], r.get("errorClass")) for r in rows] == [("error", "truncated"), ("ok", None)]
+
+
+def test_litellm_instrumented_a_run_left_straight_after_the_call_is_measured(state_dir):
+    # The callback's gap (AIR-2545): LiteLLM logs after the call returns, so a run left at once lost the call. Measured at
+    # the call, the run is complete when the block ends.
+    litellm = load("litellm")
+    from airprompter_agent.frameworks.litellm import instrument as instrument_litellm
+
+    handler, seen = recorded(openai_routes())
+    sync_client, _ = litellm_openai(litellm, handler)
+    ap, windows = start_agent(state_dir)
+    llm = instrument_litellm(litellm, ap, slot="support.triage")
+    with ap.run(subject="quick"):
+        llm.completion(model="gpt-5", messages=[{"role": "user", "content": "hi"}], client=sync_client)
+    rows = windows()
+    assert [(r["count"], r["modelCalls"], r["callsReportedRuns"], r["usageSource"], r["tokens"]) for r in rows] == [(1, 1, 1, "reported", {"input": 10, "cachedInput": 2, "output": 4})], rows
+
+
+def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model_declines(state_dir):
+    litellm = load("litellm")
+    from airprompter_agent.frameworks.litellm import instrument as instrument_litellm
+
+    handler, seen = recorded(openai_routes())
+    sync_client, _ = litellm_openai(litellm, handler)
+    plane = FakeControlPlane(SCOPE)
+    inference = {"temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 50}
+    plane.promote([
+        {**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": inference},
+        {**plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-4.1", variables=[]), "inference": inference},
+    ])
+    events: list = []
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=events.append)
+    claude = instrument_litellm(litellm, ap, slot="support.reply")
+    gpt = instrument_litellm(litellm, ap, slot="support.triage")
+    with ap.run():
+        # A Claude model behind an OpenAI-compatible gateway: one sampling parameter, logged once.
+        for _ in range(2):
+            claude.completion(model="openai/claude-haiku-4-5", messages=[{"role": "user", "content": "hi"}], client=sync_client, temperature=1)
+        gpt.completion(model="gpt-4.1", messages=[{"role": "user", "content": "hi"}], client=sync_client)
+    with ap.run():
+        gpt.completion(model="gpt-4o", messages=[{"role": "user", "content": "mine"}], client=sync_client)  # another model, no model_for
+    bodies = [body for _, body in seen]
+    assert [(b["model"], b.get("temperature"), b.get("top_p"), b.get("max_completion_tokens")) for b in bodies] == [
+        ("claude-haiku-4-5", 0.2, None, 50), ("claude-haiku-4-5", 0.2, None, 50), ("gpt-4.1", 0.2, 0.9, 50), ("gpt-4o", None, None, None)]
+    assert bodies[3]["messages"] == [{"role": "user", "content": "mine"}], "a declined call goes out as written"
+    unsupported = [e for e in events if e.get("event") == "adapter_inference_unsupported"]
+    assert [(e["adapter"], e["slot"], e["settings"]) for e in unsupported] == [("litellm", "support.reply", [{"setting": "topPBps", "reason": "one_sampling_parameter"}])]
+    assert [e["slot"] for e in events if e.get("event") == "model_unresolved"] == ["support.triage"]
+    ap.stop()
+    rows = sorted((r for r in ap.drain_memory_sink() if r["type"] == "window"), key=lambda r: (r["tag"], r["status"]))
+    assert [(r["tag"], r["status"], r.get("errorClass"), r["modelCalls"]) for r in rows] == [("support.reply", "ok", None, 2), ("support.triage", "error", "model_unresolved", 0), ("support.triage", "ok", None, 1)], rows

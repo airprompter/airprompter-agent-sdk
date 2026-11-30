@@ -146,13 +146,16 @@ def is_async(method: Callable[..., Any]) -> bool:
         return False
 
 
-def tap_result(out: Any, method: ClientMethod, pending: Pending) -> Any:
-    """The response, a stream, a stream helper, or a coroutine of one: settle ``pending`` when the result is known."""
+def tap_result(out: Any, method: ClientMethod, pending: Pending, *, awaited: bool = False) -> Any:
+    """The response, a stream, a stream helper, or a coroutine of one: settle ``pending`` when the result is known. A
+    stream that iterates both ways (LiteLLM's ``CustomStreamWrapper``) is tapped the way the call was made: async when
+    it came out of an awaited call, else sync."""
     if inspect.isawaitable(out):
         return _tap_awaitable(out, method, pending)
-    if hasattr(out, "__anext__"):
+    sync_stream, async_stream = hasattr(out, "__next__"), hasattr(out, "__anext__")
+    if async_stream and (awaited or not sync_stream):
         return _TappedAsyncStream(out, method, pending)
-    if hasattr(out, "__next__"):
+    if sync_stream:
         return _TappedStream(out, method, pending)
     if hasattr(out, "__aenter__"):
         return _TappedAsyncManager(out, method, pending)
@@ -169,7 +172,7 @@ async def _tap_awaitable(out: Any, method: ClientMethod, pending: Pending) -> An
         pending.fail(error)
         raise
     try:
-        return tap_result(value, method, pending)
+        return tap_result(value, method, pending, awaited=True)
     except Exception:  # noqa: BLE001
         pending.settle(None)
         return value

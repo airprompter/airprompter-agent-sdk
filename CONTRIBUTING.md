@@ -125,6 +125,49 @@ The repository's top-level `integrations/` folder (the Zapier and n8n
 platforms) is not an adapter: those packages import the SDK only as
 `@airprompter/agent-sdk/frameworks/steps`.
 
+### Adding a slot kind
+
+A new slot kind (or any new shape a slot, a variant pin or an arm override
+carries) reaches older SDKs behind a capability, so a host that cannot read it
+keeps serving everything else (`protocol/capabilities.md`). A new kind needs:
+
+- A capability name in the registry table of `protocol/capabilities.md` and in
+  `SUPPORTED_CAPABILITIES` in both SDKs (a test in each compares the three),
+  a protocol minor bump and a line in `protocol/CHANGELOG.md`.
+- `requires: ["<capability>"]` on every slot, variant pin or arm override of
+  the new kind, so a reader without it treats that entry as absent (M9 and M10
+  do not name its payload; `trust-chain.md` › Slots a reader cannot serve).
+- Every payload it names in a `{contentHash, byteLength}` pair.
+  `carriedPayloads` (what a puller carries) and `optionalPayloads` (what may be
+  missing) walk every pair under the payload, so they find it.
+  `referencedPayloads` (what a host fetches, verifies and stages) does not: it
+  reads the servable pins through `slotHashes` / `slot_hashes`, which know a
+  pin's own hash, its `steps` and its `goldenSet`. A new payload field goes into
+  `slotHashes` in both SDKs, or a host never fetches it. If the kind names a
+  payload anywhere other than a slot, a variant pin or an arm override, add
+  that position to `optionalPayloads` in both SDKs too; otherwise an older
+  store holding the release cannot load it.
+- The M9 split kept as it is. `store.load`, a puller (`pullBundle`,
+  `pullToDatastore`, `airprompter pull`) and `airprompter verify <state-dir>`
+  pass `absentRequires` and may go without `optionalPayloads`. `store.stage`
+  and the sync loop stay strict: they fetch, verify and stage every
+  `referencedPayloads` entry, so a stage always holds everything this host can
+  serve. `store.stage` also keeps every other entry a bundle carries, so a
+  bundle host already holds the payload when it gains the capability.
+- The re-stage rule, unchanged. A host that stored a release over the air
+  before its SDK gained the capability holds it without the new payload: the
+  slot is absent, not corrupt, and the host keeps serving the rest. Its next
+  sync pass re-reads the manifest at the held generation (past the edge
+  pointer and the ETag), fetches what is missing and stages the release
+  whole, once per generation (`strandedTried`); the host's apply policy
+  decides as for any release. A bundle host picks it up at the next
+  generation, never from a same-generation bundle.
+- Tests in both SDKs beside `sdk-typescript/test/capabilityCarry.test.ts` and
+  `sdk-python/tests/test_capability_carry.py`: the stranded host (absent,
+  then re-staged), a puller carrying it, a bundle host, and a refused manifest
+  still delivering its disables. Add vectors to `manifest-verify.json` with
+  the protocol tools when the kind changes M9 or M15.
+
 ### File headers
 
 Every source file opens with a header that a reader who has never seen the

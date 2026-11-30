@@ -10,6 +10,12 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Sync edge cases (AIR-2610)
+- **Both SDKs:** a first sync whose release carries a golden set, under a pinned root key (`root: { pinned }`), no longer refuses the release with `unknown_signing_key`. The golden run loaded the staged slot against the bare pinned key, not the root document the same pass had just accepted; the agent now trusts that root as soon as the pass accepts it. `agent.ts` line pin → 2599, `agent.py` → 2728.
+- **Both SDKs:** `rolloutOf` / `rollout_of` (the content-free rollout summary `pullToDatastore` writes beside each row) never throws. A puller carries releases it cannot read, so an experiment whose `arms` or `ramp` is another shape, and a directive that is not an object, are left out of the summary. Before, `pullToDatastore` failed on such a release and the fleet's datastore stayed on its last row.
+- **CLI:** `airprompter verify <state-dir>` reads stored slots the way `store.load` and the runtime at start read them: a payload only a `requires` slot names may be missing. A store holding a release from before the SDK gained a capability now verifies, and the report names what is absent (`absent: { payloads, slots }` in `--json`) instead of `payload_missing`. Any other missing payload is still `slot_corrupt/payload_missing`.
+- `CONTRIBUTING.md` gains an *Adding a slot kind* checklist: the capability, the payload walkers, the M9 split between `store.load` and `store.stage`, and the re-stage rule for a host that gains a capability.
+
 ### A refused key names the host it was sent to (AIR-2623)
 - **Both SDKs:** a 401 or 403 from the control plane names the `baseUrl` / `base_url` host it came from, never the key or a user:password: `started_without_release` reads "the control plane at api.airprompter.com refused this key for … (HTTP 401) … (check baseUrl)", and `sync_refused` (reason `unauthorized` / `forbidden`) and `heartbeat_refused` (HTTP 401/403) carry a new `host` field. A dev key sent to the default (production) host now says so. Python's `started_without_release` names a 401 and a 403 for the first time; before, it read "the sync ended unavailable". Size budget `.` 295 000 → 296 000 bytes; `agent.ts` line pin → 2597, `agent.py` → 2726.
 

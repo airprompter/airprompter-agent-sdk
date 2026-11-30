@@ -6,6 +6,7 @@ held) and clearing it moves it back, and a region reads its own rows and rollbac
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -18,6 +19,7 @@ from airprompter_agent.core.bundle.apbundle import DistributionKey
 from airprompter_agent.core.bundle.hpke import generate_x25519_key_pair
 from airprompter_agent.core.control.client import SyncClient
 from airprompter_agent.core.protocol.trust import public_jwk_of, trusted_root_from_pinned_key, release_digest
+from airprompter_agent.sync.store.release_datastore import rollout_of
 from airprompter_agent.sync import MemoryReleaseDatastore, ReleaseKey, clear_datastore_rollback, pull_to_datastore, resolve_hydration, rollback_datastore
 
 from .control_plane import FakeControlPlane, transport_of
@@ -231,3 +233,19 @@ def test_a_datastore_that_cannot_be_read_leaves_the_runtime_serving():
         again.stop()
     finally:
         shutil.rmtree(state_dir, ignore_errors=True)
+
+
+# AIR-2610: a puller carries releases it cannot read, so the rollout summary takes only what it can read. The same
+# manifest and summary are pinned in sdk-typescript/test/datastore.test.ts.
+UNREADABLE_ROLLOUT_MANIFEST = json.loads('{"payload": {"applyPolicy": "auto", "slots": [{"tag": "support.reply", "kind": "prompt", "artifactId": "art_1", "versionId": "ver_1", "versionOrdinal": 1, "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "byteLength": 1, "model": "m", "variables": []}], "experiments": [{"experimentId": "exp_object_arms", "tag": "support.reply", "subjectKey": "request", "arms": {"control": 5000}}, {"experimentId": "exp_null_arms", "tag": "support.reply", "subjectKey": "request", "arms": null}, {"experimentId": "exp_string_arm", "tag": "support.reply", "subjectKey": "request", "arms": ["control", {"arm": "candidate", "weightBps": 10000}]}, {"experimentId": "exp_bad_ramp", "tag": "support.reply", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 10000}], "ramp": {"step": 1}}, {"experimentId": "exp_ok", "tag": "support.reply", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 9000}, {"arm": "candidate", "weightBps": 1000}], "ramp": [{"notBefore": "2026-09-20T02:00:00Z", "weightBps": [5000, 5000]}]}], "directives": ["junk", null, {"kind": "disable", "scope": "slot", "tag": "support.reply"}, {"kind": "disable", "scope": "arm", "arm": "candidate", "experimentId": "exp_ok"}]}}')
+UNREADABLE_ROLLOUT_SUMMARY = json.loads('{"applyPolicy":"auto","experiments":[{"experimentId":"exp_ok","tag":"support.reply","arms":[{"arm":"control","weightBps":9000},{"arm":"candidate","weightBps":1000}],"ramp":[{"notBefore":"2026-09-20T02:00:00Z","weightBps":[5000,5000]}]}],"disabled":{"agent":false,"slots":["support.reply"],"arms":[{"arm":"candidate","experimentId":"exp_ok"}]}}')
+
+
+def test_rollout_of_leaves_out_what_it_cannot_read():
+    assert rollout_of(UNREADABLE_ROLLOUT_MANIFEST) == UNREADABLE_ROLLOUT_SUMMARY
+    assert rollout_of({"payload": {**UNREADABLE_ROLLOUT_MANIFEST["payload"], "experiments": {}, "directives": {}}}) == {"applyPolicy": "auto", "experiments": [], "disabled": {"agent": False, "slots": [], "arms": []}}
+    # A whole number written as a float (10000.0) is the integer both languages read: the same row from either puller.
+    floats = {"payload": {**UNREADABLE_ROLLOUT_MANIFEST["payload"], "directives": [], "experiments": [{"experimentId": "exp_float", "tag": "support.reply", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 10000.0}], "ramp": [{"notBefore": "2026-09-20T02:00:00Z", "weightBps": [10000.0]}]}]}}
+    summary = rollout_of(floats)["experiments"]
+    assert summary == [{"experimentId": "exp_float", "tag": "support.reply", "arms": [{"arm": "control", "weightBps": 10000}], "ramp": [{"notBefore": "2026-09-20T02:00:00Z", "weightBps": [10000]}]}]
+    assert isinstance(summary[0]["arms"][0]["weightBps"], int) and isinstance(summary[0]["ramp"][0]["weightBps"][0], int)

@@ -1,5 +1,11 @@
 # Protocol changelog
 
+## Unreleased · where `variable_details` is listed when only an experiment's candidate is typed (AIR-2633)
+
+No wire change: no schema, vector or digest moves, so `VERSION` stays. A clarification of 4.5.0 to match what the service seals.
+
+- `capabilities.md` › `variable_details`: a slot lists it when its **own** variables carry `type` or `choices`. An arm override whose variables carry them lists it in the **override's** `requires`; the base slot does not gain it, because the control serves the base slot and the base slot is sealed in the release digest (adding `requires` would change it). Before, the row also asked the base slot to list it for a typed override, which a sealed control cannot do. A reader without the capability drops the override by the existing arm-override rule: for the experiment's own tag it sits out that experiment and serves the base text.
+
 ## Unreleased · disables.json in the customer's datastore, proposed 4.6.0 (AIR-2632)
 
 For the next protocol tag, proposed **4.6.0 (minor, additive)**: a new datastore record kind. The datastore stays on format 1, and no capability is added. `VERSION` (and `openapi.yaml`'s `info.version`) stays as it is until the tag is cut, in the same commit, as for 4.5.1 (AIR-2607).

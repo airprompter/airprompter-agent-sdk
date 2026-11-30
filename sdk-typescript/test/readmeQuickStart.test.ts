@@ -22,7 +22,8 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript-api";
 
 import { AirPrompterAgent, type StartOptions } from "../packages/sdk/src/agent.js";
-import { HOSTED_ROOTS, publicJwkOf } from "../packages/sdk/src/core/index.js";
+// The promised entry, not the layer barrel: the README names `@airprompter/agent-sdk/core` (AIR-2630).
+import { HOSTED_ROOTS, publicJwkOf } from "../packages/sdk/src/core/public.js";
 import { withHostedRootsForTests } from "../packages/sdk/src/core/protocol/hostedRoots.js";
 import { FakeControlPlane } from "./helpers/controlPlane.js";
 

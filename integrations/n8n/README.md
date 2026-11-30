@@ -25,8 +25,20 @@ can name a **Subject**.
 
 ## Install (self-hosted)
 
-**Settings › Community Nodes › Install** › `n8n-nodes-airprompter`. n8n runs npm, which installs the package with
-its one dependency, `@airprompter/agent-sdk`.
+The package is on npm: [`n8n-nodes-airprompter`](https://www.npmjs.com/package/n8n-nodes-airprompter).
+
+1. In n8n, open **Settings › Community Nodes** and choose **Install**.
+2. Enter `n8n-nodes-airprompter` as the npm package name, accept the risk notice for community nodes, and choose
+   **Install**. n8n runs npm, which installs the package with its one dependency, `@airprompter/agent-sdk`.
+3. The node panel now lists **AirPrompter** and **AirPrompter Trigger**. To update later, use the same page's
+   **Update** button when a new version is out.
+
+Without the Settings page (`N8N_COMMUNITY_PACKAGES_ENABLED` off, or a Docker image built ahead of time), install it
+where n8n keeps community packages and restart n8n:
+
+```bash
+mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install --omit=dev --omit=peer n8n-nodes-airprompter
+```
 
 To run a build from this repository instead, pack it and install the tarball where n8n keeps community packages, the
 same way n8n's manual install works. Then restart n8n:
@@ -171,6 +183,10 @@ and its linter (`npm run lint:cloud`) refuse four things this package needs or h
 `npm run lint` runs n8n's own rule set for packages that do not target n8n Cloud (`@n8n/node-cli`'s
 `configWithoutCloudSupport`), with only the licence and dependency rules relaxed. It passes.
 
+n8n's verification also requires that the package is **published from GitHub Actions with npm provenance**. Every
+version after 0.1.0 is (see [Releasing](#releasing)); 0.1.0 was published by hand, without provenance. That
+requirement is met, but the four points above still keep the package off n8n Cloud.
+
 ## Design decisions
 
 1. **This node depends on `@airprompter/agent-sdk`.** n8n's rule against runtime dependencies applies to
@@ -203,6 +219,38 @@ whose `content-length` the caller set. SDKs up to 1.0.0-rc.4 set one on the tele
 in real n8n and the node stripped the header. From 1.0.0-rc.5 the SDK leaves it to `fetch`, and the node uses the
 core's own `fetch`. `test/n8n/dispatcher.test.ts` runs Report Run under such a dispatcher, and fails if the SDK
 sets the header again.
+
+## Releasing
+
+A release is a tag, `n8n/vX.Y.Z`, published to npm by the `n8n` job in
+[`release.yml`](../../.github/workflows/release.yml) with provenance, through npm trusted publishing (OIDC). There is
+no npm token in the repository, and a version is never published from a developer machine: n8n's verification
+requires a node published from GitHub Actions with provenance.
+
+1. In a pull request, set `version` in `package.json` (and `package-lock.json`) and add a `## X.Y.Z — <date>`
+   entry to [`CHANGELOG.md`](CHANGELOG.md). Merge it.
+2. Tag the merge commit `n8n/vX.Y.Z`: push the tag, or run the **Tag release** workflow (`tag-release.yml`) with
+   the tag and the commit on `main`. It pushes the tag and dispatches `release.yml` on it.
+3. The job runs the same gates as CI (typecheck, lint, tests, the nodes loading as n8n loads them), checks that the
+   tag equals `package.json`'s version and that `CHANGELOG.md` has its entry, writes an SPDX SBOM, publishes with
+   `npm publish --provenance --access public`, and creates a GitHub release with the SBOM attached. A version with
+   a prerelease part (`X.Y.Z-rc.N`) goes out under the dist-tag `next` and a pre-release; any other under `latest`.
+   A version already on npm is skipped, so a failed run can be re-run.
+
+**One-time setup on npmjs.com** (saved on 2026-11-30): **n8n-nodes-airprompter › Settings › Trusted Publisher ›
+GitHub Actions**, with the values below. The job must stay in `release.yml` and must not set a GitHub
+`environment:`; with either changed, npm's OIDC check refuses the publish until the trusted publisher is changed to
+match.
+
+| Field | Value |
+|---|---|
+| Organization or user | `airprompter` |
+| Repository | `airprompter-agent-sdk` |
+| Workflow filename | `release.yml` |
+| Environment name | *(empty: the job uses no GitHub environment)* |
+
+npm adds a trusted publisher only to a package that exists, which is why 0.1.0 was published by hand on
+2026-11-30.
 
 ## Develop
 

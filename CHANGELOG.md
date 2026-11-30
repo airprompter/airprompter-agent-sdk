@@ -10,6 +10,9 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### `HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are back in `@airprompter/agent-sdk/core` (AIR-2630)
+- **`HOSTED_ROOTS` and `hostedEnvironmentOfRoot` are exported from `/core` again**, as in rc.5 and as the TypeScript README says. rc.6's curated `/core` entry (AIR-2313) left them out by mistake, so `import { HOSTED_ROOTS } from "@airprompter/agent-sdk/core"` failed and only the Steps subpath, which is outside the 1.0 promise, had them. Python's `airprompter_agent.core` exported `HOSTED_ROOTS` and `hosted_environment_of_root` but kept them outside `__all__`, though its README names `HOSTED_ROOTS` there; both are now in `__all__`, so the two SDKs promise the same names. `test/publicSurface.test.ts` and `tests/test_package_shape.py` pin them, and the TypeScript README test imports `HOSTED_ROOTS` from the promised entry, not the layer's barrel.
+
 ### Zapier: the app moves to SDK 1.0.0-rc.6 and gains Rate Run (AIR-2392, AIR-2318)
 - **`@airprompter/zapier` pins `@airprompter/agent-sdk` 1.0.0-rc.6** (was rc.5), from npm. It already needed Node.js 22 or later.
 - **Get Prompt with a required variable left empty writes no run row** (AIR-2559, from the Steps core). It still fails the step, now with "Slot <slot> needs the required variable <name>." `test/zapier.test.ts` checks that nothing reaches the bucket, and fails on rc.5.
@@ -23,6 +26,10 @@ may change a public shape and says so here.
 - **A root that does not verify is refused, not retryable** (AIR-2565): the node error no longer says AirPrompter could not be reached.
 - **New Rate Run operation:** a thumbs up or down for a run Report Run already counted, with the same Run Reference. It files a feedback-only row on the run's minute with no second count; a forged reference and a missing thumbs are refused. The node's typed Variables fields (protocol 4.5.0) take effect with this pin.
 - **Conformance:** the n8n fixtures are re-recorded on rc.6 (`passthrough-reasons-ts.json`'s `rows` are `[]`; `root-pin-prod-ts.json`'s refusal), and `n8n/feedback-rate-run-ts.json` drives Rate Run through the node (`drivers/n8n.mjs` gains `rateRun`).
+
+### n8n: on npm, released from GitHub Actions
+- **`n8n-nodes-airprompter` 0.1.0 is on npm** ([npmjs.com](https://www.npmjs.com/package/n8n-nodes-airprompter)), published by hand on 2026-11-30 so npm could take its trusted publisher. Install it from n8n's **Settings › Community Nodes › Install**; the READMEs no longer say it is unpublished.
+- **`release.yml` gains an `n8n` job** on tags `n8n/vX.Y.Z`: CI's gates, the tag against `package.json`, an entry in the new `integrations/n8n/CHANGELOG.md`, an SBOM, `npm publish --provenance --access public` by trusted publishing (no environment; `next` for a prerelease, `latest` otherwise, a version already on npm skipped) and a GitHub release. `tag-release.yml` accepts and dispatches `n8n/` tags. Steps: [integrations/n8n/README.md › Releasing](integrations/n8n/README.md#releasing).
 
 ## 1.0.0-rc.6 — 2026-11-30 (protocol 4.5.0)
 

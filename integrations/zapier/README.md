@@ -7,12 +7,16 @@ prompt version and records content-free counts. No model runs on AirPrompter.
 The app is a thin client of [`@airprompter/agent-sdk`](../../sdk-typescript/). Every
 step starts a fresh agent in `on_invoke` mode over a signed copy kept on the Zapier side.
 
+> **Built on `@airprompter/agent-sdk` 1.0.0-rc.6**, a release candidate of the SDK, pinned exactly. The app needs
+> Node.js 22 or later, as the SDK does.
+
 ## What a Zap does with it
 
 | Step | What it does |
 |---|---|
 | **Get Prompt** (action) | Pick a **slot** from the release serving your agent. Fill its **variables** (fields appear for the chosen slot). Optionally set a **Subject**. Out come the rendered `prompt`, the `model` and inference settings the version pins (`temperature`, `top_p`, `max_output_tokens`, `stop_sequences`, `reasoning_effort`), plus `slot`, `version_id`, `arm`, `generation`, `run_ref`, `served_from` (`network` or `stored`) and `lease_expires_at`. |
 | **Report Run** (action) | Map `run_ref` from Get Prompt. Add input and output tokens, the duration, an error if the model step failed, and optionally a thumbs up or down. Only counts and an error *class* are sent: no text. |
+| **Rate Run** (action) | Map the same `run_ref` and choose **Up** or **Down**: a thumbs for a run Report Run already counted, such as a reviewer's verdict later in the Zap or in another Zap. The run is not counted again. |
 | **Rollout Changed** (polling trigger) | One item per slot change: a new version approved, a dial-up step, an A/B test started or ended, a rollback, a slot disabled or enabled. The item id is `slot:digest:state`, so Zapier drops repeats. |
 
 **One slot per step.** A multi-step workflow is several Get Prompt steps.
@@ -51,8 +55,8 @@ stores it.
 > ([`sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`](../../sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts),
 > which the Steps core pins from) pins both the hosted `dev` root and the `prod` root (ceremony of 2026-11-27, key id `044af6e8…1793`). This app
 > depends on an SDK release that carries the prod pin (`1.0.0-rc.5` was the first), so a connection to the
-> production API needs no root key. Production must be serving protocol 4.0.0 manifests, which this SDK reads; until
-> it does, the connection test reports `protocol_unsupported`. Staging has no pinned root: ask AirPrompter for its
+> production API needs no root key. This SDK speaks protocol 4.5.0 (major 4); a deployment that does not serve
+> protocol 4 manifests fails the connection test with `protocol_unsupported`. Staging has no pinned root: ask AirPrompter for its
 > root key and paste it into the advanced field.
 
 ## Where the signed copy lives (storage decision)
@@ -126,13 +130,26 @@ with no Report Run is not counted today.**
 If AirPrompter cannot take a report (no upload grant, network down), the step fails with
 `ThrottledError` and Zapier runs it again. The report is never dropped silently.
 
+A Get Prompt that fails writes nothing either. A required variable left empty fails the step before the render
+("Slot support.triage needs the required variable ticket."), and since SDK 1.0.0-rc.6 it is not counted as an error
+run (AIR-2559).
+
+**Rate Run**: a thumbs up or down for a run Report Run already counted. Give it the same **Run Reference** and choose
+**Up** or **Down** (both are required). The thumbs lands on the run's own minute in a feedback-only row, so the run
+still counts once. A reference that does not verify for this connection is refused and nothing is recorded. A run is
+rated thumbs up or down only; there is no 1-to-5 rating.
+
 ## Errors in Zapier
 
 | Client error | Zapier error | Effect |
 |---|---|---|
 | `unauthorized` | `ExpiredAuthError` | The user is asked to reconnect. |
 | retryable: AirPrompter unreachable with nothing usable stored, a report not delivered, lease expired, storage down, a tampered copy while AirPrompter is unreachable | `ThrottledError` (120 s) | Zapier retries the step. |
-| anything else: unknown slot, missing variable, disabled slot, nothing promoted, root not pinned | `z.errors.Error` with the code | The step fails with a sentence saying what to fix. |
+| anything else: unknown slot, missing variable, disabled slot, nothing promoted, root not pinned, a root that does not verify (`refused`) | `z.errors.Error` with the code | The step fails with a sentence saying what to fix. |
+
+Since SDK 1.0.0-rc.6 a root document that does not verify against the root this app pins is refused, not treated as
+AirPrompter being unreachable (AIR-2565): the step stops with `refused` instead of a `ThrottledError` that Zapier would
+retry forever. Point the connection at the AirPrompter environment this app is built for, or update the app.
 
 ## Layout
 
@@ -161,7 +178,7 @@ None of these steps have been run. They need the owner's Zapier account.
 
 1. Check that the SDK pin still carries the production root (`HOSTED_ROOTS.prod` in
    `sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`; every release since `1.0.0-rc.5` does), and that
-   production serves protocol 4.0.0 manifests.
+   production serves protocol 4 manifests (this SDK speaks 4.5.0).
 2. `npx zapier-platform login`, then `npx zapier-platform register "AirPrompter Agents"`
    (once). This writes `.zapierapprc`, which is gitignored.
 3. `npm run build && npx zapier-platform push`. The SDK comes from npm

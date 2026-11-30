@@ -1,6 +1,6 @@
 /**
- * The Zapier steps: **Get prompt** and **Report run** (actions), **Rollout changed** (a polling trigger) and the hidden
- * slot list behind the slot dropdown. Each is a few lines over the platform-agnostic client; field schemas, the
+ * The Zapier steps: **Get prompt**, **Report run** and **Rate run** (actions), **Rollout changed** (a polling trigger)
+ * and the hidden slot list behind the slot dropdown. Each is a few lines over the platform-agnostic client; field schemas, the
  * trigger's cursor and error mapping are the only Zapier logic.
  *
  * A step picks one slot, fills its variables and may name a Subject. Everything about the rollout — versions,
@@ -10,7 +10,8 @@
  * ```ts
  * // A Zap: Trigger → AirPrompter "Get prompt" (slot support.triage) → AI by Zapier (prompt = {{prompt}},
  * // model = {{model}}) → AirPrompter "Report run" (run reference = {{run_ref}}, tokens from the AI step).
- * const app = { creates: { get_prompt: getPrompt, report_run: reportRun }, triggers: { slot_list: slotList, rollout_changed: rolloutChanged } };
+ * // Later, a person's verdict: AirPrompter "Rate run" (run reference = {{run_ref}}, thumbs = Up or Down).
+ * const app = { creates: { get_prompt: getPrompt, report_run: reportRun, rate_run: rateRun }, triggers: { slot_list: slotList, rollout_changed: rolloutChanged } };
  * ```
  */
 
@@ -180,6 +181,36 @@ export const reportRun = {
     },
     sample: { id: "rr_sample", run_ref: "rr_sample", reported: true },
     outputFields: [{ key: "run_ref", label: "Run Reference" }, { key: "reported", label: "Reported", type: "boolean" }],
+  },
+};
+
+/**
+ * **Rate run** (AIR-2318): a thumbs up or down filed later, for a run Report run already counted (a person's verdict
+ * after the fact). It lands on the run's own minute in a feedback-only row, so the run is not counted again. Thumbs
+ * only: an agent run has no 1-to-5 rating.
+ */
+export const rateRun = {
+  key: "rate_run",
+  noun: "Run",
+  display: {
+    label: "Rate Run",
+    description: "Gives a run Report Run already counted a thumbs up or down later, such as a reviewer's verdict, without counting the run again.",
+  },
+  operation: {
+    inputFields: [
+      { key: "run_ref", label: "Run Reference", required: true, type: "string", helpText: "Map the Run Reference from the Get Prompt step." },
+      { key: "thumbs", label: "Thumbs", required: true, choices: { up: "Up", down: "Down" }, helpText: "The verdict on the run. It lands on the run Report Run counted; the run is not counted again." },
+    ],
+    perform: async (z: ZObject, bundle: Bundle) => {
+      const input = bundle.inputData as Record<string, unknown>;
+      const runRef = String(input.run_ref ?? "");
+      const thumbs = input.thumbs === "up" || input.thumbs === "down" ? input.thumbs : undefined;
+      // The core refuses a Rate run with no thumbs (invalid_input); anything but up or down is that.
+      await withClient(z, bundle, (client) => client.rateRun({ runRef, ...(thumbs ? { thumbs } : {}) }));
+      return { id: runRef, run_ref: runRef, rated: true, thumbs: thumbs ?? null };
+    },
+    sample: { id: "rr_sample", run_ref: "rr_sample", rated: true, thumbs: "up" },
+    outputFields: [{ key: "run_ref", label: "Run Reference" }, { key: "rated", label: "Rated", type: "boolean" }, { key: "thumbs", label: "Thumbs" }],
   },
 };
 

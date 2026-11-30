@@ -61,6 +61,10 @@ export async function driveRun({ fixture, load, host }) {
           const inputData = Object.fromEntries(Object.entries({ run_ref: runRef, input_tokens: text(inputTokens), output_tokens: text(outputTokens), latency_ms: text(latencyMs), error, thumbs }).filter(([, value]) => value !== undefined));
           await appTester(App.creates.report_run.operation.perform, { authData: authData(connection), inputData });
         },
+        // AIR-2318: Rate Run, from SDK 1.0.0-rc.6. A step with no thumbs leaves the choice empty, as an unmapped field is.
+        async rateRun({ runRef, thumbs }, connection) {
+          await appTester(App.creates.rate_run.operation.perform, { authData: authData(connection), inputData: { run_ref: runRef, ...(thumbs !== undefined ? { thumbs } : {}) } });
+        },
       },
       errorOf: zapierErrorOf,
     });

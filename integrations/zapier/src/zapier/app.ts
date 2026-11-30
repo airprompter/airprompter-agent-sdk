@@ -1,5 +1,5 @@
 /**
- * The Zapier app definition: the connection, the two actions and the trigger, with the platform version it was built
+ * The Zapier app definition: the connection, the three actions and the trigger, with the platform version it was built
  * against. `index.js` at the package root re-exports it for `zapier-platform build` / `push`.
  *
  * @example
@@ -13,7 +13,7 @@
 
 import zapier from "zapier-platform-core";
 import { authentication } from "./connection.js";
-import { getPrompt, reportRun, rolloutChanged, slotList } from "./steps.js";
+import { getPrompt, rateRun, reportRun, rolloutChanged, slotList } from "./steps.js";
 
 /** Zapier versions are x.y.z; this package's own version, kept in step with package.json. */
 export const APP_VERSION = "0.1.0";
@@ -24,7 +24,7 @@ const App = {
   authentication,
   triggers: { [slotList.key]: slotList, [rolloutChanged.key]: rolloutChanged },
   searches: {},
-  creates: { [getPrompt.key]: getPrompt, [reportRun.key]: reportRun },
+  creates: { [getPrompt.key]: getPrompt, [reportRun.key]: reportRun, [rateRun.key]: rateRun },
   resources: {},
   // Every step reads its own input as given (numbers may arrive as text; each step parses what it uses).
   flags: { cleanInputData: false },

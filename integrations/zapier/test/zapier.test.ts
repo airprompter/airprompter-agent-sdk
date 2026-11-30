@@ -2,11 +2,13 @@
  * The Zapier app through `zapier-platform-core`'s app tester, against the local registry (`airprompter dev`'s code):
  * the connection test, the slot dropdown and variable fields, Get prompt (approved version, sticky A/B), the copy kept
  * in `z.cache` serving while the registry is down, a tampered copy and a lapsed lease refused, the trigger's dedupe,
- * and Report run with Zapier's retry on an undeliverable report.
+ * Report run with Zapier's retry on an undeliverable report, Rate run (AIR-2318), and what SDK 1.0.0-rc.6 changed: an
+ * empty required variable writes no run row (AIR-2559), and a root that does not verify stops the step (AIR-2565).
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 
 import zapier from "zapier-platform-core";
 import App from "../src/zapier/app.js";
@@ -25,6 +27,7 @@ type Perform = (z: unknown, bundle: unknown) => Promise<unknown>;
 const perform = (step: { operation: { perform: unknown } }) => step.operation.perform as Perform;
 const getPrompt = perform(App.creates.get_prompt);
 const reportRun = perform(App.creates.report_run);
+const rateRun = perform(App.creates.rate_run);
 const slotList = perform(App.triggers.slot_list);
 const rollout = perform(App.triggers.rollout_changed);
 
@@ -156,6 +159,88 @@ test("Report run: delivered, or a ThrottledError so Zapier retries", async () =>
     await assert.rejects(appTester(reportRun, { authData, inputData: { run_ref: "forged", input_tokens: 1 } }), (e: Error) => e.name !== "ThrottledError" && /does not verify/.test(e.message));
     await registry.down();
     await assert.rejects(appTester(reportRun, { authData, inputData: { run_ref: served.run_ref, input_tokens: 1, output_tokens: 1 } }), (e: Error) => e.name === "ThrottledError" && /not recorded/.test(e.message));
+  } finally {
+    await registry.close();
+  }
+});
+
+/** Every window row the registry's bucket holds, from every uploaded segment. */
+function uploadedRows(registry: Registry): Array<Record<string, unknown>> {
+  return [...registry.plane.objects.values()].flatMap((body) => body.toString("utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)).filter((row) => row.type === "window");
+}
+
+/** The code a `z.errors.Error` carries: the app tester hands it back as JSON in the message. */
+const codeOf = (error: Error): string | null => {
+  try {
+    return (JSON.parse(error.message) as { code?: string }).code ?? null;
+  } catch {
+    return null;
+  }
+};
+
+test("SDK 1.0.0-rc.6 (AIR-2559): Get Prompt with a required variable left empty fails and writes no run row", async () => {
+  const registry = await startRegistry(PROMPTS);
+  const appTester = zapier.createAppTester(App);
+  try {
+    const authData = authOf(registry);
+    // The required `team` field left unmapped: Zapier leaves it out of inputData, as the passthrough fixture does.
+    const input = { slot: "support.triage", [`${VARIABLE_PREFIX}ticket`]: "refund please" };
+    await assert.rejects(appTester(getPrompt, { authData, inputData: input }), (e: Error) => e.name !== "ThrottledError" && codeOf(e) === "invalid_input" && /needs the required variable team/.test(e.message));
+    // On rc.5 the failed render was flushed at stop() as an error run row (render_missing_variable); now nothing goes out.
+    assert.deepEqual(uploadedRows(registry), [], "a failed Get Prompt is not a run");
+    // Control: the same connection's served and reported run does reach the bucket, as its one row.
+    const served = (await appTester(getPrompt, { authData, inputData: { ...input, [`${VARIABLE_PREFIX}team`]: "Billing" } })) as Record<string, unknown>;
+    await appTester(reportRun, { authData, inputData: { run_ref: served.run_ref } });
+    const rows = uploadedRows(registry);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.count, 1);
+    assert.equal(rows[0]!.status, "ok");
+  } finally {
+    await registry.close();
+  }
+});
+
+test("Rate Run (AIR-2318): a thumbs filed later lands on the run Report Run counted, with no second count; a forged reference and no thumbs are refused", async () => {
+  const registry = await startRegistry(PROMPTS);
+  const appTester = zapier.createAppTester(App);
+  try {
+    const authData = authOf(registry);
+    const served = (await appTester(getPrompt, { authData, inputData: { slot: "sales.reply", [`${VARIABLE_PREFIX}name`]: "Ada" } })) as Record<string, unknown>;
+    const runRef = String(served.run_ref);
+    await appTester(reportRun, { authData, inputData: { run_ref: runRef, input_tokens: "40", output_tokens: "8" } });
+    const rated = await appTester(rateRun, { authData, inputData: { run_ref: runRef, thumbs: "down" } });
+    assert.deepEqual(rated, { id: runRef, run_ref: runRef, rated: true, thumbs: "down" });
+    const rows = uploadedRows(registry);
+    assert.equal(rows.reduce((sum, row) => sum + Number(row.count), 0), 1, "the run is counted once, by Report Run");
+    const feedback = rows.find((row) => row.count === 0);
+    assert.ok(feedback, "the thumbs is a feedback-only row");
+    assert.deepEqual((feedback!.outcomes as Record<string, unknown>).thumbs, { n: 1, sum: 0, sumSq: 0 }, "one thumbs down");
+
+    const forged = `${runRef.slice(0, -3)}${runRef.endsWith("AAA") ? "BBB" : "AAA"}`;
+    await assert.rejects(appTester(rateRun, { authData, inputData: { run_ref: forged, thumbs: "up" } }), (e: Error) => e.name !== "ThrottledError" && codeOf(e) === "invalid_input" && /does not verify/.test(e.message));
+    await assert.rejects(appTester(rateRun, { authData, inputData: { run_ref: runRef } }), (e: Error) => e.name !== "ThrottledError" && codeOf(e) === "invalid_input" && /Choose thumbs up or down/.test(e.message));
+    await assert.rejects(appTester(rateRun, { authData, inputData: { run_ref: runRef, thumbs: "4" } }), /Choose thumbs up or down/, "a star rating is not a thumbs");
+    assert.equal(uploadedRows(registry).length, rows.length, "a refused Rate Run writes nothing");
+
+    const fields = App.creates.rate_run.operation.inputFields as Array<{ key: string; required: boolean; choices?: Record<string, string> }>;
+    assert.deepEqual(fields.map((f) => [f.key, f.required]), [["run_ref", true], ["thumbs", true]], "Run Reference and a required Up or Down");
+    assert.deepEqual(fields[1]!.choices, { up: "Up", down: "Down" }, "thumbs only: no 1-to-5 rating");
+  } finally {
+    await registry.close();
+  }
+});
+
+test("SDK 1.0.0-rc.6 (AIR-2565): a root that does not verify stops the step with refused, not a ThrottledError Zapier would retry", async () => {
+  const registry = await startRegistry(PROMPTS);
+  const appTester = zapier.createAppTester(App);
+  try {
+    const { x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+    const authData = authOf(registry, { rootKey: JSON.stringify({ kty: "EC", crv: "P-256", x, y }) });
+    const refused = (e: Error) => e.name !== "ThrottledError" && codeOf(e) === "refused" && /does not verify/.test(e.message);
+    await assert.rejects(appTester(getPrompt, { authData, inputData: { slot: "sales.reply", [`${VARIABLE_PREFIX}name`]: "Ada" } }), refused);
+    // Control: AirPrompter itself unreachable, with nothing stored, is still retryable.
+    await registry.down();
+    await assert.rejects(appTester(getPrompt, { authData: authOf(registry), inputData: { slot: "sales.reply", [`${VARIABLE_PREFIX}name`]: "Ada" } }), (e: Error) => e.name === "ThrottledError");
   } finally {
     await registry.close();
   }

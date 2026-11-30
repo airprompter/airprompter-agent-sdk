@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "19.3.0",
   "packages": {
-    "@airprompter/agent-sdk": "1.0.0-rc.5"
+    "@airprompter/agent-sdk": "1.0.0-rc.6"
   },
   "kind": "report-run",
   "note": "Three Get prompts, two Report runs: one window row per Report run, on the version and arm Get prompt served, its usage or error class attached once; the Get prompt nobody reported writes nothing. Run as the Zapier app's steps (app tester), errors in Zapier's terms: an app error with its code, ThrottledError for one Zapier retries later.",

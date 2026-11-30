@@ -190,7 +190,7 @@ thumbs leaves your process.
 | LangGraph (hand-built) | `run.runRef` / `run.run_ref` of the run you opened with `ap.openRun` / `ap.open_run` |
 | Mastra | the request context: `requestContext.get("airprompter.runRef")` after `agent.generate` |
 | OpenAI Agents SDK | inside `ap.run(...)`, the session's `runRef` / `run_ref` after `runner.run` |
-| Zapier, n8n | Get Prompt's **Run Reference** output, mapped into Report Run's Thumbs field; a thumbs that comes later goes through the Steps core's `rateRun`, which never counts the run again |
+| Zapier, n8n | Get Prompt's **Run Reference** output, mapped into Report Run's Thumbs field; a thumbs that comes later goes through the **Rate Run** step (the Steps core's `rateRun`), with the same Run Reference and Up or Down, which never counts the run again |
 | Your own adapter | `ap.currentRun()?.runRef` / `ap.current_run().run_ref` inside the run; read it late, it grows as slots pin |
 
 The rule behind the table: an adapter exposes the reference where the

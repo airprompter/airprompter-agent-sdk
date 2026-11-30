@@ -8,7 +8,7 @@ variables, framework adapters for the openai and anthropic clients and LiteLLM
 ## Install
 
 ```bash
-pip install "airprompter-agent==1.0.0rc5"
+pip install "airprompter-agent==1.0.0rc6"
 ```
 
 <!-- release-candidate -->

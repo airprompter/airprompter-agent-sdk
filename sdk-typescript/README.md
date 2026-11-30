@@ -15,9 +15,9 @@ One install. Everything below is in the one package; you import the part you
 use, and a part you do not import is not loaded.
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.5
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.6
 # With a satellite, pin each one to the same version:
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.5 @airprompter/datastore-s3@1.0.0-rc.5 @airprompter/agent-otel@1.0.0-rc.5
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.6 @airprompter/datastore-s3@1.0.0-rc.6 @airprompter/agent-otel@1.0.0-rc.6
 ```
 
 <!-- release-candidate -->

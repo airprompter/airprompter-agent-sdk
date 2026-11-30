@@ -9,7 +9,7 @@ hydrates from it
 ## Install
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.5 @airprompter/datastore-s3@1.0.0-rc.5 @aws-sdk/client-s3
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.6 @airprompter/datastore-s3@1.0.0-rc.6 @aws-sdk/client-s3
 ```
 
 The SDK is a peer (exactly this version on a release candidate, this version or later within the major

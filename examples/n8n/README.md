@@ -23,15 +23,14 @@ answer stay in n8n.
 You need **self-hosted n8n 2.x**, an OpenAI API key, and an AirPrompter
 agent with an Update key. The workflow uses the OpenAI node at version 2.3
 and is written against n8n 2.49.8, the version the node's own live check
-runs; that n8n needs Node 24. Building the AirPrompter package needs **Node
-20 or later** and npm. To try the first two steps without an account, see
+runs; that n8n needs Node 24. Building the AirPrompter package from this
+repository needs **Node 22 or later** and npm. To try the first two steps without an account, see
 [Without an account](#without-an-account).
 
-> **Not on npm or in n8n's community node list yet.** The AirPrompter node,
-> `n8n-nodes-airprompter`, is not published, so **Settings › Community
-> Nodes › Install** cannot find it. Until it is, build it from this
-> repository and install the package file, as step 2 shows. It runs on
-> self-hosted n8n only, not n8n Cloud ([why](../../integrations/n8n/README.md#n8n-verification)).
+> **On npm as [`n8n-nodes-airprompter`](https://www.npmjs.com/package/n8n-nodes-airprompter).**
+> Install it from **Settings › Community Nodes › Install**, as step 2 shows.
+> It runs on self-hosted n8n only, not n8n Cloud
+> ([why](../../integrations/n8n/README.md#n8n-verification)).
 
 ## Run it
 
@@ -42,9 +41,14 @@ runs; that n8n needs Node 24. Building the AirPrompter package needs **Node
    environment, and mint an Update key for that environment (Agents › your
    agent › Keys).
 
-2. **Install the AirPrompter node into n8n.** Clone the repository, build
-   and pack the node, install the package file where n8n keeps community
-   packages, then start (or restart) n8n:
+2. **Install the AirPrompter node into n8n.** Start n8n (`npx --yes
+   n8n@2.49.8`, on Node 24), open **Settings › Community Nodes › Install**,
+   enter `n8n-nodes-airprompter` and confirm. n8n runs npm, which installs
+   the package with its one dependency, `@airprompter/agent-sdk`.
+
+   To run this repository's own build instead, for a change not yet
+   released, clone it, build and pack the node, install the package file
+   where n8n keeps community packages, then start (or restart) n8n:
 
    ```sh
    git clone --depth 1 https://github.com/airprompter/airprompter-agent-sdk

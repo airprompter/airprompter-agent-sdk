@@ -10,6 +10,10 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### The AI SDK middleware is `ai`'s own `LanguageModelMiddleware` type, with no cast (AIR-2625)
+- **TypeScript only, types only:** `airprompterMiddleware(ap, { slot })` from `/frameworks/ai-sdk` now type-checks as AI SDK 7's and AI SDK 5's `LanguageModelMiddleware`, and with `version: "v3"` as AI SDK 6's (whose type requires `specificationVersion: "v3"`). Before, each hook resolved to `Promise<unknown>`, which no AI SDK's middleware type accepts, so `wrapLanguageModel` needed `as LanguageModelMiddleware`. The hooks now resolve to `any`, and the result carries the stamps `version` sets (new type `AiSdkMiddlewareFor<V>`); a `version` known only at run time gets `AiSdkMiddleware`. Nothing changes at run time: the stamps, placement and measurement are as before. `examples/ai-sdk` drops its cast.
+- A compile-only test, `sdk-typescript/test/types/aiSdkMiddleware.ts`, checks the middleware against `ai` 7, 6 and 5 on every `npm run typecheck` (AI SDK 5 and 6 are dev dependencies under the aliases `ai-v5` and `ai-v6`, for their types).
+
 ### Sync edge cases (AIR-2610)
 - **Both SDKs:** a first sync whose release carries a golden set, under a pinned root key (`root: { pinned }`), no longer refuses the release with `unknown_signing_key`. The golden run loaded the staged slot against the bare pinned key, not the root document the same pass had just accepted; the agent now trusts that root as soon as the pass accepts it. `agent.ts` line pin → 2599, `agent.py` → 2728.
 - **Both SDKs:** `rolloutOf` / `rollout_of` (the content-free rollout summary `pullToDatastore` writes beside each row) never throws. A puller carries releases it cannot read, so an experiment whose `arms` or `ramp` is another shape, and a directive that is not an object, are left out of the summary. Before, `pullToDatastore` failed on such a release and the fleet's datastore stayed on its last row.

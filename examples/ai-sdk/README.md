@@ -6,7 +6,7 @@ approved prompt `support.reply`. The whole agent is [`agent.ts`](agent.ts),
 and this is the one line that adds AirPrompter:
 
 ```ts
-const model = wrapLanguageModel({ model: openai("gpt-5-mini"), middleware: airprompterMiddleware(ap, { slot: "support.reply" }) as LanguageModelMiddleware });
+const model = wrapLanguageModel({ model: openai("gpt-5-mini"), middleware: airprompterMiddleware(ap, { slot: "support.reply" }) });
 ```
 
 With it, every model call carries the release's system text and settings in
@@ -22,8 +22,8 @@ Two things differ from the LangChain examples:
   `generateText` runs, so the run row counts model calls and tokens but no
   tool calls, and says so (`toolsReported: false`).
 
-The `as LanguageModelMiddleware` cast is there because the middleware is
-typed without the `ai` package; `ai` 7's own type names it.
+On AI SDK 6, pass `version: "v3"`: its `LanguageModelMiddleware` type asks
+for that stamp. AI SDK 5 and 7 take the default.
 
 You need **Node 22 or later** and an OpenAI API key. You do not need an
 AirPrompter account: the prompt comes from a local registry.

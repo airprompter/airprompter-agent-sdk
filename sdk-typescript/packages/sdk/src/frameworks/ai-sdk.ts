@@ -32,14 +32,25 @@ export interface LanguageModelLike {
   doStream?(params: unknown): PromiseLike<unknown>;
 }
 
-/** The AI SDK's middleware contract, structurally: enough of it to type-check without the `ai` package. */
+/**
+ * The AI SDK's middleware contract, structurally: enough of it to type-check without the `ai` package. Each hook
+ * resolves to `any` because each AI SDK major types the result as its own call options and results, and the hook
+ * hands back the caller's own shapes: so the middleware is `ai`'s `LanguageModelMiddleware` with no cast.
+ */
 export interface AiSdkMiddleware {
   middlewareVersion?: "v1" | "v2";
   specificationVersion?: "v3" | "v4";
-  transformParams(options: { type: "generate" | "stream"; params: unknown; model?: LanguageModelLike }): Promise<unknown>;
-  wrapGenerate(options: { doGenerate: () => PromiseLike<unknown>; params: unknown; model: LanguageModelLike }): Promise<unknown>;
-  wrapStream(options: { doStream: () => PromiseLike<unknown>; params: unknown; model: LanguageModelLike }): Promise<unknown>;
+  transformParams(options: { type: "generate" | "stream"; params: unknown; model?: LanguageModelLike }): Promise<any>;
+  wrapGenerate(options: { doGenerate: () => PromiseLike<unknown>; params: unknown; model: LanguageModelLike }): Promise<any>;
+  wrapStream(options: { doStream: () => PromiseLike<unknown>; params: unknown; model: LanguageModelLike }): Promise<any>;
 }
+
+/**
+ * The middleware with the stamps `version` sets, so it is the `LanguageModelMiddleware` of that AI SDK: unset is
+ * AI SDK 5's and 7's, `"v3"` AI SDK 6's (whose type requires `specificationVersion: "v3"`).
+ */
+export type AiSdkMiddlewareFor<V extends AiSdkMiddlewareOptions["version"] = undefined> = Omit<AiSdkMiddleware, "middlewareVersion" | "specificationVersion"> &
+  (V extends "v1" | "v2" ? { middlewareVersion: V; specificationVersion?: never } : V extends "v3" | "v4" ? { middlewareVersion?: never; specificationVersion: V } : { middlewareVersion: "v2"; specificationVersion: "v4" });
 
 export interface AiSdkMiddlewareOptions {
   /** The slot this model's calls run on. */
@@ -48,7 +59,7 @@ export interface AiSdkMiddlewareOptions {
   modelFor?: ModelResolver<LanguageModelLike | undefined>;
   /** The agent's clock for latencies, so a recorded run replays the same. Defaults to `Date.now`. */
   now?: () => number;
-  /** One version stamp: `"v1"` / `"v2"` (AI SDK 4 / 5) or `"v3"` / `"v4"` (AI SDK 6 / 7). Unset carries `v2` and `v4`, which every release accepts. */
+  /** One version stamp: `"v1"` / `"v2"` (AI SDK 4 / 5) or `"v3"` / `"v4"` (AI SDK 6 / 7). Unset carries `v2` and `v4`, which every release accepts at run time; AI SDK 6's type wants `"v3"`. */
   version?: "v1" | "v2" | "v3" | "v4";
 }
 
@@ -102,6 +113,10 @@ interface Placed {
   original: unknown;
 }
 
+// Overloads, not one generic: with no `version` a generic would take its stamps from the type the result is assigned to.
+export function airprompterMiddleware(ap: AgentRuntime, options: Omit<AiSdkMiddlewareOptions, "version"> & { version?: never }): AiSdkMiddlewareFor;
+export function airprompterMiddleware<V extends NonNullable<AiSdkMiddlewareOptions["version"]>>(ap: AgentRuntime, options: AiSdkMiddlewareOptions & { version: V }): AiSdkMiddlewareFor<V>;
+export function airprompterMiddleware(ap: AgentRuntime, options: AiSdkMiddlewareOptions): AiSdkMiddleware;
 export function airprompterMiddleware(ap: AgentRuntime, options: AiSdkMiddlewareOptions): AiSdkMiddleware {
   const { slot } = options;
   // `ai` hands the object `transformParams` returned to `wrapGenerate` and `wrapStream` as `params` (a test pins it).

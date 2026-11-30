@@ -9,7 +9,10 @@
  * the reference kept in graph state (`airprompter_run_ref`, the one key it
  * writes, never prompt text). `slots` is one slot, or a map from an agent's
  * `name` to its slot; the name is the step, and an unmapped name passes
- * through unmeasured. A nested agent run in a tool joins the run.
+ * through unmeasured. An agent with no `name` has no step: its run writes run
+ * rows only. LangChain's own node names (`model_request`, `tools`) are the
+ * same in every agent and never become steps. A nested agent run in a tool
+ * joins the run.
  *
  * Put `airprompter(...)` last in `middleware`. The list runs outermost first,
  * so anything listed after it would see the approved text and could send it

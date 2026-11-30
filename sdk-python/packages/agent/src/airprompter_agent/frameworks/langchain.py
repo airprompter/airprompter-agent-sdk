@@ -6,7 +6,9 @@ Middleware has no scope across its hooks, so each finds the run by the reference
 (the one key it writes, never prompt text). ``before_agent`` opens the run, or joins ``ap.current_run()`` inside
 ``ap.run`` or a parent agent's tool; ``wrap_model_call`` places and measures; ``wrap_tool_call`` counts tools inside the
 run's scope, so a nested agent joins it; ``after_model`` saves the grown reference before an approval interrupt; and
-``after_agent`` ends a run this agent opened.
+``after_agent`` ends a run this agent opened. ``slots`` is one slot, or a map from each agent's ``name`` to its slot; the
+name is the step. An agent with no ``name`` has no step: its run writes run rows only. LangChain's own node names
+(``model``, ``tools``) are the same in every agent and never become steps.
 
 Put ``airprompter(...)`` last in ``middleware``: the list runs outermost first, so one listed after it would see the
 approved text and could send it to a model the release did not pin (a fallback model). Use ``ainvoke`` when a variable

@@ -224,7 +224,13 @@ try {
   if (response.status !== 200) fail("POST heartbeat", "answers 200 under the key", `HTTP ${response.status}: ${(await response.text()).slice(0, 120)}`);
   else {
     const answer = await response.json();
-    const answerProblem = validate("heartbeat.schema.json#/$defs/response", answer);
+    // A grant is https only, with one exception: a registry on this machine (`airprompter dev`) grants uploads to its own
+    // loopback origin over http. That grant is checked as if it were https; anything else stays held to the schema.
+    const grantUrl = answer.uploadGrant?.url;
+    const loopbackGrant = typeof grantUrl === "string" && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(baseUrl) && grantUrl.startsWith(`${baseUrl}/`);
+    const checked = loopbackGrant ? { ...answer, uploadGrant: { ...answer.uploadGrant, url: `https://${grantUrl.slice("http://".length)}` } } : answer;
+    if (loopbackGrant) ok("POST heartbeat", "the upload grant names this loopback registry's own origin (http only there)");
+    const answerProblem = validate("heartbeat.schema.json#/$defs/response", checked);
     if (answerProblem) fail("POST heartbeat", "the answer is schema-valid (heartbeat.schema.json#response)", answerProblem);
     else ok("POST heartbeat", "the answer is schema-valid (heartbeat.schema.json#response)");
     if (typeof answer.expiresAt === "string" && Date.parse(answer.expiresAt) > Date.now()) ok("POST heartbeat", "answers a lease expiry in the future");

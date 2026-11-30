@@ -100,7 +100,8 @@ and Kubernetes are in [`../deploy/`](../deploy/).
 
 `airprompter dev ./prompts` serves a directory of prompt files as a registry
 over the protocol's routes — a dev key, a dev root kept beside the prompts,
-every save a generation, `unlock_required` honoured locally — and it is the conformance target `conformance/live.mjs`
+every save a generation, `unlock_required` honoured locally, runs reported
+to it land on disk — and it is the conformance target `conformance/live.mjs`
 exercises beside the hosted service. The recipe is
 [`../docs/change-control.md` §8](../docs/change-control.md#8-live-sync-while-you-edit-airprompter-dev-s12).
 
@@ -109,6 +110,19 @@ airprompter dev ./prompts --port 4180
 AIRPROMPTER_AGENT_KEY=apa_dev_local airprompter pull --org org_dev --agent agt_dev --environment dev \
   --root ./prompts/.airprompter-dev/root.pub.json --base-url http://127.0.0.1:4180 --out ./release.apbundle --plaintext
 node ../conformance/live.mjs --base-url http://127.0.0.1:4180 --root ./prompts/.airprompter-dev/root.pub.json --api-key apa_dev_local
+```
+
+Every heartbeat is answered with an upload grant to the registry itself, so
+`ap.reportRun`, the telemetry an SDK sends at `stop()`, and the n8n and
+Zapier **Report Run** steps work with no account. Each segment is checked
+as the hosted ingest checks it (the key under this agent and target, every
+row against `protocol/schemas/spool-rows.schema.json`: corrupt lines are
+quarantined, a later writer's rows skipped and counted), the rows kept are
+written to `./prompts/.airprompter-dev/telemetry/<instanceId>/`, and one
+line is logged:
+
+```
+2026-11-30T01:42:21.733Z upload segment=seg-i-hPRLTKVcph_slciF-29933382-0.ndjson runs=1 inputTokens=812 outputTokens=96 file=…/telemetry/i-hPRLTKVcph_slciF/seg-…ndjson
 ```
 
 ## Bringing your prompts in (`import`)

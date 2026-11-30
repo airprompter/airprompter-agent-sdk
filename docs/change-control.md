@@ -215,6 +215,16 @@ the line every `{{placeholder}}` is an optional operator variable) and
 `version:`; `release.json` carries the
 manifest's policy, lease, window, experiments and directives.
 
+Runs report to it too. Every heartbeat is answered with an upload grant
+to the registry's own address (the one place a grant is `http://` rather
+than `https://`: the registry is on the machine), so `ap.reportRun`, the
+telemetry an SDK sends at `stop()` and the n8n and Zapier Report Run steps
+deliver exactly as they do to the hosted service. Each segment is checked
+the way the hosted ingest checks it, its rows are written under
+`.airprompter-dev/telemetry/<instanceId>/` (a segment with a corrupt line
+is also copied to `telemetry/quarantine/`), and the server logs one line
+per upload with the runs and the input and output tokens.
+
 The same server is the **conformance target**: `node conformance/live.mjs
 --base-url … --root … --api-key …` exercises a running registry — `dev`,
 Hangar (a self-hosted registry), or the hosted service with a real key —

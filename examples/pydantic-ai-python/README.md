@@ -79,7 +79,7 @@ copy it ([Pins](../README.md#pins)).
 
 The `examples` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
 runs this folder unchanged with [`../ci/run.mjs`](../ci/run.mjs), on Python
-3.10 and 3.12. It serves `../prompts/` with the CLI built from the same
+3.11 and 3.13. It serves `../prompts/` with the CLI built from the same
 commit, installs the SDK's wheel built from that commit before `pip install
 .`, and points the agent at
 [`../ci/fake-provider.mjs`](../ci/fake-provider.mjs), which plays a recorded

@@ -29,6 +29,11 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import RequestUsage
 
+try:  # the provider SDKs' own HTTP stack
+    import httpx2 as httpx  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover
+    import httpx
+
 from airprompter_agent import RunInput
 from airprompter_agent.frameworks.pydantic_ai import RUN_REF_KEY, AirPrompter
 
@@ -208,8 +213,28 @@ def test_a_fallback_model_never_receives_the_approved_text(fx):
     assert primary.texts() == [(TEXT, [])]
     assert fallback.texts() == [("own", ["own system"])], "the caller's own request, on the model the caller chose"
     [row] = rows(fx, ap)
-    assert (row["count"], row["modelCalls"], row["status"]) == (1, 1, "ok"), "the failed attempt is measured, the fallback is not"
+    assert (row["count"], row["modelCalls"], row["status"], row["errorClass"]) == (1, 1, "error", "provider_error"), "the failed attempt keeps its class; the fallback is not measured"
     assert RUN_REF_KEY in result.response.metadata
+
+
+def test_a_sticky_fallback_records_no_call_the_pinned_model_never_sent(fx):
+    ap = promoted(fx)
+    primary, fallback = Script([{"fail": 503}]), Script([{"content": "fine"}])
+    agent = Agent(primary.model(), capabilities=[AirPrompter(ap, slots=TAG), ModelFallback(fallback.model("gpt-4.1-mini"), sticky=True)])
+    first = agent.run_sync("hi")
+    agent.run_sync("again", message_history=first.all_messages())  # sticky: this conversation stays on the fallback
+    assert len(primary.seen) == 1 and len(fallback.seen) == 2
+    assert sorted(row["modelCalls"] for row in rows(fx, ap)) == [0, 1], "the second run sent nothing on the pinned model"
+
+
+def test_a_system_prompt_reinjected_per_run_still_never_reaches_the_model(fx):
+    from pydantic_ai.capabilities import ReinjectSystemPrompt
+
+    ap = promoted(fx)
+    script = Script([{"content": "hi"}])
+    agent = Agent(script.model(), system_prompt="own system", capabilities=[AirPrompter(ap, slots=TAG)])
+    agent.run_sync("hi", capabilities=[ReinjectSystemPrompt(replace_existing=True, id=None)])  # as Pydantic AI's UI adapters add it
+    assert script.texts() == [(TEXT, [])]
 
 
 def test_a_caller_that_stops_a_stream_early_still_ends_the_run(fx):
@@ -330,6 +355,70 @@ def test_sealed_settings_go_on_the_request_over_the_callers(fx):
     settings = script.seen[0]["settings"]
     assert (settings["temperature"], settings["max_tokens"], settings["stop_sequences"], settings["seed"]) == (0.2, 64, ["END"], 7)
     assert [e["parameters"] for e in fx.named("adapter_inference_overridden")] == [["temperature"]]
+
+
+class OpenAIWire:
+    """The OpenAI Chat Completions wire for the real ``OpenAIChatModel``: each request body and its headers, kept."""
+
+    def __init__(self) -> None:
+        self.requests: list = []
+
+    def handle(self, request: Any) -> Any:
+        import json
+
+        self.requests.append({**json.loads(request.content), "headers": dict(request.headers)})
+        return httpx.Response(200, json={"id": "c", "object": "chat.completion", "created": 1, "model": "gpt-5", "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "hi"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}})
+
+    def model(self, name: str, **settings: Any) -> Any:
+        import openai
+        from pydantic_ai.models.openai import OpenAIChatModel
+        from pydantic_ai.providers.openai import OpenAIProvider
+
+        client = openai.AsyncOpenAI(api_key="test-only", max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(self.handle)))
+        return OpenAIChatModel(name, provider=OpenAIProvider(openai_client=client), settings=settings or None)
+
+
+def test_the_release_model_is_built_on_the_callers_provider_with_its_model_level_settings(fx):
+    pytest.importorskip("openai")
+    ap = promoted(fx, model="gpt-5")
+    wire = OpenAIWire()
+    Agent(wire.model("gpt-4.1", extra_headers={"x-gateway": "acme"}), capabilities=[AirPrompter(ap, slots=TAG)]).run_sync("hi")
+    [request] = wire.requests
+    assert (request["model"], request["headers"].get("x-gateway")) == ("gpt-5", "acme"), "the caller's transport and settings carried the call"
+
+
+def test_a_sampling_setting_a_reasoning_model_drops_is_logged_with_reason_thinking(fx):
+    pytest.importorskip("openai")
+    ap = promoted(fx, inference={"temperatureMilli": 200, "reasoningEffort": "low"})
+    wire = OpenAIWire()
+    Agent(wire.model("gpt-5"), capabilities=[AirPrompter(ap, slots=TAG)]).run_sync("hi")
+    assert "temperature" not in wire.requests[0] and wire.requests[0]["reasoning_effort"] == "low"
+    [event] = fx.named("adapter_inference_unsupported")
+    assert event["settings"] == [{"setting": "temperatureMilli", "reason": "thinking"}]
+
+
+def test_a_provider_specific_effort_the_caller_set_gives_way_to_the_sealed_one(fx):
+    ap = promoted(fx, inference={"reasoningEffort": "low"})
+    seen: list = []
+
+    class Effortful(FunctionModel):
+        def _settings_overriding_thinking(self, settings: Any) -> tuple:
+            return ("openai_reasoning_effort",) if "openai_reasoning_effort" in settings else ()
+
+    def answer(messages: list, info: AgentInfo) -> ModelResponse:
+        seen.append(dict(info.model_settings or {}))
+        return ModelResponse(parts=[TextPart("hi")])
+
+    Agent(Effortful(answer, model_name="gpt-5"), model_settings={"openai_reasoning_effort": "high"}, capabilities=[AirPrompter(ap, slots=TAG)]).run_sync("hi")
+    assert "openai_reasoning_effort" not in seen[0]
+    assert [e["parameters"] for e in fx.named("adapter_inference_overridden")] == [["openai_reasoning_effort"]]
+
+
+def test_the_pydantic_ai_hooks_the_left_off_log_reads_still_exist():
+    from pydantic_ai.models import Model
+
+    # Read inside suppress(): if a release renames one, settings left off stop being logged, so this fails instead.
+    assert all(callable(getattr(Model, name, None)) for name in ("_unsupported_settings", "_thinking_applies", "_settings_overriding_thinking"))
 
 
 def test_a_setting_the_model_will_not_send_is_logged_as_left_off(fx):

@@ -640,7 +640,7 @@ def test_every_install_line_in_the_readme_pins_the_current_version():
         assert any(f'"airprompter-agent=={version}"' in line for line in found), f"{page} installs airprompter-agent=={version}"
         lines += found
     for line in lines:
-        for name, pin in re.findall(r"(airprompter-[a-z0-9-]+(?:\[[a-z,]+\])?)(==[^\"\s`]+)?", line):
+        for name, pin in re.findall(r"(airprompter-[a-z0-9-]+(?:\[[a-z0-9,-]+\])?)(==[^\"\s`]+)?", line):
             assert pin == f"=={version}", f"{name} is not pinned to {version}: {line}"
 
 

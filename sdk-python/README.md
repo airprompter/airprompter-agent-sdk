@@ -661,16 +661,17 @@ tests/test_frameworks_live.py` locally). **Writing an adapter:** `airprompter_ag
 
 Outside the 1.0 promise for now: it came after the promise was drawn, and a minor release may change it. Python only.
 
-Add one capability to the agent. Each `agent.run` (and `run_sync`, `run_stream`, `run_stream_events`, `iter`) is then
-one run on the approved instructions, model and sealed settings of the agent's slot, however many model and tool calls
-it makes:
+Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==1.0.0rc6" "pydantic-ai-slim[openai]"`;
+the extra brings no provider) and start `ap` as in [Quick start](#quick-start). Then add one capability to the agent.
+Each `agent.run` (and `run_sync`, `run_stream`, `run_stream_events`, `iter`) is then one run on the approved
+instructions, model and sealed settings of the agent's slot, however many model and tool calls it makes:
 
 ```python
 from pydantic_ai import Agent
 from airprompter_agent import RunInput
 from airprompter_agent.frameworks.pydantic_ai import RUN_REF_KEY, AirPrompter
 
-agent = Agent("openai:gpt-5", name="support", deps_type=Deps, capabilities=[AirPrompter(ap, slots="support.reply", input=lambda ctx: RunInput(subject=ctx.deps.user_id))])
+agent = Agent("openai:gpt-5-mini", name="support", deps_type=Deps, capabilities=[AirPrompter(ap, slots="support.reply", input=lambda ctx: RunInput(subject=ctx.deps.user_id))])
 result = await agent.run("Where is my order?", deps=deps)
 ap.feedback(result.response.metadata[RUN_REF_KEY], {"thumbs": "up"})   # the reference rides on each response
 ```
@@ -680,16 +681,19 @@ ap.feedback(result.response.metadata[RUN_REF_KEY], {"thumbs": "up"})   # the ref
   Instructions a toolset or another capability contributes under an `id` stay, so the model still knows its tools; a
   toolset's instructions with no `id` are replaced too.
 - **The model.** The caller's model serves when its name is the release's. A release id with no provider prefix, or
-  the caller's own provider's prefix, is built as the caller's model class on the caller's provider, so your key, base
-  URL and HTTP client stay; another `provider:` id is `infer_model`'s, with that provider's own key from its
+  the caller's own provider's prefix, is built as the caller's model class on the caller's provider with its model-level
+  `settings`, so your key, base URL, HTTP client and headers stay (a caller model of another shape, such as a
+  `FallbackModel`, declines such an id: give it `model_for`); another `provider:` id is `infer_model`'s, with that provider's own key from its
   environment. `model_for(release_model_id, caller_model)` answers a `Model`, an id, or None to decline; a model that
   cannot be built declines for the run (`model_unresolved`, one error row) and your own request goes out.
 - **Settings.** The sealed temperature, top-p, output cap, stop sequences and reasoning effort go on the request as
   `ModelSettings` (`temperature`, `top_p`, `max_tokens`, `stop_sequences`, `thinking`) over your own, and a value you set
   differently is logged (`adapter_inference_overridden`). A setting the model will not send is logged as left off
   (`adapter_inference_unsupported`, once per slot and model): one its class ignores, `thinking` on a model that does
-  not take it (reason `client`), or sampling on an OpenAI model that reasons (reason `thinking`; `gpt-5` reasons by
-  default, so its temperature is dropped). The call goes out either way.
+  not take it (reason `client`), or sampling on an OpenAI model while it reasons (reason `thinking`: on a model that
+  reasons by default, such as `gpt-5`, the sealed temperature is dropped). A provider-specific effort you set
+  (`openai_reasoning_effort`) would win over the sealed one, so it is removed and logged as overridden. The call goes
+  out either way.
 - **One request is one run.** The capability joins `ap.current_run()`, so inside `with ap.run(...)` several
   `agent.run` calls are one run, and an agent you run from a tool joins its parent's run (give it the capability too,
   with a slot map: `slots={"triage": "support.triage", "reply": "support.reply"}`). It ends only the runs it opened. The
@@ -704,7 +708,9 @@ ap.feedback(result.response.metadata[RUN_REF_KEY], {"thumbs": "up"})   # the ref
   history ends in that response (with `deferred_tool_results`) continues it: one run row. After the idle sweep, or on
   another host, it is a new run with the same subject and version, and counts again.
 - **Fallbacks and failures.** A `ModelFallback` candidate gets your own request for that attempt, never the approved
-  text, and is not measured. A tool that raises `ModelRetry`, `ToolFailed` or any error counts as a failed call; a
+  text, and is not measured; the failed attempt on the pinned model is recorded with its error class. The capability
+  sits inside a `ReinjectSystemPrompt` (which Pydantic AI's UI adapters add per run), so a reinjected `system_prompt`
+  is dropped too. A tool that raises `ModelRetry`, `ToolFailed` or any error counts as a failed call; a
   deferral does not count. A failed model call is recorded with its class and re-raised; a stream you leave early ends
   the run, its call recorded without usage.
 - **What stays in your history.** AirPrompter writes only the reference. Pydantic AI renders the instructions it sent

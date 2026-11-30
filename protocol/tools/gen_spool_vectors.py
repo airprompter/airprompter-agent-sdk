@@ -713,6 +713,7 @@ def tolerance_cases():
         case("a window row from a writer before 4.1.0 passes without callsReportedRuns", [text(earlier)], [earlier]),
         case("callsReportedRuns above count is corruption", [text({**run, "callsReportedRuns": 2})], [], invalid=[{"line": 1, "reason": "callsReportedRuns"}]),
         case("a window row with settingsLeftOffRuns (proposed 4.6.0) passes", [text({**run, "settingsLeftOffRuns": 1})], [{**run, "settingsLeftOffRuns": 1}]),
+        case("settingsLeftOffRuns 0 passes and reads as absent: a writer should omit it", [text({**run, "settingsLeftOffRuns": 0})], [{**run, "settingsLeftOffRuns": 0}]),
         case("settingsLeftOffRuns above count is corruption", [text({**run, "settingsLeftOffRuns": 2})], [], invalid=[{"line": 1, "reason": "settingsLeftOffRuns"}]),
         case("settingsLeftOffRuns that is not a whole count is corruption", [text({**run, "settingsLeftOffRuns": -1})], [], invalid=[{"line": 1, "reason": "settingsLeftOffRuns"}]),
         case("a step member on a window row is a crossed row", [text({**run, "step": "a"})], [], invalid=[{"line": 1, "reason": "unknown_field:step"}]),

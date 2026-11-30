@@ -28,7 +28,7 @@ const APPROVED = "Approved text.";
 
 type Turn = { content?: string; toolCalls?: string[]; usage?: { input: number; output: number }; fail?: number };
 type Seen = { model: string; system: string[]; stream: boolean; temperature?: number; top_p?: number; max_tokens?: number; max_completion_tokens?: number; stop?: unknown; tools?: unknown[]; response_format?: unknown };
-type Row = { type?: string; tag: string; step?: string; versionId: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; toolsReported: boolean; tools: { calls: number; errors: number }; tokens: { input: number; output: number } };
+type Row = { type?: string; tag: string; step?: string; versionId: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; toolsReported: boolean; tools: { calls: number; errors: number }; tokens: { input: number; output: number }; settingsLeftOffRuns?: number };
 
 const textOf = (content: unknown) => (Array.isArray(content) ? content.map((block: { text?: string }) => block.text ?? "").join("") : String(content ?? ""));
 

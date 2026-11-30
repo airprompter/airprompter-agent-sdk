@@ -30,7 +30,7 @@ const _assignable = (p: MastraProcessor): Processor => p;
 void _assignable;
 
 const scope = { organizationId: "org_1", agentId: "agt_mastra", target: "prod" as const };
-type Row = { tag: string; versionId: string; model: string; arm: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; usageSource: string; toolsReported?: boolean; tools?: { calls: number; errors: number }; tokens: { input: number; cachedInput?: number; output: number } };
+type Row = { tag: string; versionId: string; model: string; arm: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; usageSource: string; toolsReported?: boolean; tools?: { calls: number; errors: number }; tokens: { input: number; cachedInput?: number; output: number }; settingsLeftOffRuns?: number };
 type Turn = { text?: string; tools?: string[]; args?: Record<string, unknown>; finish?: string; fail?: number; input?: number; output?: number; cached?: number };
 type Seen = { model: string; system: unknown[]; temperature?: number; topP?: number; maxOutputTokens?: number; stopSequences?: string[]; providerOptions?: Record<string, unknown> };
 

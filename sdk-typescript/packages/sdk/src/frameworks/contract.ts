@@ -47,9 +47,10 @@
  *   // A string would be an id to build a model from; this framework cannot, so only its own model object will do.
  *   const model = chooseModel({ releaseModelId: placed.model, callerModel: request.model, callerModelId: request.model.id });
  *   if (model === undefined || typeof model === "string") return (run.decline("support.reply", "model_unresolved"), request.next());
- *   const { values } = settingsFor(placed.settings, { temperatureMilli: "temperature", maxOutputTokens: "maxTokens" });
+ *   const { values, unsupported } = settingsFor(placed.settings, { temperatureMilli: "temperature", maxOutputTokens: "maxTokens" });
  *   request.state.runRef = run.runRef; // rule 1: the latest value, read late
- *   return measureCall(run, "support.reply", () => request.next({ system: placed.instructions, model, ...values }), { model: placed.model });
+ *   // A sealed setting with no name here goes out without it: log it once (`ADAPTER_EVENTS.inferenceUnsupported`), mark every call.
+ *   return measureCall(run, "support.reply", () => request.next({ system: placed.instructions, model, ...values }), { model: placed.model, settingsLeftOff: unsupported.length > 0 });
  * }
  * ```
  */

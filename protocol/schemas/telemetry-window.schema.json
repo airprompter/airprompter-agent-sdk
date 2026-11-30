@@ -146,8 +146,8 @@
     },
     "settingsLeftOffRuns": {
       "type": "integer",
-      "minimum": 1,
-      "description": "Proposed for 4.6.0 (AIR-2576). How many of this row's runs made at least one model call without a sealed setting its release carries: the adapter left it off because the installed client, the API version it sends, the framework or the request shape could not carry it (logged as `adapter_inference_unsupported`). At most `count`. A writer omits it when no run left a setting off, so it is never 0 and never on a feedback-only row. A measure, never a dimension of the window key. A reader takes a row without it as none left off when the writer is 4.6.0 or later, else as unknown; a reader before 4.6.0 strips it."
+      "minimum": 0,
+      "description": "Proposed for 4.6.0 (AIR-2576). How many of this row's runs made at least one model call without a sealed setting its release carries: the adapter left it off because the installed client, the API version it sends, the framework or the request shape could not carry it (logged as `adapter_inference_unsupported`). At most `count`. A writer omits it when no run left a setting off, so it is absent from a feedback-only row; a reader takes 0 as absent. A measure, never a dimension of the window key. Only the run count splits: a row's tokens, latency, moments, outcomes and checks cannot, so a comparison flags a row carrying it or leaves the whole row out. Absent means none reported: by an SDK at 4.6.0 or later, none left off; from an earlier writer (the instance's heartbeat `protocol`, joined on `instanceId`), unknown. A reader before 4.6.0 strips it."
     },
     "tools": {
       "type": "object",

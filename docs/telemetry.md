@@ -110,8 +110,9 @@ carries: the installed client or the API version it sends refuses it, or the
 framework or request shape has no place for it (each such call is the one
 `adapter_inference_unsupported` logs, once per slot, model and settings). A
 run counts once; the field is absent when no run left one off. The platform
-can then show those runs apart, or leave them out of a comparison, rather
-than measure two agents at different effective settings as one version. A
+can then flag those rows, or leave them out of a comparison, rather than
+measure two agents at different effective settings as one version (only the
+run count splits: a row's tokens and latency cannot). A
 service before 4.6.0 strips the field and keeps the row.
 
 `ap.report` and `ap.observe` outside a run stay one-call runs. Inside a

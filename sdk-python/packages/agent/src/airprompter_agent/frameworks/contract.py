@@ -44,7 +44,8 @@ Example::
             return request.next()
         mapped = settings_for(placed.settings, {"temperatureMilli": "temperature", "maxOutputTokens": "max_tokens"})
         request.state["run_ref"] = run.run_ref   # rule 1: the latest value, read late
-        return measure_call(run, "support.reply", lambda: request.next(system=placed.instructions, model=model, **mapped.values), model=placed.model)
+        # A sealed setting with no name here goes out without it: log it once (say_unsupported_once), mark every call.
+        return measure_call(run, "support.reply", lambda: request.next(system=placed.instructions, model=model, **mapped.values), model=placed.model, settings_left_off=bool(mapped.unsupported))
 """
 
 from typing import Any, Callable, Optional

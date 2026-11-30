@@ -67,7 +67,8 @@ def test_an_expired_bundles_verified_disable_stands_and_its_lift_does_not_a_rogu
     fleet = generate_x25519_key_pair()
     key = DistributionKey(fleet.private_key, fleet.public_raw)
     first = bundle_of(plane, plane.promote(release(plane, 1), directives=[disable("support.reply")]), fleet.public_raw)
-    ap = boot(plane, state_dir, key, first)
+    events: list = []
+    ap = boot(plane, state_dir, key, first, logger=events.append)
     try:
         assert ap.status().disabled["slots"] == ["support.reply"]
         expired = bundle_of(plane, plane.promote(release(plane, 2), directives=[disable("support.triage")]), fleet.public_raw, "2020-01-01T00:00:00Z")
@@ -76,12 +77,12 @@ def test_an_expired_bundles_verified_disable_stands_and_its_lift_does_not_a_rogu
         assert ap.generation == 1
         assert ap.status().disabled["slots"] == ["support.reply", "support.triage"], "the Freeze reaches the host; the lift does not"
 
-        rogue = FakeControlPlane(SCOPE, "apa_live_testkey")
-        rogue.root_key = plane.root_key
+        rogue = FakeControlPlane(SCOPE, "apa_live_testkey")  # its own root and signing key; its root rides as the keySet
         forged = rogue.promote([rogue.slot(tag="support.reply", text="x", version_id="ver_x")], directives=[{"kind": "disable", "scope": "agent", "issuedAt": _now()}], generation=3)
-        contents = {"createdAt": _now(), "notAfter": "2020-01-01T00:00:00Z", "manifest": forged, "keySet": plane.root, "payloads": [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in rogue.payloads.items()]}
+        contents = {"createdAt": _now(), "notAfter": "2020-01-01T00:00:00Z", "manifest": forged, "keySet": rogue.root, "payloads": [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in rogue.payloads.items()]}
         assert ap.apply_bundle(json.dumps(create_encrypted_bundle(contents, fleet.public_raw))).get("reason") == "expired"
         assert ap.status().disabled["agent"] is False, "an envelope that does not verify adds nothing"
+        assert any(e.get("event") == "refused_disables_unverified" and e.get("generation") == 3 for e in events), events
     finally:
         ap.stop()
 
@@ -102,12 +103,13 @@ def test_a_held_back_bundles_verified_disable_stands_as_on_a_sync_pass(state_dir
         ap.stop()
 
 
-def test_a_stage_that_fails_after_clearing_the_staged_slot_keeps_the_staged_freeze_at_restart(state_dir, monkeypatch):
+@pytest.mark.parametrize("persist", [False, True])
+def test_a_stage_that_fails_after_clearing_the_staged_slot_keeps_the_staged_freeze_at_restart(state_dir, monkeypatch, persist):
     plane = FakeControlPlane(SCOPE)
     fleet = generate_x25519_key_pair()
     key = DistributionKey(fleet.private_key, fleet.public_raw)
     first = bundle_of(plane, plane.promote(release(plane, 1)), fleet.public_raw)
-    ap = boot(plane, state_dir, key, first, persist_refused_disables=False)
+    ap = boot(plane, state_dir, key, first, persist_refused_disables=persist)
     try:
         staged = bundle_of(plane, plane.promote(release(plane, 2), directives=[disable("support.reply")], apply_policy="unlock_required"), fleet.public_raw)
         assert ap.apply_bundle(staged)["outcome"] == "staged"
@@ -126,10 +128,16 @@ def test_a_stage_that_fails_after_clearing_the_staged_slot_keeps_the_staged_free
     finally:
         ap.stop()
     events: list = []
-    again = boot(plane, state_dir, key, first, persist_refused_disables=False, logger=events.append)
+    again = boot(plane, state_dir, key, first, persist_refused_disables=persist, logger=events.append)
     try:
         assert again.generation == 1
         assert again.status().disabled["slots"] == ["support.reply"], events
         assert again.prompt("support.triage").render().text == "Triage v1."
     finally:
         again.stop()
+    # The slot is discarded at that start; a second restart keeps the Freeze only through the store.json record.
+    later = boot(plane, state_dir, key, first, persist_refused_disables=persist)
+    try:
+        assert later.status().disabled["slots"] == (["support.reply"] if persist else [])
+    finally:
+        later.stop()

@@ -822,12 +822,12 @@ export class AirPrompterAgent implements AgentRuntime {
       }
       const heldBackBelow = store.state.heldBackBelow;
       if (heldBackBelow !== undefined && generation <= heldBackBelow) {
-        this.takeVerifiedDisables(contents.manifest, now);
+        this.takeVerifiedDisables(contents.manifest, now, contents.keySet);
         this.log({ event: `${source}_held_back`, bundleGeneration: generation, heldBackBelow });
         return { outcome: "held_back", generation, heldBackBelow };
       }
       if (daysLeft < 0) {
-        this.takeVerifiedDisables(contents.manifest, now);
+        this.takeVerifiedDisables(contents.manifest, now, contents.keySet);
         this.log({ event: `${source}_refused`, reason: "expired", bundleGeneration: generation, notAfter: contents.notAfter });
         return { outcome: "refused", generation, reason: "expired" };
       }
@@ -1798,18 +1798,25 @@ export class AirPrompterAgent implements AgentRuntime {
     this.log({ event: "refused_disables_restored", generation, ...this.disabledNow() });
   }
 
-  /** Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable. */
-  /** AIR-2610: a manifest this host will not stage contributes its disables (never a lift) when its envelope verifies against this host's trusted root. Never throws. */
-  private takeVerifiedDisables(manifest: Manifest, now: string): void {
+  /**
+   * AIR-2610: a manifest this host will not stage contributes its disables (never a lift) when its envelope verifies
+   * against this host's trusted root, or against a newer root `keySet` that root chain-verifies. Never throws.
+   */
+  private takeVerifiedDisables(manifest: Manifest, now: string, keySet?: RootMetadata): void {
+    const generation = typeof manifest?.payload?.generation === "number" ? manifest.payload.generation : null;
     try {
-      if (this.envelopeRefusal(manifest, now, this.store?.state.generation ?? 0) === null) this.takeDisables(manifest.payload, manifest);
+      const root = keySet && verifyRootMetadata({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
+      const refusal = this.envelopeRefusal(manifest, now, this.store?.state.generation ?? 0, root);
+      if (refusal === null) this.takeDisables(manifest.payload, manifest);
+      else this.log({ event: "refused_disables_unverified", generation, reason: refusal });
     } catch (error) {
-      this.log({ event: "refused_disables_unusable", generation: typeof manifest?.payload?.generation === "number" ? manifest.payload.generation : null, reason: (error as Error).message });
+      this.log({ event: "refused_disables_unusable", generation, reason: (error as Error).message });
     }
   }
 
-  private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number): string | null {
-    for (const root of [this.trustedRoot, { ...this.trustedRoot, signed: { ...this.trustedRoot.signed, expires: "9999-12-31T23:59:59Z" } }]) {
+  /** Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable. */
+  private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number, trusted: RootMetadata = this.trustedRoot): string | null {
+    for (const root of [trusted, { ...trusted, signed: { ...trusted.signed, expires: "9999-12-31T23:59:59Z" } }]) {
       const verdict = verifyManifest({ manifest, root, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
       if (verdict.ok || verdict.directivesStand) return null;
       if (verdict.reason !== "root_expired") return verdict.reason;

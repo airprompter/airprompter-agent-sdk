@@ -76,10 +76,18 @@ def _write_file_synced(path: str, data: bytes, mode: int = 0o600) -> None:
 def _replace_file_atomically(path: str, data: bytes, before_rename: Optional[Callable[[str], None]] = None) -> None:
     """Write to a temp file, fsync, rename: the file is either the old one or the new one, never half."""
     temp = f"{path}.{os.urandom(4).hex()}.tmp"
-    _write_file_synced(temp, data)
-    if before_rename:
-        before_rename(path)
-    os.replace(temp, path)
+    try:
+        _write_file_synced(temp, data)
+        if before_rename:
+            before_rename(path)
+        os.replace(temp, path)
+    except BaseException:
+        # A write that fails (a full disk) leaves nothing behind: the old file stands.
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        raise
     fsync_dir(os.path.dirname(path))
 
 

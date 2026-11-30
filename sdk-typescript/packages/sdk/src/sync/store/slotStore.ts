@@ -156,9 +156,19 @@ function writeFileSynced(fs: FsPort, path: string, bytes: Uint8Array, mode = 0o6
 /** Write to a temp file, fsync, rename: the file is either the old one or the new one, never half. */
 function replaceFileAtomically(fs: FsPort, path: string, bytes: Uint8Array, hooks?: StoreHooks): void {
   const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSynced(fs, temp, bytes);
-  hooks?.beforeRename?.(path);
-  fs.rename(temp, path);
+  try {
+    writeFileSynced(fs, temp, bytes);
+    hooks?.beforeRename?.(path);
+    fs.rename(temp, path);
+  } catch (error) {
+    // A write that fails (a full disk) leaves nothing behind: the old file stands.
+    try {
+      fs.rm(temp, { force: true });
+    } catch {
+      // Best effort: the error that matters is the write's.
+    }
+    throw error;
+  }
   try {
     const dir = fs.open(join(path, ".."), "r");
     try {

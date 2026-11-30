@@ -249,8 +249,12 @@ host runs under is the host's, recorded in `store.json`
    under a newer generation that was never staged keeps its own disables
    beside that generation's. A staged release's directives are taken again
    at start; when its slot cannot load (a stage that failed part-way), the
-   disables of the manifest left in the slot stand if its envelope verifies.
-   A datastore rollback that discards it discards them too. A runtime may keep a refused generation's disables across a
+   slot is discarded and the disables of the manifest left in it stand as a
+   refused release's would, if its envelope verifies (kept across later
+   restarts only with the Format 3 record). A datastore rollback that
+   discards a staged release discards its directives too. A rollback does
+   not lift a held-back generation's disable: a generation above the hold
+   that drops it does. A runtime may keep a refused generation's disables across a
    restart (`store-format.md` › Format 3).
 
 Vectors: `sdk-typescript/test/policy.test.ts`, `sdk-python/tests/test_policy.py`,

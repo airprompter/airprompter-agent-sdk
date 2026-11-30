@@ -58,11 +58,13 @@ test("(a) an expired bundle's verified disable stands, and its lift does not; a 
     assert.deepEqual(ap.status().disabled.slots, ["support.reply", "support.triage"], "the Freeze reaches the host; the lift does not");
 
     // A rogue signing key under the same root: the envelope does not verify, so nothing of it stands.
-    const rogue = new FakeControlPlane(scope, "apa_live_testkey", { rootKey: plane.rootKey });
+    // A rogue root and signing key, its own root carried as the bundle's keySet: the bundle cannot vouch for itself.
+    const rogue = new FakeControlPlane(scope, "apa_live_testkey");
     const forged = rogue.promote([rogue.slot({ tag: "support.reply", text: "x", versionId: "ver_x" })], { directives: [{ kind: "disable", scope: "agent", issuedAt: new Date().toISOString() } as Directive], generation: 3 });
     const forgedOutcome = await ap.applyBundle(bundleOf(rogue, forged, keys.publicRaw, "2020-01-01T00:00:00Z"));
     assert.equal((forgedOutcome as { reason?: string }).reason, "expired");
     assert.equal(ap.status().disabled.agent, false, "an envelope that does not verify adds nothing");
+    assert.ok(events.some((event) => event.event === "refused_disables_unverified" && event.generation === 3), JSON.stringify(events));
   } finally {
     await ap.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -90,40 +92,46 @@ test("(a) a held-back bundle's verified disable stands, as on a sync pass", asyn
   }
 });
 
-test("(b) a stage that fails after clearing the staged slot does not lose the staged release's Freeze at restart", async () => {
-  const plane = new FakeControlPlane(scope);
-  const keys = fleet();
-  const first = bundleOf(plane, plane.promote(release(plane, 1)), keys.publicRaw);
-  const dir = tempDir();
-  const boot = (logger?: (event: Record<string, unknown>) => void) =>
-    AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: offline, distributionKey: keys.distributionKey, vendoredBundle: { bundle: JSON.parse(first) }, persistRefusedDisables: false, ...(logger ? { logger } : {}) });
-  const ap = await boot();
-  try {
-    // Generation 2 freezes support.reply and waits for an unlock: staged, not active.
-    const staged = bundleOf(plane, plane.promote(release(plane, 2), { directives: [disable("support.reply")], applyPolicy: "unlock_required" }), keys.publicRaw);
-    assert.equal((await ap.applyBundle(staged)).outcome, "staged");
-    assert.deepEqual(ap.status().disabled.slots, ["support.reply"]);
-    // Generation 3 arrives; the disk fails part-way through writing it into the staged slot.
-    const store = (ap as unknown as { store: { fs: { writeFile: (...args: unknown[]) => void } } }).store;
-    const writeFile = store.fs.writeFile.bind(store.fs);
-    store.fs.writeFile = (path: unknown, ...rest: unknown[]) => {
-      if (String(path).includes("payloads")) throw new Error("ENOSPC: no space left on device");
-      writeFile(path, ...rest);
-    };
-    const third = bundleOf(plane, plane.promote(release(plane, 3), { applyPolicy: "unlock_required" }), keys.publicRaw);
-    assert.equal((await ap.applyBundle(third)).outcome, "refused");
-    store.fs.writeFile = writeFile;
-  } finally {
-    await ap.stop();
-  }
-  const events: Record<string, unknown>[] = [];
-  const again = await boot((event) => void events.push(event));
-  try {
-    assert.equal(again.generation, 1);
-    assert.deepEqual(again.status().disabled.slots, ["support.reply"], `the staged Freeze survives the failed stage and the restart: ${JSON.stringify(events)}`);
-    assert.equal(again.prompt("support.triage").render({}).text, "Triage v1.");
-  } finally {
-    await again.stop();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+for (const persist of [false, true]) {
+  test(`(b) a stage that fails after clearing the staged slot does not lose the staged release's Freeze at restart (persistRefusedDisables ${persist})`, async () => {
+    const plane = new FakeControlPlane(scope);
+    const keys = fleet();
+    const first = bundleOf(plane, plane.promote(release(plane, 1)), keys.publicRaw);
+    const dir = tempDir();
+    const boot = (logger?: (event: Record<string, unknown>) => void) =>
+      AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: offline, distributionKey: keys.distributionKey, vendoredBundle: { bundle: JSON.parse(first) }, persistRefusedDisables: persist, ...(logger ? { logger } : {}) });
+    const ap = await boot();
+    try {
+      // Generation 2 freezes support.reply and waits for an unlock: staged, not active.
+      const staged = bundleOf(plane, plane.promote(release(plane, 2), { directives: [disable("support.reply")], applyPolicy: "unlock_required" }), keys.publicRaw);
+      assert.equal((await ap.applyBundle(staged)).outcome, "staged");
+      assert.deepEqual(ap.status().disabled.slots, ["support.reply"]);
+      // Generation 3 arrives; the disk fails part-way through writing it into the staged slot.
+      const store = (ap as unknown as { store: { fs: { writeFile: (...args: unknown[]) => void } } }).store;
+      const writeFile = store.fs.writeFile.bind(store.fs);
+      store.fs.writeFile = (path: unknown, ...rest: unknown[]) => {
+        if (String(path).includes("payloads")) throw new Error("ENOSPC: no space left on device");
+        writeFile(path, ...rest);
+      };
+      const third = bundleOf(plane, plane.promote(release(plane, 3), { applyPolicy: "unlock_required" }), keys.publicRaw);
+      assert.equal((await ap.applyBundle(third)).outcome, "refused");
+      store.fs.writeFile = writeFile;
+    } finally {
+      await ap.stop();
+    }
+    try {
+      const events: Record<string, unknown>[] = [];
+      const again = await boot((event) => void events.push(event));
+      assert.equal(again.generation, 1);
+      assert.deepEqual(again.status().disabled.slots, ["support.reply"], `the staged Freeze survives the failed stage and the restart: ${JSON.stringify(events)}`);
+      assert.equal(again.prompt("support.triage").render({}).text, "Triage v1.");
+      await again.stop();
+      // The slot is discarded at that start; a second restart keeps the Freeze only through the store.json record.
+      const third = await boot();
+      assert.deepEqual(third.status().disabled.slots, persist ? ["support.reply"] : [], persist ? "kept in store.json across the second restart" : "without the record, one restart only");
+      await third.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

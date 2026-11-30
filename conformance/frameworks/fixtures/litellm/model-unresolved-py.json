@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "1.111.0",
   "kind": "model",
-  "note": "modelFor declines the release's id: the slot is model_unresolved, the caller's request goes out untouched, and one error row is written against the version.",
+  "note": "instrument(litellm): modelFor declines the release's id: the slot is model_unresolved, the caller's request goes out untouched, and one error row is written against the version.",
   "release": {
     "slots": [
       {

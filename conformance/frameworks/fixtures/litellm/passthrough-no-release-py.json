@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "1.111.0",
   "kind": "passthrough",
-  "note": "With nothing verified the call passes through untouched as no_verified_release, and writes no window row.",
+  "note": "instrument(litellm): with nothing verified the call passes through untouched as no_verified_release, and writes no window row.",
   "release": null,
   "agent": {
     "clients": [

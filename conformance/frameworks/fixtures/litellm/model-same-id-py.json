@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "1.111.0",
   "kind": "model",
-  "note": "The caller names the release's own model: it stays, and the approved text goes with it.",
+  "note": "instrument(litellm): the caller names the release's own model: it stays, and the approved text goes with it.",
   "release": {
     "slots": [
       {

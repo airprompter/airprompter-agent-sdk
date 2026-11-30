@@ -141,9 +141,9 @@ def test_manifest_verify_vectors_and_cross_language_digests():
                 for arm in experiment["arms"]:
                     if not arm["overrides"]:
                         assert arm["releaseDigest"] == payload["releaseDigest"], f"{c['name']}: arm {arm['arm']} is the release"
-                    elif not any("requires" in override for override in arm["overrides"]):
+                    else:
                         # AIR-2607: an arm's digest is the release with its overrides in place, sealed by the TypeScript
-                        # generator; it must reproduce here. An override this SDK may not read is covered by the signature.
+                        # generator; it must reproduce here, an override with `requires` included (the digest projects it).
                         by_tag = {slot["tag"]: slot for slot in payload["slots"]}
                         by_tag.update({override["tag"]: override for override in arm["overrides"]})
                         assert release_digest(list(by_tag.values())) == arm["releaseDigest"], f"{c['name']}: arm {arm['arm']} digest differs across languages"
@@ -153,7 +153,7 @@ def test_manifest_verify_vectors_and_cross_language_digests():
             assert result.reason == c["expected"]["reason"], c["name"]
             assert result.directives_stand is (c["expected"].get("directivesStand") is True), f"{c['name']}: directives stand"
     assert digests_checked >= 5, "the valid cases carry JS-sealed digests this SDK must reproduce"
-    assert arms_checked >= 3, "the valid cases carry JS-sealed arm digests with overrides this SDK must reproduce"
+    assert arms_checked >= 5, "the valid cases carry JS-sealed arm digests with overrides this SDK must reproduce"
     assert len(file["digests"]) >= 3 and len(file["carriers"]) >= 4
     for c in file["digests"]:
         assert release_digest(c["slots"]) == c["releaseDigest"], c["name"]

@@ -496,6 +496,7 @@ for (const c of sp.windows) {
       ["step", stepRow, "step", spoolRowValidate],
       ["step", stepRow, "versionId", spoolRowValidate],
       ["step", stepRow, "model", spoolRowValidate],
+      ["step", stepRow, "sdk", spoolRowValidate],
     ];
     for (const [kind, row, field, validate] of cases) {
       for (const [label, value, valid] of [["a lone high surrogate", "ver\uD800x", false], ["a lone low surrogate", "\uDC00", false], ["a reversed pair", "a\uDC00\uD800", false], ["a paired surrogate", "ver_\u{1F600}", true]]) {

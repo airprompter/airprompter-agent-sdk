@@ -49,10 +49,12 @@ const instant = (text) => {
   return ms;
 };
 
-// The protocol this kit checks: `../protocol/VERSION` in the repository, `./protocol/VERSION` in the packed kit.
+// The protocol this kit checks: its own `./protocol/VERSION` in the packed kit (first, so a sibling package can never
+// answer), `../protocol/VERSION` in the repository. Neither is a packaging fault, named rather than papered over.
 const kitDir = dirname(fileURLToPath(import.meta.url));
-const versionFile = [join(kitDir, "..", "protocol", "VERSION"), join(kitDir, "protocol", "VERSION")].find((file) => existsSync(file));
-const PROTOCOL_VERSION = versionFile ? readFileSync(versionFile, "utf8").trim() : "0.0.0";
+const versionFile = [join(kitDir, "protocol", "VERSION"), join(kitDir, "..", "protocol", "VERSION")].find((file) => existsSync(file));
+if (!versionFile) throw new Error(`conformance/trust.mjs: no protocol/VERSION beside ${kitDir} or above it`);
+const PROTOCOL_VERSION = readFileSync(versionFile, "utf8").trim();
 
 /**
  * The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. It names the

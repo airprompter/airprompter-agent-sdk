@@ -93,9 +93,8 @@ Message a Model keeps **Simplify Output** off, so its output holds the
 
 ## Without an account
 
-A local registry serves the prompt, so Get Prompt and Message a Model run
-with no AirPrompter account. It takes no run reports, so Report Run fails
-with `heartbeat_failed`: deactivate it first (select it and press `D`).
+A local registry serves the prompt and takes the run report, so the whole
+workflow runs with no AirPrompter account.
 
 1. Install the `airprompter` CLI, which is not on npm:
    [Before you start](../README.md#before-you-start-the-airprompter-cli).
@@ -124,8 +123,11 @@ with `heartbeat_failed`: deactivate it first (select it and press `D`).
    | API Base URL | `http://127.0.0.1:4180` |
    | AirPrompter Deployment | Dev |
 
-3. Execute the workflow. Edit `examples/prompts/support/triage.md` and save:
-   the registry signs a new version, and the next execution runs on it.
+3. Execute the workflow. Report Run delivers to the registry, which logs one
+   line per report, such as `upload segment=… runs=1 inputTokens=… outputTokens=…`,
+   and writes its rows under `examples/prompts/.airprompter-dev/telemetry/`.
+   Edit `examples/prompts/support/triage.md` and save: the registry signs a
+   new version, and the next execution runs on it.
 
 ## How CI checks it
 

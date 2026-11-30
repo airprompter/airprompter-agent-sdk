@@ -92,12 +92,15 @@ export interface SyncPassInput {
   /**
    * T9: called with every manifest whose envelope verifies (signature, scope,
    * generation not below the stored one) BEFORE the pass decides whether to
-   * stage, hold back or ignore it — so a `disable` (Freeze) or a
-   * `request_unlock` rides a manifest the runtime would otherwise leave
-   * staged or unchanged. Never a manifest that failed the trust chain. `reduceOnly`: a manifest refused for a
-   * capability this SDK lacks, whose envelope verified: its disables apply and nothing else does.
+   * stage, hold back or ignore it, with `reduceOnly` — so a `disable` (Freeze)
+   * rides a manifest the runtime would otherwise hold back, refuse for a model
+   * or a payload, or fail to stage — and again, whole, once its release is
+   * staged: only then do its lifts and its `request_unlock` stand (AIR-2610).
+   * Never a manifest that failed the trust chain. `refused`: a manifest refused
+   * for a capability this SDK lacks, whose envelope verified: its disables apply
+   * and nothing else does, not even its apply policy.
    */
-  onDirectives?: (payload: Manifest["payload"], options?: { reduceOnly: true }) => void;
+  onDirectives?: (payload: Manifest["payload"], options?: { reduceOnly: true; refused?: true }) => void;
   /** The generation the last pass tried to complete (`strandedTried` of its output). Pass it back: one try per generation. */
   strandedTried?: number | null;
   /**
@@ -208,12 +211,14 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
     const stored = input.store.state.generation;
     const envelope = verifyManifest({ manifest, root: trustedRoot, now, scope: input.scope, storedGeneration: stored, payloads: null, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
     if (!envelope.ok) {
-      if (envelope.directivesStand) input.onDirectives?.(manifest.payload, { reduceOnly: true });
+      if (envelope.directivesStand) input.onDirectives?.(manifest.payload, { reduceOnly: true, refused: true });
       input.onRefusal?.(envelope.reason, manifest.payload.generation);
       return done({ outcome: "refused", reason: envelope.reason, generation: manifest.payload.generation });
     }
-    // The signature verified and the generation is not a rollback: its directives stand from here on.
-    input.onDirectives?.(manifest.payload);
+    // The signature verified and the generation is not a rollback: its disables stand from here on. Its lifts wait until
+    // its release is staged (AIR-2610, decided 2026-11-30): a manifest held back, refused for a model or a payload, or
+    // refused by the disk adds disables and never lifts one the staged or active release holds.
+    input.onDirectives?.(manifest.payload, { reduceOnly: true });
     // With nothing active the stored generation is one this runtime could not load: the same generation is the way back.
     if (manifest.payload.generation === stored && !reload) return done({ outcome: "unchanged" }, input.active, fetched.etag);
     const heldBackBelow = input.store.state.heldBackBelow;
@@ -252,6 +257,9 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
 
     // All-or-nothing: the current slot stays whole until the new one is complete and fsynced.
     input.store.stage({ manifest, payloads });
+    // Staged: the manifest's directives stand whole, lifts included, before the apply decision (a Freeze in a release
+    // left staged under unlock_required still stops serving).
+    input.onDirectives?.(manifest.payload);
     const decision = await input.applyPolicy(manifest);
     if (decision === "staged") return done({ outcome: "staged", generation: manifest.payload.generation }, input.active, fetched.etag);
     // The hook activated it itself: the caller's active slot already moved; nothing here to load.

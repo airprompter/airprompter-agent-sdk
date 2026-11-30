@@ -744,11 +744,13 @@ def test_a_refused_manifest_older_than_what_stands_changes_nothing(state_dir):
     plane.promote([a])
     ap = start(plane, state_dir)
     try:
-        ap._take_verified({"generation": 5, "directives": [{"kind": "disable", "scope": "slot", "tag": "support.a", "issuedAt": "2026-09-12T10:00:00Z"}]})
+        # Refused manifests (AIR-2610: a manifest taken whole is the accepted one, which a refused one never lifts).
+        ap._take_verified({"generation": 5, "directives": [{"kind": "disable", "scope": "slot", "tag": "support.a", "issuedAt": "2026-09-12T10:00:00Z"}]}, refused=True)
         before = ap.status().disabled
-        ap._take_verified({"generation": 4, "directives": [{"kind": "disable", "scope": "agent", "issuedAt": "2026-09-12T10:00:00Z"}]}, reduce_only=True)
+        assert before["slots"] == ["support.a"]
+        ap._take_verified({"generation": 4, "directives": [{"kind": "disable", "scope": "agent", "issuedAt": "2026-09-12T10:00:00Z"}]}, refused=True)
         assert ap.status().disabled == before
-        ap._take_verified({"generation": 5, "directives": "not a list"}, reduce_only=True)
+        ap._take_verified({"generation": 5, "directives": "not a list"}, refused=True)
         assert ap.status().disabled == {"agent": False, "slots": [], "arms": []}, "directives of no shape disable nothing, and replace the last"
     finally:
         ap.stop()

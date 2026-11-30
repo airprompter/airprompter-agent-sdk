@@ -185,6 +185,59 @@ test("a Freeze is honoured from a manifest the runtime leaves staged (directives
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2610: a verified manifest that is never staged adds its disables and lifts nothing (a model refusal, a payload the origin cannot serve); the next staged one lifts", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  const disable = { kind: "disable" as const, scope: "slot" as const, tag: "support.reply", issuedAt: new Date().toISOString() };
+  plane.promote([triage!, reply!], { directives: [disable] });
+  const ap = await start(plane, stateDir, { models: { "gpt-5": { provider: "openai" } } });
+  assert.deepEqual(ap.status().disabled.slots, ["support.reply"]);
+  // Generation 2 lifts the disable and disables triage, but needs a model this process cannot call: refused, never staged.
+  plane.promote([{ ...triage!, model: "claude-haiku-4-5", modelRequired: true }, reply!], { directives: [{ kind: "disable", scope: "slot", tag: "support.triage", issuedAt: new Date().toISOString() }] });
+  await ap.syncNow();
+  assert.equal(ap.status().lastRefusal, "model_unavailable");
+  assert.deepEqual(ap.status().disabled.slots.sort(), ["support.reply", "support.triage"], "its disable stands, its lift does not");
+  assert.throws(() => ap.prompt("support.reply").render({}), (e: unknown) => e instanceof RenderRefusedError && e.reason === "disabled");
+  // Generation 3 lifts both, but its new payload is missing at the origin: refused at the fetch, so still nothing lifts.
+  const changed = plane.slot({ tag: "support.reply", text: "Reply kindly to {{name}}.", variables: [{ name: "name", required: false, trust: "operator" }], model: "gpt-5" });
+  plane.payloads.delete(changed.contentHash);
+  plane.promote([triage!, changed]);
+  await ap.syncNow();
+  assert.equal(ap.status().lastRefusal, "payload_missing");
+  assert.deepEqual(ap.status().disabled.slots, ["support.reply"], "an unstaged generation replaces the last one's disables and never lifts the active release's own");
+  // Generation 4 is staged and activated: its lift lands.
+  plane.promote([triage!, reply!]);
+  await ap.syncNow();
+  assert.equal(ap.generation, 4);
+  assert.deepEqual(ap.status().disabled, { agent: false, slots: [], arms: [] });
+  await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("AIR-2610: a Freeze in a release left staged is not lifted by a newer manifest that is verified but refused; the next one staged lifts it", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  plane.promote([triage!, reply!]);
+  const ap = await start(plane, stateDir, { models: { "gpt-5": { provider: "openai" } } });
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required", directives: [{ kind: "disable", scope: "agent", issuedAt: new Date().toISOString() }] });
+  await ap.syncNow();
+  assert.equal(ap.status().applyState, "awaiting_unlock");
+  assert.equal(ap.status().disabled.agent, true, "the staged release's Freeze stands");
+  // Generation 3 says nothing about a Freeze, but this process cannot take it: the staged release's Freeze stays.
+  plane.promote([{ ...triage!, model: "claude-haiku-4-5", modelRequired: true }, reply!], { applyPolicy: "unlock_required" });
+  await ap.syncNow();
+  assert.equal(ap.status().lastRefusal, "model_unavailable");
+  assert.equal(ap.status().disabled.agent, true, "a refused manifest never lifts what a staged release says");
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required" });
+  await ap.syncNow();
+  assert.equal(ap.status().disabled.agent, false, "staged, so its lift lands");
+  assert.equal(ap.generation, 1);
+  await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
 test("the heartbeat: the protocol's body, content-free; the cadence is adopted from the answer; a refusal is reported, never thrown; a runtime without a key sends none", async () => {
   const stateDir = tempDir();
   const plane = new FakeControlPlane(scope);

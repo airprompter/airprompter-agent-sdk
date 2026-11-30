@@ -13,7 +13,9 @@ import tempfile
 import httpx
 from datetime import datetime, timezone
 
-from airprompter_agent.agent import AirPrompterAgent
+import pytest
+
+from airprompter_agent.agent import AirPrompterAgent, RenderRefusedError
 from airprompter_agent.core.bundle.apbundle import create_encrypted_bundle
 from airprompter_agent.core._util import b64url_encode
 from airprompter_agent.core.bundle.apbundle import DistributionKey
@@ -180,9 +182,9 @@ def test_compromised_store_cannot_poison_a_runtime():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def test_bundle_refused_at_stage_keeps_its_verified_directives_and_stages_nothing():
-    """AIR-2610: a bundle refused at store.stage keeps the directives of its verified manifest, as a sync pass does from
-    the verified envelope on, and stages nothing. The twin of the TypeScript test in applyBundle.test.ts."""
+def test_bundle_refused_at_stage_stages_nothing_and_lifts_nothing():
+    """AIR-2610: a bundle refused at store.stage stages nothing and lifts nothing: its disables stand, its lifts wait for a
+    stage (decided 2026-11-30). The twin of the TypeScript test in applyBundle.test.ts."""
     plane = FakeControlPlane(SCOPE)
     slot = plane.slot(tag="support.reply", text="v1", version_id="ver_1")
     plane.promote([slot], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T11:00:00Z"}])
@@ -208,9 +210,14 @@ def test_bundle_refused_at_stage_keeps_its_verified_directives_and_stages_nothin
         assert any(e.get("event") == "applied_bundle_unusable" for e in events), events
         assert ap.generation == 1
         assert (ap._store.state.get("staged"), ap._store.state["generation"]) == (None, 1)
-        # Pinned as the implementation behaves, not as protocol text (which says nothing about a lift); AIR-2610 asks the
-        # owner whether a lift should wait until its release is staged.
-        assert ap.status().disabled["slots"] == []
+        # Decided 2026-11-30 (AIR-2610): a lift lands only with a release this host staged.
+        assert ap.status().disabled["slots"] == ["support.reply"], "the refused bundle's lift did not land"
+        with pytest.raises(RenderRefusedError):
+            ap.prompt("support.reply").render()
+        # The disk recovers: the same bundle stages, and now its lift lands.
+        del ap._store.stage
+        assert ap.apply_bundle(table.newest()["bundle"])["outcome"] == "activated"
+        assert ap.status().disabled["slots"] == [], "the staged release's lift landed"
         ap.stop()
     finally:
         shutil.rmtree(d, ignore_errors=True)

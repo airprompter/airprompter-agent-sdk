@@ -601,6 +601,9 @@ class AirPrompterAgent:
         # T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
         # held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
         self._standing_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
+        # AIR-2610: the directives of the newest manifest taken whole (staged or activated): what a manifest that is only
+        # verified, or refused, adds its disables to. Never lifted by one.
+        self._accepted_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
         self._resolver_for: Optional[tuple[Any, Any, ReleaseResolver]] = None
         #: S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged.
         self._manifest_apply_policy: Optional[tuple[int, str]] = None
@@ -870,12 +873,17 @@ class AirPrompterAgent:
             if missing:
                 self._unavailable_models = list(missing)
                 self.spool.refusal(at=now, reason="model_unavailable", generation=generation, tag=None, at_ms=self._now_ms())
+                # Verified, never staged: its disables stand, its lifts do not (AIR-2610).
+                self._take_disables(contents["manifest"]["payload"])
                 self._log({"event": f"{source}_refused", "reason": "model_unavailable", "bundleGeneration": generation, "models": missing})
                 self._last_refusal = "model_unavailable"
                 return {"outcome": "refused", "generation": generation, "reason": "model_unavailable", "detail": ", ".join(missing)}
             if updating:
-                self._take_verified(contents["manifest"]["payload"])
+                # Disables before the stage, the whole set (lifts, unlock requests) only once it is staged: a disk that refuses
+                # the stage leaves the host's disables as they were, plus this manifest's (AIR-2610, decided 2026-11-30).
+                self._take_verified(contents["manifest"]["payload"], reduce_only=True)
                 store.stage(manifest=contents["manifest"], payloads=payloads)
+                self._take_directives(contents["manifest"]["payload"])
                 decision = self._apply_policy(contents["manifest"])
                 if decision == "staged":
                     self._log({"event": f"{source}_staged", "generation": generation})
@@ -1549,13 +1557,15 @@ class AirPrompterAgent:
             return None
         return list(models_option) if isinstance(models_option, (list, tuple)) else list(models_option.keys())
 
-    def _take_verified(self, payload: Mapping[str, Any], *, reduce_only: bool = False) -> None:
-        """Every manifest whose envelope verified, before the pass decides anything: the policy pin, then the directives.
-        ``reduce_only``: a manifest refused for a capability this SDK lacks, of which only the disables stand."""
-        if reduce_only:
+    def _take_verified(self, payload: Mapping[str, Any], *, reduce_only: bool = False, refused: bool = False) -> None:
+        """Every manifest whose envelope verified, before the pass decides anything: the policy pin (it only ever pins or
+        tightens, S4), then its disables (``reduce_only``); once its release is staged, the whole set (AIR-2610).
+        ``refused``: a manifest refused for a capability this SDK lacks, of which only the disables stand."""
+        if not refused:
+            self._take_apply_policy(payload)
+        if reduce_only or refused:
             self._take_disables(payload)
             return
-        self._take_apply_policy(payload)
         self._take_directives(payload)
 
     def _take_apply_policy(self, payload: Mapping[str, Any]) -> None:
@@ -1620,6 +1630,7 @@ class AirPrompterAgent:
             return
         before = self._disabled_now()
         self._standing_directives = (payload["generation"], list(payload.get("directives", [])))
+        self._accepted_directives = self._standing_directives
         after = self._disabled_now()
         if before != after:
             self._log({"event": "disabled_by_directive" if after["agent"] or after["slots"] or after.get("arms") else "disable_lifted", "generation": payload["generation"], **after})
@@ -1628,16 +1639,20 @@ class AirPrompterAgent:
             self._log({"event": "unlock_requested", "generation": payload["generation"], "requests": [{"releaseDigest": r.get("releaseDigest"), "expiresAt": r.get("expiresAt"), "requestedBy": r.get("requestedBy")} for r in requests]})
 
     def _take_disables(self, payload: Mapping[str, Any]) -> None:
-        """A manifest refused whole, whose signature, scope and generation verified: its disables stand and nothing else
-        moves, so an emergency disable reaches a host that cannot read the release. The active release's own directives
-        plus this manifest's disables: each refused manifest replaces the last, so a lift undoes what a refused generation
-        added and never what the active release says."""
+        """A manifest whose signature, scope and generation verified but whose release is not staged (yet, or ever: refused
+        for a capability this SDK lacks, a model, a payload, held back, or a disk that refused the stage): its disables
+        stand and nothing else moves, so an emergency disable reaches a host that cannot take the release. The accepted
+        release's own directives (the newest staged or active one) plus this manifest's disables: each such manifest
+        replaces the last, so a lift undoes what an unstaged generation added and never what a staged or active release
+        says (AIR-2610)."""
         with self._lock:
             standing = self._standing_directives
             if standing and standing[0] > payload["generation"]:
                 return
             before = self._disabled_now()
-            own = list(self._active.manifest["payload"].get("directives") or []) if self._active else []
+            active_own = (self._active.generation, list(self._active.manifest["payload"].get("directives") or [])) if self._active else None
+            accepted = self._accepted_directives if self._accepted_directives and (active_own is None or self._accepted_directives[0] >= active_own[0]) else active_own
+            own = list(accepted[1]) if accepted else []
             directives = payload.get("directives")
             disables = [d for d in (directives if isinstance(directives, list) else []) if isinstance(d, Mapping) and d.get("kind") == "disable"]
             seen = {json.dumps(d, sort_keys=True) for d in own}

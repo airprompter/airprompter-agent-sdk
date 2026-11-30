@@ -551,6 +551,11 @@ export class AirPrompterAgent implements AgentRuntime {
    * held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
    */
   private standingDirectives: { generation: number; directives: Directive[] } | null = null;
+  /**
+   * AIR-2610: the directives of the newest manifest taken whole (staged or activated): what a manifest that is only
+   * verified, or refused, adds its disables to. Never lifted by one.
+   */
+  private acceptedDirectives: { generation: number; directives: Directive[] } | null = null;
   private strandedTried: number | null = null;
   /**
    * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
@@ -810,14 +815,19 @@ export class AirPrompterAgent implements AgentRuntime {
       if (missing.length > 0) {
         this.unavailableModels = [...missing];
         this.spool.refusal({ at: now, reason: "model_unavailable", generation, tag: null }, this.nowMs());
+        // Verified, never staged: its disables stand, its lifts do not (AIR-2610).
+        this.takeDisables(contents.manifest.payload);
         this.log({ event: `${source}_refused`, reason: "model_unavailable", bundleGeneration: generation, models: missing });
         this.lastRefusal = "model_unavailable";
         return { outcome: "refused", generation, reason: "model_unavailable", detail: missing.join(", ") };
       }
       if (updating) {
+        // Disables before the stage, the whole set (lifts, unlock requests) only once it is staged: a disk that refuses
+        // the stage leaves the host's disables as they were, plus this manifest's (AIR-2610, decided 2026-11-30).
         this.takeApplyPolicy(contents.manifest.payload);
-        this.takeDirectives(contents.manifest.payload);
+        this.takeDisables(contents.manifest.payload);
         store.stage({ manifest: contents.manifest, payloads });
+        this.takeDirectives(contents.manifest.payload);
         const decision = await this.applyPolicy(contents.manifest);
         if (decision === "staged") {
           this.log({ event: `${source}_staged`, generation });
@@ -1420,8 +1430,10 @@ export class AirPrompterAgent implements AgentRuntime {
           this.trustedRoot = this.store?.state.root ?? this.trustedRoot;
         },
         onDirectives: (payload, options) => {
+          // A policy only ever pins or tightens (S4), so a verified manifest's policy is taken before it is staged; a
+          // capability-refused manifest carries its disables alone. Lifts wait for the stage (AIR-2610).
+          if (!options?.refused) this.takeApplyPolicy(payload);
           if (options?.reduceOnly) return this.takeDisables(payload);
-          this.takeApplyPolicy(payload);
           this.takeDirectives(payload);
         },
       });
@@ -1529,6 +1541,7 @@ export class AirPrompterAgent implements AgentRuntime {
     if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
     const before = this.disabledNow();
     this.standingDirectives = { generation: payload.generation, directives: [...payload.directives] };
+    this.acceptedDirectives = this.standingDirectives;
     const after = this.disabledNow();
     if (before.agent !== after.agent || before.slots.join(",") !== after.slots.join(",") || before.arms.join(",") !== after.arms.join(",")) this.log({ event: after.agent || after.slots.length || after.arms.length ? "disabled_by_directive" : "disable_lifted", generation: payload.generation, ...after });
     const requests = this.openUnlockRequests(payload);
@@ -1536,16 +1549,20 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * A manifest refused for a capability this SDK lacks, whose signature, scope and generation verified: its disables
-   * join what is in force and nothing else moves, so an emergency disable reaches a host that cannot read the release.
-   * Only reductions: a disable lifted there stays in force here until a manifest this SDK can read lifts it.
+   * A manifest whose signature, scope and generation verified but whose release is not staged (yet, or ever: refused
+   * for a capability this SDK lacks, a model, a payload, held back, or a disk that refused the stage): its disables
+   * join what is in force and nothing else moves, so an emergency disable reaches a host that cannot take the release.
+   * Only reductions: a disable lifted there stays in force here until a manifest this host stages lifts it (AIR-2610).
    */
   private takeDisables(payload: Manifest["payload"]): void {
     if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
     const before = this.disabledNow();
-    // The active release's own directives plus this manifest's disables: each refused manifest replaces the last, so a
-    // lift undoes what a refused generation added and never what the active release says.
-    const own = this.active?.manifest.payload.directives ?? [];
+    // The accepted release's own directives (the newest staged or active one) plus this manifest's disables: each such
+    // manifest replaces the last, so a lift undoes what an unstaged generation added and never what a staged or active
+    // release says.
+    const activeOwn = this.active ? { generation: this.active.generation, directives: this.active.manifest.payload.directives } : null;
+    const accepted = this.acceptedDirectives && (!activeOwn || this.acceptedDirectives.generation >= activeOwn.generation) ? this.acceptedDirectives : activeOwn;
+    const own = accepted?.directives ?? [];
     const disables = (Array.isArray(payload.directives) ? payload.directives : []).filter((directive) => directive?.kind === "disable");
     const seen = new Set(own.map((directive) => JSON.stringify(directive)));
     this.standingDirectives = { generation: payload.generation, directives: [...own, ...disables.filter((directive) => !seen.has(JSON.stringify(directive)))] };

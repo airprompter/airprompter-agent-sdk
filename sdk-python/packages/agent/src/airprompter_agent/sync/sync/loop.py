@@ -88,9 +88,11 @@ def sync_once(
     edge_holds: Optional[list[RolloutHold]] = None,
 ) -> SyncPassOutput:
     """``on_directives`` (T9) is called with every manifest whose envelope verifies BEFORE the pass decides whether to stage,
-    hold back or ignore it — so a ``disable`` (Freeze) or a ``request_unlock`` rides a manifest the runtime would otherwise
-    leave staged or unchanged. Never a manifest that failed the trust chain. ``reduce_only=True`` names a manifest refused
-    for a capability this SDK lacks, whose envelope verified: its disables apply and nothing else does. ``stranded_tried``
+    hold back or ignore it, with ``reduce_only=True`` — so a ``disable`` (Freeze) rides a manifest the runtime would
+    otherwise hold back, refuse for a model or a payload, or fail to stage — and again, whole, once its release is staged:
+    only then do its lifts and its ``request_unlock`` stand (AIR-2610). Never a manifest that failed the trust chain.
+    ``refused=True`` names a manifest refused for a capability this SDK lacks, whose envelope verified: its disables apply
+    and nothing else does, not even its apply policy. ``stranded_tried``
     is the generation the last pass tried to complete, from its output: pass it back, one try per generation.
     ``on_holds`` (4.2.0) is called with every read of the rollout holds this pass made: the edge pointer's ``holds`` (a 304
     re-reads ``edge_holds``, the holds of the pointer last fetched) and the manifest answer's ``x-agent-holds``, each at its
@@ -179,12 +181,14 @@ def sync_once(
         envelope = verify_manifest(manifest=manifest, root=root, now=at, scope=scope, stored_generation=stored, payloads=None, countersign_root=countersign_root, require_countersign=require_countersign)
         if not envelope.ok:
             if envelope.directives_stand and on_directives:
-                on_directives(manifest["payload"], reduce_only=True)
+                on_directives(manifest["payload"], reduce_only=True, refused=True)
             refuse(envelope.reason or "signature_invalid", generation)
             return done("refused", reason=envelope.reason, generation=generation)
-        # The signature verified and the generation is not a rollback: its directives stand from here on.
+        # The signature verified and the generation is not a rollback: its disables stand from here on. Its lifts wait until
+        # its release is staged (AIR-2610, decided 2026-11-30): a manifest held back, refused for a model or a payload, or
+        # refused by the disk adds disables and never lifts one the staged or active release holds.
         if on_directives:
-            on_directives(manifest["payload"])
+            on_directives(manifest["payload"], reduce_only=True)
         # With nothing active the stored generation is one this runtime could not load: the same generation is the way back.
         if generation == stored and not reload:
             return done("unchanged", next_etag=fetched.etag)
@@ -219,6 +223,10 @@ def sync_once(
 
         # All-or-nothing: the current slot stays whole until the new one is complete and fsynced.
         store.stage(manifest=manifest, payloads=payloads)
+        # Staged: the manifest's directives stand whole, lifts included, before the apply decision (a Freeze in a release
+        # left staged under unlock_required still stops serving).
+        if on_directives:
+            on_directives(manifest["payload"])
         decision = apply_policy(manifest)
         if decision == "staged":
             return done("staged", next_etag=fetched.etag, generation=generation)

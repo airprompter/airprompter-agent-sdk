@@ -191,6 +191,57 @@ def test_freeze_honoured_from_a_staged_manifest(state_dir):
     ap.stop()
 
 
+def test_unstaged_verified_manifest_adds_disables_and_lifts_nothing(state_dir):
+    """AIR-2610: a verified manifest that is never staged (a model refusal, a payload the origin cannot serve) adds its
+    disables and lifts nothing; the next staged one lifts. The twin of the TypeScript test in apply.test.ts."""
+    plane = FakeControlPlane(SCOPE)
+    triage, reply = slots(plane)
+    disable = {"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": iso_ms(now_ms())}
+    plane.promote([triage, reply], directives=[disable])
+    ap = start(plane, state_dir, models={"gpt-5": {"provider": "openai"}})
+    assert ap.status().disabled["slots"] == ["support.reply"]
+    plane.promote([{**triage, "model": "claude-haiku-4-5", "modelRequired": True}, reply], directives=[{"kind": "disable", "scope": "slot", "tag": "support.triage", "issuedAt": iso_ms(now_ms())}])
+    ap.sync_now()
+    assert ap.status().last_refusal == "model_unavailable"
+    assert sorted(ap.status().disabled["slots"]) == ["support.reply", "support.triage"], "its disable stands, its lift does not"
+    with pytest.raises(RenderRefusedError) as refused:
+        ap.prompt("support.reply").render()
+    assert refused.value.reason == "disabled"
+    changed = plane.slot(tag="support.reply", text="Reply kindly to {{name}}.", variables=[{"name": "name", "required": False, "trust": "operator"}], model="gpt-5")
+    del plane.payloads[changed["contentHash"]]
+    plane.promote([triage, changed])
+    ap.sync_now()
+    assert ap.status().last_refusal == "payload_missing"
+    assert ap.status().disabled["slots"] == ["support.reply"], "an unstaged generation replaces the last one's disables and never lifts the active release's own"
+    plane.promote([triage, reply])
+    ap.sync_now()
+    assert ap.generation == 4
+    assert ap.status().disabled == {"agent": False, "slots": [], "arms": []}
+    ap.stop()
+
+
+def test_staged_freeze_not_lifted_by_a_refused_newer_manifest(state_dir):
+    """AIR-2610: a Freeze in a release left staged is not lifted by a newer manifest that is verified but refused; the next
+    one staged lifts it."""
+    plane = FakeControlPlane(SCOPE)
+    triage, reply = slots(plane)
+    plane.promote([triage, reply])
+    ap = start(plane, state_dir, models={"gpt-5": {"provider": "openai"}})
+    plane.promote([triage, reply], apply_policy="unlock_required", directives=[{"kind": "disable", "scope": "agent", "issuedAt": iso_ms(now_ms())}])
+    ap.sync_now()
+    assert ap.status().apply_state == "awaiting_unlock"
+    assert ap.status().disabled["agent"] is True
+    plane.promote([{**triage, "model": "claude-haiku-4-5", "modelRequired": True}, reply], apply_policy="unlock_required")
+    ap.sync_now()
+    assert ap.status().last_refusal == "model_unavailable"
+    assert ap.status().disabled["agent"] is True, "a refused manifest never lifts what a staged release says"
+    plane.promote([triage, reply], apply_policy="unlock_required")
+    ap.sync_now()
+    assert ap.status().disabled["agent"] is False, "staged, so its lift lands"
+    assert ap.generation == 1
+    ap.stop()
+
+
 def test_heartbeat_body_cadence_refusal_and_offline(state_dir):
     plane = FakeControlPlane(SCOPE)
     triage, reply = slots(plane)

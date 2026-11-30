@@ -198,3 +198,45 @@ test("a datastore down at start: the host serves what it holds and reports unava
   );
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("requireAtBoot also refuses when disables.json cannot be read; with persistRefusedDisables a shared disable survives a restart during a double outage", async () => {
+  const { plane, datastore, pull, distributionKey } = setup();
+  plane.promote(release(plane, 1));
+  await pull();
+  promoteWithoutPayloads(plane, 2, [disable("support.reply")]);
+  await pull();
+  const path = datastoreKeys("airprompter/", key).disables;
+  const unreadable = new Proxy(datastore, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (prop === "disables") return () => Promise.reject(new Error(`access denied: ${path}`));
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const dir = tempDir();
+  try {
+    await assert.rejects(
+      AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, datastore: { store: unreadable, requireAtBoot: true } }),
+      (error: unknown) => error instanceof AgentStartError && error.code === "datastore_unavailable" && /access denied/.test(error.message),
+    );
+    // Without the opt-in the rows serve and the unread record is reported.
+    const events: Record<string, unknown>[] = [];
+    const lenient = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, datastore: { store: unreadable }, logger: (event) => void events.push(event) });
+    assert.equal(lenient.generation, 1);
+    assert.ok(events.some((event) => event.event === "datastore_disables_unreadable"));
+    await lenient.stop();
+
+    // A host that read the record keeps it in store.json; restarted while the datastore and the control plane are down, it still disables.
+    const first = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, datastore: { store: datastore }, persistRefusedDisables: true });
+    assert.ok(isDisabled(first, "support.reply"));
+    await first.stop();
+    const down = new Proxy(datastore, { get: (target, prop, receiver) => (typeof Reflect.get(target, prop, receiver) === "function" ? () => Promise.reject(new Error("connection refused")) : Reflect.get(target, prop, receiver)) });
+    const again = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, datastore: { store: down }, persistRefusedDisables: true });
+    assert.equal(again.generation, 1);
+    assert.equal(again.status().datastore!.lastOutcome, "unavailable");
+    assert.ok(isDisabled(again, "support.reply"), "the shared disable held across the restart");
+    await again.stop();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

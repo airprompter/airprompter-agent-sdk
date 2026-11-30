@@ -93,6 +93,8 @@ class DisablesRecord:
     generation: int
     manifest: dict[str, Any]
     recorded_at: str
+    #: Why the puller could not carry it (``payload_missing``, a refusal code); for operators, never read when serving.
+    reason: Optional[str] = None
 
 
 class ReleaseDatastore(Protocol):
@@ -180,16 +182,18 @@ class HydrationPlan:
 
 
 def _read_disables(datastore: ReleaseDatastore, keys: list[ReleaseKey]) -> dict[str, Any]:
-    """AIR-2632: the first disables record under ``keys``. A record that cannot be read never blocks the rows."""
+    """AIR-2632: the newest disables record under ``keys`` (the rows' own key; with no rows, the region's and the global
+    one). A record that cannot be read never blocks the rows."""
     reader = getattr(datastore, "disables", None)
     if reader is None:
         return {}
     try:
+        newest = None
         for key in keys:
             record = reader(key)
-            if record is not None:
-                return {"disables": record}
-        return {}
+            if record is not None and (newest is None or record.generation > newest.generation):
+                newest = record
+        return {"disables": newest} if newest is not None else {}
     except Exception as error:  # noqa: BLE001 — the rows still serve; the runtime's own floor holds
         return {"disables_unreadable": str(error)[:240]}
 
@@ -392,13 +396,14 @@ class KvReleaseDatastore:
         if entry is None:
             return None
         record = decode_datastore_record(entry.value, "disables")
-        return DisablesRecord(generation=record["generation"], manifest=record["manifest"], recorded_at=record["recordedAt"])
+        return DisablesRecord(generation=record["generation"], manifest=record["manifest"], recorded_at=record["recordedAt"], reason=record.get("reason"))
 
-    def put_disables(self, key: ReleaseKey, record: DisablesRecord) -> None:
+    def put_disables(self, key: ReleaseKey, record: DisablesRecord) -> bool:
         """AIR-2632: the puller's write, forward only — a record at or above ``record.generation`` already held wins, and
-        so does one a newer writer wrote in a format this one cannot read. A record that is not valid is replaced."""
+        so does one a newer writer wrote in a format this one cannot read. A record that is not valid is replaced. True when
+        this call wrote it."""
         disables_key = self._keys(key).disables
-        text = encode_datastore_record({"kind": "disables", "generation": record.generation, "manifest": record.manifest, "recordedAt": record.recorded_at})
+        text = encode_datastore_record({"kind": "disables", "generation": record.generation, "manifest": record.manifest, "recordedAt": record.recorded_at, "reason": record.reason})
         for _ in range(_MAX_CAS_ATTEMPTS):
             current = self.kv.get(disables_key)
             if current is not None:
@@ -406,12 +411,12 @@ class KvReleaseDatastore:
                     held: Optional[int] = decode_datastore_record(current.value, "disables")["generation"]
                 except DatastoreRecordError as error:
                     if error.code == "datastore_record_newer":
-                        return
+                        return False
                     held = None
                 if held is not None and held >= record.generation:
-                    return
+                    return False
             if self.kv.put(disables_key, text, **({"if_version": current.version} if current is not None else {"if_absent": True})):
-                return
+                return True
         raise RuntimeError(f"disables.json kept moving under {_MAX_CAS_ATTEMPTS} attempts to advance it to {record.generation}")
 
     def prune(self, key: ReleaseKey, keep: int) -> int:

@@ -44,7 +44,7 @@ def test_a_release_the_puller_cannot_carry_disables_fleet_wide_and_is_never_dele
     assert pull().status == "ok"
     restore = promote_without_payloads(plane, 2, [disable("support.reply")])
     refused = pull()
-    assert refused.status == "refused" and refused.disables_shared
+    assert refused.status == "refused" and refused.disables_shared is True
     assert datastore.disables(GLOBAL).generation == 2
     assert datastore.generations(GLOBAL) == [1], "no row for a release that could not be carried"
 
@@ -144,3 +144,44 @@ def test_a_datastore_down_at_start_serves_what_is_held_and_require_at_boot_refus
     with pytest.raises(AgentStartError) as refused:
         _boot(plane, key, _Down(), state_dir, require_at_boot=True)
     assert refused.value.code == "datastore_unavailable"
+
+
+class _NoDisables:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def disables(self, key):
+        raise PermissionError("access denied: disables.json")
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def test_require_at_boot_refuses_on_an_unreadable_record_and_persisted_disables_survive_a_double_outage(state_dir):
+    plane, fleet, key, datastore = _setup()
+    pull = puller(plane, datastore, fleet.public_raw)
+    plane.promote(release(plane, 1))
+    pull()
+    promote_without_payloads(plane, 2, [disable("support.reply")])
+    pull()
+    with pytest.raises(AgentStartError) as refused:
+        _boot(plane, key, _NoDisables(datastore), state_dir, require_at_boot=True)
+    assert refused.value.code == "datastore_unavailable" and "access denied" in str(refused.value)
+    events: list = []
+    lenient = _boot(plane, key, _NoDisables(datastore), state_dir, events)
+    assert lenient.generation == 1
+    assert any(e.get("event") == "datastore_disables_unreadable" for e in events)
+    lenient.stop()
+
+    def boot(store):
+        return AirPrompterAgent.start(**KW, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, datastore={"store": store}, persist_refused_disables=True)
+
+    first = boot(datastore)
+    assert is_disabled(first, "support.reply")
+    first.stop()
+    again = boot(_Down())
+    try:
+        assert again.generation == 1 and again.status().datastore["last_outcome"] == "unavailable"
+        assert is_disabled(again, "support.reply"), "the shared disable held across the restart"
+    finally:
+        again.stop()

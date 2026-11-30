@@ -82,7 +82,7 @@ class PullBundleResult:
     extra: dict[str, Any] = field(default_factory=dict)
     #: AIR-2632: for "refused", the manifest when its envelope verified (signature, scope) before the release was
     #: refused: its disables stand though it cannot be carried, so ``pull_to_datastore`` shares them as disables.json.
-    envelope_verified: Optional[dict[str, Any]] = None
+    verified_manifest: Optional[dict[str, Any]] = None
 
 
 def _age_ms(now_iso: str, then_iso: Optional[str]) -> float:
@@ -220,13 +220,13 @@ def pull_bundle(
             if data is None and content_hash in optional:
                 continue
             if data is None:
-                return PullBundleResult(status="refused", reason="payload_missing", content_hash=content_hash, edge=given, envelope_verified=manifest)
+                return PullBundleResult(status="refused", reason="payload_missing", content_hash=content_hash, edge=given, verified_manifest=manifest)
             if len(data) != byte_length:
-                return PullBundleResult(status="refused", reason="payload_length_mismatch", content_hash=content_hash, edge=given, envelope_verified=manifest)
+                return PullBundleResult(status="refused", reason="payload_length_mismatch", content_hash=content_hash, edge=given, verified_manifest=manifest)
             payloads[content_hash] = data
         verdict = verify_manifest(payloads=payloads, **carrying)
         if not verdict.ok:
-            return PullBundleResult(status="refused", reason=verdict.reason, edge=given, envelope_verified=manifest)
+            return PullBundleResult(status="refused", reason=verdict.reason, edge=given, verified_manifest=manifest)
         # The bundle is built: the manifest's ETag is the caller's to keep — with the row, never before it.
         state.manifest_etag = fetched.etag
 

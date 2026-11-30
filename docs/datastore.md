@@ -68,11 +68,14 @@ Beside the releases the datastore keeps a `latest.json` pointer (moved
 forward only), the puller's **edge state** (the pointer URL and ETags,
 [change-notification.md](change-notification.md)) — written **after** the
 release it describes, never before, so it can never hide a release that was
-not written — and one **control** per key: the rollback in force. A record
-from a newer format is refused (`datastore_record_newer`), never served.
+not written — one **control** per key: the rollback in force, and
+`disables.json`: the disables of a release the puller verified and could
+not carry (below). A record from a newer format is refused
+(`datastore_record_newer`), never served.
 
 `pruneDatastore({ datastore, key, keep })` (`prune_datastore`) deletes all
-but the newest `keep` releases, never the one a rollback names.
+but the newest `keep` releases, never the one a rollback names, and never
+`disables.json`.
 
 ## The puller
 
@@ -114,9 +117,9 @@ cannot move a host backwards. The datastore being down is `unavailable`:
 the host keeps serving what it holds, and a restart serves from its own
 store. Without `pollSeconds` the host reads the datastore again on its
 own (5 seconds, doubling to 5 minutes) until it answers. To refuse to
-start instead when the first read fails, opt in with
-`datastore: { requireAtBoot: true }` (`require_at_boot=True`): `start()`
-throws `AgentStartError` with code `datastore_unavailable`.
+start instead when the first read fails (`disables.json` included), opt
+in with `datastore: { requireAtBoot: true }` (`require_at_boot=True`):
+`start()` throws `AgentStartError` with code `datastore_unavailable`.
 
 ### A disable reaches the whole fleet
 
@@ -130,9 +133,22 @@ takes its disables only — never a lift. A host that has staged a release
 at or above that generation ignores the record. The record is never
 deleted; a later release that lifts the disable lifts it when staged.
 So a host that never saw the refused release, a fresh one with an empty
-disk included, still disables what the fleet disabled. Logged:
+disk included, still disables what the fleet disabled once it can read
+the record. The record also carries the refusal (`reason`, such as
+`payload_missing`) for your own queries. Logged:
 `datastore_disables_applied`, `datastore_disables_rejected` (did not
-verify; the release in hand keeps serving), `datastore_disables_unreadable`.
+verify; the release in hand keeps serving), `datastore_disables_unreadable`
+(read again with the backoff above), `datastore_disables_unusable`.
+
+A newer refused generation with disables replaces the record, as a newer
+refused release replaces the last one on a host (`protocol/trust-chain.md`
+rule 6); a refused generation with no disable is not written. Anyone who
+can write to the datastore can delete `disables.json`; only a host's own
+`store.json` keeps the disable then.
+
+A host keeps a shared disable across a restart while the datastore and
+the control plane are both down only with `persistRefusedDisables`
+(`persist_refused_disables`), which keeps it in `store.json`.
 
 Known gap: a fresh host with an empty disk, started while both the
 datastore and the control plane are down, has nothing that tells it

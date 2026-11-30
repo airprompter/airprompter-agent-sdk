@@ -79,7 +79,7 @@ _FIELDS = {
     "control": ("generation", "heldBackBelow", "setAt"),
     "disables": ("generation", "manifest", "recordedAt"),
 }
-_OPTIONAL = {"edge": ("holds", "holdsFetchedAt"), "control": ("reason", "setBy")}
+_OPTIONAL = {"edge": ("holds", "holdsFetchedAt"), "control": ("reason", "setBy"), "disables": ("reason",)}
 
 
 def encode_datastore_record(fields: Mapping[str, Any]) -> str:
@@ -136,9 +136,14 @@ def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] 
         if not _generation_ok(payload.get("generation")) or payload.get("generation") != record["generation"]:
             raise DatastoreRecordError("datastore_record_invalid", f"a generation {payload.get('generation')} manifest in a generation {record['generation']} disables record")
         try:
-            instant(record["recordedAt"] if isinstance(record["recordedAt"], str) else "")
+            recorded_at = record["recordedAt"] if isinstance(record["recordedAt"], str) else ""
+            if recorded_at != recorded_at.strip():
+                raise ValueError("whitespace")
+            instant(recorded_at)
         except ValueError:
             raise DatastoreRecordError("datastore_record_invalid", "the disables record's recordedAt is not a time") from None
+        if "reason" in record and (not isinstance(record["reason"], str) or len(record["reason"]) > 128):
+            raise DatastoreRecordError("datastore_record_invalid", "the disables record's reason is not a short string")
     # 4.2.0: the rollout holds the puller last read, and when: together or not at all.
     if kind == "edge" and ("holds" in record or "holdsFetchedAt" in record):
         holds = record.get("holds")

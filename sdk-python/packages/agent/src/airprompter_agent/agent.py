@@ -225,8 +225,10 @@ class DatastoreOptions:
     apply; a host that has staged a release at or above its generation ignores it. When the datastore cannot be read
     the host keeps serving the last verified release, reports ``datastore.last_outcome == "unavailable"`` and retries
     (on ``poll_seconds``, else with a backoff of its own). ``require_at_boot=True`` (opt-in) refuses to start instead
-    (``AgentStartError("datastore_unavailable")``) when the first read fails. Known gap: a fresh host with an empty
-    disk, while both the datastore and the control plane are down, has nothing that tells it about a shared disable."""
+    (``AgentStartError("datastore_unavailable")``) when the first read fails, disables.json included. A shared disable
+    survives a restart during an outage of both the datastore and the control plane only through store.json
+    (``persist_refused_disables``). Known gap: a fresh host with an empty disk, while both are down, has nothing that
+    tells it about a shared disable."""
 
     store: ReleaseDatastore
     region: Optional[str] = None
@@ -630,6 +632,8 @@ class AirPrompterAgent:
         #: AIR-2632: the retry after a datastore read failed, when no ``poll_seconds`` re-reads it anyway.
         self._datastore_retry_timer = _Timer()
         self._datastore_retry_seconds = 0.0
+        #: AIR-2632: why the last read could not read disables.json; None when it could (or there is none).
+        self._datastore_disables_unread: Optional[str] = None
         # T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
         # held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
         self._standing_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
@@ -1032,8 +1036,12 @@ class AirPrompterAgent:
         self._restore_refused_disables(now)
         if self._o.get("datastore") is not None:
             hydrated = self._take_datastore(now)
-            if hydrated["outcome"] == "unavailable" and self._o["datastore"].require_at_boot:
-                raise AgentStartError("datastore_unavailable", f"the datastore could not be read at start and datastore.require_at_boot is set: {hydrated.get('detail') or 'no detail'}")
+            unread = (hydrated.get("detail") or "no detail") if hydrated["outcome"] == "unavailable" else self._datastore_disables_unread
+            if unread is not None and self._o["datastore"].require_at_boot:
+                # The host never starts: nothing of it may keep reading the datastore or writing its store.
+                self._stopped = True
+                self._datastore_retry_timer.cancel()
+                raise AgentStartError("datastore_unavailable", f"the datastore could not be read at start and datastore.require_at_boot is set: {unread}")
         if self._o.get("vendored_bundle") is not None:
             self._take_vendored_bundle(now)
         if self._active is None and self._client is not None:
@@ -1145,8 +1153,9 @@ class AirPrompterAgent:
                 pass
 
     def _schedule_datastore_retry(self, failed: bool) -> None:
-        """AIR-2632: after a failed read, read again — 5 s, doubling to 5 min — unless ``poll_seconds`` already re-reads on
-        a timer. A read that answers resets it."""
+        """AIR-2632: after a failed read (the datastore, or its disables.json), read again — 5 s, doubling to 5 min, ±20 %
+        so a fleet that failed together does not retry together — unless ``poll_seconds`` already re-reads on a timer. A
+        read that answers resets it."""
         if not failed:
             self._datastore_retry_seconds = 0.0
             return
@@ -1157,9 +1166,10 @@ class AirPrompterAgent:
 
         def tick() -> None:
             self._datastore_retry_timer.thread = None
-            self.hydrate()
+            if not self._stopped:
+                self.hydrate()
 
-        self._datastore_retry_timer.thread = self._arm(self._datastore_retry_seconds, tick)
+        self._datastore_retry_timer.thread = self._arm(self._datastore_retry_seconds * _random.uniform(0.8, 1.2), tick)
 
     def _datastore_key(self) -> ReleaseKey:
         options: DatastoreOptions = self._o["datastore"]
@@ -1181,7 +1191,9 @@ class AirPrompterAgent:
             # row, or holds none, still disables what the fleet's puller verified.
             if plan is not None:
                 self._take_shared_disables(plan, now)
-            self._schedule_datastore_retry(outcome["outcome"] == "unavailable")
+            self._datastore_disables_unread = plan.disables_unreadable if plan is not None else None
+            # A read that could not confirm the shared disables is retried like one that could not read at all.
+            self._schedule_datastore_retry(outcome["outcome"] == "unavailable" or (plan is not None and plan.disables_unreadable is not None))
             previous = self._datastore_status or {}
             rollback = previous.get("rollback")
             if plan is not None:

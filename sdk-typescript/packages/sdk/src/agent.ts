@@ -139,8 +139,10 @@ export interface StartOptions {
    * a host that has staged a release at or above its generation ignores it. When the datastore cannot be read the
    * host keeps serving the last verified release, reports `datastore.lastOutcome: "unavailable"` and retries (on
    * `pollSeconds`, else with a backoff of its own). `requireAtBoot: true` (opt-in) refuses to start instead
-   * (`AgentStartError("datastore_unavailable")`) when the first read fails. Known gap: a fresh host with an empty disk,
-   * while both the datastore and the control plane are down, has nothing that tells it about a shared disable.
+   * (`AgentStartError("datastore_unavailable")`) when the first read fails, disables.json included. A shared disable
+   * survives a restart during an outage of both the datastore and the control plane only through store.json
+   * (`persistRefusedDisables`). Known gap: a fresh host with an empty disk, while both are down, has nothing that tells
+   * it about a shared disable.
    */
   datastore?: { store: ReleaseDatastore; region?: string | null; pollSeconds?: number; requireAtBoot?: boolean };
   /**
@@ -584,6 +586,8 @@ export class AirPrompterAgent implements AgentRuntime {
   /** AIR-2632: the retry after a datastore read failed, when no `pollSeconds` re-reads it anyway. */
   private datastoreRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private datastoreRetryMs = 0;
+  /** AIR-2632: why the last read could not read disables.json; null when it could (or there is none). */
+  private datastoreDisablesUnread: string | null = null;
   /**
    * T9: directives from the latest manifest whose envelope verified — honoured even when that manifest was left staged,
    * held back, or ignored as the generation already held. A Freeze reaches a fleet that never unlocks.
@@ -979,8 +983,13 @@ export class AirPrompterAgent implements AgentRuntime {
     this.restoreRefusedDisables(now);
     if (this.options.datastore) {
       const hydrated = await this.takeDatastore(now, verifyOptions);
-      if (hydrated.outcome === "unavailable" && this.options.datastore.requireAtBoot === true) {
-        throw new AgentStartError("datastore_unavailable", `the datastore could not be read at start and datastore.requireAtBoot is set: ${hydrated.detail ?? "no detail"}`);
+      const unread = hydrated.outcome === "unavailable" ? (hydrated.detail ?? "no detail") : this.datastoreDisablesUnread;
+      if (unread !== null && this.options.datastore.requireAtBoot === true) {
+        // The host never starts: nothing of it may keep reading the datastore or writing its store.
+        if (this.datastoreRetryTimer) clearTimeout(this.datastoreRetryTimer);
+        this.datastoreRetryTimer = null;
+        this.stopped = true;
+        throw new AgentStartError("datastore_unavailable", `the datastore could not be read at start and datastore.requireAtBoot is set: ${unread}`);
       }
     }
     if (this.options.vendoredBundle) await this.takeVendoredBundle(now, verifyOptions);
@@ -1055,7 +1064,9 @@ export class AirPrompterAgent implements AgentRuntime {
       // AIR-2632: the shared disables apply after the row is taken, whatever became of it: a host that refused the row,
       // or holds none, still disables what the fleet's puller verified.
       if (plan) this.takeSharedDisables(plan, now);
-      this.scheduleDatastoreRetry(outcome.outcome === "unavailable");
+      this.datastoreDisablesUnread = plan ? (plan.disablesUnreadable ?? null) : null;
+      // A read that could not confirm the shared disables is retried like one that could not read at all.
+      this.scheduleDatastoreRetry(outcome.outcome === "unavailable" || plan?.disablesUnreadable !== undefined);
       this.datastoreStatus = {
         region: key.region,
         lastHydrateAt: now,
@@ -1147,8 +1158,9 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * AIR-2632: after a failed read, read again — 5 s, doubling to 5 min — unless `pollSeconds` already re-reads on a
-   * timer. A read that answers resets it.
+   * AIR-2632: after a failed read (the datastore, or its disables.json), read again — 5 s, doubling to 5 min, ±20 %
+   * so a fleet that failed together does not retry together — unless `pollSeconds` already re-reads on a timer. A
+   * read that answers resets it.
    */
   private scheduleDatastoreRetry(failed: boolean): void {
     if (!failed) {
@@ -1159,8 +1171,8 @@ export class AirPrompterAgent implements AgentRuntime {
     this.datastoreRetryMs = Math.min(this.datastoreRetryMs ? this.datastoreRetryMs * 2 : 5_000, 300_000);
     this.datastoreRetryTimer = setTimeout(() => {
       this.datastoreRetryTimer = null;
-      void this.hydrate();
-    }, this.datastoreRetryMs);
+      if (!this.stopped) void this.hydrate();
+    }, Math.round(this.datastoreRetryMs * (0.8 + Math.random() * 0.4)));
     this.datastoreRetryTimer.unref?.();
   }
 

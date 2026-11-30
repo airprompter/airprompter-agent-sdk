@@ -281,7 +281,7 @@
       "text": "{\"format\":1,\"generation\":41,\"heldBackBelow\":42,\"kind\":\"control\",\"reason\":\"INC-4312: élevated refusals\",\"setAt\":\"2026-09-20T03:00:00.000Z\",\"setBy\":\"ops@example.com\"}"
     },
     {
-      "name": "the disables of a release the puller could not carry (4.6.0, proposed)",
+      "name": "the disables of a release the puller could not carry (4.6.0)",
       "fields": {
         "kind": "disables",
         "generation": 43,
@@ -311,6 +311,39 @@
         }
       },
       "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"agentId\":\"agt_1\",\"applyPolicy\":\"auto\",\"directives\":[{\"kind\":\"disable\",\"scope\":\"slot\",\"tag\":\"support.reply\"}],\"generation\":43,\"organizationId\":\"org_1\",\"protocol\":\"4.5.0\",\"target\":\"prod\"},\"signatures\":[{\"keyId\":\"ak_0123456789abcdef\",\"sig\":\"c2lnbmF0dXJlLW5vdC1yZWFs\"}]},\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}"
+    },
+    {
+      "name": "the disables of a release the puller could not carry, with the reason (4.6.0)",
+      "fields": {
+        "kind": "disables",
+        "generation": 43,
+        "recordedAt": "2026-09-20T04:00:00.000Z",
+        "manifest": {
+          "payload": {
+            "protocol": "4.5.0",
+            "organizationId": "org_1",
+            "agentId": "agt_1",
+            "target": "prod",
+            "generation": 43,
+            "applyPolicy": "auto",
+            "directives": [
+              {
+                "kind": "disable",
+                "scope": "slot",
+                "tag": "support.reply"
+              }
+            ]
+          },
+          "signatures": [
+            {
+              "keyId": "ak_0123456789abcdef",
+              "sig": "c2lnbmF0dXJlLW5vdC1yZWFs"
+            }
+          ]
+        },
+        "reason": "payload_missing"
+      },
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"agentId\":\"agt_1\",\"applyPolicy\":\"auto\",\"directives\":[{\"kind\":\"disable\",\"scope\":\"slot\",\"tag\":\"support.reply\"}],\"generation\":43,\"organizationId\":\"org_1\",\"protocol\":\"4.5.0\",\"target\":\"prod\"},\"signatures\":[{\"keyId\":\"ak_0123456789abcdef\",\"sig\":\"c2lnbmF0dXJlLW5vdC1yZWFs\"}]},\"reason\":\"payload_missing\",\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}"
     },
     {
       "name": "a rollback with neither reason nor author",
@@ -383,6 +416,24 @@
       "kind": "disables",
       "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":null,\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}",
       "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables whose manifest payload is an array",
+      "kind": "disables",
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":[43]},\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}",
+      "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables whose recordedAt is a date, not a time",
+      "kind": "disables",
+      "text": "{\"format\":1,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"generation\":43}},\"recordedAt\":\"2026-09-20\"}",
+      "code": "datastore_record_invalid"
+    },
+    {
+      "name": "disables a newer writer wrote: a writer stops rather than overwrite",
+      "kind": "disables",
+      "text": "{\"format\":2,\"generation\":43,\"kind\":\"disables\",\"manifest\":{\"payload\":{\"generation\":43}},\"recordedAt\":\"2026-09-20T04:00:00.000Z\"}",
+      "code": "datastore_record_newer"
     },
     {
       "name": "disables without recordedAt",

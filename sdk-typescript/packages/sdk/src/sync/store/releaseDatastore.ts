@@ -104,6 +104,8 @@ export interface DisablesRecord {
   generation: number;
   manifest: Manifest;
   recordedAt: string;
+  /** Why the puller could not carry it (`payload_missing`, a refusal code); for operators, never read when serving. */
+  reason?: string;
 }
 
 /**
@@ -135,8 +137,11 @@ export interface ReleaseDatastore {
    * none: its runtimes keep only their own store.json floor.
    */
   disables?(key: ReleaseKey): Promise<DisablesRecord | null>;
-  /** Optional (AIR-2632): the puller's write, forward only — a record at or above `record.generation` already held wins. */
-  putDisables?(key: ReleaseKey, record: DisablesRecord): Promise<void>;
+  /**
+   * Optional (AIR-2632): the puller's write, forward only — a record at or above `record.generation` already held wins.
+   * True when this call wrote it.
+   */
+  putDisables?(key: ReleaseKey, record: DisablesRecord): Promise<boolean>;
   /** Optional: delete all but the newest `keep` rows, never the one a rollback names. Returns how many went. */
   prune?(key: ReleaseKey, keep: number): Promise<number>;
 }
@@ -226,7 +231,7 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
     rowsFrom = "global";
     newestRow = await datastore.latest(rowsKey);
   }
-  if (!newestRow) return { row: null, newest: 0, control: null, rowsFrom: null, ...(await readDisables(datastore, key.region !== null ? [key, globalKeyOf(key)] : [key])) };
+  if (!newestRow) return { row: null, newest: 0, control: null, rowsFrom: null, ...(await readDisables(datastore, regional ? [key, globalKeyOf(key)] : [key])) };
   const edge = await datastore.edge(rowsKey).catch(() => null);
   const shared = await readDisables(datastore, [rowsKey]);
   let control: HydrationPlan["control"] = null;
@@ -244,17 +249,18 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
 }
 
 /**
- * AIR-2632: the first disables record found under `keys` (the rows' own key; with no rows, the region's then the
- * global one). A record that cannot be read never blocks the rows: it is reported, and the runtime's own floor holds.
+ * AIR-2632: the newest disables record under `keys` (the rows' own key; with no rows, the region's and the global
+ * one). A record that cannot be read never blocks the rows: it is reported, and the runtime's own floor holds.
  */
 async function readDisables(datastore: ReleaseDatastore, keys: ReleaseKey[]): Promise<Pick<HydrationPlan, "disables" | "disablesUnreadable">> {
   if (!datastore.disables) return { disables: null };
   try {
+    let newest: DisablesRecord | null = null;
     for (const key of keys) {
       const record = await datastore.disables(key);
-      if (record) return { disables: record };
+      if (record && (!newest || record.generation > newest.generation)) newest = record;
     }
-    return { disables: null };
+    return { disables: newest };
   } catch (error) {
     return { disables: null, disablesUnreadable: String((error as Error).message ?? error).slice(0, 240) };
   }
@@ -433,12 +439,12 @@ export class KvReleaseDatastore implements ReleaseDatastore {
     const entry = await this.kv.get(this.keys(key).disables);
     if (!entry) return null;
     const record = decodeDatastoreRecord(entry.value, "disables");
-    return { generation: record.generation, manifest: record.manifest as unknown as Manifest, recordedAt: record.recordedAt };
+    return { generation: record.generation, manifest: record.manifest as unknown as Manifest, recordedAt: record.recordedAt, ...(record.reason !== undefined ? { reason: record.reason } : {}) };
   }
 
-  async putDisables(key: ReleaseKey, record: DisablesRecord): Promise<void> {
+  async putDisables(key: ReleaseKey, record: DisablesRecord): Promise<boolean> {
     const disablesKey = this.keys(key).disables;
-    const text = encodeDatastoreRecord({ kind: "disables", generation: record.generation, manifest: record.manifest as unknown as Record<string, unknown>, recordedAt: record.recordedAt });
+    const text = encodeDatastoreRecord({ kind: "disables", generation: record.generation, manifest: record.manifest as unknown as Record<string, unknown>, recordedAt: record.recordedAt, ...(record.reason !== undefined ? { reason: record.reason } : {}) });
     for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
       const current = await this.kv.get(disablesKey);
       // Forward only: a record at or above this generation already holds, and so does one a newer writer wrote in a
@@ -448,12 +454,12 @@ export class KvReleaseDatastore implements ReleaseDatastore {
         try {
           held = decodeDatastoreRecord(current.value, "disables").generation;
         } catch (error) {
-          if (isDatastoreRecordError(error) && error.code === "datastore_record_newer") return;
+          if (isDatastoreRecordError(error) && error.code === "datastore_record_newer") return false;
           held = null;
         }
-        if (held !== null && held >= record.generation) return;
+        if (held !== null && held >= record.generation) return false;
       }
-      if (await this.kv.put(disablesKey, text, current ? { ifVersion: current.version } : { ifAbsent: true })) return;
+      if (await this.kv.put(disablesKey, text, current ? { ifVersion: current.version } : { ifAbsent: true })) return true;
     }
     throw new Error(`disables.json kept moving under ${MAX_CAS_ATTEMPTS} attempts to advance it to ${record.generation}`);
   }

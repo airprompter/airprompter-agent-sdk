@@ -46,7 +46,9 @@ const FIELDS = {
   control: ["generation", "heldBackBelow", "setAt"],
   disables: ["generation", "manifest", "recordedAt"],
 };
-const OPTIONAL = { edge: ["holds", "holdsFetchedAt"], control: ["reason", "setBy"] };
+const OPTIONAL = { edge: ["holds", "holdsFetchedAt"], control: ["reason", "setBy"], disables: ["reason"] };
+// RFC 3339 with a time and an offset, as both SDKs read it.
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** The canonical text of a record from its fields (`kind` and the kind's fields; `format` is added). */
 export function encodeRecord(fields) {
@@ -78,12 +80,13 @@ export function decodeRecord(text, kind, generation) {
   if (kind === "control" && !generationOk(record.heldBackBelow)) throw refuse("datastore_record_invalid", "heldBackBelow");
   if (kind === "release" && (typeof record.bundle !== "object" || record.bundle === null || typeof record.rollout !== "object" || record.rollout === null)) throw refuse("datastore_record_invalid", "bundle or rollout");
   if (kind === "release" && generation !== undefined && record.generation !== generation) throw refuse("datastore_record_invalid", `generation ${record.generation} under the key of ${generation}`);
-  // 4.6.0 (proposed): the signed manifest of a release the puller verified and could not carry, whose disables stand.
+  // 4.6.0: the signed manifest of a release the puller verified and could not carry, whose disables stand.
   if (kind === "disables") {
     const manifest = record.manifest;
     if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || !manifest.payload || typeof manifest.payload !== "object" || Array.isArray(manifest.payload)) throw refuse("datastore_record_invalid", "manifest");
     if (manifest.payload.generation !== record.generation) throw refuse("datastore_record_invalid", `a generation ${manifest.payload.generation} manifest in a generation ${record.generation} record`);
-    if (typeof record.recordedAt !== "string" || !Number.isFinite(Date.parse(record.recordedAt))) throw refuse("datastore_record_invalid", "recordedAt");
+    if (typeof record.recordedAt !== "string" || !RFC3339.test(record.recordedAt) || !Number.isFinite(Date.parse(record.recordedAt))) throw refuse("datastore_record_invalid", "recordedAt");
+    if (record.reason !== undefined && (typeof record.reason !== "string" || record.reason.length > 128)) throw refuse("datastore_record_invalid", "reason");
   }
   // 4.2.0: the rollout holds the puller last read, and when. Together or not at all.
   if (kind === "edge" && ("holds" in record || "holdsFetchedAt" in record)) {

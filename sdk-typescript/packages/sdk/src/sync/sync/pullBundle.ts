@@ -110,7 +110,7 @@ export type PullBundleResult =
        * AIR-2632: the manifest, when its envelope verified (signature, scope) before the release was refused: its
        * disables stand though it cannot be carried, so `pullToDatastore` shares them as `disables.json`.
        */
-      envelopeVerified?: Manifest;
+      verifiedManifest?: Manifest;
     }
   | { status: "unavailable"; reason: "unauthorized" | "forbidden" | "network" | `http_${number}`; detail?: string; edge: PullEdgeState };
 
@@ -210,14 +210,14 @@ export async function pullBundle(input: PullBundleInput): Promise<PullBundleResu
     for (const [hash, byteLength] of carriedPayloads(manifest.payload)) {
       const bytes = await input.client.payload(hash);
       if (!bytes && optional.has(hash)) continue;
-      if (!bytes) return { status: "refused", reason: "payload_missing", contentHash: hash, edge: given, envelopeVerified: manifest };
-      if (bytes.length !== byteLength) return { status: "refused", reason: "payload_length_mismatch", contentHash: hash, edge: given, envelopeVerified: manifest };
+      if (!bytes) return { status: "refused", reason: "payload_missing", contentHash: hash, edge: given, verifiedManifest: manifest };
+      if (bytes.length !== byteLength) return { status: "refused", reason: "payload_length_mismatch", contentHash: hash, edge: given, verifiedManifest: manifest };
       payloads.set(hash, bytes);
     }
     // No stored generation here: a puller has no host to move backwards. Anti-rollback is the store's rule, applied
     // by every runtime that opens this bundle.
     const verdict = verifyManifest({ manifest, root: trustedRoot, now, scope: input.scope, storedGeneration: 0, payloads, ...carrying });
-    if (!verdict.ok) return { status: "refused", reason: verdict.reason, edge: given, envelopeVerified: manifest };
+    if (!verdict.ok) return { status: "refused", reason: verdict.reason, edge: given, verifiedManifest: manifest };
     // The bundle is built: the manifest's ETag is the caller's to keep — with the row, never before it.
     edge.manifestEtag = fetched.etag;
 

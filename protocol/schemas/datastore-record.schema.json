@@ -138,7 +138,8 @@
           "required": ["payload"],
           "properties": { "payload": { "type": "object", "required": ["generation"] } }
         },
-        "recordedAt": { "$ref": "#/$defs/timestamp" }
+        "recordedAt": { "$ref": "#/$defs/timestamp" },
+        "reason": { "description": "Why the puller could not carry the release (a refusal code such as payload_missing); for operators, never read when serving.", "type": "string", "maxLength": 128 }
       }
     }
   },

@@ -31,7 +31,7 @@ export interface PullToDatastoreInput extends Omit<PullBundleInput, "edge" | "mi
 }
 
 export type PullToDatastoreResult =
-  | (PullBundleResult & { key: ReleaseKey; stored: boolean; /** AIR-2632: the refused release's disables went to disables.json. */ disablesShared?: true })
+  | (PullBundleResult & { key: ReleaseKey; stored: boolean; /** AIR-2632: this pull wrote the refused release's disables to disables.json. */ disablesShared?: true })
   | { status: "datastore_unavailable"; key: ReleaseKey; stage: "read" | "write"; detail: string; stored: false };
 
 export async function pullToDatastore(input: PullToDatastoreInput): Promise<PullToDatastoreResult> {
@@ -65,9 +65,9 @@ export async function pullToDatastore(input: PullToDatastoreInput): Promise<Pull
     // AIR-2632: a release whose envelope verified but which could not be carried still disables what it disables, on
     // every host, a fresh one included: its signed manifest goes to disables.json, forward only. Only a manifest with a
     // disable is written, so the record can only ever disable; a later release that lifts it lifts it when staged.
-    if (result.status === "refused" && result.envelopeVerified && datastore.putDisables && disablesOf(result.envelopeVerified).length > 0 && result.envelopeVerified.payload.generation > (held?.generation ?? 0)) {
-      await datastore.putDisables(key, { generation: result.envelopeVerified.payload.generation, manifest: result.envelopeVerified, recordedAt: input.now() });
-      return { ...result, key, stored: false, disablesShared: true };
+    if (result.status === "refused" && result.verifiedManifest && datastore.putDisables && disablesOf(result.verifiedManifest).length > 0 && result.verifiedManifest.payload.generation > (held?.generation ?? 0)) {
+      const written = await datastore.putDisables(key, { generation: result.verifiedManifest.payload.generation, manifest: result.verifiedManifest, recordedAt: input.now(), reason: result.reason });
+      return { ...result, key, stored: false, ...(written ? { disablesShared: true as const } : {}) };
     }
   } catch (error) {
     return { status: "datastore_unavailable", key, stage: "write", detail: String((error as Error).message ?? error).slice(0, 240), stored: false };

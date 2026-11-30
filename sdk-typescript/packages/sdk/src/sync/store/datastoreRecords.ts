@@ -82,7 +82,7 @@ export type DatastoreRecord =
   | { kind: "latest"; generation: number }
   | { kind: "edge"; pointerUrl: string | null; pointerEtag: string | null; manifestEtag: string | null; lastOriginAt: string | null; holds?: Array<{ experimentId: string; atStepIndex: number }>; holdsFetchedAt?: string }
   | { kind: "control"; generation: number; heldBackBelow: number; setAt: string; reason?: string; setBy?: string }
-  | { kind: "disables"; generation: number; manifest: Record<string, unknown>; recordedAt: string };
+  | { kind: "disables"; generation: number; manifest: Record<string, unknown>; recordedAt: string; reason?: string };
 
 const FIELDS: Record<DatastoreRecord["kind"], readonly string[]> = {
   release: ["generation", "releaseDigest", "createdAt", "notAfter", "bundle", "rollout"],
@@ -91,7 +91,7 @@ const FIELDS: Record<DatastoreRecord["kind"], readonly string[]> = {
   control: ["generation", "heldBackBelow", "setAt"],
   disables: ["generation", "manifest", "recordedAt"],
 };
-const OPTIONAL: Partial<Record<DatastoreRecord["kind"], readonly string[]>> = { edge: ["holds", "holdsFetchedAt"], control: ["reason", "setBy"] };
+const OPTIONAL: Partial<Record<DatastoreRecord["kind"], readonly string[]>> = { edge: ["holds", "holdsFetchedAt"], control: ["reason", "setBy"], disables: ["reason"] };
 
 /** The canonical text of a record: `format`, `kind`, the kind's fields (and its optional ones when set). */
 export function encodeDatastoreRecord(fields: DatastoreRecord): string {
@@ -128,9 +128,10 @@ export function decodeDatastoreRecord<K extends DatastoreRecord["kind"]>(text: s
   if (kind === "disables") {
     const manifest = record.manifest as Record<string, unknown> | null;
     const payload = manifest && typeof manifest === "object" && !Array.isArray(manifest) ? (manifest.payload as Record<string, unknown> | null) : null;
+    if (record.reason !== undefined && (typeof record.reason !== "string" || record.reason.length > 128)) throw new DatastoreRecordError("datastore_record_invalid", "the disables record's reason is not a short string");
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new DatastoreRecordError("datastore_record_invalid", "the disables record lacks its manifest");
     if (payload.generation !== record.generation) throw new DatastoreRecordError("datastore_record_invalid", `a generation ${String(payload.generation)} manifest in a generation ${String(record.generation)} disables record`);
-    if (typeof record.recordedAt !== "string" || !Number.isFinite(Date.parse(record.recordedAt))) throw new DatastoreRecordError("datastore_record_invalid", "the disables record's recordedAt is not a time");
+    if (!validAudienceInstant(record.recordedAt)) throw new DatastoreRecordError("datastore_record_invalid", "the disables record's recordedAt is not a time");
   }
   // 4.2.0: the rollout holds the puller last read, and when: together or not at all.
   if (kind === "edge" && ("holds" in record || "holdsFetchedAt" in record)) {

@@ -50,7 +50,7 @@ Every record names its `format` and its `kind`.
 | `latest.json` | `{ format, kind: "latest", generation }` | by the puller, after the release, `ifVersion` | only ever moves **forward**; a writer that finds a newer one stops |
 | `edge.json` | `{ format, kind: "edge", pointerUrl, pointerEtag, manifestEtag, lastOriginAt, holds?, holdsFetchedAt? }` | by the puller, **after** the release and `latest.json`, `ifVersion` | never moves back: a writer that finds a later `lastOriginAt` stops, and on the same `lastOriginAt` one that finds a later `holdsFetchedAt` stops |
 | `control.json` | `{ format, kind: "control", generation, heldBackBelow, setAt, reason?, setBy? }` | by an operator, `ifVersion` against what was read | cleared by `delete` |
-| `disables.json` | `{ format, kind: "disables", generation, manifest, recordedAt }` (4.6.0, proposed) | by the puller, `ifAbsent` or `ifVersion` | only ever moves **forward**: a writer that finds the same or a higher generation, or a format above its own, stops. Never deleted to lift |
+| `disables.json` | `{ format, kind: "disables", generation, manifest, recordedAt, reason? }` (4.6.0, proposed) | by the puller, `ifAbsent` or `ifVersion` | only ever moves **forward**: a writer that finds the same or a higher generation, or a format above its own, stops. Never deleted to lift |
 
 - `bundle` is the `.apbundle` document itself (`bundle.schema.json`) —
   ciphertext to the fleet's distribution key off the dev target. The
@@ -83,7 +83,10 @@ Every record names its `format` and its `kind`.
   `generation`. A record that does not verify is ignored and logged; the
   release in hand keeps serving. A runtime reads the record beside the rows it
   serves (the region's own, else the global one); one that cannot be read
-  never stops the rows from serving.
+  never stops the rows from serving. `reason` (optional, at most 128
+  characters) is the puller's refusal code (`payload_missing`, …), for the
+  customer's own queries; it is never read when serving. `recordedAt` is RFC
+  3339 with a time and an offset.
 - Ordering replaces transactions. A crash between writes leaves a state the
   next pull repairs: a release without its `latest.json` is found and the
   pointer advanced; the edge state is only ever written after the row it

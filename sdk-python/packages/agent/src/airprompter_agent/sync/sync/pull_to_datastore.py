@@ -33,7 +33,7 @@ class PullToDatastoreResult:
     pull: Optional[PullBundleResult] = None
     stage: Optional[str] = None
     detail: Optional[str] = None
-    #: AIR-2632: the refused release's disables went to disables.json.
+    #: AIR-2632: this pull wrote the refused release's disables to disables.json.
     disables_shared: bool = False
 
 
@@ -67,11 +67,11 @@ def pull_to_datastore(*, datastore: ReleaseDatastore, region: Optional[str] = No
         # AIR-2632: a release whose envelope verified but which could not be carried still disables what it disables, on
         # every host, a fresh one included: its signed manifest goes to disables.json, forward only. Only a manifest with
         # a disable is written, so the record can only ever disable; a later release that lifts it lifts it when staged.
-        verified = result.envelope_verified
+        verified = result.verified_manifest
         put_disables = getattr(datastore, "put_disables", None)
         if result.status == "refused" and verified is not None and put_disables is not None and _disables_of(verified) and verified["payload"]["generation"] > (held.generation if held else 0):
-            put_disables(key, DisablesRecord(generation=verified["payload"]["generation"], manifest=verified, recorded_at=pull["now"]()))
-            return PullToDatastoreResult(status=result.status, key=key, stored=False, pull=result, disables_shared=True)
+            written = put_disables(key, DisablesRecord(generation=verified["payload"]["generation"], manifest=verified, recorded_at=pull["now"](), reason=result.reason))
+            return PullToDatastoreResult(status=result.status, key=key, stored=False, pull=result, disables_shared=bool(written))
     except Exception as error:  # noqa: BLE001
         return PullToDatastoreResult(status="datastore_unavailable", key=key, stored=False, pull=result, stage="write", detail=str(error)[:240])
     return PullToDatastoreResult(status=result.status, key=key, stored=False, pull=result)

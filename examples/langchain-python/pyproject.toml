@@ -8,10 +8,10 @@ license = "BSD-3-Clause"
 requires-python = ">=3.11"
 dependencies = [
   "airprompter-agent[langchain]==1.0.0rc5",
-  "langchain==1.4.8",
-  "langchain-core==1.7.4",
-  "langchain-openai==1.7.3",
-  "langgraph==1.2.19",
+  "langchain==1.5.2",
+  "langchain-core==1.8.5",
+  "langchain-openai==1.8.5",
+  "langgraph==1.2.24",
 ]
 
 [build-system]

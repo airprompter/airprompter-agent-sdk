@@ -159,6 +159,39 @@ test("a rollback in the datastore moves every runtime down, verified and held; a
   rmSync(dirB, { recursive: true, force: true });
 });
 
+test("AIR-2610: a datastore rollback discards a staged release and its directives; the target's own disable and a newer refused row's stand", async () => {
+  const { plane, fleetKey, distributionKey, datastore } = setup();
+  const pull = puller(plane, datastore, fleetKey.publicRaw);
+  const reply = plane.slot({ tag: "support.reply", text: "Reply." });
+  const triage = plane.slot({ tag: "support.triage", text: "Triage." });
+  plane.promote([reply, triage], { directives: [{ kind: "disable", scope: "slot", tag: "support.triage", issuedAt: "2026-09-12T11:00:00Z" }] });
+  await pull();
+  plane.promote([reply, triage]);
+  await pull();
+  const dir = tempDir();
+  const ap = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: noNetwork, distributionKey, datastore: { store: datastore } });
+  try {
+    assert.equal(ap.generation, 2);
+    plane.promote([reply, triage], { applyPolicy: "unlock_required", directives: [{ kind: "disable", scope: "agent", issuedAt: "2026-09-12T11:00:00Z" }] });
+    await pull();
+    assert.equal((await ap.hydrate()).outcome, "staged");
+    plane.promote([reply, triage], { requiredCapabilities: ["future_slots"], directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: "2026-09-12T11:00:00Z" }] });
+    await pull();
+    assert.equal((await ap.hydrate()).outcome, "refused");
+    assert.equal(ap.status().disabled.agent, true, "the staged release's Freeze stands over the refused row");
+    assert.deepEqual(ap.status().disabled.slots, ["support.reply"]);
+    const rolled = await rollbackDatastore({ datastore, key: { ...scope, region: null }, toGeneration: 1, reason: "bad release" });
+    assert.equal(rolled.ok, true);
+    assert.equal((await ap.hydrate()).outcome, "rolled_back");
+    assert.equal(ap.generation, 1);
+    assert.equal(ap.status().disabled.agent, false, "the discarded staged release's Freeze goes with it, as after a restart");
+    assert.deepEqual([...ap.status().disabled.slots].sort(), ["support.reply", "support.triage"], "the target's own disable and the refused row's stand");
+  } finally {
+    await ap.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("regions: a region with rows of its own serves them; one without reads the global rows; a regional rollback binds that region only", async () => {
   const { plane, fleetKey, distributionKey, datastore } = setup();
   const globalPull = puller(plane, datastore, fleetKey.publicRaw, null);

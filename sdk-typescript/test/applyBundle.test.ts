@@ -223,6 +223,28 @@ test("AIR-2610: a bundle refused at store.stage keeps its disables and not its l
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("AIR-2610: an older bundle the host stages after a newer refused one is accepted whole: its own disable and the refused one's both stand", async () => {
+  const plane = new FakeControlPlane(scope);
+  const slot = plane.slot({ tag: "support.reply", text: "v1", versionId: "ver_1", model: "gpt-5" });
+  plane.promote([slot]);
+  const fleetKey = generateX25519KeyPair();
+  const table = new ReleaseTable();
+  const pull = puller(plane, table, fleetKey.publicRaw);
+  await pull();
+  plane.promote([{ ...slot, versionId: "ver_2" }], { directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: new Date().toISOString() }] });
+  await pull();
+  plane.promote([{ ...slot, versionId: "ver_3", model: "claude-haiku-4-5", modelRequired: true }], { directives: [{ kind: "disable", scope: "agent", issuedAt: new Date().toISOString() }] });
+  await pull();
+  const dir = tempDir();
+  const ap = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: async () => { throw new Error("offline"); }, distributionKey: { privateKey: fleetKey.privateKey, publicRaw: fleetKey.publicRaw }, models: { "gpt-5": { provider: "openai" } }, vendoredBundle: { bundle: JSON.parse(table.rows.get(1)!.bundle) } });
+  assert.equal((await ap.applyBundle(table.rows.get(3)!.bundle)).outcome, "refused", "generation 3 needs a model this host cannot call");
+  assert.equal((await ap.applyBundle(table.rows.get(2)!.bundle)).outcome, "activated");
+  assert.deepEqual(ap.status().disabled.slots, ["support.reply"], "generation 3, never staged, does not lift generation 2's disable");
+  assert.equal(ap.status().disabled.agent, true, "and generation 3's own disable still stands: the union holds");
+  await ap.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("a first release staged under unlock_required is a held generation: applyBundle of the same row is unchanged, not an activation around the unlock", async () => {
   const plane = new FakeControlPlane(scope);
   plane.promote([plane.slot({ tag: "support.reply", text: "v1", versionId: "ver_1" })], { applyPolicy: "unlock_required" });

@@ -185,6 +185,75 @@ test("a Freeze is honoured from a manifest the runtime leaves staged (directives
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2610: a staged release's Freeze stands across a restart, offline, and a refused manifest after the restart does not lift it", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  plane.promote([triage!, reply!]);
+  const first = await start(plane, stateDir, { models: { "gpt-5": { provider: "openai" } } });
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required", directives: [{ kind: "disable", scope: "agent", issuedAt: new Date().toISOString() }] });
+  await first.syncNow();
+  assert.equal(first.status().disabled.agent, true);
+  await first.stop();
+  // Offline restart: the staged release's Freeze is read from the store, before any sync.
+  const offline = await AirPrompterAgent.start({ ...scope, stateDir, root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "offline" } });
+  assert.equal(offline.status().applyState, "awaiting_unlock");
+  assert.equal(offline.status().disabled.agent, true, "the Freeze survives the restart");
+  assert.throws(() => offline.prompt("support.reply").render({}), (e: unknown) => e instanceof RenderRefusedError && e.reason === "disabled");
+  await offline.stop();
+  // Online restart, and the next manifest is refused: still frozen.
+  const online = await start(plane, stateDir, { models: { "gpt-5": { provider: "openai" } } });
+  plane.promote([{ ...triage!, model: "claude-haiku-4-5", modelRequired: true }, reply!], { applyPolicy: "unlock_required" });
+  await online.syncNow();
+  assert.equal(online.status().lastRefusal, "model_unavailable");
+  assert.equal(online.status().disabled.agent, true, "a refused manifest after a restart does not lift the staged Freeze");
+  await online.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("AIR-2610: a Freeze in a release left staged is not lifted by a newer manifest that is verified but refused; the next one staged lifts it", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  plane.promote([triage!, reply!]);
+  const ap = await start(plane, stateDir, { models: { "gpt-5": { provider: "openai" } } });
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required", directives: [{ kind: "disable", scope: "agent", issuedAt: new Date().toISOString() }] });
+  await ap.syncNow();
+  assert.equal(ap.status().applyState, "awaiting_unlock");
+  assert.equal(ap.status().disabled.agent, true, "the staged release's Freeze stands");
+  // Generation 3 says nothing about a Freeze, but this process cannot take it: the staged release's Freeze stays.
+  plane.promote([{ ...triage!, model: "claude-haiku-4-5", modelRequired: true }, reply!], { applyPolicy: "unlock_required" });
+  await ap.syncNow();
+  assert.equal(ap.status().lastRefusal, "model_unavailable");
+  assert.equal(ap.status().disabled.agent, true, "a refused manifest never lifts what a staged release says");
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required" });
+  await ap.syncNow();
+  assert.equal(ap.status().disabled.agent, false, "staged, so its lift lands");
+  assert.equal(ap.generation, 1);
+  await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("AIR-2610: a logger that throws while a staged release's directives are taken at start never discards the staged release", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const [triage, reply] = slots(plane);
+  plane.promote([triage!, reply!]);
+  const first = await start(plane, stateDir);
+  plane.promote([triage!, reply!], { applyPolicy: "unlock_required", directives: [{ kind: "disable", scope: "agent", issuedAt: new Date().toISOString() }] });
+  await first.syncNow();
+  await first.stop();
+  const throwing = await AirPrompterAgent.start({ ...scope, stateDir, root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "offline" }, logger: (event) => { if (event.event === "disabled_by_directive") throw new Error("logger down"); } });
+  assert.equal(throwing.status().disabled.agent, true, "the Freeze stands");
+  assert.equal(throwing.status().stagedGeneration, 2);
+  await throwing.stop();
+  const again = await AirPrompterAgent.start({ ...scope, stateDir, root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "offline" } });
+  assert.equal(again.status().disabled.agent, true, "the staged release is still in the store");
+  assert.deepEqual(await again.unlock(), { generation: 2 });
+  await again.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
 test("the heartbeat: the protocol's body, content-free; the cadence is adopted from the answer; a refusal is reported, never thrown; a runtime without a key sends none", async () => {
   const stateDir = tempDir();
   const plane = new FakeControlPlane(scope);

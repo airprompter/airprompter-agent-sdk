@@ -216,6 +216,31 @@ def test_bundle_refused_at_stage_keeps_its_disables_not_its_lift_and_stages_noth
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_older_bundle_staged_after_a_newer_refused_one_is_accepted_whole():
+    """AIR-2610: an older bundle the host stages after a newer refused one is accepted whole: its own disable stands."""
+    plane = FakeControlPlane(SCOPE)
+    slot = plane.slot(tag="support.reply", text="v1", version_id="ver_1", model="gpt-5")
+    plane.promote([slot])
+    fleet = generate_x25519_key_pair()
+    table = ReleaseTable()
+    pull = puller(plane, table, fleet.public_raw)
+    pull()
+    plane.promote([{**slot, "versionId": "ver_2"}], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T11:00:00Z"}])
+    pull()
+    plane.promote([{**slot, "versionId": "ver_3", "model": "claude-haiku-4-5", "modelRequired": True}], directives=[{"kind": "disable", "scope": "agent", "issuedAt": "2026-09-12T12:00:00Z"}])
+    pull()
+    d = tempfile.mkdtemp(prefix="ap-older-bundle-")
+    try:
+        ap = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=DistributionKey(fleet.private_key, fleet.public_raw), models={"gpt-5": {"provider": "openai"}}, vendored_bundle={"bundle": json.loads(table.rows[1]["bundle"])})
+        assert ap.apply_bundle(table.rows[3]["bundle"])["outcome"] == "refused"
+        assert ap.apply_bundle(table.rows[2]["bundle"])["outcome"] == "activated"
+        assert ap.status().disabled["slots"] == ["support.reply"], "generation 3, never staged, does not lift generation 2's disable"
+        assert ap.status().disabled["agent"] is True, "and generation 3's own disable still stands: the union holds"
+        ap.stop()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_staged_first_release_is_a_held_generation_for_apply_bundle():
     plane = FakeControlPlane(SCOPE)
     plane.promote([plane.slot(tag="support.reply", text="v1", version_id="ver_1")], apply_policy="unlock_required")

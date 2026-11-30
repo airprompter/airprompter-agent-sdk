@@ -86,8 +86,9 @@ Format 2 plus one required member:
 | `version` | `3` | the format |
 | `refusedDisables` | `{ manifest, recordedAt }` | the newest generation this host verified and has not activated (refused, held back, a payload missing, or staged and waiting for its unlock) whose `disable` directives stand on top of the active release. `manifest` is the manifest **as signed** (`manifest.schema.json`), never rewritten |
 
-The record exists so a restart during an outage keeps a Freeze it already
-honoured (AIR-2610). Its rules:
+The record exists so a restart during an outage keeps a Freeze a refused or
+held-back generation carried (AIR-2610); a staged slot's own directives are
+taken again at start whether or not a record exists. Its rules:
 
 - **Re-verified at start.** Before its disables apply again, the manifest's
   envelope is verified against the trusted root (signature, scope, a
@@ -98,7 +99,9 @@ honoured (AIR-2610). Its rules:
   kept disable, as they can remove the store, but cannot forge, widen or
   move one.
 - **Disables only.** Only its `disable` directives apply, on top of the
-  active release's own, as for a manifest refused for a capability. Never a
+  held release's own (the staged one above the active one, else the active
+  one), as for a manifest refused for a capability. A record at or below a
+  staged generation is superseded too. Never a
   lift: a lift waits until its release is staged (`trust-chain.md` › The
   apply policy is the customer's, rule 6).
 - **Superseded, then cleared.** An active release at or above its

@@ -114,12 +114,15 @@ jobs:
     # the pin is not on npm yet.
     name: Examples (latest framework releases, and as published)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - run: npm install -g npm@11.21.2
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: sdk-typescript
@@ -127,12 +130,15 @@ jobs:
         working-directory: cli
       - name: Each example against the newest framework releases
         run: node examples/ci/run.mjs --latest
+        env:
+          PYTHON: python
       - name: Each example as a developer copies it (its pins from npm, the newest released CLI)
         # Its own result whatever --latest found.
         if: ${{ !cancelled() }}
         run: node examples/ci/run.mjs --published
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          PYTHON: python
 
   httpx-canary:
     # httpx is the default transport behind the SDK's own `Transport` (core/http.py), in no public signature, and the

@@ -1,0 +1,25 @@
+{
+  "name": "airprompter-example-openai-agents-typescript",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An OpenAI Agents SDK support agent on an approved AirPrompter prompt: the agent governed with governAgent.",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx agent.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@airprompter/agent-sdk": "1.0.0-rc.5",
+    "@openai/agents": "0.21.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.2",
+    "tsx": "4.23.13",
+    "typescript": "5.9.3"
+  }
+}

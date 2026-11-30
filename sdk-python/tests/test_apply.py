@@ -191,6 +191,79 @@ def test_freeze_honoured_from_a_staged_manifest(state_dir):
     ap.stop()
 
 
+def test_staged_freeze_survives_restart_offline_and_a_refused_manifest_after_it(state_dir):
+    """AIR-2610: a staged release's Freeze stands across a restart, offline, and a refused manifest after the restart does
+    not lift it."""
+    plane = FakeControlPlane(SCOPE)
+    triage, reply = slots(plane)
+    plane.promote([triage, reply])
+    first = start(plane, state_dir, models={"gpt-5": {"provider": "openai"}})
+    plane.promote([triage, reply], apply_policy="unlock_required", directives=[{"kind": "disable", "scope": "agent", "issuedAt": iso_ms(now_ms())}])
+    first.sync_now()
+    assert first.status().disabled["agent"] is True
+    first.stop()
+    offline = AirPrompterAgent.start(**KW, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="offline"))
+    assert offline.status().apply_state == "awaiting_unlock"
+    assert offline.status().disabled["agent"] is True, "the Freeze survives the restart"
+    with pytest.raises(RenderRefusedError) as frozen:
+        offline.prompt("support.reply").render()
+    assert frozen.value.reason == "disabled"
+    offline.stop()
+    online = start(plane, state_dir, models={"gpt-5": {"provider": "openai"}})
+    plane.promote([{**triage, "model": "claude-haiku-4-5", "modelRequired": True}, reply], apply_policy="unlock_required")
+    online.sync_now()
+    assert online.status().last_refusal == "model_unavailable"
+    assert online.status().disabled["agent"] is True, "a refused manifest after a restart does not lift the staged Freeze"
+    online.stop()
+
+
+def test_staged_freeze_not_lifted_by_a_refused_newer_manifest(state_dir):
+    """AIR-2610: a Freeze in a release left staged is not lifted by a newer manifest that is verified but refused; the next
+    one staged lifts it."""
+    plane = FakeControlPlane(SCOPE)
+    triage, reply = slots(plane)
+    plane.promote([triage, reply])
+    ap = start(plane, state_dir, models={"gpt-5": {"provider": "openai"}})
+    plane.promote([triage, reply], apply_policy="unlock_required", directives=[{"kind": "disable", "scope": "agent", "issuedAt": iso_ms(now_ms())}])
+    ap.sync_now()
+    assert ap.status().apply_state == "awaiting_unlock"
+    assert ap.status().disabled["agent"] is True
+    plane.promote([{**triage, "model": "claude-haiku-4-5", "modelRequired": True}, reply], apply_policy="unlock_required")
+    ap.sync_now()
+    assert ap.status().last_refusal == "model_unavailable"
+    assert ap.status().disabled["agent"] is True, "a refused manifest never lifts what a staged release says"
+    plane.promote([triage, reply], apply_policy="unlock_required")
+    ap.sync_now()
+    assert ap.status().disabled["agent"] is False, "staged, so its lift lands"
+    assert ap.generation == 1
+    ap.stop()
+
+
+def test_a_raising_logger_at_start_never_discards_the_staged_release(state_dir):
+    """AIR-2610: a logger that raises while a staged release's directives are taken at start never discards the staged
+    release. The twin of the TypeScript test in apply.test.ts."""
+    plane = FakeControlPlane(SCOPE)
+    triage, reply = slots(plane)
+    plane.promote([triage, reply])
+    first = start(plane, state_dir)
+    plane.promote([triage, reply], apply_policy="unlock_required", directives=[{"kind": "disable", "scope": "agent", "issuedAt": iso_ms(now_ms())}])
+    first.sync_now()
+    first.stop()
+
+    def raising(event):
+        if event.get("event") == "disabled_by_directive":
+            raise RuntimeError("logger down")
+
+    throwing = AirPrompterAgent.start(**KW, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="offline"), logger=raising)
+    assert throwing.status().disabled["agent"] is True, "the Freeze stands"
+    assert throwing.status().staged_generation == 2
+    throwing.stop()
+    again = AirPrompterAgent.start(**KW, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="offline"))
+    assert again.status().disabled["agent"] is True, "the staged release is still in the store"
+    assert again.unlock() == {"generation": 2}
+    again.stop()
+
+
 def test_heartbeat_body_cadence_refusal_and_offline(state_dir):
     plane = FakeControlPlane(SCOPE)
     triage, reply = slots(plane)

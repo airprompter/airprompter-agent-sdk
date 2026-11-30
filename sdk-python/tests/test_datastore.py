@@ -117,6 +117,39 @@ def test_a_capability_refused_row_delivers_its_disables_and_a_later_refused_row_
         shutil.rmtree(state_dir, ignore_errors=True)
 
 
+def test_a_datastore_rollback_discards_a_staged_release_and_its_directives():
+    """AIR-2610: a datastore rollback discards a staged release and its directives; the target's own disable and a newer
+    refused row's stand. The twin of the TypeScript test in datastore.test.ts."""
+    plane, fleet, key, datastore = _setup()
+    pull = puller(plane, datastore, fleet.public_raw)
+    reply = plane.slot(tag="support.reply", text="Reply.")
+    triage = plane.slot(tag="support.triage", text="Triage.")
+    plane.promote([reply, triage], directives=[{"kind": "disable", "scope": "slot", "tag": "support.triage", "issuedAt": "2026-09-12T11:00:00Z"}])
+    pull()
+    plane.promote([reply, triage])
+    pull()
+    state_dir = tempfile.mkdtemp(prefix="ap-datastore-")
+    ap = _boot(plane, key, datastore, state_dir)
+    try:
+        assert ap.generation == 2
+        plane.promote([reply, triage], apply_policy="unlock_required", directives=[{"kind": "disable", "scope": "agent", "issuedAt": "2026-09-12T11:00:00Z"}])
+        pull()
+        assert ap.hydrate()["outcome"] == "staged"
+        plane.promote([reply, triage], required_capabilities=["future_slots"], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T11:00:00Z"}])
+        pull()
+        assert ap.hydrate()["outcome"] == "refused"
+        assert ap.status().disabled["agent"] is True, "the staged release's Freeze stands over the refused row"
+        assert ap.status().disabled["slots"] == ["support.reply"]
+        assert rollback_datastore(datastore=datastore, key=GLOBAL, to_generation=1, reason="bad release").ok
+        assert ap.hydrate()["outcome"] == "rolled_back"
+        assert ap.generation == 1
+        assert ap.status().disabled["agent"] is False, "the discarded staged release's Freeze goes with it, as after a restart"
+        assert sorted(ap.status().disabled["slots"]) == ["support.reply", "support.triage"], "the target's own disable and the refused row's stand"
+    finally:
+        ap.stop()
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
 def test_a_datastore_rollback_moves_the_fleet_down_verified_and_held_and_back():
     plane, fleet, key, datastore = _setup()
     pull = puller(plane, datastore, fleet.public_raw)

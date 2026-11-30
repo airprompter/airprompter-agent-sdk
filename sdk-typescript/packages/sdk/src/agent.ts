@@ -27,7 +27,7 @@
  */
 
 import { createHmac, randomBytes } from "node:crypto";
-import { AGENT_ID, errorNamed, nodeFs, runRefKeyFrom, servableExperiments, servablePins, servableSlots, servableVariantPins, SUPPORTED_CAPABILITIES, TARGET_SLUG } from "./core/index.js";
+import { AGENT_ID, canonicalJson, errorNamed, nodeFs, runRefKeyFrom, servableExperiments, servablePins, servableSlots, servableVariantPins, SUPPORTED_CAPABILITIES, TARGET_SLUG } from "./core/index.js";
 import type { FsPort } from "./core/index.js";
 import { realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
@@ -525,6 +525,26 @@ export function isAgentStartError(error: unknown): error is AgentStartError {
   return errorNamed<AgentStartError["code"]>(error, "AgentStartError");
 }
 
+/** AIR-2610: `base`, then each of `extra` not already in it (by canonical JSON, so key order never duplicates one). */
+function unionDirectives(base: readonly Directive[], extra: readonly Directive[]): Directive[] {
+  const keyOf = (directive: Directive): string => {
+    try {
+      return canonicalJson(directive);
+    } catch {
+      return JSON.stringify(directive);
+    }
+  };
+  const seen = new Set(base.map(keyOf));
+  const out = [...base];
+  for (const directive of extra) {
+    const key = keyOf(directive);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(directive);
+  }
+  return out;
+}
+
 export class AirPrompterAgent implements AgentRuntime {
   private active: LoadedSlot | null = null;
   private source: ReleaseSource = "store";
@@ -560,6 +580,10 @@ export class AirPrompterAgent implements AgentRuntime {
   private standingDirectives: { generation: number; directives: Directive[] } | null = null;
   /** AIR-2610: the standing directives are a staged release's own (lifts included), not an unstaged one's disables. */
   private standingStaged = false;
+  /** AIR-2610: the directives of the release taken whole last (staged or activated); kept when it is overwritten or discarded. */
+  private heldDirectives: { generation: number; directives: Directive[] } | null = null;
+  /** AIR-2610 gap 3: the disables of the newest generation never staged, so an older release activated under it keeps them. */
+  private refusedDisables: { generation: number; directives: Directive[] } | null = null;
   private strandedTried: number | null = null;
   /**
    * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
@@ -926,6 +950,21 @@ export class AirPrompterAgent implements AgentRuntime {
         store.discardStaged();
       }
     }
+    // AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
+    // `persistRefusedDisables` says: a staged Freeze survives an offline restart. Outside the load's try: a logger that
+    // throws here must never discard the staged release.
+    if (this.stagedManifest && this.stagedManifest.payload.generation > (this.active?.generation ?? 0)) {
+      try {
+        this.takeDirectives(this.stagedManifest.payload);
+      } catch (error) {
+        // Never a reason to discard the staged release; say so, as far as a logger that just threw will listen.
+        try {
+          this.log({ event: "staged_directives_unusable", generation: this.stagedManifest.payload.generation, reason: (error as Error).message });
+        } catch {
+          // The logger itself is what failed.
+        }
+      }
+    }
     this.restoreRefusedDisables(now);
     if (this.options.datastore) await this.takeDatastore(now, verifyOptions);
     if (this.options.vendoredBundle) await this.takeVendoredBundle(now, verifyOptions);
@@ -1086,6 +1125,13 @@ export class AirPrompterAgent implements AgentRuntime {
       const slot = store.activate();
       store.holdBack(heldBackBelow);
       this.active = store.load(slot, { ...verifyOptions, root: this.trustedRoot });
+      // AIR-2610: the rollback is a signed operator act that unapproves the discarded release, so its directives go with
+      // it (as they would after a restart); the target's own stand, with a newer refused generation's disables on top.
+      this.heldDirectives = null;
+      if (this.standingDirectives && this.standingDirectives.generation > this.active.generation) {
+        this.standingDirectives = { generation: this.standingDirectives.generation, directives: unionDirectives(this.active.manifest.payload.directives, this.newerDisables(this.active.generation)) };
+        this.standingStaged = false;
+      }
       this.source = "store";
       this.lastRefusal = null;
       this.spool.refusal({ at: now, reason: "forced_downgrade", generation, tag: null }, this.nowMs());
@@ -1544,14 +1590,48 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /** T9: a STAGED release's directives, a lift included (AIR-2610 a1); its disables stood from its envelope on (`takeDisables`). */
   private takeDirectives(payload: Manifest["payload"]): void {
-    if (this.standingDirectives && this.standingDirectives.generation > payload.generation) return;
+    const standing = this.standingDirectives;
+    if (standing && standing.generation > payload.generation && this.standingStaged) return;
     const before = this.disabledNow();
-    this.standingDirectives = { generation: payload.generation, directives: [...payload.directives] };
-    this.standingStaged = true;
+    if (standing && standing.generation > payload.generation) {
+      // AIR-2610 gap 3: a newer generation is standing but was never staged (refused, held back), or a newer release
+      // was held and then overwritten. This release's own directives join their disables, failing closed: nothing of it
+      // is lost, and nothing of a newer generation is lifted by an older one.
+      this.standingDirectives = { generation: standing.generation, directives: unionDirectives(payload.directives, this.newerDisables(payload.generation)) };
+    } else {
+      this.standingDirectives = { generation: payload.generation, directives: [...payload.directives] };
+      this.standingStaged = true;
+      this.heldDirectives = { generation: payload.generation, directives: [...payload.directives] };
+      this.refusedDisables = null;
+    }
     const after = this.disabledNow();
     if (before.agent !== after.agent || before.slots.join(",") !== after.slots.join(",") || before.arms.join(",") !== after.arms.join(",")) this.log({ event: after.agent || after.slots.length || after.arms.length ? "disabled_by_directive" : "disable_lifted", generation: payload.generation, ...after });
     const requests = this.openUnlockRequests(payload);
     if (requests.length) this.log({ event: "unlock_requested", generation: payload.generation, requests: requests.map((r) => ({ releaseDigest: r.releaseDigest, expiresAt: r.expiresAt, requestedBy: r.requestedBy })) });
+  }
+
+  /**
+   * AIR-2610: the disables above `generation` that no older release may lift: those of the release held last (staged,
+   * then overwritten or discarded) and those of the newest generation never staged.
+   */
+  private newerDisables(generation: number): Directive[] {
+    const held = this.heldDirectives && this.heldDirectives.generation > generation ? this.heldDirectives.directives.filter((directive) => directive?.kind === "disable") : [];
+    const refused = this.refusedDisables && this.refusedDisables.generation > generation ? this.refusedDisables.directives : [];
+    return unionDirectives(held, refused);
+  }
+
+  /**
+   * AIR-2610 gap 4: what a manifest not staged builds on. The release staged above the active one, all of it (ruling a1:
+   * its lifts landed at the stage); a release held and then overwritten or discarded, by its disables only, on top of
+   * the active release's own; else the active release's own.
+   */
+  private heldBase(): Directive[] {
+    const active = this.active?.manifest.payload.directives ?? [];
+    const activeGeneration = this.active?.generation ?? 0;
+    const held = this.heldDirectives;
+    if (!held || held.generation <= activeGeneration) return [...active];
+    if (this.stagedManifest && this.stagedManifest.payload.generation === held.generation) return [...held.directives];
+    return unionDirectives(active, held.directives.filter((directive) => directive?.kind === "disable"));
   }
 
   /**
@@ -1563,13 +1643,12 @@ export class AirPrompterAgent implements AgentRuntime {
     // The same generation already staged: every directive of it stands; its disables alone would undo its lifts.
     if (this.standingDirectives && this.standingDirectives.generation === payload.generation && this.standingStaged) return;
     const before = this.disabledNow();
-    // The active release's own directives plus this manifest's disables: each refused manifest replaces the last, so a
-    // lift undoes what a refused generation added and never what the active release says.
-    const own = this.active?.manifest.payload.directives ?? [];
+    // The held release's own directives plus this manifest's disables: each refused manifest replaces the last, so a
+    // lift undoes what a refused generation added and never what the held release says (`heldBase`).
     const disables = (Array.isArray(payload.directives) ? payload.directives : []).filter((directive) => directive?.kind === "disable");
-    const seen = new Set(own.map((directive) => JSON.stringify(directive)));
-    this.standingDirectives = { generation: payload.generation, directives: [...own, ...disables.filter((directive) => !seen.has(JSON.stringify(directive)))] };
+    this.standingDirectives = { generation: payload.generation, directives: unionDirectives(this.heldBase(), disables) };
     this.standingStaged = false;
+    this.refusedDisables = { generation: payload.generation, directives: disables };
     const after = this.disabledNow();
     if (JSON.stringify(before) !== JSON.stringify(after)) this.log({ event: "disabled_by_directive", generation: payload.generation, ...after });
     if (!options.restoring) this.keepRefusedDisables(payload, disables.length > 0 ? manifest : undefined);
@@ -1615,9 +1694,11 @@ export class AirPrompterAgent implements AgentRuntime {
       reason = "schema_invalid";
     }
     if (reason === null && this.active && generation! <= this.active.generation) reason = "superseded";
+    // A release staged at or above the kept generation supersedes it too: its own directives were taken at start.
+    if (reason === null && this.stagedManifest && generation! <= this.stagedManifest.payload.generation) reason = "superseded";
     if (reason !== null) {
       this.storeWrite(generation, () => store.clearRefusedDisables());
-      if (reason === "superseded") this.log({ event: "refused_disables_superseded", generation, activeGeneration: this.active!.generation });
+      if (reason === "superseded") this.log({ event: "refused_disables_superseded", generation, activeGeneration: this.active?.generation ?? null, stagedGeneration: this.stagedManifest?.payload.generation ?? null });
       else this.log({ event: "refused_disables_rejected", reason, generation, message: "the disables kept in store.json did not verify against the trusted root and were dropped; the release in hand keeps serving" });
       return;
     }

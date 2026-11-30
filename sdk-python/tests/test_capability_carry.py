@@ -752,7 +752,9 @@ def test_a_refused_manifest_older_than_what_stands_changes_nothing(state_dir):
         ap._take_verified({"generation": 5, "directives": "not a list"}, reduce_only=True)
         assert ap.status().disabled == before
         ap._take_verified({"generation": 6, "directives": "not a list"}, reduce_only=True)
-        assert ap.status().disabled == {"agent": False, "slots": [], "arms": []}, "directives of no shape disable nothing, and replace the last"
+        # Generation 5 was taken whole but is neither staged nor active here: its disables are held, never lifted by a
+        # newer refused manifest (AIR-2610, fail closed); directives of no shape add nothing.
+        assert ap.status().disabled == {"agent": False, "slots": ["support.a"], "arms": []}, "directives of no shape disable nothing, and lift nothing held"
     finally:
         ap.stop()
 

@@ -550,6 +550,26 @@ class _RunRecorder:
         self._agent._count_passthrough(reason)
 
 
+
+def _union_directives(base: list[Mapping[str, Any]], extra: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """AIR-2610: ``base``, then each of ``extra`` not already in it (by sorted-key JSON, as TypeScript's canonical JSON)."""
+
+    def key(directive: Any) -> str:
+        try:
+            return json.dumps(directive, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        except (TypeError, ValueError):
+            return repr(directive)
+
+    seen = {key(d) for d in base}
+    out = list(base)
+    for directive in extra:
+        k = key(directive)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(directive)
+    return out
+
 class AirPrompterAgent:
     def __init__(self, options: dict[str, Any], store: Optional[SlotStore], trusted_root: Mapping[str, Any], own_instance_id: str, placement: Mapping[str, Any], run_ref_seed: Optional[str] = None):
         self._o = options
@@ -603,6 +623,11 @@ class AirPrompterAgent:
         self._standing_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
         #: AIR-2610: the standing directives are a staged release's own (lifts included), not an unstaged one's disables.
         self._standing_staged = False
+        # AIR-2610: the directives of the release taken whole last (staged or activated); kept when it is overwritten or
+        # discarded.
+        self._held_directives: Optional[tuple[int, list[Mapping[str, Any]]]] = None
+        # AIR-2610 gap 3: the disables of the newest generation never staged, so an older release activated under it keeps them.
+        self._refused_disables: Optional[tuple[int, list[Mapping[str, Any]]]] = None
         self._resolver_for: Optional[tuple[Any, Any, ReleaseResolver]] = None
         #: S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged.
         self._manifest_apply_policy: Optional[tuple[int, str]] = None
@@ -981,6 +1006,17 @@ class AirPrompterAgent:
             except Exception as error:  # noqa: BLE001
                 self._log({"event": "staged_slot_unusable", "slot": staged, "reason": str(error)})
                 store.discard_staged()
+        # AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
+        # ``persist_refused_disables`` says: a staged Freeze survives an offline restart. Outside the load's try: a logger
+        # that raises here must never discard the staged release.
+        if self._staged_manifest is not None and self._staged_manifest["payload"]["generation"] > (self._active.generation if self._active else 0):
+            try:
+                self._take_directives(self._staged_manifest["payload"])
+            except Exception as error:  # noqa: BLE001 — never a reason to discard the staged release
+                try:
+                    self._log({"event": "staged_directives_unusable", "generation": self._staged_manifest["payload"]["generation"], "reason": str(error)})
+                except Exception:  # noqa: BLE001 — the logger itself is what failed
+                    pass
         self._restore_refused_disables(now)
         if self._o.get("datastore") is not None:
             self._take_datastore(now)
@@ -1167,6 +1203,14 @@ class AirPrompterAgent:
             with self._lock:
                 self._active = loaded
                 self._staged_manifest = None
+                # AIR-2610: the rollback is a signed operator act that unapproves the discarded release, so its directives
+                # go with it (as they would after a restart); the target's own stand, with a newer refused generation's
+                # disables on top.
+                self._held_directives = None
+                standing = self._standing_directives
+                if standing and standing[0] > loaded.generation:
+                    self._standing_directives = (standing[0], _union_directives(list(loaded.manifest["payload"].get("directives") or []), self._newer_disables(loaded.generation)))
+                    self._standing_staged = False
                 self._source = "store"
                 self._last_refusal = None
             self.spool.refusal(at=now, reason="forced_downgrade", generation=generation, tag=None, at_ms=self._now_ms())
@@ -1635,11 +1679,20 @@ class AirPrompterAgent:
 
     def _take_directives(self, payload: Mapping[str, Any]) -> None:
         """T9: a STAGED release's directives, a lift included (AIR-2610 a1); its disables stood from its envelope on (``_take_disables``)."""
-        if self._standing_directives and self._standing_directives[0] > payload["generation"]:
+        standing = self._standing_directives
+        if standing and standing[0] > payload["generation"] and self._standing_staged:
             return
         before = self._disabled_now()
-        self._standing_directives = (payload["generation"], list(payload.get("directives", [])))
-        self._standing_staged = True
+        if standing and standing[0] > payload["generation"]:
+            # AIR-2610 gap 3: a newer generation is standing but was never staged (refused, held back), or a newer release
+            # was held and then overwritten. This release's own directives join their disables, failing closed: nothing
+            # of it is lost, and nothing of a newer generation is lifted by an older one.
+            self._standing_directives = (standing[0], _union_directives(list(payload.get("directives", [])), self._newer_disables(payload["generation"])))
+        else:
+            self._standing_directives = (payload["generation"], list(payload.get("directives", [])))
+            self._standing_staged = True
+            self._held_directives = (payload["generation"], list(payload.get("directives", [])))
+            self._refused_disables = None
         after = self._disabled_now()
         if before != after:
             self._log({"event": "disabled_by_directive" if after["agent"] or after["slots"] or after.get("arms") else "disable_lifted", "generation": payload["generation"], **after})
@@ -1647,10 +1700,30 @@ class AirPrompterAgent:
         if requests:
             self._log({"event": "unlock_requested", "generation": payload["generation"], "requests": [{"releaseDigest": r.get("releaseDigest"), "expiresAt": r.get("expiresAt"), "requestedBy": r.get("requestedBy")} for r in requests]})
 
+    def _newer_disables(self, generation: int) -> list[Mapping[str, Any]]:
+        """AIR-2610: the disables above ``generation`` that no older release may lift: those of the release held last
+        (staged, then overwritten or discarded) and those of the newest generation never staged."""
+        held = [d for d in self._held_directives[1] if isinstance(d, Mapping) and d.get("kind") == "disable"] if self._held_directives and self._held_directives[0] > generation else []
+        refused = list(self._refused_disables[1]) if self._refused_disables and self._refused_disables[0] > generation else []
+        return _union_directives(held, refused)
+
+    def _held_base(self) -> list[Mapping[str, Any]]:
+        """AIR-2610 gap 4: what a manifest not staged builds on. The release staged above the active one, all of it (ruling
+        a1: its lifts landed at the stage); a release held and then overwritten or discarded, by its disables only, on top
+        of the active release's own; else the active release's own."""
+        active = list(self._active.manifest["payload"].get("directives") or []) if self._active else []
+        active_generation = self._active.generation if self._active else 0
+        held = self._held_directives
+        if not held or held[0] <= active_generation:
+            return active
+        if self._staged_manifest is not None and self._staged_manifest["payload"]["generation"] == held[0]:
+            return list(held[1])
+        return _union_directives(active, [d for d in held[1] if isinstance(d, Mapping) and d.get("kind") == "disable"])
+
     def _take_disables(self, payload: Mapping[str, Any], manifest: Optional[Mapping[str, Any]] = None, *, restoring: bool = False) -> None:
         """A verified manifest this host has not staged (refused, held back, a payload missing, or about to be staged): its
-        disables stand and nothing else moves; its lifts wait for the stage (AIR-2610, owner ruling a1). The active
-        release's own directives plus this manifest's disables: each such manifest replaces the last."""
+        disables stand and nothing else moves; its lifts wait for the stage (AIR-2610, owner ruling a1). The held
+        release's own directives (``_held_base``) plus this manifest's disables: each such manifest replaces the last."""
         with self._lock:
             standing = self._standing_directives
             if standing and standing[0] > payload["generation"]:
@@ -1659,12 +1732,11 @@ class AirPrompterAgent:
             if standing and standing[0] == payload["generation"] and self._standing_staged:
                 return
             before = self._disabled_now()
-            own = list(self._active.manifest["payload"].get("directives") or []) if self._active else []
             directives = payload.get("directives")
             disables = [d for d in (directives if isinstance(directives, list) else []) if isinstance(d, Mapping) and d.get("kind") == "disable"]
-            seen = {json.dumps(d, sort_keys=True) for d in own}
-            self._standing_directives = (payload["generation"], [*own, *[d for d in disables if json.dumps(d, sort_keys=True) not in seen]])
+            self._standing_directives = (payload["generation"], _union_directives(self._held_base(), disables))
             self._standing_staged = False
+            self._refused_disables = (payload["generation"], disables)
             after = self._disabled_now()
         if before != after:
             self._log({"event": "disabled_by_directive", "generation": payload["generation"], **after})
@@ -1727,10 +1799,13 @@ class AirPrompterAgent:
             reason = "schema_invalid"
         if reason is None and self._active is not None and generation <= self._active.generation:
             reason = "superseded"
+        # A release staged at or above the kept generation supersedes it too: its own directives were taken at start.
+        if reason is None and self._staged_manifest is not None and generation <= self._staged_manifest["payload"]["generation"]:
+            reason = "superseded"
         if reason is not None:
             self._store_write(generation, store.clear_refused_disables)
             if reason == "superseded":
-                self._log({"event": "refused_disables_superseded", "generation": generation, "activeGeneration": self._active.generation})
+                self._log({"event": "refused_disables_superseded", "generation": generation, "activeGeneration": self._active.generation if self._active else None, "stagedGeneration": self._staged_manifest["payload"]["generation"] if self._staged_manifest is not None else None})
             else:
                 self._log({"event": "refused_disables_rejected", "reason": reason, "generation": generation, "message": "the disables kept in store.json did not verify against the trusted root and were dropped; the release in hand keeps serving"})
             return

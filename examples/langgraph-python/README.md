@@ -19,7 +19,7 @@ several model nodes, `slots` maps node names to slots.
 `langchain` is pinned because the release's model is built with its
 `init_chat_model` when it differs from yours, as it does here.
 
-You need **Python 3.10 or later** and an OpenAI API key. You do not need an
+You need **Python 3.11 or later** and an OpenAI API key. You do not need an
 AirPrompter account: the prompt comes from a local registry.
 
 ## Run it

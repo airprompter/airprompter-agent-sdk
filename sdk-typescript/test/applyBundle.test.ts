@@ -191,6 +191,39 @@ test("a compromised store cannot poison a runtime: a forged bundle is refused be
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("AIR-2610: a bundle refused at store.stage keeps the directives of its verified manifest, as a sync pass does from the verified envelope on, and stages nothing", async () => {
+  const plane = new FakeControlPlane(scope);
+  const slot = plane.slot({ tag: "support.reply", text: "v1", versionId: "ver_1" });
+  plane.promote([slot], { directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: "2026-09-12T11:00:00Z" }] });
+  const fleetKey = generateX25519KeyPair();
+  const distributionKey = { privateKey: fleetKey.privateKey, publicRaw: fleetKey.publicRaw };
+  const table = new ReleaseTable();
+  const pull = puller(plane, table, fleetKey.publicRaw);
+  await pull();
+  const dir = tempDir();
+  const events: Record<string, unknown>[] = [];
+  const ap = await AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: async () => { throw new Error("offline"); }, distributionKey, logger: (e) => void events.push(e), vendoredBundle: { bundle: JSON.parse(table.newest()!.bundle) } });
+  assert.deepEqual(ap.status().disabled.slots, ["support.reply"]);
+
+  // Generation 2 lifts the disable; the host's disk refuses the stage.
+  plane.promote([{ ...slot, versionId: "ver_2" }], { directives: [] });
+  await pull();
+  const store = (ap as unknown as { store: { stage: (...args: unknown[]) => unknown; state: { staged: string | null; generation: number } } }).store;
+  store.stage = () => { throw new Error("ENOSPC: no space left on device"); };
+  const outcome = await ap.applyBundle(table.newest()!.bundle);
+  assert.equal(outcome.outcome, "refused");
+  assert.equal((outcome as { reason: string }).reason, "unusable");
+  assert.ok(events.some((e) => e.event === "applied_bundle_unusable"), JSON.stringify(events));
+  assert.equal(ap.generation, 1, "still serving generation 1");
+  assert.deepEqual({ staged: store.state.staged, generation: store.state.generation }, { staged: null, generation: 1 }, "nothing staged, nothing advanced");
+  // Pinned as the implementation behaves today, not as protocol text: the protocol says a disable is honoured before the
+  // apply decision and says nothing about a lift; `takeDirectives` replaces the standing directives on every verified
+  // manifest. AIR-2610 asks the owner whether a lift should wait until its release is staged (this and the sync pass).
+  assert.deepEqual(ap.status().disabled.slots, []);
+  await ap.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("a first release staged under unlock_required is a held generation: applyBundle of the same row is unchanged, not an activation around the unlock", async () => {
   const plane = new FakeControlPlane(scope);
   plane.promote([plane.slot({ tag: "support.reply", text: "v1", versionId: "ver_1" })], { applyPolicy: "unlock_required" });

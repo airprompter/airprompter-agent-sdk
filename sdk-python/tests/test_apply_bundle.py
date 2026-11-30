@@ -180,6 +180,42 @@ def test_compromised_store_cannot_poison_a_runtime():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_bundle_refused_at_stage_keeps_its_verified_directives_and_stages_nothing():
+    """AIR-2610: a bundle refused at store.stage keeps the directives of its verified manifest, as a sync pass does from
+    the verified envelope on, and stages nothing. The twin of the TypeScript test in applyBundle.test.ts."""
+    plane = FakeControlPlane(SCOPE)
+    slot = plane.slot(tag="support.reply", text="v1", version_id="ver_1")
+    plane.promote([slot], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T11:00:00Z"}])
+    fleet = generate_x25519_key_pair()
+    key = DistributionKey(fleet.private_key, fleet.public_raw)
+    table = ReleaseTable()
+    pull = puller(plane, table, fleet.public_raw)
+    pull()
+    d = tempfile.mkdtemp(prefix="ap-stage-refused-")
+    try:
+        events: list[dict] = []
+        ap = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])}, logger=events.append)
+        assert ap.status().disabled["slots"] == ["support.reply"]
+        plane.promote([{**slot, "versionId": "ver_2"}], directives=[])
+        pull()
+
+        def refuse(**_kwargs):
+            raise OSError("ENOSPC: no space left on device")
+
+        ap._store.stage = refuse
+        outcome = ap.apply_bundle(table.newest()["bundle"])
+        assert outcome["outcome"] == "refused" and outcome["reason"] == "unusable"
+        assert any(e.get("event") == "applied_bundle_unusable" for e in events), events
+        assert ap.generation == 1
+        assert (ap._store.state.get("staged"), ap._store.state["generation"]) == (None, 1)
+        # Pinned as the implementation behaves, not as protocol text (which says nothing about a lift); AIR-2610 asks the
+        # owner whether a lift should wait until its release is staged.
+        assert ap.status().disabled["slots"] == []
+        ap.stop()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_staged_first_release_is_a_held_generation_for_apply_bundle():
     plane = FakeControlPlane(SCOPE)
     plane.promote([plane.slot(tag="support.reply", text="v1", version_id="ver_1")], apply_policy="unlock_required")

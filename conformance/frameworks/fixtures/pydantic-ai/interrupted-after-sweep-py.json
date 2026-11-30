@@ -1,0 +1,113 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "interrupted",
+  "note": "The same pause, continued after the idle sweep ended the parked run as interrupted: the continuing run opens one new run with the same run id on the same version, and counts once. Its approved tool runs before its first model call, and still counts: the tool hook places the slot first.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "tools": [
+      {
+        "name": "refund",
+        "approve": true
+      }
+    ],
+    "mode": "deferred",
+    "resume": {
+      "advanceMs": 1800000
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "refund"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Refund sent.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      },
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "runIdStable": true,
+      "count": 2
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "status": "interrupted"
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        },
+        "status": "ok"
+      }
+    ]
+  }
+}

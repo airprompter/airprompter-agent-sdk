@@ -1,0 +1,53 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "passthrough",
+  "note": "No verified release: the caller's instructions and model run, byte for byte as Pydantic AI alone sends them, and nothing is written but the counter.",
+  "release": null,
+  "agent": {
+    "slots": "support.reply",
+    "baseline": true
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "passthrough",
+        "reason": "no_verified_release"
+      }
+    ],
+    "calls": [
+      {
+        "untouched": true,
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [],
+    "runCounters": {
+      "passthrough": {
+        "no_verified_release": 1
+      }
+    }
+  }
+}

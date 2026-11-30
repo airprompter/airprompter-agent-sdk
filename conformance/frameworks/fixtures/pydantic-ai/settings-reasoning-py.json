@@ -1,0 +1,93 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "settings",
+  "note": "On gpt-5, which reasons by default, the sealed reasoning effort reaches the wire and OpenAIChatModel drops the sealed temperature: the dropped setting is logged as left off, once, with reason thinking (AIR-2567), and the call goes out.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "inference": {
+          "temperatureMilli": 200,
+          "reasoningEffort": "low"
+        }
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply"
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "settings": {
+          "reasoning_effort": "low"
+        }
+      }
+    ],
+    "events": {
+      "adapter_inference_unsupported": {
+        "count": 1,
+        "fields": {
+          "adapter": "pydantic-ai",
+          "slot": "support.reply",
+          "model": "gpt-5",
+          "settings": [
+            {
+              "setting": "temperatureMilli",
+              "reason": "thinking"
+            }
+          ]
+        }
+      }
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "status": "ok"
+      }
+    ]
+  }
+}

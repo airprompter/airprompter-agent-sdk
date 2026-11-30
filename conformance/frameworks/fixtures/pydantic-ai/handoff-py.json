@@ -1,0 +1,153 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "handoff",
+  "note": "A triage agent hands the ticket to a reply agent it runs from a tool, both with the one capability and a slot map: the nested agent joins the run, so one reference with two entries and two run rows whose agentRun sums to 1; a thumbs up on the final reference reaches both and raises no count (AIR-2318).",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage the ticket into billing or technical.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "triage": "support.triage",
+      "reply": "support.reply"
+    },
+    "name": "triage",
+    "tools": [
+      {
+        "name": "ask_reply",
+        "agent": "reply"
+      }
+    ],
+    "agents": {
+      "reply": {
+        "name": "reply"
+      }
+    },
+    "feedback": {
+      "thumbs": "up"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "ask_reply"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Refund on its way.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Sent.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_t",
+        "arm": "none"
+      },
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 2,
+      "runIdStable": true,
+      "count": 1
+    },
+    "results": {
+      "feedback": true
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_t",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        },
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          }
+        }
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 0,
+        "modelCalls": 1,
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          }
+        }
+      }
+    ]
+  }
+}

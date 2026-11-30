@@ -1,0 +1,95 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "settings",
+  "note": "The release's sealed inference reaches the wire in OpenAI's own key names, exactly, over the caller's own temperature (a non-reasoning model, which takes sampling settings); the override is logged once.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-4.1",
+        "inference": {
+          "temperatureMilli": 200,
+          "maxOutputTokens": 800,
+          "topPBps": 9000,
+          "stopSequences": [
+            "END"
+          ]
+        }
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "model": "gpt-4.1",
+    "modelSettings": {
+      "temperature": 1
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-4.1",
+        "settings": {
+          "temperature": 0.2,
+          "top_p": 0.9,
+          "max_completion_tokens": 800,
+          "stop": [
+            "END"
+          ]
+        }
+      }
+    ],
+    "events": {
+      "adapter_inference_overridden": {
+        "count": 1,
+        "fields": {
+          "adapter": "pydantic-ai",
+          "parameters": [
+            "temperature"
+          ]
+        }
+      },
+      "adapter_inference_unsupported": 0
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "status": "ok"
+      }
+    ]
+  }
+}

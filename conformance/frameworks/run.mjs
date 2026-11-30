@@ -103,7 +103,7 @@ export const FRAMEWORK_PACKAGES = {
   langgraph: { ts: "@langchain/langgraph", py: "langgraph" },
   "openai-agents": { ts: "@openai/agents", py: "openai-agents" },
   mastra: { ts: "@mastra/core" },
-  "pydantic-ai": { py: "pydantic-ai" },
+  "pydantic-ai": { py: "pydantic-ai-slim" },
   zapier: { ts: "zapier-platform-core" },
   n8n: { ts: "n8n-workflow" },
 };

@@ -1,0 +1,19 @@
+# The packages this example runs on, pinned exactly: `pip install .` in a venv installs them, and nothing of its own
+# (the wheel it builds is empty). `version_lockstep.py --set` moves the airprompter-agent pin with each release.
+[project]
+name = "airprompter-example-pydantic-ai-python"
+version = "0.0.0"
+description = "A Pydantic AI support agent on an approved AirPrompter prompt: the AirPrompter capability in the agent's capabilities."
+license = "BSD-3-Clause"
+requires-python = ">=3.11"
+dependencies = [
+  "airprompter-agent[pydantic-ai]==1.0.0rc6",
+  "pydantic-ai-slim[openai]==2.65.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true

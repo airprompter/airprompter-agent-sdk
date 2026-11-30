@@ -1,0 +1,100 @@
+{
+  "framework": "pydantic-ai",
+  "language": "py",
+  "frameworkVersion": "2.65.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "canary-checkpoint",
+  "note": "The approved text carries a canary; across a deferred-tool pause and its continuation, every response's metadata holds the run reference only, never the canary. Pydantic AI renders the instructions it sent into the history's ModelRequest.instructions: that is the framework's own record in the customer's history, not checked here (rule 6 as amended).",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme. CANARY-7d1e-approved-text",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "tools": [
+      "lookup",
+      {
+        "name": "approve",
+        "approve": true
+      }
+    ],
+    "mode": "deferred"
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "toolCalls": [
+          "approve"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Done.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "stateExcludes": [
+      "CANARY-7d1e-approved-text"
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "modelCalls": 3,
+        "tools": {
+          "calls": 2,
+          "errors": 0
+        }
+      }
+    ]
+  }
+}

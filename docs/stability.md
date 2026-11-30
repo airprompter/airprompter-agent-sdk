@@ -120,6 +120,9 @@ These resolve, and may change in any release:
   `airprompter_agent.frameworks.openai_agents`: the OpenAI Agents SDK adapter
   (AIR-2235), while `@openai/agents` and `openai-agents` are still 0.x. 1.0
   (AIR-2245) decides whether it moves into the promise.
+- `airprompter_agent.frameworks.pydantic_ai`: the Pydantic AI capability
+  (AIR-2236), new after 1.0's promise was drawn; AIR-2245 decides whether it
+  moves into the promise. Python only: Pydantic AI has no TypeScript package.
 - `@airprompter/agent-sdk/frameworks/steps`: the no-code automation core
   under the Zapier and n8n integrations, until they pass the shared adapter
   suite.

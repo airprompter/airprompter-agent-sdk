@@ -285,6 +285,10 @@ export class DevControlPlane extends FakeControlPlane {
   override fetch(): FetchLike {
     const inner = super.fetch();
     return async (url, init) => {
+      // The grant names the origin the client reached this registry by (its Host header), so a client in a container
+      // that calls it `host.docker.internal` posts there too, not to the listen address. Set before the fake answers
+      // the heartbeat, which it does without yielding, so concurrent requests cannot swap it.
+      if (this.onUpload && this.grantBaseUrl) this.grantBaseUrl = new URL(url).origin;
       const response = await inner(url, init);
       if (!this.onUpload) return response;
       this.requests.length = 0;

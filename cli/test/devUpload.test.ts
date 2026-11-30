@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { request } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -88,6 +89,20 @@ test("Report Run against airprompter dev: the heartbeat grants an upload to the 
       assert.equal(validateSpoolRow(row).ok, true, JSON.stringify(row));
       if (schema) assert.equal(schema(row), null, `spool-rows.schema.json: ${JSON.stringify(row)}`);
     }
+
+    // The grant names the origin the client called (its Host header): n8n in Docker reaches the registry as
+    // host.docker.internal, and must post its report there, not to the listen address.
+    const heartbeat = JSON.parse(readFileSync(join(cliRoot, "..", "protocol", "examples", "heartbeat.request.json"), "utf8")) as Record<string, unknown>;
+    const base = new URL(String(facts.baseUrl));
+    const answer = await new Promise<Record<string, unknown>>((done, fail) => {
+      const req = request({ host: base.hostname, port: base.port, method: "POST", path: "/v1/agents/agt_dev/targets/dev/heartbeat", headers: { host: `host.docker.internal:${base.port}`, authorization: `Bearer ${DEV_API_KEY}`, "content-type": "application/json" } }, (res) => {
+        let text = "";
+        res.setEncoding("utf8").on("data", (chunk) => (text += chunk)).on("end", () => done(JSON.parse(text) as Record<string, unknown>));
+      });
+      req.on("error", fail);
+      req.end(JSON.stringify(heartbeat));
+    });
+    assert.equal((answer.uploadGrant as { url: string }).url, `http://host.docker.internal:${base.port}/s3/agent-telemetry`);
 
     // A plain SDK agent: a reported run, flushed under its own grant at the end of the invocation.
     const ap = await AirPrompterAgent.start({ organizationId: "org_dev", agentId: "agt_dev", target: "dev", apiKey: DEV_API_KEY, baseUrl: String(facts.baseUrl), stateDir: join(work, "sdk-state"), root: { pinned: root, hostedEnvironment: "dev" }, sync: { mode: "on_invoke", edgePointerUrl: String(facts.edgePointerUrl), rootUrl: String(facts.rootUrl) }, telemetry: { sink: "memory" } });

@@ -1,0 +1,16 @@
+{
+  "$comment": "The Zap in README.md, step by step. This is not a file Zapier imports: Zapier has no Zap file format for an app built with the Zapier CLI, and Zap templates are made in Zapier's developer platform once an app is public. examples/ci/check-automations.mjs holds the AirPrompter steps here against the built app in integrations/zapier, and README.md against this file. {{N.key}} maps output key from step N.",
+  "slot": "support.triage",
+  "prompt": "../prompts/support/triage.md",
+  "steps": [
+    { "app": "Webhooks by Zapier", "event": "Catch Hook", "outputs": ["customer_id", "ticket"] },
+    {
+      "app": "AirPrompter Agents",
+      "action": "get_prompt",
+      "label": "Get Prompt",
+      "inputs": { "slot": "support.triage", "var__ticket": "{{1.ticket}}", "subject": "{{1.customer_id}}" }
+    },
+    { "app": "AI by Zapier", "inputs": { "Prompt": "{{2.prompt}}" } },
+    { "app": "AirPrompter Agents", "action": "report_run", "label": "Report Run", "inputs": { "run_ref": "{{2.run_ref}}" } }
+  ]
+}

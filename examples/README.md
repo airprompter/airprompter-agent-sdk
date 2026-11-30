@@ -28,9 +28,25 @@ One more framework gets an example once its adapter is merged:
 | -- | -- | -- |
 | `pydantic-ai/` | Pydantic AI | the Pydantic AI capability |
 
+## No-code platforms
+
 Zapier and n8n are no-code platforms, not code frameworks: their steps are
-the apps in [`../integrations/`](../integrations/), each with its own tests
-against `airprompter dev`.
+the apps in [`../integrations/`](../integrations/). Each example gets a
+prompt from AirPrompter, runs it in the platform's own AI step, and reports
+the run, on the slot `support.triage`
+([`prompts/support/triage.md`](prompts/support/triage.md)). Neither app is
+published to its platform yet; each README says how to install it from this
+repository.
+
+| Folder | Platform | Shows |
+| -- | -- | -- |
+| [`n8n/`](n8n/) | n8n, self-hosted | An importable workflow: Get Prompt, OpenAI's Message a Model, Report Run, against a local `airprompter dev` |
+| [`zapier/`](zapier/) | Zapier | The Zap, step by step: Get Prompt, AI by Zapier, Report Run, against a real agent |
+
+They need a running n8n or Zapier's cloud, so the `examples` job does not
+run them. [`ci/check-automations.mjs`](ci/check-automations.mjs) holds each
+against the integration built from the same commit, in the `n8n
+integration` and `Zapier integration` jobs.
 
 ## Before you start: the `airprompter` CLI
 

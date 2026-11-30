@@ -9,7 +9,7 @@
     "langchain-openai": "1.7.3"
   },
   "kind": "tool-loop",
-  "note": "create_agent over ChatOpenAI and a recorded httpx transport: five model calls and four tools are one run with the release's text and model on every request.",
+  "note": "create_agent over ChatOpenAI and a recorded httpx transport: five model calls and four tools are one run with the release's text and model on every request. The agent has no `name`, so there is no step: the run row only, and no step row.",
   "release": {
     "slots": [
       {
@@ -142,6 +142,7 @@
           "output": 60
         }
       }
-    ]
+    ],
+    "steps": []
   }
 }

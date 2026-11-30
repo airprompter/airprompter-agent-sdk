@@ -64,8 +64,11 @@ const EXAMPLES = {
   "langgraph-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md" },
   "openai-agents-python": { runner: "python", slot: "support.reply", prompt: "support/reply.md", env: { OPENAI_AGENTS_DISABLE_TRACING: "1" } },
 };
-/** Folders in examples/ that are not framework examples, so the job never runs them. */
-const NOT_EXAMPLES = new Set(["ci", "prompts", "python-worker", "spool-writer", "conformance-adapter"]);
+/**
+ * Folders in examples/ that are not framework examples, so the job never runs them. `n8n` and `zapier` need a running
+ * n8n or Zapier's cloud: `check-automations.mjs` checks them statically, in the integration jobs.
+ */
+const NOT_EXAMPLES = new Set(["ci", "prompts", "python-worker", "spool-writer", "conformance-adapter", "n8n", "zapier"]);
 
 const args = process.argv.slice(2);
 const latest = args.includes("--latest");

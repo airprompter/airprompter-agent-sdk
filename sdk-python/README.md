@@ -512,8 +512,9 @@ ap.feedback(result["airprompter_run_ref"], {"thumbs": "up"})
 One user request is one run however many model and tool calls it makes, and the whole run stays on one version. The
 run reference is in the result and in checkpoints under `airprompter_run_ref`, the one key the middleware writes
 (never prompt text). `slots` is one slot, or a map from each agent's `name` to its slot (`"default"` for the rest): an
-agent the map does not name passes through unmeasured, and the name is the run's step. A nested agent invoked in a
-tool, with the same middleware, joins the run; it never ends it.
+agent the map does not name passes through unmeasured, and the name is the run's step (one step row per agent name).
+An agent with no `name` has no step: its run writes run rows only. A nested agent invoked in a tool, with the same
+middleware, joins the run; it never ends it.
 
 - **List it last in `middleware`.** The first entry is outermost: listed before `ModelFallbackMiddleware`, a fallback
   model would receive the approved text, which the release never pinned to it. Listed last, it re-places on every

@@ -1,0 +1,26 @@
+{
+  "name": "airprompter-example-ai-sdk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A Vercel AI SDK support agent on an approved AirPrompter prompt: generateText on a model wrapped with AirPrompter's middleware.",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx agent.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.108",
+    "@airprompter/agent-sdk": "1.0.0-rc.5",
+    "ai": "7.0.162",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.2",
+    "tsx": "4.23.13",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "framework": "openai-agents",
+  "language": "ts",
+  "frameworkVersion": "0.21.0",
+  "packages": {
+    "openai": "7.65.0",
+    "zod": "4.6.7"
+  },
+  "kind": "node-map",
+  "note": "slots maps agent names: triage has its own slot, billing falls to default. Each agent's calls carry its slot's text, and each agent is its own step.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage for Acme.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "triage",
+        "model": "gpt-4.1",
+        "handoffs": [
+          "billing"
+        ]
+      },
+      {
+        "name": "billing",
+        "model": "gpt-4.1",
+        "tools": [
+          "lookup"
+        ]
+      }
+    ],
+    "slots": {
+      "triage": "support.triage",
+      "default": "support.reply"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "transfer_to_billing"
+        ]
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ]
+      },
+      {
+        "content": "Your invoice is attached."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "Triage for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 2,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 1
+      },
+      {
+        "tag": "support.reply",
+        "count": 1,
+        "agentRun": 0,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        }
+      }
+    ],
+    "steps": [
+      {
+        "tag": "support.triage",
+        "step": "triage",
+        "modelCalls": 1
+      },
+      {
+        "tag": "support.reply",
+        "step": "billing",
+        "modelCalls": 2
+      }
+    ]
+  }
+}

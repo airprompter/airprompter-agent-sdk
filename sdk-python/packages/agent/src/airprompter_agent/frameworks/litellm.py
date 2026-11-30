@@ -1,58 +1,45 @@
-"""LiteLLM as an adapter. The callback cannot measure a call made inside ``ap.run``: LiteLLM logs after the call returns,
-usually after the run ended. Inside a run, measure the call where you make it with ``measure_call`` (below). LiteLLM has
-no client object: it is module functions and a callback list, so the adapter is a callback for calls outside any run,
-and the call site puts the release's model and settings on the call itself (``litellm_params``).
+"""LiteLLM as an adapter. ``instrument(litellm, ap, slot=...)`` places and measures each ``completion`` and
+``acompletion`` call (``stream=True`` too) at call time, as the openai adapter does: the approved text in the system
+position, the release's model and sealed settings (a Claude model gets one sampling parameter), measured into the open
+run, a stream to its end (LiteLLM asks the provider for its usage); no run open, a one-call run. A call naming the
+release's model, bare or prefixed (``openai/gpt-5``), or none, runs on it; another needs ``model_for``, else the slot
+declines, as a call with ``fallbacks`` does. Nothing else on ``litellm`` is wrapped. Python only (no TS LiteLLM).
 
 ::
 
-    import litellm
-    from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, litellm_metadata, litellm_params
+    llm = instrument(litellm, ap, slot="support.reply")
+    with ap.run(subject=user_id):
+        reply = llm.completion(model="gpt-5", messages=[{"role": "user", "content": question}])
 
-    litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]
-    with ap.run(subject=user_id) as run:
-        placed = run.place("support.reply")
-        if placed.kind == "approved":
-            messages = [{"role": "system", "content": placed.instructions}, *messages]
-            # Inside a run, measure at the call: LiteLLM logs after the call returns, often after the run has ended.
-            measure_call(run, "support.reply", lambda: litellm.completion(messages=messages, **litellm_params(placed)), model=placed.model)
-
-The callback attributes a call only from ``metadata["airprompter"]``, which carries the slot's ``tag`` and a signed
-``runRef``. The reference is the authority: the entry whose tag matches is read, and a reference that does not verify
-is dropped. Nothing is matched by text, and a call sent under another model than the entry's is not counted.
-
-LiteLLM 1.111 runs its logger after the call returns: a sync call on a thread pool, an async one on a logging worker,
-and a sync ``stream=True`` call without the caller's context. So the callback finds the run by the reference, through a
-lookup that never opens, extends or revives one:
-
-- ``metadata=litellm_metadata((run, slot))`` marks the call as the run's. Live, it is recorded into the run; ended
-  before the logger fired, it is dropped with one ``adapter_late_record`` log, never counted twice. Measure in-run
-  calls with ``measure_call`` (above) to keep every one.
-- ``metadata=litellm_metadata(rendered)`` (or a workflow step), for a call outside any run: a one-call row through
-  ``ap.report``. A live run the reference names takes it instead.
-
-Use one of ``measure_call`` and run metadata for a call, not both.
-
-The class derives from ``litellm.integrations.custom_logger.CustomLogger`` when LiteLLM is installed and from ``object``
-otherwise, so it imports (and tests) without the library.
-"""
+The callback, ``litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]``, is for calls outside any run, marked
+``metadata=litellm_metadata(rendered)``: a one-call row through ``ap.report``. It reads only ``metadata["airprompter"]``,
+the slot's ``tag`` and a signed ``runRef``, the authority (one that does not verify files nothing; a call under another
+model is not counted). LiteLLM 1.111 logs after the call returns (a sync call on a thread pool, an async one on a
+worker, a sync stream without the caller's context), so ``litellm_metadata((run, slot))`` in a run counts only if the
+log beats the run's end; a later one is dropped (one ``adapter_late_record`` log) and, opened by the pre-call hook, the
+run writes ``callsReported`` false. A measured call drops ``metadata["airprompter"]``: never counted twice. The class
+derives from LiteLLM's ``CustomLogger`` when it is installed, else ``object``."""
 
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Mapping, Optional, Protocol, Sequence, Union
+import sys
+import threading
+from collections import OrderedDict
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, Union
 
-from .contract import _find_run
-from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, Placement, RunSession, apply_settings, classify_error, classify_result, normalize_usage, output_text_of
+from .contract import _find_run, _open_call, ADAPTER_EVENTS, AgentRuntime, Approved, ChatAccumulator, ClientMethod, InstrumentRuntime, Placement, RunSession, apply_settings, classify_error, classify_result, instrument_client, normalize_usage, output_text_of, place_chat, say_unsupported_once
 
 try:  # pragma: no cover - exercised only when litellm is installed
     from litellm.integrations.custom_logger import CustomLogger as _Base  # type: ignore[import-not-found]
 except Exception:  # noqa: BLE001
-
     class _Base:  # type: ignore[no-redef]
         pass
 
 
 METADATA_KEY = "airprompter"
+#: Calls the pre-call hook opened (by ``litellm_call_id``; some are never logged): ended runs' are evicted first.
+OPEN_CALLS_MAX = 1024
 
 
 class LiteLLMRuntime(AgentRuntime, Protocol):
@@ -64,10 +51,9 @@ class LiteLLMRuntime(AgentRuntime, Protocol):
 
 
 def litellm_metadata(target: Union[Any, tuple[RunSession, str]], *, model: Optional[str] = None) -> dict[str, Any]:
-    """The ``metadata=`` for ``litellm.completion``: ``(run, slot)``, a rendered prompt or a workflow step. Content-free:
-    the tag, the signed run reference, and ``model``: the id you send the release's model under when it is not the
-    release's own (a deployment, a Bedrock id, a Router model group). Read ``run.run_ref`` here, at the call: it grows. A
-    prompt rendered inside ``ap.run`` is marked as that run's, as ``(run, slot)`` is."""
+    """The callback's ``metadata=``: ``(run, slot)``, a rendered prompt or a workflow step (one rendered inside ``ap.run``
+    is that run's). Content-free: the tag, the signed run reference, and ``model``, the id you send the release's model
+    under when it is not its own (a deployment, a Router model group). Read at the call: ``run.run_ref`` grows."""
     if isinstance(target, tuple):
         run, slot = target
         # ``run``: the call is this run's, so a record the logger delivers after the run ended is dropped, not re-counted.
@@ -76,8 +62,7 @@ def litellm_metadata(target: Union[Any, tuple[RunSession, str]], *, model: Optio
         step = getattr(target, "step_id", None)
         fields = {"tag": step.split("#")[0], "step": step, "runRef": target.run_ref} if step else {"tag": target.tag, "runRef": target.run_ref}
         if getattr(target, "_run_bound", False):
-            # Rendered inside ``ap.run``: the call is the run's, so a late record is dropped, never a second row. A
-            # workflow step's own reference names no run (``runRefIsRun``): the logger's open run is then the step's.
+            # The run's: a late record is dropped. A step's own reference names no run: the logger's open run is its.
             fields["run"] = True
             if step:
                 fields["runRefIsRun"] = False
@@ -86,12 +71,49 @@ def litellm_metadata(target: Union[Any, tuple[RunSession, str]], *, model: Optio
     return {METADATA_KEY: fields}
 
 
-def litellm_params(placement: Placement) -> dict[str, Any]:
-    """The release's model and sealed settings as ``litellm.completion`` keyword arguments (OpenAI chat names); ``{}``
-    for a passthrough, so the call site's own model and settings run."""
+def litellm_params(placement: Placement, *, logger: Optional[Callable[[Mapping[str, Any]], Any]] = None) -> dict[str, Any]:
+    """The release's model and sealed settings as ``litellm.completion`` keywords, ``{}`` for a passthrough, for a call
+    you place yourself. A Claude model gets the temperature, never top-p beside it, logged once per slot and model
+    (``one_sampling_parameter``) through ``logger`` (``ap.log``), else the registered callback, else not at all."""
     if not isinstance(placement, Approved):
         return {}
-    return apply_settings("chat", {"model": placement.model}, placement.settings).params
+    params = apply_settings("chat", {"model": placement.model}, placement.settings).params
+    if "temperature" in params and "top_p" in params and _claude(placement.model):
+        del params["top_p"]
+        say_unsupported_once(logger or _callback_logger(), adapter="litellm", slot=placement.slot, model=placement.model, method="completion", settings=[{"setting": "topPBps", "reason": "one_sampling_parameter"}])
+    return params
+
+
+def _claude(model: str) -> bool:
+    return "claude" in model.lower() or model.lower().startswith("anthropic/")
+
+
+def _same_id(release_model_id: str, caller_model: Optional[str]) -> Optional[str]:  # the caller's, bare or prefixed, or none
+    return release_model_id if caller_model is None else caller_model if release_model_id in (caller_model, caller_model.split("/", 1)[-1]) else None
+
+
+def _measured(kwargs: dict) -> dict:
+    """A measured call without the callback's marker, so it is never counted twice. With ``fallbacks`` it raises: another
+    model may answer, so the slot declines (scope mode: the call goes out unobserved)."""
+    if kwargs.get("fallbacks") or kwargs.get("context_window_fallback_dict"):
+        raise ValueError("LiteLLM fallbacks could run the call on another model")
+    metadata = kwargs.get("metadata")
+    return {**kwargs, "metadata": {k: v for k, v in metadata.items() if k != METADATA_KEY}} if isinstance(metadata, Mapping) and METADATA_KEY in metadata else kwargs
+
+
+LITELLM_METHODS = (ClientMethod(("completion",), "chat", ChatAccumulator), ClientMethod(("acompletion",), "chat", ChatAccumulator))
+
+
+def instrument(litellm: Any, ap: InstrumentRuntime, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
+    """The ``litellm`` module with ``completion`` and ``acompletion`` (``place_async``) placed and measured. ``model_for``
+    maps the release's id onto the one sent; None declines. ``now`` is the agent's clock. Without a slot it measures
+    inside ``with ap.attribute(rendered):`` only, as the openai adapter does. Instrumenting twice is once."""
+    return instrument_client(litellm, ap, adapter="litellm", methods=LITELLM_METHODS, apply=lambda params, placement, kind: place_chat(params, placement), slot=slot, model_for=model_for or _same_id, now=now, one_sampling=_claude, measured=_measured)
+
+
+def _callback_logger() -> Optional[Callable[[Mapping[str, Any]], Any]]:  # the documented setup logs, nothing more at the call
+    registered = getattr(sys.modules.get("litellm"), "callbacks", None) or ()
+    return next((c._ap.log for c in registered if isinstance(c, AirPrompterLiteLLMCallback)), None)
 
 
 def _metadata(kwargs: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
@@ -116,6 +138,8 @@ class AirPrompterLiteLLMCallback(_Base):
         super().__init__()
         self._ap = ap
         self._said: set[tuple[str, str]] = set()
+        self._open: "OrderedDict[str, tuple[RunSession, Callable[..., bool]]]" = OrderedDict()
+        self._open_lock = threading.Lock()
 
     def _log(self, event: str, **fields: Any) -> None:
         # A customer logger that raises never reaches LiteLLM.
@@ -130,68 +154,103 @@ class AirPrompterLiteLLMCallback(_Base):
         except Exception as failure:  # noqa: BLE001 — a callback never fails the customer's call
             self._log(ADAPTER_EVENTS["tap_failed"], method="completion", reason=str(failure))
 
-    def _record(self, kwargs: Mapping[str, Any], response_obj: Any, start_time: Any, end_time: Any, error: Any) -> None:
+    def _attribute(self, kwargs: Mapping[str, Any], *, say: bool) -> Optional[tuple[Mapping[str, Any], Mapping[str, Any], str, str]]:
+        """``(fields, entry, slot, model)`` for a call the signed reference names on the release's model, else None."""
         fields = _metadata(kwargs)
         if fields is None:
-            return
+            return None
         # The signed reference is the only authority: unsigned metadata could forge a version, an artifact or an audience.
         entries = self._ap.explain(fields["runRef"])
         entry = next((e for e in entries or () if e.get("tag") == fields["tag"]), None)
         if entry is None:
-            return
+            return None
         slot = str(entry["tag"])
         model = str(entry.get("model") or "unknown")
         if not self._same_model(kwargs, fields, model):
             # Another model's numbers never count against this version.
             sent = str(kwargs.get("model"))
-            if (slot, sent) not in self._said:
+            if say and (slot, sent) not in self._said:
                 self._said.add((slot, sent))
                 self._log(ADAPTER_EVENTS["model_unresolved"], slot=slot, method="completion", model=model)
-            return
-        step = fields.get("step") if isinstance(fields.get("step"), str) else None
-        latency = _latency_ms(start_time, end_time)
-        usage = normalize_usage(response_obj) if error is None else None
-        error_class = classify_error(error) if error is not None else classify_result(response_obj)
-        # The run this call belongs to is the live run its signed reference names, whatever context the logger runs in
-        # (an open run in the logger's context that the reference does not name is another request's). Never a new one.
+            return None
+        return fields, entry, slot, model
+
+    def _run_of(self, fields: Mapping[str, Any], entry: Mapping[str, Any]) -> Optional[RunSession]:
+        """The live run the signed reference names, whatever context the hook runs in (another open run there is another
+        request's), or, for a workflow step whose reference names no run, the hook context's open run. Never a new one."""
         run = _find_run(self._ap, fields["runRef"])
         if run is not None and not self._serves(run, entry):
             # A run resumed under the same id, or re-pinned, now serves another version: this call is not its.
             run = None
+        if run is None and fields.get("run") is True and not fields.get("runRefIsRun", True):
+            run = self._ap.current_run()
+        return run
+
+    def _begin(self, kwargs: Mapping[str, Any]) -> None:
+        """The pre-call hook (the caller's context): open the call on its live run, which reads unmeasured if it ends first."""
+        call_id = kwargs.get("litellm_call_id")
+        attributed = self._attribute(kwargs, say=False) if isinstance(call_id, str) else None
+        if attributed is None:
+            return
+        fields, entry, slot, _model = attributed
+        run = self._run_of(fields, entry)
+        if run is None:
+            return
+        with self._open_lock:
+            if call_id in self._open:
+                return  # a retry of the same call: one call, opened once
+            self._open[call_id] = (run, _open_call(run, slot))
+            if len(self._open) > OPEN_CALLS_MAX:
+                for key in [key for key, (opened_on, _) in self._open.items() if getattr(opened_on, "is_ended", False) is True]:
+                    del self._open[key]
+            while len(self._open) > OPEN_CALLS_MAX:
+                self._open.popitem(last=False)
+
+    def _opened(self, kwargs: Mapping[str, Any]) -> Optional[tuple[RunSession, Callable[..., bool]]]:
+        call_id = kwargs.get("litellm_call_id")
+        with self._open_lock:
+            return self._open.pop(call_id, None) if isinstance(call_id, str) else None
+
+    def _record(self, kwargs: Mapping[str, Any], response_obj: Any, start_time: Any, end_time: Any, error: Any) -> None:
+        # Taken first: a call that attributed at pre-call and not now stays open, so its run reads unmeasured (safe).
+        opened = self._opened(kwargs)
+        attributed = self._attribute(kwargs, say=True)
+        if attributed is None:
+            return
+        fields, entry, slot, model = attributed
+        step = fields.get("step") if isinstance(fields.get("step"), str) else None
+        latency = _latency_ms(start_time, end_time)
+        usage = normalize_usage(response_obj) if error is None else None
+        error_class = classify_error(error) if error is not None else classify_result(response_obj)
+        call = {"model": model, "latency_ms": latency, "step": step, "usage": usage, "error_class": error_class, "output_text": output_text_of(response_obj) if error is None else None}
+        if opened is not None:
+            # The run the pre-call hook opened it on settles it, whatever context this log runs in. An ended run drops it
+            # with one log (its row already said not measured); one ending just now drops it with the session's own.
+            opened_on, record = opened
+            if getattr(opened_on, "is_ended", False) is True:
+                self._log(ADAPTER_EVENTS["late_record"], slot=slot, method="completion")
+            else:
+                record(**call)
+            return
+        run = self._run_of(fields, entry)
         if run is not None:
-            run.record_model_call(slot, model=model, latency_ms=latency, step=step, usage=usage, error_class=error_class, output_text=output_text_of(response_obj) if error is None else None)
+            run.record_model_call(slot, **call)
             return
         if fields.get("run") is True:
-            # A workflow step keeps its own reference, which names no run: in the logger's context, the open run is its.
-            current = self._ap.current_run()
-            if current is not None and not fields.get("runRefIsRun", True):
-                current.record_model_call(slot, model=model, latency_ms=latency, step=step, usage=usage, error_class=error_class, output_text=output_text_of(response_obj) if error is None else None)
-                return
-            # The run this call belonged to ended before LiteLLM logged it: counted once, in that run, or not at all.
+            # Its run ended before LiteLLM logged it: counted once there or not at all; its row already said not measured.
             self._log(ADAPTER_EVENTS["late_record"], slot=slot, method="completion")
             return
         cohort = {"artifact_id": entry.get("artifactId"), "audience_ids": tuple(entry["audienceIds"]) if entry.get("audienceIds") is not None else None, "run_minute": entry.get("runMinute"), "step": step}
         if usage is None:
             self._ap.report(tag=slot, version_id=str(entry["versionId"]), arm=str(entry.get("arm", "none")), model=model, status="error", error_class=error_class, latency_ms=latency, usage_source="unavailable", **cohort)
             return
-        self._ap.report(
-            tag=slot,
-            version_id=str(entry["versionId"]),
-            arm=str(entry.get("arm", "none")),
-            model=model,
-            status="error" if error_class else "ok",
-            error_class=error_class,
-            latency_ms=latency,
-            tokens={"input": usage.input, "cachedInput": usage.cached_input, "output": usage.output},
-            usage_source=usage.source,
-            **cohort,
-        )
+        tokens = {"input": usage.input, "cachedInput": usage.cached_input, "output": usage.output}
+        self._ap.report(tag=slot, version_id=str(entry["versionId"]), arm=str(entry.get("arm", "none")), model=model, status="error" if error_class else "ok", error_class=error_class, latency_ms=latency, tokens=tokens, usage_source=usage.source, **cohort)
 
     @staticmethod
     def _same_model(kwargs: Mapping[str, Any], fields: Mapping[str, Any], model: str) -> bool:
-        """Whether the call ran on the release's model: its own id, or the id the call site named for it
-        (``litellm_metadata(..., model=...)``: a deployment, a Bedrock id, a Router model group). LiteLLM logs the id
-        without its provider prefix (``azure/prod-gpt5`` arrives as ``prod-gpt5``), so both forms match."""
+        """Whether the call ran on the release's model: its id or the one named in ``litellm_metadata(..., model=)``,
+        with or without the provider prefix LiteLLM strips (``azure/prod-gpt5`` arrives as ``prod-gpt5``)."""
         names = {model}
         mapped = fields.get("model")
         if isinstance(mapped, str):
@@ -209,7 +268,13 @@ class AirPrompterLiteLLMCallback(_Base):
         current = next((e for e in self._ap.explain(run.run_ref) or () if e.get("tag") == entry.get("tag")), None)
         return current is not None and all(current.get(key) == entry.get(key) for key in ("versionId", "arm", "artifactId"))
 
-    # LiteLLM's CustomLogger hooks (sync and async).
+    # LiteLLM's CustomLogger hooks (sync and async). LiteLLM calls the sync pre-call hook for async calls too.
+    def log_pre_api_call(self, model: Any, messages: Any, kwargs: Mapping[str, Any]) -> None:
+        try:
+            self._begin(kwargs)
+        except Exception as failure:  # noqa: BLE001 — a callback never fails the customer's call
+            self._log(ADAPTER_EVENTS["tap_failed"], method="completion", reason=str(failure))
+
     def log_success_event(self, kwargs: Mapping[str, Any], response_obj: Any, start_time: Any, end_time: Any) -> None:
         self._observe(kwargs, response_obj, start_time, end_time, None)
 
@@ -227,6 +292,7 @@ __all__ = [
     "AirPrompterLiteLLMCallback",
     "LiteLLMRuntime",
     "METADATA_KEY",
+    "instrument",
     "litellm_metadata",
     "litellm_params",
 ]

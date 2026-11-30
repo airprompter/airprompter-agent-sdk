@@ -16,7 +16,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 export const BUILD_ORDER = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"];
-const tsc = join(root, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
+// typescript's own bin by path, as install-alone does: the typescript-api alias (the 5.9 compiler API the lint and
+// surface tests read source with) installs a `tsc` too, and .bin/tsc may be either.
+const tsc = join(root, "node_modules", "typescript", "bin", "tsc");
 
 /** Write the protocol and SDK versions into the source the build, the tests and the CLI bundle all read. */
 export function writeVersions() {
@@ -33,8 +35,8 @@ function build() {
   for (const name of BUILD_ORDER) {
     const dir = join(root, "packages", name);
     rmSync(join(dir, "dist"), { recursive: true, force: true });
-    execFileSync(tsc, ["-p", "tsconfig.esm.json"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
-    execFileSync(tsc, ["-p", "tsconfig.cjs.json"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
+    execFileSync(process.execPath, [tsc, "-p", "tsconfig.esm.json"], { cwd: dir, stdio: "inherit" });
+    execFileSync(process.execPath, [tsc, "-p", "tsconfig.cjs.json"], { cwd: dir, stdio: "inherit" });
     mkdirSync(join(dir, "dist", "cjs"), { recursive: true });
     writeFileSync(join(dir, "dist", "cjs", "package.json"), JSON.stringify({ type: "commonjs" }));
     console.log(`built ${JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name}`);

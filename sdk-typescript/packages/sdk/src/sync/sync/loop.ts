@@ -22,14 +22,15 @@
  *   edgePointerUrl, // the CDN pointer read first; its silence never moves the lease
  *   applyPolicy: (manifest) => (manifest.payload.applyPolicy === "auto" ? "activated" : "staged"),
  *   onRefusal: (reason, generation) => log({ event: "sync_refused", reason, generation }),
+ *   onRootRefusal: (reason) => log({ event: "root_refused", reason }), // the release in hand keeps serving
  * });
  * state = { active: pass.active, etag: pass.etag, edgeEtag: pass.edgeEtag, trustedRoot: pass.trustedRoot }; // hand back verbatim next time
  * setTimeout(tick, jitteredDelayMs(pollSeconds)); // ±20 %, so a fleet restarted together does not poll together
  * ```
  */
 
-import { referencedPayloads, servableExperiments, servableSlots, verifyManifest, verifyRootMetadata } from "../../core/index.js";
-import type { Manifest, RefusalCode, RootMetadata, Target, Verdict } from "../../core/index.js";
+import { parseRolloutHolds, referencedPayloads, servablePins, verifyManifest, verifyRootMetadata } from "../../core/index.js";
+import type { HoldObservation, Manifest, RefusalCode, RolloutHold, RootMetadata, Target, Verdict } from "../../core/index.js";
 import type { LoadedSlot, SlotStore } from "../store/slotStore.js";
 import type { SyncClient } from "../../core/index.js";
 
@@ -68,7 +69,18 @@ export interface SyncPassInput {
   countersignRoot?: RootMetadata | null;
   /** Local policy: `auto` activates a verified release; `unlock_required` stages it and calls `onStaged`. */
   applyPolicy: (manifest: Manifest) => ApplyPolicyDecision | Promise<ApplyPolicyDecision>;
+  /**
+   * A release refused (`generation` set), or a pass the origin did not answer (`unauthorized`, `forbidden`,
+   * `network:<message>`; `generation` null). Never a root document: that is `onRootRefusal`.
+   */
   onRefusal?: (reason: RefusalCode | string, generation: number | null) => void;
+  /**
+   * 4.3.0: a candidate root document failed R1–R5. The pass keeps the root it trusted and goes on to the manifest, so
+   * this says nothing about the release: the heartbeat reports it as `rootRefusal`, never as `applyState: refused`.
+   */
+  onRootRefusal?: (reason: RefusalCode) => void;
+  /** 4.3.0: a candidate root document was accepted (an identical copy of the trusted one included). */
+  onRootAccepted?: () => void;
   /**
    * T15: the models this application declared it can call (`models` at start). A manifest whose slot (or arm
    * override) requires a model outside it is refused locally — `model_unavailable`, the release stays unactivated,
@@ -88,23 +100,31 @@ export interface SyncPassInput {
   onDirectives?: (payload: Manifest["payload"], options?: { reduceOnly: true }) => void;
   /** The generation the last pass tried to complete (`strandedTried` of its output). Pass it back: one try per generation. */
   strandedTried?: number | null;
+  /**
+   * 4.2.0: every read of the rollout holds this pass made — the edge pointer's `holds` (a `304` re-reads the holds of
+   * the pointer last fetched) and the manifest answer's `x-agent-holds` — each at its answer's time. The caller keeps
+   * the newest (`newerHoldObservation`); this never decides a step.
+   */
+  onHolds?: (observation: HoldObservation) => void;
+  /** The holds of the pointer last fetched (`edgeHolds` of the last output). Pass it back verbatim, like `edgeEtag`. */
+  edgeHolds?: RolloutHold[] | null;
 }
 
 export interface SyncPassOutput extends SyncPassResult {
   etag: string | null;
   edgeEtag: string | null;
+  edgeHolds: RolloutHold[] | null;
   trustedRoot: RootMetadata;
   active: LoadedSlot | null;
   strandedTried: number | null;
 }
 
-/** The required models of a payload (its servable slots and their arm overrides) that the declared catalog lacks; empty when nothing was declared. */
+/** The required models of a payload (its servable slots, their variant pins and arm overrides) that the declared catalog lacks; empty when nothing was declared. */
 export function requiredModelsMissing(payload: Manifest["payload"], catalog: readonly string[] | null): string[] {
   if (catalog === null) return [];
   const declared = new Set(catalog);
   const missing = new Set<string>();
-  const slots = [...servableSlots(payload), ...servableExperiments(payload).flatMap((experiment) => experiment.arms.flatMap((arm) => arm.overrides))];
-  for (const slot of slots) if (slot.modelRequired === true && !declared.has(slot.model)) missing.add(slot.model);
+  for (const { pin: slot } of servablePins(payload)) if (slot.modelRequired === true && !declared.has(slot.model)) missing.add(slot.model);
   return [...missing].sort();
 }
 
@@ -126,7 +146,12 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
   let trustedRoot = input.trustedRoot;
   let edgeEtag = input.edgeEtag ?? null;
   let strandedTried = input.strandedTried ?? null;
-  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, trustedRoot, active, strandedTried });
+  let edgeHolds = input.edgeHolds ?? null;
+  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, edgeHolds, trustedRoot, active, strandedTried });
+  // A read counts at the moment its answer came back, not when the pass began.
+  const heard = (holds: RolloutHold[] | null) => {
+    if (holds) input.onHolds?.({ holds, readAtMs: Date.parse(input.now()) });
+  };
 
   // A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
   // the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
@@ -144,8 +169,9 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
         if (verdict.ok) {
           trustedRoot = candidate;
           input.store.acceptRoot(candidate);
+          input.onRootAccepted?.();
         } else {
-          input.onRefusal?.(verdict.reason, null);
+          input.onRootRefusal?.(verdict.reason);
         }
       }
     }
@@ -154,14 +180,21 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
     // cacheable, so its silence is never contact (S3): the lease does not move on `pointer_unchanged`.
     if (input.edgePointerUrl && !input.skipPointer && !reload) {
       const edge = await input.client.edgePointer(input.edgePointerUrl, edgeEtag);
-      if (edge.status === "not_modified") return done({ outcome: "pointer_unchanged" });
+      if (edge.status === "not_modified") {
+        // The pointer is the one last fetched: its holds stand, read now.
+        heard(edgeHolds);
+        return done({ outcome: "pointer_unchanged" });
+      }
       if (edge.status === "ok") {
         edgeEtag = edge.etag;
+        edgeHolds = edge.pointer?.holds === undefined ? null : parseRolloutHolds(edge.pointer.holds);
+        heard(edgeHolds);
         if (input.active && edge.pointer.generation <= input.active.generation) return done({ outcome: "pointer_unchanged" });
       }
     }
 
     const fetched = await input.client.manifest({ ifNoneMatch: !reload ? input.etag : null });
+    if (fetched.status === "ok" || fetched.status === "not_modified") heard(fetched.holds);
     if (fetched.status === "not_modified") return done({ outcome: "unchanged" });
     if (fetched.status === "not_found") return done({ outcome: "nothing_promoted" });
     if (fetched.status === "unauthorized" || fetched.status === "forbidden") {

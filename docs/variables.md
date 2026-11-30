@@ -179,3 +179,12 @@ What the service does with them: the Slots › Variables editor for these fields
 that refuses a version whose text uses a placeholder the slot does not declare (`variable_undeclared`, so a runtime
 never renders a literal `{{name}}`); a warning when a `source: runtime` variable is filled by no live instance
 ("uncovered on 0 of 4 instances", before the promotion, not after).
+
+## Typed variables (protocol 4.5.0)
+
+A variable can carry a `type` and `choices`, as set in AirPrompter: text, long text, number, whole number, yes/no, date, date and time, email or link. Every value is still rendered as text. The type governs how a value is asked for and checked.
+
+- The Zapier app and the n8n node show the matching field (a number field, a date picker, a dropdown for choices).
+- The Steps core's Get prompt checks each value first. `"150 "` becomes `150`, `True` becomes `yes`, and `29 Nov 2026` becomes `2026-11-29`. A value it can't read fails the step with a message naming the variable.
+- [`protocol/variable-values.md`](../protocol/variable-values.md) has the rules, and `protocol/vectors/variable-values.json` the cases.
+- A slot with typed variables `requires` the `variable_details` capability, so an SDK before 4.5.0 leaves that slot out instead of serving it unchecked.

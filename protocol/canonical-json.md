@@ -32,11 +32,12 @@ Only the pins, sorted by `tag`, each projected to exactly these members:
 tag, kind, artifactId, versionId, versionOrdinal (integer or null),
 contentHash, byteLength, model, modelRequired (only when true),
 outputChecks[{ kind, name, …the kind's own members }]   (only when present; checks.md),
-variables[{ name, required, trust, default (only when present), source (only when present) }],
+variables[{ name, required, trust, default (only when present), source (only when present), type (only when present), choices (only when present) }],
 goldenSet{ setId, cases, contentHash, byteLength, minPassBps }   (only when present; golden-sets.md),
 inference{ maxOutputTokens, reasoningEffort, stopSequences, temperatureMilli, topPBps }   (only when present; each key only when set),
 requires   (only when present; trust-chain.md › Slots a reader cannot serve),
 steps[{ stepId, ordinal, promptArtifactId, promptVersionId, contentHash, byteLength, inference{…} }]   (workflow pins only; a step's inference as above)
+variants[{ variantId, when, pin{ …this projection } }]   (only when present, in rule order, never sorted; 4.4.0, audiences.md › Variant rules)
 ```
 
 A minor adding a member that changes what runs lists it here, only when present. An unlisted member is covered by the manifest signature, not by the digest, so not by a countersignature or an unlock.
@@ -57,6 +58,13 @@ explicit `false` are the same release, so every release sealed before the
 flag existed keeps its digest, and a required model is a different release
 from the same pins without it (`vectors/manifest-verify.json`, "a slot
 whose model is required").
+
+`variants` (4.4.0) is projected only when the slot carries it, as the
+array in its given order: the order is the rule (first match wins), so
+reordering rules changes the digest. Each item is `{ variantId, when, pin }`:
+`when` as written, and `pin` projected with this same list, exactly as an arm
+override's slot would be. A slot without variants keeps its digest
+(`vectors/manifest-verify.json` › digests, "a slot with variant rules").
 
 A workflow pin's `steps` are ordered by `ordinal` and tagged
 `<tag>#<ordinal>`; reordering steps changes the digest, because the step

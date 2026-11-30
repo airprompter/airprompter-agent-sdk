@@ -122,23 +122,43 @@ export interface ReleaseDatastore {
   prune?(key: ReleaseKey, keep: number): Promise<number>;
 }
 
-/** The rollout summary of a manifest — what the signed payload says, copied as data. */
+/**
+ * The rollout summary of a manifest — what the signed payload says, copied as data. A puller carries releases it cannot
+ * read (a `requiredCapabilities` it lacks skips M13–M15), so the summary takes only what it can read as the
+ * `datastore-record` schema says it: an experiment whose arms or ramp are another shape, and a directive that is not an
+ * object, are left out. A summary that threw stranded the fleet's datastore on its last row (AIR-2610).
+ */
 export function rolloutOf(manifest: Manifest): ReleaseRollout {
   const payload = manifest.payload;
-  const experiments: RolloutExperiment[] = servableExperiments(payload).map((experiment) => ({
-    experimentId: experiment.experimentId,
-    tag: experiment.tag,
-    arms: experiment.arms.map((arm) => ({ arm: arm.arm, weightBps: arm.weightBps })),
-    ramp: (experiment.ramp ?? []).map((step) => ({ notBefore: step.notBefore, weightBps: [...step.weightBps] })),
-  }));
+  const experiments: RolloutExperiment[] = servableExperiments(payload).flatMap((experiment) => {
+    const summary = rolloutExperimentOf(experiment);
+    return summary ? [summary] : [];
+  });
   const disabled: ReleaseRollout["disabled"] = { agent: false, slots: [], arms: [] };
-  for (const directive of payload.directives) {
-    if (directive.kind !== "disable") continue;
+  for (const directive of Array.isArray(payload.directives) ? (payload.directives as unknown[]) : []) {
+    if (!isRecord(directive) || directive.kind !== "disable") continue;
     if (directive.scope === "agent") disabled.agent = true;
-    else if (directive.scope === "slot" && directive.tag) disabled.slots.push(directive.tag);
-    else if (directive.scope === "arm" && directive.arm) disabled.arms.push({ arm: directive.arm, experimentId: directive.experimentId ?? null });
+    else if (directive.scope === "slot" && typeof directive.tag === "string" && directive.tag) disabled.slots.push(directive.tag);
+    else if (directive.scope === "arm" && typeof directive.arm === "string" && directive.arm) disabled.arms.push({ arm: directive.arm, experimentId: typeof directive.experimentId === "string" ? directive.experimentId : null });
   }
   return { applyPolicy: payload.applyPolicy, experiments, disabled };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isWeight = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10_000;
+
+/** One experiment as the summary records it, or null when any part of it is a shape this reader cannot read. */
+function rolloutExperimentOf(experiment: unknown): RolloutExperiment | null {
+  if (!isRecord(experiment) || typeof experiment.experimentId !== "string" || !experiment.experimentId || typeof experiment.tag !== "string") return null;
+  if (!Array.isArray(experiment.arms) || !experiment.arms.every((arm) => isRecord(arm) && typeof arm.arm === "string" && arm.arm !== "" && isWeight(arm.weightBps))) return null;
+  const ramp = experiment.ramp ?? [];
+  if (!Array.isArray(ramp) || !ramp.every((step) => isRecord(step) && typeof step.notBefore === "string" && Array.isArray(step.weightBps) && step.weightBps.every(isWeight))) return null;
+  return {
+    experimentId: experiment.experimentId,
+    tag: experiment.tag,
+    arms: (experiment.arms as Array<{ arm: string; weightBps: number }>).map((arm) => ({ arm: arm.arm, weightBps: arm.weightBps })),
+    ramp: (ramp as Array<{ notBefore: string; weightBps: number[] }>).map((step) => ({ notBefore: step.notBefore, weightBps: [...step.weightBps] })),
+  };
 }
 
 /** The global key a regional one falls back to. */
@@ -158,6 +178,11 @@ export interface HydrationPlan {
   rowsFrom: "region" | "global" | null;
   /** A rollback named a generation the datastore does not hold: the newest row serves and this says why. */
   missingRollbackGeneration?: number;
+  /**
+   * 4.2.0: the edge state beside the rows served (its `holds` and `holdsFetchedAt` are a hold read); null when there is
+   * none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
+   */
+  edge?: PullEdgeState | null;
 }
 
 /**
@@ -176,6 +201,7 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
     newestRow = await datastore.latest(rowsKey);
   }
   if (!newestRow) return { row: null, newest: 0, control: null, rowsFrom: null };
+  const edge = await datastore.edge(rowsKey).catch(() => null);
   let control: HydrationPlan["control"] = null;
   const own = await datastore.control(key);
   if (own) control = { ...own, scope: regional ? "region" : "global" };
@@ -183,11 +209,11 @@ export async function resolveHydration(datastore: ReleaseDatastore, key: Release
     const global = await datastore.control(globalKeyOf(key));
     if (global) control = { ...global, scope: "global" };
   }
-  if (!control || newestRow.generation > control.heldBackBelow) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom };
-  if (control.generation === newestRow.generation) return { row: newestRow, newest: newestRow.generation, control, rowsFrom };
+  if (!control || newestRow.generation > control.heldBackBelow) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, edge };
+  if (control.generation === newestRow.generation) return { row: newestRow, newest: newestRow.generation, control, rowsFrom, edge };
   const target = await datastore.get(rowsKey, control.generation);
-  if (!target) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, missingRollbackGeneration: control.generation };
-  return { row: target, newest: newestRow.generation, control, rowsFrom };
+  if (!target) return { row: newestRow, newest: newestRow.generation, control: null, rowsFrom, missingRollbackGeneration: control.generation, edge };
+  return { row: target, newest: newestRow.generation, control, rowsFrom, edge };
 }
 
 export type DatastoreRollbackResult = { ok: true; control: ReleaseControl } | { ok: false; reason: "no_release" | "no_previous_release" | "generation_missing" | "not_a_rollback" | "conflict" };
@@ -325,13 +351,15 @@ export class KvReleaseDatastore implements ReleaseDatastore {
 
   async putEdge(key: ReleaseKey, edge: PullEdgeState): Promise<void> {
     const edgeKey = this.keys(key).edge;
-    const text = encodeDatastoreRecord({ kind: "edge", pointerUrl: edge.pointerUrl, pointerEtag: edge.pointerEtag, manifestEtag: edge.manifestEtag, lastOriginAt: edge.lastOriginAt });
+    const text = encodeDatastoreRecord({ kind: "edge", pointerUrl: edge.pointerUrl, pointerEtag: edge.pointerEtag, manifestEtag: edge.manifestEtag, lastOriginAt: edge.lastOriginAt, ...(edge.holds !== undefined && edge.holdsFetchedAt !== undefined ? { holds: edge.holds, holdsFetchedAt: edge.holdsFetchedAt } : {}) });
     for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
       const current = await this.kv.get(edgeKey);
       if (current) {
         const held = decodeDatastoreRecord(current.value, "edge");
-        // Another puller already recorded a later answer from the origin: this state is older, not newer.
+        // Another puller already recorded a later answer from the origin: this state is older, not newer. Holds read
+        // later than the ones held still land on the same answer (a pointer poll reads holds without the origin).
         if ((held.lastOriginAt ?? "") > (edge.lastOriginAt ?? "")) return;
+        if ((held.lastOriginAt ?? "") === (edge.lastOriginAt ?? "") && (held.holdsFetchedAt ?? "") > (edge.holdsFetchedAt ?? "")) return;
         if (current.value === text) return;
       }
       if (await this.kv.put(edgeKey, text, current ? { ifVersion: current.version } : { ifAbsent: true })) return;

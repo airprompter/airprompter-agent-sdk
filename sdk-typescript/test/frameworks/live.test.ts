@@ -2,10 +2,11 @@
  * The OpenAI, Anthropic and AI SDK adapters against the REAL provider
  * packages (`openai`, `@anthropic-ai/sdk`, `ai`) with recorded responses
  * served through each client's own `fetch` option — the public extension
- * point, so nothing here reaches the network. The packages are not
- * dependencies of this SDK: the suite skips when they are absent and runs
- * in the weekly `wrap-latest` workflow, which installs their latest
- * releases (`WRAP_LIVE=1` turns a skip into a failure there).
+ * point, so nothing here reaches the network. The packages are exact
+ * devDependencies, so the suite runs in CI; it skips when they are absent,
+ * and `WRAP_LIVE=1` turns a skip into a failure. The newest releases are
+ * held weekly by the conformance fixtures (`conformance/frameworks`,
+ * `wrap-latest.yml`).
  *
  *   npm i --no-save openai @anthropic-ai/sdk ai && WRAP_LIVE=1 npx tsx --test test/frameworks/live.test.ts
  */
@@ -211,7 +212,8 @@ test("AIR-2558: the real TypeScript clients send every sealed setting in the one
     ],
     events,
   );
-  const anthropic = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl }), ap, { slot: "support.reply" });
+  // The API version is pinned below 2026-10-21 (from @anthropic-ai/sdk 1.x the installed default), which still takes sampling.
+  const anthropic = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2023-06-01" } }), ap, { slot: "support.reply" });
   const openai = instrumentOpenAI(new OpenAI({ apiKey: "sk-test", fetch: fetchImpl }), ap, { slot: "support.triage" });
   await ap.run({}, async () => {
     assert.equal((await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] })).content[0].text, "Hello there");
@@ -225,8 +227,16 @@ test("AIR-2558: the real TypeScript clients send every sealed setting in the one
     ],
     "one request per call, every sealed setting on it",
   );
-  assert.deepEqual(events.filter((e) => e.event === "adapter_inference_unsupported"), []);
-  assert.deepEqual((await rows()).map((r) => [r.tag, r.count, r.status]).sort(), [["support.reply", 1, "ok"], ["support.triage", 1, "ok"]]);
+  assert.deepEqual(events.filter((e) => e.event === "adapter_inference_unsupported"), [], "the installed client sends its own default API version, which takes sampling");
+  // AIR-2567: a customer who sets API version 2026-10-21 or later gets no sampling setting sent, logged once.
+  const pinned = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2026-10-21" } }), ap, { slot: "support.reply" });
+  await ap.run({}, async () => {
+    for (let i = 0; i < 2; i += 1) await pinned.messages.create({ model: "claude-haiku-4-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] });
+  });
+  assert.deepEqual(seen.slice(2).map(({ body }) => ["temperature" in body, body.max_tokens]), [[false, 50], [false, 50]]);
+  const refused = events.filter((e) => e.event === "adapter_inference_unsupported");
+  assert.deepEqual(refused.map((e) => [e.settings, typeof e.clientVersion]), [[[{ setting: "temperatureMilli", reason: "client" }], "string"]]);
+  assert.deepEqual((await rows()).map((r) => [r.tag, r.count, r.status]).sort(), [["support.reply", 2, "ok"], ["support.triage", 1, "ok"]]);
 });
 
 test("ai: wrapLanguageModel({ middleware: airprompterMiddleware(ap, { slot }) }) with generateText and streamText over the AI SDK's own mock model; ai hands the transformed params on as the same object", async (t) => {

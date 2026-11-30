@@ -66,7 +66,7 @@ test("the capability registry has one source: capabilities.md equals SUPPORTED_C
   const rows = readFileSync(protocolPath("capabilities.md"), "utf8").split("## Registry")[1]!.split("\n").filter((line) => line.startsWith("|")).slice(2);
   const names = rows.map((row) => row.split("|")[1]!.trim().replaceAll("`", ""));
   assert.deepEqual(names.sort(), [...SUPPORTED_CAPABILITIES].sort());
-  assert.equal(SUPPORTED_CAPABILITIES.size, 0, "3.0.0 ships the registry empty");
+  assert.deepEqual([...SUPPORTED_CAPABILITIES].sort(), ["rollout_hold", "variable_details", "variant_rules"], "4.2.0 registers rollout_hold, 4.4.0 variant_rules, 4.5.0 variable_details");
 });
 
 const addFormats = createRequire(import.meta.url)("ajv-formats").default as (ajv: Ajv2020) => void;
@@ -120,6 +120,13 @@ test("a live heartbeat is the one schema: the fields older runtimes left out are
     assert.equal(heartbeat(body), true, JSON.stringify(heartbeat.errors));
     assert.deepEqual(body.capabilities, [...SUPPORTED_CAPABILITIES]);
     assert.deepEqual(body.runCounters, { passthrough: {} });
+    // 4.3.0: a root document turned down rides its own member, and the body still validates.
+    plane.root.signed.version = 0;
+    await ap.syncNow();
+    const refused = ap.heartbeatBody();
+    assert.equal((refused.rootRefusal as { reason: string }).reason, "root_rollback");
+    assert.equal(refused.applyState, "active");
+    assert.equal(heartbeat(refused), true, JSON.stringify(heartbeat.errors));
   } finally {
     await ap.stop();
     rmSync(stateDir, { recursive: true, force: true });

@@ -20,7 +20,7 @@ import pytest
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
-from airprompter_agent.core._util import b64url_decode
+from airprompter_agent.core._util import b64url_decode, parse_json
 from airprompter_agent.core.protocol import (
     UNDEFINED,
     AssignmentError,
@@ -291,3 +291,18 @@ def test_signed_audience_vectors():
         assert verdict.ok == case["expected"]["ok"], case["name"]
         if not verdict.ok: assert verdict.reason == case["expected"]["reason"], case["name"]
         if "disabledSlots" in case: assert disabled_from(case["manifest"]["payload"]["directives"]).slots == case["disabledSlots"], case["name"]
+        if "manifestText" in case:
+            # AIR-2611: the same manifest as text. Read as the wire is read (parse_json: 18.0 is 18), and as a caller's own
+            # json.loads would read it (floats): both get the TypeScript verdict.
+            for parsed in (parse_json(case["manifestText"]), json.loads(case["manifestText"])):
+                again = verify_manifest(manifest=parsed, root=case["root"], now=case["now"], scope=case["scope"], stored_generation=case["storedGeneration"])
+                assert again.ok == case["expected"]["ok"], f'{case["name"]} (manifestText)'
+
+
+def test_a_variables_type_and_choices_ride_the_release_digest_only_when_present():
+    """4.5.0: ``type`` and ``choices`` are in the digest input when present; a null is unset (canonical-json.md)."""
+    base = {"tag": "support.reply", "kind": "prompt", "artifactId": "art_1", "versionId": "ver_1", "versionOrdinal": 1, "contentHash": "sha256:" + "0" * 64, "byteLength": 1, "model": "m", "variables": [{"name": "due", "required": False, "trust": "operator"}]}
+    typed = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": "date", "choices": ["2026-11-29"]}]}
+    nulls = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": None, "choices": None}]}
+    assert release_digest([typed]) != release_digest([base])
+    assert release_digest([nulls]) == release_digest([base])

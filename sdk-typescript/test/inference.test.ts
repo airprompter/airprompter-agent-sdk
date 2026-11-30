@@ -4,14 +4,14 @@
  * carried by golden-set invocations.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { publicJwkOf } from "../packages/sdk/src/core/protocol/trust.js";
-import { applyInference } from "../packages/sdk/src/runtime/wrap/inference.js";
+import { acceptedWithout, applyInference, refusedAtApiVersion, type RequestKind } from "../packages/sdk/src/runtime/wrap/inference.js";
 import { instrument } from "../packages/sdk/src/frameworks/openai.js";
 import { inferenceDigestInput, releaseDigest } from "../packages/sdk/src/core/protocol/trust.js";
 import { GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, runGoldenSet, type GoldenSet } from "../packages/sdk/src/core/golden/index.js";
@@ -21,6 +21,26 @@ import type { SlotInference } from "../packages/sdk/src/core/protocol/types.js";
 const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
 const tempDir = () => mkdtempSync(join(tmpdir(), "ap-inference-"));
 const full: SlotInference = { temperatureMilli: 200, topPBps: 9000, maxOutputTokens: 800, stopSequences: ["\n\nHuman:"], reasoningEffort: "low" };
+
+/** The shared vectors (conformance/frameworks/vectors/apply-inference.json): the Python SDK answers the same. */
+const applyVectors = JSON.parse(readFileSync(new URL("../../conformance/frameworks/vectors/apply-inference.json", import.meta.url), "utf8")) as {
+  vectors: Array<{ name: string; kind: RequestKind; params: Record<string, unknown>; inference: SlotInference; accepted?: string[]; expect: { params: Record<string, unknown>; overridden: string[]; unsupported: Array<{ setting: string; reason: string }> } }>;
+};
+
+for (const vector of applyVectors.vectors) {
+  test(`applyInference vector: ${vector.name}`, () => {
+    const frozen = structuredClone(vector.params);
+    const applied = applyInference(vector.kind, vector.params, vector.inference, vector.accepted === undefined ? {} : { accepted: vector.accepted });
+    assert.deepEqual(applied, vector.expect);
+    assert.deepEqual(vector.params, frozen, "params are never mutated");
+  });
+}
+
+test("applyInference: no accepted set never reports a client refusal; accepted takes any iterable", () => {
+  const refused = applyInference("messages", {}, { temperatureMilli: 200 }, { accepted: new Set(["max_tokens"]) });
+  assert.deepEqual(refused.unsupported, [{ setting: "temperatureMilli", reason: "client" }]);
+  assert.deepEqual(applyInference("messages", {}, { temperatureMilli: 200 }).unsupported, []);
+});
 
 test("applyInference: a JSON null is unset; a value the wrapper cannot compare is replaced without a report; the order of reports is the settings' order", () => {
   const nulls = applyInference("chat", {}, { temperatureMilli: null, topPBps: 9000 } as unknown as SlotInference);
@@ -89,4 +109,16 @@ test("0.3.2: a workflow step carries its own settings — in the release digest,
   assert.deepEqual(seen, [full]);
   await ap.stop();
   rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("an API version from 2026-10-21 refuses every sampling parameter and narrows what the client takes (AIR-2567)", () => {
+  assert.deepEqual(refusedAtApiVersion("2026-10-21"), ["temperature", "top_p", "top_k"]);
+  assert.deepEqual(refusedAtApiVersion(" 2027-01-01 "), ["temperature", "top_p", "top_k"]);
+  for (const version of ["2026-10-20", "2023-06-01", "bedrock-2023-05-31", "", undefined, 20261021]) assert.deepEqual(refusedAtApiVersion(version), [], String(version));
+  assert.equal(acceptedWithout(undefined, [], "messages", { model: "m" }), undefined, "nothing refused: a client that takes anything still does");
+  assert.deepEqual(acceptedWithout(["model", "temperature"], ["temperature"], "messages", {}), ["model"]);
+  const narrowed = acceptedWithout(undefined, refusedAtApiVersion("2026-10-21"), "messages", { model: "m", metadata: {} })!;
+  assert.ok(["model", "metadata", "max_tokens", "stop_sequences"].every((p) => narrowed.includes(p)) && !narrowed.includes("temperature") && !narrowed.includes("top_p"));
+  const applied = applyInference("messages", { model: "m", max_tokens: 10 }, { topPBps: 9000, maxOutputTokens: 50 }, { accepted: narrowed });
+  assert.deepEqual([applied.params, applied.unsupported], [{ model: "m", max_tokens: 50 }, [{ setting: "topPBps", reason: "client" }]]);
 });

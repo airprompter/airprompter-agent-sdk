@@ -1,0 +1,127 @@
+{
+  "framework": "langgraph",
+  "language": "ts",
+  "frameworkVersion": "1.7.5",
+  "packages": {
+    "@langchain/core": "1.5.1",
+    "@langchain/openai": "1.8.5"
+  },
+  "kind": "slot-typo",
+  "note": "A map with a node name it does not list and a slot the release does not hold: each logs once and moves runCounters, and both nodes run on their own prompts.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage the ticket into billing or technical.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "triage": "support.triage",
+      "reply": "support.replly"
+    },
+    "nodes": [
+      {
+        "name": "triage",
+        "systemPrompt": "The caller's own prompt."
+      },
+      {
+        "name": "reply",
+        "systemPrompt": "The caller's own prompt."
+      },
+      {
+        "name": "helper",
+        "systemPrompt": "The helper's own prompt."
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "billing",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "replied",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "helped",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_t",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "The helper's own prompt."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "events": {
+      "run_step_unmapped": {
+        "count": 1,
+        "fields": {
+          "name": "helper"
+        }
+      },
+      "run_slot_not_in_release": {
+        "count": 1,
+        "fields": {
+          "slot": "support.replly"
+        }
+      }
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_t",
+        "count": 1,
+        "modelCalls": 1
+      }
+    ],
+    "runCounters": {
+      "passthrough": {
+        "slot_not_in_release": 1,
+        "unmapped_step": 1
+      }
+    }
+  }
+}

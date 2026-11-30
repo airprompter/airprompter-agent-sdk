@@ -23,7 +23,7 @@ TypeScript, one package and four beside it, each on the same version:
 | Specifier | What it is for |
 |---|---|
 | `@airprompter/agent-sdk` | The agent: `AirPrompterAgent`, its options, results and errors, and the run's types (`RunSession`, `Placement`, `AgentRuntime`, `RunInput`). |
-| `@airprompter/agent-sdk/core` | The protocol with no I/O: verify a root and a manifest, canonical JSON, arm assignment and the ramp walk, render a template, output checks and golden sets, write and open a bundle and hold it as a release (`BundleRelease`), the telemetry row schemas, the control-plane client, the port interfaces. |
+| `@airprompter/agent-sdk/core` | The protocol with no I/O: verify a root and a manifest, canonical JSON, arm assignment and the ramp walk (with the live step under rollout holds), render a template, output checks and golden sets, write and open a bundle and hold it as a release (`BundleRelease`), the telemetry row schemas, the control-plane client, the port interfaces. |
 | `@airprompter/agent-sdk/sync` | Pulling and holding releases: the encrypted slot store and its key providers, the sync pass, the pointer-first pull, the apply windows, your datastore (`KvStore` and the release rows over it). |
 | `@airprompter/agent-sdk/runtime` | Serving a release you already hold: `ReleaseResolver`, the slot's sealed settings (`applyInference`), the run's types, `observeCall`, the `ap.attribute` scope, variable sources. |
 | `@airprompter/agent-sdk/telemetry` | The content-free spool (`SpoolWriter`, `DirectorySink`, `MemorySink`) and its uploader (`SpoolUploader`). |
@@ -32,6 +32,7 @@ TypeScript, one package and four beside it, each on the same version:
 | `@airprompter/agent-sdk/frameworks/anthropic` | The Anthropic client adapter. |
 | `@airprompter/agent-sdk/frameworks/ai-sdk` | The AI SDK middleware. |
 | `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware. |
+| `@airprompter/agent-sdk/frameworks/mastra` | The Mastra processor. |
 | `@airprompter/agent-otel/exporter` | The spool as OTLP metrics, to any collector. |
 | `@airprompter/datastore-s3` | A `KvStore` over S3. |
 | `@airprompter/datastore-postgres` | A `KvStore` over Postgres. |
@@ -54,7 +55,8 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_agent.testing` | The CI kit: `MemoryFs`, `FakeClock`. |
 | `airprompter_agent.frameworks.openai` | The openai client adapter, sync and async. |
 | `airprompter_agent.frameworks.anthropic` | The anthropic client adapter, sync and async. |
-| `airprompter_agent.frameworks.litellm` | The LiteLLM callback. |
+| `airprompter_agent.frameworks.litellm` | LiteLLM as an adapter (`instrument`), and its callback for calls outside a run. |
+| `airprompter_agent.frameworks.langchain` | The LangChain middleware, sync and async. |
 | `airprompter_agent_otel.exporter` | The spool as OTLP metrics, to any collector. |
 | `airprompter_datastore_s3` | A `KvStore` over S3. |
 | `airprompter_datastore_postgres` | A `KvStore` over Postgres. |
@@ -111,6 +113,13 @@ These resolve, and may change in any release:
   `airprompter_agent.frameworks.contract`: the adapter contract (AIR-2231).
   It is what the adapters above are built on, and it keeps moving while new
   frameworks prove it. Write an adapter on it, and pin the SDK exactly.
+- `@airprompter/agent-sdk/frameworks/langgraph` and
+  `airprompter_agent.frameworks.langgraph`: the chat model for a hand-built
+  LangGraph graph (AIR-2244), until 1.0 (AIR-2245) takes it into the promise.
+- `@airprompter/agent-sdk/frameworks/openai-agents` and
+  `airprompter_agent.frameworks.openai_agents`: the OpenAI Agents SDK adapter
+  (AIR-2235), while `@openai/agents` and `openai-agents` are still 0.x. 1.0
+  (AIR-2245) decides whether it moves into the promise.
 - `@airprompter/agent-sdk/frameworks/steps`: the no-code automation core
   under the Zapier and n8n integrations, until they pass the shared adapter
   suite.

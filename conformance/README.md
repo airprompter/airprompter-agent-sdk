@@ -21,8 +21,21 @@ In this repository the harness also runs two framework sections,
 `run-session` (the run session's rules 1 to 11, the same scripts through both
 SDKs, whose rows must be equal) and `frameworks` (every framework adapter's
 recorded fixtures through the framework's real hooks, and the coverage rule):
-[`frameworks/README.md`](frameworks/README.md). `test/frameworks.test.mjs` is
-their runner's suite.
+[`frameworks/README.md`](frameworks/README.md), which also says how to add a
+framework (a driver and recorded fixtures) and what CI runs: the
+`frameworks` lane on every PR, and each framework's newest release weekly.
+`test/frameworks.test.mjs` is their runner's suite.
+
+`frameworks/vectors/calls-reported.json` holds session vectors for
+`callsReportedRuns` (protocol 4.1.0): the calls a session begins, settles, fails
+or receives after its end, and a decline, with the run row each SDK must write.
+Both SDKs' session tests run them through `beginMeasure` / `begin_measure`; the
+`run-session` section has no begin/settle op yet.
+
+`frameworks/vectors/apply-inference.json` holds vectors for the sealed settings
+on a direct client's request, `applyInference` / `apply_inference`, with and
+without the `accepted` keywords a client's method takes (a `client` refusal).
+Both SDKs' inference tests read it.
 
 `npm ci && npm test` here runs, against `../protocol`:
 

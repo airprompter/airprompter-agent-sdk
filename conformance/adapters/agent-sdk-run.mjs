@@ -3,7 +3,9 @@
 // sink, fake clock, the harness's sealed bundle through `applyBundle`), and
 // `driveRun` starts the same agent and hands it to the framework's driver in
 // ../frameworks/drivers/, which builds the framework as a developer would.
-// Everything is loaded from the built dist, as agent-sdk.mjs is.
+// Everything is loaded from the built dist, as agent-sdk.mjs is. A no-code step's driver (AIR-2559) also gets
+// `host.airprompter()`, the service its Steps client pulls from and reports to; an integration's driver loads from
+// the integration's own folder, on the SDK version it pins (`loaderFor(home)`).
 //
 //   import { runOps } from "./agent-sdk-run.mjs";
 //   export const ops = { ...protocolOps, ...runOps };   // sessionScenario, unavailableReasons, driveRun
@@ -25,8 +27,22 @@ const driversDir = join(here, "..", "frameworks", "drivers");
 // module instance of each. ESM conditions throughout.
 
 const nodeModules = join(sdkRoot, "node_modules");
+const repoRoot = join(here, "..", "..");
 
-function packageDir(name) {
+/**
+ * Where a package resolves. By default the SDK's own package from this repository's build and everything else from
+ * sdk-typescript/node_modules. With `home` (an integration's folder, run.mjs FRAMEWORK_HOMES), the integration's own
+ * package is that folder and everything else, the SDK included, resolves from its node_modules: the version the
+ * integration pins, never this repository's build.
+ */
+function packageDir(name, home = null) {
+  if (home) {
+    const homeDir = join(repoRoot, home);
+    if (name === JSON.parse(readFileSync(join(homeDir, "package.json"), "utf8")).name) return homeDir;
+    const dir = join(homeDir, "node_modules", ...name.split("/"));
+    if (existsSync(join(dir, "package.json"))) return dir;
+    throw new Error(`${name} is not installed in ${join(home, "node_modules")} (npm ci there)`);
+  }
   if (name === "@airprompter/agent-sdk") return join(sdkRoot, "packages", "sdk");
   const dir = join(nodeModules, ...name.split("/"));
   if (existsSync(join(dir, "package.json"))) return dir;
@@ -45,13 +61,14 @@ function pickTarget(target) {
   return null;
 }
 
+const nameOf = (specifier) => (specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0]);
+
 /** Resolve a bare specifier to a file URL by the package's `exports` (ESM conditions), else its `module` / `main`. */
-export function resolveSpecifier(specifier) {
+export function resolveSpecifier(specifier, home = null) {
   if (specifier.startsWith("node:")) return specifier;
-  const parts = specifier.split("/");
-  const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+  const name = nameOf(specifier);
   const subpath = `.${specifier.slice(name.length)}`;
-  const dir = packageDir(name);
+  const dir = packageDir(name, home);
   const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   let file = null;
   if (manifest.exports) {
@@ -60,31 +77,68 @@ export function resolveSpecifier(specifier) {
   } else if (subpath === ".") file = manifest.module ?? manifest.main ?? "index.js";
   else file = subpath;
   if (!file) throw new Error(`${specifier}: ${name} exports no ${subpath}`);
+  if (home && !existsSync(join(dir, file))) throw new Error(`${specifier}: ${join(home, file)} is not built (npx tsc -p tsconfig.json in ${home})`);
   return pathToFileURL(join(dir, file)).href;
 }
 
-const importOf = (specifier) => import(resolveSpecifier(specifier));
+/**
+ * An integration's own package, loaded as its platform loads it. An n8n community package names no entry: n8n loads
+ * each file its `n8n` manifest lists (`n8n.nodes`, `n8n.credentials`), so this answers every class those files
+ * export, by name. Anything else loads by its entry, as a bare import would.
+ */
+async function importOf(specifier, home = null) {
+  if (home && specifier === nameOf(specifier)) {
+    const dir = packageDir(specifier, home);
+    const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    if (manifest.n8n && !manifest.main && !manifest.exports) {
+      const loaded = {};
+      for (const file of [...(manifest.n8n.nodes ?? []), ...(manifest.n8n.credentials ?? [])]) {
+        if (!existsSync(join(dir, file))) throw new Error(`${specifier}: ${join(home, file)} is not built (npx tsc -p tsconfig.json in ${home})`);
+        Object.assign(loaded, await import(pathToFileURL(join(dir, file)).href));
+      }
+      return loaded;
+    }
+  }
+  return import(resolveSpecifier(specifier, home));
+}
 
-/** What a developer's code imports from this SDK: its root and a framework's subpath, never the contract or a part. */
-export const DRIVER_SDK_SPECIFIER = /^@airprompter\/agent-sdk(\/frameworks\/(?!contract$)[a-z0-9-]+)?$/;
+/**
+ * What a developer's code imports from this SDK: its root and a framework's subpath, never the contract or a part;
+ * and the Zapier app's own package (an integration's driver loads the integration it proves).
+ */
+export const DRIVER_SDK_SPECIFIER = /^@airprompter\/(agent-sdk(\/frameworks\/(?!contract$)[a-z0-9-]+)?|zapier)$/;
 
 /**
  * The `load` a driver is handed: a framework's packages and the SDK's public entries only. Anything else of this
- * SDK throws, so a driver that needs an internal fails at once (the adapter is missing something).
+ * SDK throws, so a driver that needs an internal fails at once (the adapter is missing something). `home`: an
+ * integration's folder, where everything resolves (see `packageDir`).
  */
-export function load(specifier) {
-  if (typeof specifier !== "string") throw new TypeError("load takes a package specifier");
-  if (specifier.startsWith("@airprompter/") && !DRIVER_SDK_SPECIFIER.test(specifier)) throw new Error(`a driver imports what a developer's code imports: ${specifier} is not the SDK's root or a framework subpath`);
-  if (specifier.startsWith(".") || specifier.startsWith("/") || /^[A-Za-z]:/.test(specifier)) throw new Error(`a driver loads packages, not paths: ${specifier}`);
-  return importOf(specifier);
+export function loaderFor(home = null) {
+  return function load(specifier) {
+    if (typeof specifier !== "string") throw new TypeError("load takes a package specifier");
+    if (specifier.startsWith("@airprompter/") && !DRIVER_SDK_SPECIFIER.test(specifier)) throw new Error(`a driver imports what a developer's code imports: ${specifier} is not the SDK's root or a framework subpath`);
+    if (specifier.startsWith(".") || specifier.startsWith("/") || /^[A-Za-z]:/.test(specifier)) throw new Error(`a driver loads packages, not paths: ${specifier}`);
+    return importOf(specifier, home);
+  };
 }
+export const load = loaderFor(null);
 
 /** The installed version of a package, for the job title and the fixture's `frameworkVersion`. */
-export const versionOf = (name) => JSON.parse(readFileSync(join(packageDir(name), "package.json"), "utf8")).version;
+export const versionOf = (name, home = null) => JSON.parse(readFileSync(join(packageDir(name, home), "package.json"), "utf8")).version;
+/** The same, or null for a package that is not installed (the harness reports it as a miss). */
+const safeVersionOf = (name, home = null) => {
+  try {
+    return versionOf(name, home);
+  } catch {
+    return null;
+  }
+};
 
 // The adapter itself (not a driver) reads the run reference key and the reason list. Those are not on the curated
 // `/core` and `/runtime` subpaths (docs/stability.md), so it reads the layers' barrels, as agent-sdk.mjs does.
 const sdk = await importOf("@airprompter/agent-sdk");
+// The CI kit's fake control plane: the heartbeat and the upload grant behind a no-code step's Report run.
+const testing = await importOf("@airprompter/agent-sdk/testing");
 const barrel = (layer) => import(pathToFileURL(join(sdkRoot, "packages", "sdk", "dist", "esm", layer, "index.js")).href);
 const runtime = await barrel("runtime");
 const core = await barrel("core");
@@ -280,6 +334,108 @@ async function sessionScenario({ agent, bundle, variableSources, steps }) {
 }
 
 // ---------------------------------------------------------------------------
+// The AirPrompter a no-code step talks to (AIR-2559). A Steps client keeps no agent between calls: each call pulls
+// the signed release over the network into the platform's datastore and starts a fresh agent from it, and Report run
+// delivers its row under that invocation's own upload grant. So the host serves the harness's sealed release as the
+// service would (the root document at any `/roots/<environment>/root.json`, the signed manifest, each payload by its
+// hash), the heartbeat and the upload behind the CI kit's `FakeControlPlane`, and answers every row the step uploaded.
+// Its `fetch` returns real `Response`s, so a driver can install it as the platform's global `fetch`.
+
+export const STEP_API = "https://api.airprompter.com";
+
+function stepOrigin({ agent, bundle, bundles = {} }) {
+  const contentsOf = (sealed, name) => {
+    const contents = sealed?.encryption?.contents;
+    if (!contents) throw new Error(name ? `release ${name} is not sealed` : "a step fixture needs a release: the step pulls it from AirPrompter");
+    return contents;
+  };
+  const scope = { organizationId: agent.organizationId, agentId: agent.agentId, target: agent.target };
+  // The Update key is the run-reference secret: the Steps client keys its run references by it, so the harness
+  // parses what the step minted with the fixture agent's key.
+  const updateKey = agent.runRefSecret;
+  const plane = new testing.FakeControlPlane(scope, updateKey);
+  plane.grantBaseUrl = STEP_API;
+  const inner = plane.fetch();
+  // AIR-2406: what AirPrompter serves can move to a later generation (`publish`), and AirPrompter can stop answering
+  // (`setReachable(false)`: every request fails as a network error, the upload included). Every payload of every
+  // generation stays fetchable by its hash, as the service keeps them.
+  let contents = contentsOf(bundle);
+  let manifest = null;
+  let etag = null;
+  const serve = (next) => {
+    contents = next;
+    manifest = Buffer.from(JSON.stringify(contents.manifest), "utf8");
+    etag = `"${contents.manifest.payload.releaseDigest}:${contents.manifest.payload.generation}"`;
+  };
+  serve(contents);
+  const payloads = new Map();
+  for (const sealed of [contents, ...Object.entries(bundles).map(([name, b]) => contentsOf(b, name))]) for (const p of sealed.payloads) payloads.set(p.contentHash, Buffer.from(p.bytes, "base64url"));
+  let reachable = true;
+  // AIR-2565: what `/roots/<environment>/root.json` answers: the release's own root document, or a stranger's (a root
+  // document that does not descend from the root a step trusts, R4), as a misconfigured or hostile edge would.
+  let rootServed = "release";
+  let foreignRoot = null;
+  const requests = [];
+  const answer = (status, body = null, headers = {}) => new Response(status === 204 || status === 304 ? null : body, { status, headers });
+  const authorized = (init) => (init?.headers?.authorization ?? init?.headers?.Authorization) === `Bearer ${updateKey}`;
+  const fetch = async (input, init) => {
+    const url = String(input?.url ?? input);
+    const parsed = new URL(url);
+    if (!reachable) {
+      requests.push(`${init?.method ?? "GET"} ${parsed.origin}${parsed.pathname} (unreachable)`);
+      throw new TypeError("fetch failed");
+    }
+    requests.push(`${init?.method ?? "GET"} ${parsed.origin}${parsed.pathname}`);
+    if (/^\/roots\/[a-z]+\/root\.json$/.test(parsed.pathname)) return answer(200, JSON.stringify(rootServed === "foreign" ? foreignRoot : contents.keySet), { "content-type": "application/json" });
+    const manifestAt = /^\/v1\/agents\/([^/]+)\/targets\/([^/]+)\/manifest$/.exec(parsed.pathname);
+    if (manifestAt) {
+      if (!authorized(init)) return answer(401, JSON.stringify({ error: "Unauthorized" }));
+      if (manifestAt[1] !== scope.agentId || manifestAt[2] !== scope.target) return answer(403, JSON.stringify({ error: "x", details: { code: manifestAt[1] !== scope.agentId ? "agent_mismatch" : "target_mismatch" } }));
+      if (init?.headers?.["if-none-match"] === etag) return answer(304, null, { etag });
+      return answer(200, manifest, { etag, "x-agent-generation": String(contents.manifest.payload.generation), "content-type": "application/json" });
+    }
+    const payloadAt = /^\/v1\/agents\/[^/]+\/payloads\/(sha256:[0-9a-f]{64})$/.exec(parsed.pathname);
+    if (payloadAt) {
+      if (!authorized(init)) return answer(401, JSON.stringify({ error: "Unauthorized" }));
+      return payloads.has(payloadAt[1]) ? answer(200, payloads.get(payloadAt[1])) : answer(404, JSON.stringify({ error: "Not found" }));
+    }
+    const reply = await inner(url, { ...init, headers: Object.fromEntries(new Headers(init?.headers ?? {}).entries()) });
+    return answer(reply.status, Buffer.from(await reply.arrayBuffer()), Object.fromEntries(reply.headerEntries ?? []));
+  };
+  /** Serve the fixture's named release (sealed by the harness as a later generation) from now on. */
+  const publish = (name) => {
+    if (!bundles[name]) throw new Error(`the fixture has no release ${name} to publish`);
+    serve(contentsOf(bundles[name], name));
+  };
+  /** AIR-2565: the root URL serves the release's root document (`release`) or a stranger's (`foreign`) from now on. */
+  const serveRoot = (kind) => {
+    if (kind !== "release" && kind !== "foreign") throw new Error(`a root document is release or foreign, not ${kind}`);
+    if (kind === "foreign" && !foreignRoot) foreignRoot = new testing.FakeControlPlane(scope, updateKey, {}, { hostedEnvironment: contents.keySet.signed.environment }).root; // fresh keys: another registry's root
+    rootServed = kind;
+  };
+  /** AirPrompter answers (true) or every request fails as a network error (false). */
+  const setReachable = (value) => {
+    reachable = Boolean(value);
+  };
+  /** Every row the steps uploaded, in order, as objects and as the uploaded lines. */
+  const rows = () => [...plane.objects.values()].flatMap((bytes) => bytes.toString("utf8").split("\n").filter(Boolean));
+  /** Each step agent's run counters, from the last heartbeat its instance sent (an instance lives one call). */
+  const runCounters = () => [...new Map(plane.heartbeats.map((body) => [body.instanceId, body.runCounters])).values()];
+  return { baseUrl: STEP_API, fetch, updateKey, scope, rootPublicJwk: agent.rootPublicJwk, requests, rows, runCounters, publish, setReachable, serveRoot };
+}
+
+/** A step origin's uploaded rows and run counters into the case's output, beside the agents' own. */
+function takeUploads(origin, into) {
+  for (const counters of origin.runCounters()) addCounters(into.runCounters, counters);
+  for (const line of origin.rows()) {
+    const row = JSON.parse(line);
+    const kind = row.type === "window" ? "rows" : row.type === "step" ? "steps" : "refusals";
+    into[kind].push(row);
+    into.wire[kind].push(line);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // driveRun: the fixture's framework driver on a started agent.
 
 /**
@@ -299,7 +455,7 @@ export function placementsOf(log) {
   return out;
 }
 
-async function driveRun({ fixture, bundle, agent, package: pkg }) {
+async function driveRun({ fixture, bundle, bundles = {}, agent, package: pkg, packages = [], home = null }) {
   const path = join(driversDir, `${fixture.framework}.mjs`);
   if (!existsSync(path)) throw Object.assign(new Error(`no TypeScript driver for ${fixture.framework} (frameworks/drivers/${fixture.framework}.mjs)`), { reason: "no_driver" });
   const driver = await import(pathToFileURL(path).href);
@@ -311,7 +467,19 @@ async function driveRun({ fixture, bundle, agent, package: pkg }) {
   // More agents a fixture asks for (another pod, another store): each on its own store and the same clock, with the
   // release applied unless `release: false`, and its own run-reference secrets. Every one is stopped and drained.
   const others = [];
+  const origins = [];
   const host = {
+    /**
+     * AIR-2559: the AirPrompter a no-code step pulls the fixture's release from and reports to: `{ baseUrl, fetch,
+     * updateKey, scope, rootPublicJwk, requests, publish(name), setReachable(bool), serveRoot("release" | "foreign") }`. What the steps upload is
+     * collected with the agents' rows. AIR-2406: `publish` serves one of the fixture's named `releases` (sealed by the
+     * harness as later generations, `bundles`), and `setReachable(false)` makes every request a network error.
+     */
+    airprompter() {
+      const origin = stepOrigin({ agent, bundle, bundles });
+      origins.push(origin);
+      return origin;
+    },
     async startAgent({ runRefSecret = agent.runRefSecret, runRefPreviousSecrets = [], release = true } = {}) {
       const dir = mkdtempSync(join(tmpdir(), "ap-conformance-drive-"));
       const started = await startAgent(agent, { stateDir: dir, clock, log, runRefSecret, runRefPreviousSecrets });
@@ -324,14 +492,15 @@ async function driveRun({ fixture, bundle, agent, package: pkg }) {
   try {
     if (bundle) await applyBundle(ap, bundle);
     // The context is an object, so a later part adds to it without breaking a driver.
-    const driven = await driver.driveRun({ ap, fixture, clock, load, host });
+    const driven = await driver.driveRun({ ap, fixture, clock, load: loaderFor(home), host });
     stopped = true;
     await finish(ap, out);
     for (const other of others) {
       other.stopped = true;
       await finish(other.ap, out);
     }
-    return { placements: placementsOf(log), calls: driven.calls, runRefs: driven.runRefs ?? [], ...out, log, ...(pkg ? { frameworkVersion: versionOf(pkg) } : {}), ...(driven.results !== undefined ? { results: driven.results } : {}), ...(driven.state !== undefined ? { state: driven.state } : {}) };
+    for (const origin of origins) takeUploads(origin, out);
+    return { placements: placementsOf(log), calls: driven.calls, runRefs: driven.runRefs ?? [], ...out, log, ...(pkg ? { frameworkVersion: versionOf(pkg, home) } : {}), packageVersions: Object.fromEntries(packages.map((name) => [name, safeVersionOf(name, home)])), ...(driven.results !== undefined ? { results: driven.results } : {}), ...(driven.state !== undefined ? { state: driven.state } : {}) };
   } finally {
     if (!stopped) await ap.stop().catch(() => {});
     for (const other of others) {

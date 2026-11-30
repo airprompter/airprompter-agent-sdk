@@ -13,9 +13,9 @@
  * ```
  */
 
-import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, type JsonWebKeyInput } from "node:crypto";
 
-import { capabilitiesImplemented, isAssignmentError, servableExperiments, servableSlots, validateRamp, validAudienceManifest } from "./assignment.js";
+import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, validateRamp, validAudienceManifest } from "./assignment.js";
 import { canonicalBytes, canonicalJson, sha256Prefixed } from "./canonicalJson.js";
 import { DIRECTIVE_KINDS, experimentConflict, type HostedEnvironment, type Manifest, type ManifestPayload, type ManifestSlot, type P256PrivateJwk, type P256PublicJwk, type RefusalCode, type RootMetadata, type RootMetadataSigned, type Signature, type SlotInference, type Target } from "./types.js";
 
@@ -33,7 +33,7 @@ export function publicJwkOf(jwk: P256PublicJwk | P256PrivateJwk): P256PublicJwk 
 
 /** ES256, P1363 r‖s, base64url without padding. Local keys only (the platform signs in KMS). */
 export function signBytes(bytes: Uint8Array, privateJwk: P256PrivateJwk): string {
-  const key = createPrivateKey({ key: privateJwk as unknown as import("node:crypto").JsonWebKey, format: "jwk" });
+  const key = createPrivateKey({ key: privateJwk as unknown as JsonWebKeyInput["key"], format: "jwk" });
   return cryptoSign("sha256", bytes, { key, dsaEncoding: "ieee-p1363" }).toString("base64url");
 }
 
@@ -41,7 +41,7 @@ export function verifyBytes(bytes: Uint8Array, signature: string, publicJwk: P25
   // P1363 r‖s is 64 bytes, exactly 86 base64url characters unpadded; any other length is not an ES256 signature and never reaches the verifier.
   if (!/^[A-Za-z0-9_-]{86}$/.test(signature)) return false;
   try {
-    const key = createPublicKey({ key: publicJwk as unknown as import("node:crypto").JsonWebKey, format: "jwk" });
+    const key = createPublicKey({ key: publicJwk as unknown as JsonWebKeyInput["key"], format: "jwk" });
     return cryptoVerify("sha256", bytes, { key, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url"));
   } catch {
     return false;
@@ -120,14 +120,10 @@ export function slotHashes(entry: ManifestSlot): Map<string, number> {
   return hashes;
 }
 
-/** Every content hash a manifest references, with the declared length: servable slots, their steps, arm overrides. */
+/** Every content hash a manifest references, with the declared length: servable slots, their variant pins (4.4.0), their steps, arm overrides. */
 export function referencedPayloads(payload: ManifestPayload): Map<string, number> {
   const hashes = new Map<string, number>();
-  const add = (slot: ManifestSlot) => {
-    for (const [hash, byteLength] of slotHashes(slot)) hashes.set(hash, byteLength);
-  };
-  for (const slot of servableSlots(payload)) add(slot);
-  for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) add(override);
+  for (const { pin } of servablePins(payload)) for (const [hash, byteLength] of slotHashes(pin)) hashes.set(hash, byteLength);
   return hashes;
 }
 
@@ -158,12 +154,15 @@ export function carriedPayloads(payload: ManifestPayload): Map<string, number> {
 }
 
 /**
- * The hashes named only under a slot or an arm override carrying `requires`, by the same walk: the only payloads a store
- * or a carrier may go without (M9). A hash named anywhere else is required, so a `requires` slot sharing it cannot excuse
- * it, and a `requires` anywhere but those two positions excuses nothing.
+ * The hashes named only under a slot, a slot's variant pin (4.4.0) or an arm override carrying `requires`, by the same
+ * walk: the only payloads a store or a carrier may go without (M9). A hash named anywhere else is required, so a
+ * `requires` slot sharing it cannot excuse it, and a `requires` anywhere but those positions excuses nothing.
  */
 export function optionalPayloads(payload: ManifestPayload): Set<string> {
   const positions = new Set<unknown>(Array.isArray(payload.slots) ? payload.slots : []);
+  for (const slot of Array.isArray(payload.slots) ? payload.slots : []) {
+    for (const rule of slot && typeof slot === "object" && Array.isArray(slot.variants) ? slot.variants : []) if (rule && typeof rule === "object") positions.add(rule.pin);
+  }
   for (const experiment of Array.isArray(payload.experiments) ? payload.experiments : []) {
     for (const arm of Array.isArray(experiment?.arms) ? experiment.arms : []) {
       for (const override of Array.isArray(arm?.overrides) ? arm.overrides : []) positions.add(override);
@@ -297,32 +296,37 @@ export function inferenceDigestInput(inference: SlotInference): Record<string, u
 
 /** The digest input: pins sorted by tag, projected to exactly the covered members (canonical-json.md). */
 export function releaseDigestInput(slots: readonly ManifestSlot[]): unknown[] {
-  return [...slots]
-    .sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
-    .map((slot) => {
-      const pin = {
-        tag: slot.tag,
-        kind: slot.kind,
-        artifactId: slot.artifactId,
-        versionId: slot.versionId,
-        versionOrdinal: slot.versionOrdinal,
-        contentHash: slot.contentHash,
-        byteLength: slot.byteLength,
-        model: slot.model,
-        ...(slot.modelRequired === true ? { modelRequired: true } : {}),
-        ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
-        ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
-        ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
-        // `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
-        variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}) })),
-        ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
-        ...(slot.steps
-          ? { steps: slot.steps.map((s) => ({ stepId: s.stepId, ordinal: s.ordinal, promptArtifactId: s.promptArtifactId, promptVersionId: s.promptVersionId, contentHash: s.contentHash, byteLength: s.byteLength, ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}) })) }
-          : {}),
-      };
-      // An open slot projects the members it has: `canonical-json.md`.
-      return Object.fromEntries(Object.entries(pin).filter(([, value]) => value !== undefined));
-    });
+  return [...slots].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)).map(slotDigestInput);
+}
+
+/**
+ * One pin as the digest covers it. 4.4.0: `variants` only when present, in their given order (order is the rule), each
+ * `{ variantId, when, pin }` with the pin projected exactly as a slot is.
+ */
+export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
+  const pin = {
+    tag: slot.tag,
+    kind: slot.kind,
+    artifactId: slot.artifactId,
+    versionId: slot.versionId,
+    versionOrdinal: slot.versionOrdinal,
+    contentHash: slot.contentHash,
+    byteLength: slot.byteLength,
+    model: slot.model,
+    ...(slot.modelRequired === true ? { modelRequired: true } : {}),
+    ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
+    ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
+    ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
+    // `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
+    variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}), ...(v.type !== undefined && v.type !== null ? { type: v.type } : {}), ...(v.choices !== undefined && v.choices !== null ? { choices: [...v.choices] } : {}) })),
+    ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
+    ...(slot.steps
+      ? { steps: slot.steps.map((s) => ({ stepId: s.stepId, ordinal: s.ordinal, promptArtifactId: s.promptArtifactId, promptVersionId: s.promptVersionId, contentHash: s.contentHash, byteLength: s.byteLength, ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}) })) }
+      : {}),
+    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: slotDigestInput(rule.pin) })) } : {}),
+  };
+  // An open slot projects the members it has: `canonical-json.md`.
+  return Object.fromEntries(Object.entries(pin).filter(([, value]) => value !== undefined));
 }
 
 export function releaseDigest(slots: readonly ManifestSlot[]): `sha256:${string}` {

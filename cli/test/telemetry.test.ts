@@ -7,17 +7,20 @@
  */
 
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
+import { fileKey } from "../../sdk-typescript/packages/sdk/src/sync/store/keyProvider.js";
 import { SlotStore } from "../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
 import { epochMinute, segmentName, type SpoolRow } from "../../sdk-typescript/packages/sdk/src/telemetry/spool/writer.js";
 import { FakeControlPlane } from "../../sdk-typescript/test/helpers/controlPlane.js";
 import { run } from "../src/cli.js";
 import { EXIT, type Context } from "../src/io.js";
-import type { TelemetryExportFile } from "../src/commands/telemetry.js";
+import { IMPORT_HEARTBEAT_INTERVAL_SECONDS, importHeartbeatBody, type TelemetryExportFile } from "../src/commands/telemetry.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
 const T0 = Date.parse("2026-09-12T14:03:10Z");
@@ -36,6 +39,24 @@ function harness(plane: FakeControlPlane, work: string) {
 }
 
 const scopeArgs = ["--org", scope.organizationId, "--agent", scope.agentId, "--environment", scope.target];
+
+/** `heartbeat.schema.json` `$defs/request`, compiled by the conformance package's own ajv (CI installs it before this suite, as for test/daemon.test.ts). */
+function heartbeatRequestValidator(): ((body: unknown) => boolean) & { errors?: unknown } {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const require = createRequire(join(root, "conformance", "package.json"));
+  const { Ajv2020 } = require("ajv/dist/2020.js");
+  const addFormats = require("ajv-formats").default ?? require("ajv-formats");
+  const ajv = new Ajv2020({ strict: false, allErrors: true });
+  addFormats(ajv);
+  const schemas = join(root, "protocol", "schemas");
+  let heartbeatId = "";
+  for (const name of readdirSync(schemas).filter((n) => n.endsWith(".schema.json"))) {
+    const document = JSON.parse(readFileSync(join(schemas, name), "utf8"));
+    if (name === "heartbeat.schema.json") heartbeatId = document.$id;
+    ajv.addSchema(document);
+  }
+  return ajv.getSchema(`${heartbeatId}#/$defs/request`);
+}
 
 test("export packs the closed segments and moves them aside; import heartbeats per instance, uploads through the grant, and is idempotent; a rowless segment never travels; a hold is reported", async () => {
   const work = mkdtempSync(join(tmpdir(), "ap-cli-telemetry-"));
@@ -56,12 +77,17 @@ test("export packs the closed segments and moves them aside; import heartbeats p
   const junk = write("i-junkCCCCCCCCCC", T0, 0, ["not json", JSON.stringify({ type: "window", v: 5, prompt: "You are a helpful assistant" })]);
   writeFileSync(join(spool, `${segmentName(WRITER, epochMinute(T0 + 120_000), 0)}.open`), "{}\n");
 
+  // The exporting host's store: an operator tightened its policy by hand, so the import must report that, not a default.
+  const store = await SlotStore.open({ stateDir, agentId: scope.agentId, target: scope.target, keyProvider: fileKey(join(SlotStore.path({ stateDir, agentId: scope.agentId, target: scope.target }), "store.key")) });
+  store.pinApplyPolicy({ value: "unlock_required", source: "operator", generation: 0, setAt: new Date(T0).toISOString() });
+
   const h = harness(plane, work);
   const out = join(work, "telemetry.aptelemetry");
   assert.equal(await run(["export-telemetry", ...scopeArgs, "--state-dir", stateDir, "--out", out, "--json"], h.ctx), EXIT.ok, h.stderr.join("\n"));
   assert.deepEqual({ segments: h.json().segments, instances: h.json().instances, generation: h.json().generation }, { segments: 3, instances: 2, generation: 0 });
   const file = JSON.parse(readFileSync(out, "utf8")) as TelemetryExportFile;
   assert.deepEqual(file.segments.map((s) => s.name).sort(), [a0, a1, b0].sort());
+  assert.deepEqual({ applyPolicy: file.applyPolicy, storageProtection: file.storageProtection }, { applyPolicy: { effective: "unlock_required", source: "operator" }, storageProtection: "file_key" });
   assert.equal(JSON.stringify(file).includes("helpful assistant"), false, "the junk segment (no valid row) never travels");
   assert.deepEqual(readdirSync(spool).filter((n) => !n.startsWith(".")).sort(), [junk, `${segmentName(WRITER, epochMinute(T0 + 120_000), 0)}.open`, "exported"].sort(), "packed segments moved aside; the open one and the junk stay");
   assert.deepEqual(readdirSync(join(spool, "exported")).sort(), [a0, a1, b0].sort());
@@ -88,6 +114,12 @@ test("export packs the closed segments and moves them aside; import heartbeats p
   assert.deepEqual({ uploaded: h.json().uploaded, refused: h.json().refused, quarantined: h.json().quarantined }, { uploaded: 3, refused: 0, quarantined: 0 });
   assert.equal(plane.heartbeats.length, 2);
   assert.deepEqual(plane.heartbeats.map((b) => [b.instanceId, b.syncMode, (b.sdk as { name: string }).name, (b.spool as { depthSegments: number }).depthSegments]).sort(), [[OTHER, "offline", "airprompter-cli", 1], [WRITER, "offline", "airprompter-cli", 2]].sort());
+  // AIR-2609: the body on the wire is a complete heartbeat request, and carries the exporting store's policy.
+  const request = heartbeatRequestValidator();
+  for (const body of plane.heartbeats) {
+    assert.equal(request(body), true, JSON.stringify(request.errors));
+    assert.deepEqual({ applyPolicy: body.applyPolicy, storageProtection: body.storageProtection }, { applyPolicy: { effective: "unlock_required", source: "operator" }, storageProtection: "file_key" });
+  }
   assert.deepEqual([...plane.objects.keys()].sort(), [`org/org_1/agent/agt_1/prod/${WRITER}/${a0}`, `org/org_1/agent/agt_1/prod/${WRITER}/${a1}`, `org/org_1/agent/agt_1/prod/${OTHER}/${b0}`].sort());
   assert.equal(plane.objects.get(`org/org_1/agent/agt_1/prod/${OTHER}/${b0}`)!.toString("utf8"), readFileSync(join(spool, "exported", b0), "utf8"), "the bytes S3 holds are the segment's");
 
@@ -112,4 +144,22 @@ test("export packs the closed segments and moves them aside; import heartbeats p
   assert.equal(await run(["import-telemetry", ...scopeArgs, "--in", join(work, "bogus.json"), "--json"], h.ctx), EXIT.usage);
   assert.equal(existsSync(join(spool, "exported")), true);
   rmSync(work, { recursive: true, force: true });
+});
+
+test("AIR-2609: the import heartbeat is a complete heartbeat request for a file written before it carried a policy, and for one whose policy fields are not the protocol's", () => {
+  const request = heartbeatRequestValidator();
+  const base: TelemetryExportFile = { kind: "airprompter-telemetry-export", v: 1, protocol: "4.4.0", organizationId: "org_1", agentId: "agt_1", target: "prod", exportedAt: "2026-09-12T14:08:10.000Z", generation: 12, cli: "1.0.0-rc.5", segments: [] };
+  const old = importHeartbeatBody(base, WRITER, 2, 400);
+  assert.equal(request(old), true, JSON.stringify(request.errors));
+  assert.deepEqual(
+    { interval: old.heartbeatIntervalSeconds, applyPolicy: old.applyPolicy, storageProtection: old.storageProtection, unlock: old.unlockRequestsSeen, disabled: old.disabled, generation: old.generation, catalog: old.catalog },
+    { interval: IMPORT_HEARTBEAT_INTERVAL_SECONDS, applyPolicy: { effective: "auto", source: "manifest" }, storageProtection: "custom", unlock: [], disabled: { agent: false, slots: [] }, generation: { active: 12 }, catalog: { models: [], variables: [], reportedAt: base.exportedAt } },
+  );
+  // A hand-edited or newer file: values outside the protocol's enums fall back rather than reaching the server.
+  const odd = importHeartbeatBody({ ...base, applyPolicy: { effective: "sometimes", source: "local" }, storageProtection: "tpm" } as unknown as TelemetryExportFile, WRITER, 0, 0);
+  assert.equal(request(odd), true, JSON.stringify(request.errors));
+  assert.deepEqual({ applyPolicy: odd.applyPolicy, storageProtection: odd.storageProtection }, { applyPolicy: { effective: "auto", source: "manifest" }, storageProtection: "custom" });
+  // Every key the schema requires, by name, so a key added to the protocol fails here before it fails at the server.
+  const schema = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "protocol", "schemas", "heartbeat.schema.json"), "utf8"));
+  assert.deepEqual((schema.$defs.request.required as string[]).filter((key) => !(key in old)), []);
 });

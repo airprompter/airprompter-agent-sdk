@@ -101,28 +101,49 @@ class ReleaseDatastore(Protocol):
 
 
 def rollout_of(manifest: Mapping[str, Any]) -> dict[str, Any]:
-    """The rollout summary of a manifest — what the signed payload says, copied as data (camelCase, as the TS SDK writes it)."""
+    """The rollout summary of a manifest — what the signed payload says, copied as data (camelCase, as the TS SDK writes it).
+    A puller carries releases it cannot read (a ``requiredCapabilities`` it lacks skips M13–M15), so the summary takes only
+    what it can read as the ``datastore-record`` schema says it: an experiment whose arms or ramp are another shape, and a
+    directive that is not an object, are left out. A summary that raised stranded the fleet's datastore on its last row
+    (AIR-2610)."""
     payload = manifest["payload"]
-    experiments = [
-        {
-            "experimentId": experiment["experimentId"],
-            "tag": experiment["tag"],
-            "arms": [{"arm": arm["arm"], "weightBps": arm["weightBps"]} for arm in experiment["arms"]],
-            "ramp": [{"notBefore": step["notBefore"], "weightBps": list(step["weightBps"])} for step in experiment.get("ramp") or []],
-        }
-        for experiment in servable_experiments(payload)
-    ]
+    experiments = [summary for summary in (_rollout_experiment_of(experiment) for experiment in servable_experiments(payload)) if summary is not None]
     disabled: dict[str, Any] = {"agent": False, "slots": [], "arms": []}
-    for directive in payload.get("directives") or []:
-        if directive.get("kind") != "disable":
+    directives = payload.get("directives")
+    for directive in directives if isinstance(directives, list) else []:
+        if not isinstance(directive, Mapping) or directive.get("kind") != "disable":
             continue
         if directive.get("scope") == "agent":
             disabled["agent"] = True
-        elif directive.get("scope") == "slot" and directive.get("tag"):
+        elif directive.get("scope") == "slot" and isinstance(directive.get("tag"), str) and directive["tag"]:
             disabled["slots"].append(directive["tag"])
-        elif directive.get("scope") == "arm" and directive.get("arm"):
-            disabled["arms"].append({"arm": directive["arm"], "experimentId": directive.get("experimentId")})
+        elif directive.get("scope") == "arm" and isinstance(directive.get("arm"), str) and directive["arm"]:
+            disabled["arms"].append({"arm": directive["arm"], "experimentId": directive["experimentId"] if isinstance(directive.get("experimentId"), str) else None})
     return {"applyPolicy": payload.get("applyPolicy"), "experiments": experiments, "disabled": disabled}
+
+
+def _is_weight(value: Any) -> bool:
+    """A whole number of basis points, read as JavaScript reads it: ``10000.0`` is ``10000``."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and float(value).is_integer() and 0 <= value <= 10_000
+
+
+def _rollout_experiment_of(experiment: Any) -> Optional[dict[str, Any]]:
+    """One experiment as the summary records it, or ``None`` when any part of it is a shape this reader cannot read."""
+    if not isinstance(experiment, Mapping) or not isinstance(experiment.get("experimentId"), str) or not experiment["experimentId"] or not isinstance(experiment.get("tag"), str):
+        return None
+    arms = experiment.get("arms")
+    if not isinstance(arms, list) or not all(isinstance(arm, Mapping) and isinstance(arm.get("arm"), str) and arm["arm"] and _is_weight(arm.get("weightBps")) for arm in arms):
+        return None
+    ramp = experiment.get("ramp")
+    ramp = [] if ramp is None else ramp
+    if not isinstance(ramp, list) or not all(isinstance(step, Mapping) and isinstance(step.get("notBefore"), str) and isinstance(step.get("weightBps"), list) and all(_is_weight(w) for w in step["weightBps"]) for step in ramp):
+        return None
+    return {
+        "experimentId": experiment["experimentId"],
+        "tag": experiment["tag"],
+        "arms": [{"arm": arm["arm"], "weightBps": int(arm["weightBps"])} for arm in arms],
+        "ramp": [{"notBefore": step["notBefore"], "weightBps": [int(w) for w in step["weightBps"]]} for step in ramp],
+    }
 
 
 @dataclass
@@ -136,6 +157,16 @@ class HydrationPlan:
     control_scope: Optional[str] = None  # "region" | "global"
     rows_from: Optional[str] = None  # "region" | "global"
     missing_rollback_generation: Optional[int] = None
+    #: 4.2.0: the edge state beside the rows served (its ``holds`` and ``holds_fetched_at`` are a hold read); None when
+    #: there is none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
+    edge: Optional[PullEdgeState] = None
+
+
+def _edge_or_none(datastore: ReleaseDatastore, key: ReleaseKey) -> Optional[PullEdgeState]:
+    try:
+        return datastore.edge(key)
+    except Exception:  # noqa: BLE001 — the rows still serve
+        return None
 
 
 def resolve_hydration(datastore: ReleaseDatastore, key: ReleaseKey) -> HydrationPlan:
@@ -149,17 +180,18 @@ def resolve_hydration(datastore: ReleaseDatastore, key: ReleaseKey) -> Hydration
         newest_row = datastore.latest(rows_key)
     if newest_row is None:
         return HydrationPlan(row=None, newest=0)
+    edge = _edge_or_none(datastore, rows_key)
     control, scope = datastore.control(key), ("region" if regional else "global")
     if control is None and regional:
         control, scope = datastore.control(key.global_key()), "global"
     if control is None or newest_row.generation > control.held_back_below:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, edge=edge)
     if control.generation == newest_row.generation:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge)
     target = datastore.get(rows_key, control.generation)
     if target is None:
-        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, missing_rollback_generation=control.generation)
-    return HydrationPlan(row=target, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from)
+        return HydrationPlan(row=newest_row, newest=newest_row.generation, rows_from=rows_from, missing_rollback_generation=control.generation, edge=edge)
+    return HydrationPlan(row=target, newest=newest_row.generation, control=control, control_scope=scope, rows_from=rows_from, edge=edge)
 
 
 @dataclass
@@ -282,17 +314,23 @@ class KvReleaseDatastore:
         if entry is None:
             return None
         record = decode_datastore_record(entry.value, "edge")
-        return PullEdgeState(record["pointerUrl"], record["pointerEtag"], record["manifestEtag"], record["lastOriginAt"])
+        return PullEdgeState(record["pointerUrl"], record["pointerEtag"], record["manifestEtag"], record["lastOriginAt"], record.get("holds"), record.get("holdsFetchedAt"))
 
     def put_edge(self, key: ReleaseKey, edge: PullEdgeState) -> None:
         edge_key = self._keys(key).edge
-        text = encode_datastore_record({"kind": "edge", "pointerUrl": edge.pointer_url, "pointerEtag": edge.pointer_etag, "manifestEtag": edge.manifest_etag, "lastOriginAt": edge.last_origin_at})
+        fields: dict[str, Any] = {"kind": "edge", "pointerUrl": edge.pointer_url, "pointerEtag": edge.pointer_etag, "manifestEtag": edge.manifest_etag, "lastOriginAt": edge.last_origin_at}
+        if edge.holds is not None and edge.holds_fetched_at is not None:
+            fields.update(holds=edge.holds, holdsFetchedAt=edge.holds_fetched_at)
+        text = encode_datastore_record(fields)
         for _ in range(_MAX_CAS_ATTEMPTS):
             current = self.kv.get(edge_key)
             if current is not None:
                 held = decode_datastore_record(current.value, "edge")
-                # Another puller already recorded a later answer from the origin: this state is older, not newer.
+                # Another puller already recorded a later answer from the origin: this state is older, not newer. Holds read
+                # later than the ones held still land on the same answer (a pointer poll reads holds without the origin).
                 if (held["lastOriginAt"] or "") > (edge.last_origin_at or "") or current.value == text:
+                    return
+                if (held["lastOriginAt"] or "") == (edge.last_origin_at or "") and (held.get("holdsFetchedAt") or "") > (edge.holds_fetched_at or ""):
                     return
             if self.kv.put(edge_key, text, **({"if_version": current.version} if current is not None else {"if_absent": True})):
                 return

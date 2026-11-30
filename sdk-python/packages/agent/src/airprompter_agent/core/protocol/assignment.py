@@ -19,9 +19,9 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from typing import Callable, Any, Mapping, Sequence, TypeVar
+from typing import Callable, Any, Iterable, Mapping, Optional, Sequence, TypeVar
 
-from .._util import b64url_decode, instant
+from .._util import b64url_decode, instant, js_numbers
 from .canonical_json import MAX_SAFE_INTEGER
 from .capabilities import SUPPORTED_CAPABILITIES
 
@@ -140,10 +140,11 @@ def ramp_weights_at(arms: Sequence[Mapping[str, Any]], ramp: Any, now_ms: float)
     return weights
 
 
-def effective_arms(*, arms: Sequence[A], ramp: Any = None, disabled_arms: Any = None, now_ms: float) -> list[dict[str, Any]] | None:
+def effective_arms(*, arms: Sequence[A], ramp: Any = None, disabled_arms: Any = None, now_ms: float, weight_bps: Optional[Sequence[int]] = None) -> list[dict[str, Any]] | None:
     """The arms as they stand at ``now_ms``: the plan's weights, then any disabled arm's share handed to the first arm in manifest
-    order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (None)."""
-    weights = ramp_weights_at(arms, ramp, now_ms)
+    order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (None). ``weight_bps``
+    (4.2.0): the step's weights already chosen (``held_ramp_step``), instead of the clock's walk."""
+    weights = [int(w) for w in weight_bps] if weight_bps is not None else ramp_weights_at(arms, ramp, now_ms)
     disabled = set(disabled_arms or ())
     first_live = next((i for i, arm in enumerate(arms) if arm["arm"] not in disabled), -1)
     if first_live == -1:
@@ -325,6 +326,83 @@ def servable_experiments(payload: Mapping[str, Any]) -> list[Any]:
     kept = [experiment for experiment in experiments if isinstance(experiment, Mapping) and isinstance(experiment.get("tag"), str) and experiment["tag"] in tags and not _sits_out(experiment)] if isinstance(experiments, list) else []
     return [{**experiment, "arms": [{**arm, "overrides": servable_overrides(arm)} if isinstance(arm, Mapping) else arm for arm in experiment["arms"]]} if isinstance(experiment.get("arms"), list) else experiment for experiment in kept]
 
+# 4.4.0: signed per-slot variant rules (``audiences.md`` › Variant rules).
+#: A slot's variants: at most this many rules, each ``variantId`` this shape. ``"default"`` names "no variant" and is never an id.
+VARIANT_LIMITS = {"maxVariants": 16}
+VARIANT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
+DEFAULT_VARIANT = "default"
+
+
+@dataclass(frozen=True)
+class ResolvedVariant:
+    """The variant a slot serves for some tags: a rule's id and pin, or ``"default"`` and the slot itself."""
+    variant_id: str
+    pin: Mapping[str, Any]
+
+
+def resolve_variant(slot: Mapping[str, Any], tags: Mapping[str, str], supported: Optional[Iterable[str]] = None) -> ResolvedVariant:
+    """First match wins over ``slot["variants"]``, in order. A rule whose ``when`` this reader cannot read stops the walk
+    on the slot's own pin (never a later rule); a matching rule whose pin ``requires`` a capability this reader lacks also
+    falls back to the slot's own pin. No rule, or no match: the slot. Tags never leave this call."""
+    names = SUPPORTED_CAPABILITIES if supported is None else frozenset(supported)
+    fallback = ResolvedVariant(DEFAULT_VARIANT, slot)
+    rules = slot.get("variants")
+    for rule in rules if isinstance(rules, list) else []:
+        selector = {"mode": "when", "when": rule.get("when") if isinstance(rule, Mapping) else None}
+        if not valid_audience_selector(selector):
+            return fallback
+        if not matches_audience(selector, tags):
+            continue
+        pin = rule.get("pin")
+        requires = pin.get("requires") if isinstance(pin, Mapping) else None
+        met = not isinstance(pin, Mapping) or "requires" not in pin or (isinstance(requires, list) and all(isinstance(name, str) and name in names for name in requires))
+        return ResolvedVariant(rule["variantId"], pin) if met and isinstance(pin, Mapping) else fallback
+    return fallback
+
+
+def servable_variant_pins(slot: Mapping[str, Any]) -> list[Any]:
+    """A slot's variant pins this SDK can serve (their ``requires`` met), in rule order."""
+    rules = slot.get("variants") if isinstance(slot, Mapping) else None
+    return [rule["pin"] for rule in rules if isinstance(rule, Mapping) and isinstance(rule.get("pin"), Mapping) and _capabilities_met(rule["pin"])] if isinstance(rules, list) else []
+
+
+def servable_pins(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], str]]:
+    """Every pin this SDK may serve, with the arm it serves under: each servable slot and its servable variant pins (arm
+    ``none``), and each servable arm override. The one walk for every reader that visits pins (payloads, models, golden
+    sets, variables), so a variant pin is never missed."""
+    pins: list[tuple[Mapping[str, Any], str]] = []
+    for slot in servable_slots(payload):
+        pins.append((slot, "none"))
+        pins.extend((pin, "none") for pin in servable_variant_pins(slot))
+    for experiment in servable_experiments(payload):
+        for arm in experiment["arms"] if isinstance(experiment.get("arms"), list) else []:
+            if isinstance(arm, Mapping):
+                pins.extend((override, str(arm.get("arm"))) for override in arm.get("overrides", []))
+    return pins
+
+
+def _valid_variants(slot: Mapping[str, Any]) -> bool:
+    """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, pins of the slot's own tag and
+    kind with no rules of their own. A ``when`` it cannot read is not malformed: ``resolve_variant`` stops there."""
+    if "variants" not in slot:
+        return True
+    rules = slot["variants"]
+    if not isinstance(rules, list) or not 1 <= len(rules) <= VARIANT_LIMITS["maxVariants"]:
+        return False
+    ids: set[str] = set()
+    for rule in rules:
+        if not isinstance(rule, Mapping) or set(rule) != {"variantId", "when", "pin"}:
+            return False
+        variant_id = rule["variantId"]
+        if not isinstance(variant_id, str) or not VARIANT_ID.fullmatch(variant_id) or variant_id == DEFAULT_VARIANT or variant_id in ids:
+            return False
+        ids.add(variant_id)
+        pin = rule["pin"]
+        if not isinstance(pin, Mapping) or pin.get("tag") != slot.get("tag") or pin.get("kind") != slot.get("kind") or "variants" in pin:
+            return False
+    return True
+
+
 def capabilities_implemented(payload: Mapping[str, Any]) -> bool:
     """Every capability a manifest asks for is one this SDK implements (``capabilities.md``)."""
     return all(isinstance(name, str) and name in SUPPORTED_CAPABILITIES for name in payload.get("requiredCapabilities") or [])
@@ -351,6 +429,8 @@ def _valid_audience(e: Mapping[str, Any], observations: list[Any]) -> bool:
 def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
     """The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it lacks is refused after the signature instead."""
     if not isinstance(p, Mapping): return False
+    # 5000.0 is the weight 5000, and a selector bound 1.0 is the bound 1, as in JavaScript (AIR-2611).
+    p = js_numbers(p)
     if "experiments" in p:
         listed = p["experiments"]
         if not isinstance(listed, list) or len(listed) > 32 or any(not isinstance(e, Mapping) for e in listed): return False
@@ -359,6 +439,11 @@ def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
     if "observations" in p:
         listed = p["observations"]
         if not isinstance(listed, list) or not 1 <= len(listed) <= 8: return False
+    # 4.4.0: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
+    if not all(_valid_variants(slot) for slot in servable_slots(p)):
+        return False
+    if any(isinstance(arm, Mapping) and isinstance(override, Mapping) and "variants" in override for e in servable_experiments(p) for arm in (e["arms"] if isinstance(e.get("arms"), list) else []) for override in (arm.get("overrides") if isinstance(arm, Mapping) and isinstance(arm.get("overrides"), list) else [])):
+        return False
     served = [_tag_of(slot) for slot in servable_slots(p)]
     # An observation on a skipped slot is skipped with it; one naming no slot at all is refused below.
     named = [_tag_of(slot) for slot in slots]

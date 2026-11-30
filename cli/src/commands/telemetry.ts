@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { dirname, join } from "node:path";
 
 import { SlotStore } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
+import type { StorageProtection } from "../../../sdk-typescript/packages/sdk/src/sync/store/keyProvider.js";
 import { SyncClient } from "../../../sdk-typescript/packages/sdk/src/core/control/client.js";
 import { EXPORTED_CAP_BYTES, inspectSegment, postSegment, SEGMENT_NAME, type UploadGrant } from "../../../sdk-typescript/packages/sdk/src/telemetry/uploader.js";
 import { PROTOCOL_VERSION } from "../../../sdk-typescript/packages/sdk/src/agent.js";
@@ -54,6 +55,13 @@ export interface TelemetryExportFile {
   exportedAt: string;
   /** What the exporting store held, so the import's heartbeat reports the truth. */
   generation: number;
+  /**
+   * AIR-2609: the apply policy the exporting store pinned and how its KEK is held, for the same reason. Absent from a
+   * file written before them, or when no store was readable: the import then reports what an instance with
+   * nothing pinned would (`auto` from `manifest`) and `custom` (the KEK's holder is unknown to the importer).
+   */
+  applyPolicy?: { effective: "auto" | "unlock_required"; source: "pinned" | "operator" };
+  storageProtection?: StorageProtection;
   cli: string;
   segments: Array<{ name: string; instanceId: string; bytes: string }>;
 }
@@ -91,9 +99,15 @@ export async function exportTelemetry(argv: string[], ctx: Context): Promise<num
   const stateDir = str(parsed, "state-dir") ?? defaultStateDir(ctx);
   const dir = spoolDir(stateDir, scope);
   let generation = 0;
+  let reported: Pick<TelemetryExportFile, "applyPolicy" | "storageProtection"> = {};
   try {
     const store = await openStore(parsed, ctx, scope);
     generation = store.state.generation ?? 0;
+    const pin = store.state.applyPolicyPin;
+    reported = {
+      ...(pin ? { applyPolicy: { effective: pin.value, source: pin.source === "operator" ? "operator" : "pinned" } } : {}),
+      ...(store.state.storageProtection ? { storageProtection: store.state.storageProtection } : {}),
+    };
   } catch {
     // No store on this host (a spool written by another writer): the export still packs the segments; generation 0.
   }
@@ -116,7 +130,7 @@ export async function exportTelemetry(argv: string[], ctx: Context): Promise<num
     }
   }
   const now = new Date(ctx.now()).toISOString();
-  const document: TelemetryExportFile = { kind: TELEMETRY_FILE_KIND, v: 1, protocol: PROTOCOL_VERSION, organizationId: scope.organizationId, agentId: scope.agentId, target: scope.target, exportedAt: now, generation, cli: CLI_VERSION, segments };
+  const document: TelemetryExportFile = { kind: TELEMETRY_FILE_KIND, v: 1, protocol: PROTOCOL_VERSION, organizationId: scope.organizationId, agentId: scope.agentId, target: scope.target, exportedAt: now, generation, ...reported, cli: CLI_VERSION, segments };
   mkdirSync(dirname(target) || ".", { recursive: true });
   writeFileSync(target, `${JSON.stringify(document)}\n`, { mode: 0o600 });
   let swept = 0;
@@ -155,22 +169,40 @@ export async function exportTelemetry(argv: string[], ctx: Context): Promise<num
   return EXIT.ok;
 }
 
-/** The heartbeat a connected host sends on an offline instance's behalf: the protocol's required keys, content-free. */
+const APPLY_POLICIES = new Set(["auto", "unlock_required"]);
+const POLICY_SOURCES = new Set(["pinned", "operator"]);
+const STORAGE_PROTECTIONS = new Set<string>(["os_keystore", "kms", "vault", "custom", "file_key"]);
+
+/**
+ * The heartbeat a connected host sends on an offline instance's behalf: every key `heartbeat.schema.json`
+ * `$defs/request` requires, content-free, and nothing the file does not say. An offline instance reports only when a
+ * file is imported, so it claims the longest cadence the protocol allows; it surfaced no unlock request and refuses
+ * nothing here (a Freeze reaches an offline host only through its next release file, and is reported by that host).
+ */
 export function importHeartbeatBody(file: TelemetryExportFile, instanceId: string, segments: number, bytes: number): Record<string, unknown> {
+  const policy = file.applyPolicy;
+  const applyPolicy = policy && APPLY_POLICIES.has(policy.effective) && POLICY_SOURCES.has(policy.source) ? { effective: policy.effective, source: policy.source } : { effective: "auto", source: "manifest" };
   return {
     protocol: PROTOCOL_VERSION,
     instanceId,
     instanceClass: "resident",
-    sdk: { name: "airprompter-cli", version: CLI_VERSION },
+    heartbeatIntervalSeconds: IMPORT_HEARTBEAT_INTERVAL_SECONDS,
+    sdk: { name: "airprompter-cli", version: CLI_VERSION.slice(0, 64) },
     syncMode: "offline",
     generation: { active: file.generation },
     applyState: "active",
-    storageProtection: "file_key",
-    catalog: { models: [], reportedAt: file.exportedAt },
+    storageProtection: file.storageProtection && STORAGE_PROTECTIONS.has(file.storageProtection) ? file.storageProtection : "custom",
+    catalog: { models: [], variables: [], reportedAt: file.exportedAt },
     lease: { expired: false },
     spool: { depthSegments: segments, depthBytes: bytes, droppedSegments: 0, quarantinedSegments: 0 },
+    unlockRequestsSeen: [],
+    disabled: { agent: false, slots: [] },
+    applyPolicy,
   };
 }
+
+/** The protocol's ceiling (`heartbeatIntervalSeconds` maximum): an imported instance has no cadence of its own. */
+export const IMPORT_HEARTBEAT_INTERVAL_SECONDS = 3600;
 
 export async function importTelemetry(argv: string[], ctx: Context): Promise<number> {
   const parsed = parse(argv, IMPORT_OPTIONS);

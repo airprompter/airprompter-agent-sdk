@@ -51,7 +51,7 @@ SATELLITES = {"agent-otel": "airprompter_agent_otel", "datastore-s3": "airprompt
 OURS = {PACKAGE, *SATELLITES.values()}
 ALLOWED_INTERNAL = {"airprompter_agent.core._util"}
 #: Rule 1: each adapter's own packages. An adapter ticket adds its entry.
-ADAPTERS = {"openai": ["openai"], "anthropic": ["anthropic"], "litellm": ["litellm"]}
+ADAPTERS = {"openai": ["openai"], "anthropic": ["anthropic"], "litellm": ["litellm"], "langchain": ["langchain", "langchain_core", "langgraph", "typing_extensions"], "langgraph": ["langchain_core", "langchain", "pydantic"], "openai_agents": ["agents"]}
 #: Rule 2: no layer below the adapters imports any of these (a name, or a name and its submodules).
 FRAMEWORK_PACKAGES = ("openai", "anthropic", "litellm", "agents", "langchain", "langchain_core", "langgraph", "pydantic_ai")
 ADAPTER_MODULE = "airprompter_agent.runtime.adapter"

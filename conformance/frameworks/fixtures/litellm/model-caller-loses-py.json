@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "1.111.0",
   "kind": "model",
-  "note": "The caller asked for another model; litellm_params(placed) puts the release's on the call, which wins on the wire and on the row.",
+  "note": "instrument(litellm): modelFor maps the release's id onto itself, so the release's model wins over the one the caller named, on the wire and on the row.",
   "release": {
     "slots": [
       {
@@ -17,7 +17,10 @@
   "agent": {
     "clients": [
       {
-        "slot": "support.reply"
+        "slot": "support.reply",
+        "modelFor": {
+          "gpt-5": "gpt-5"
+        }
       }
     ],
     "steps": [

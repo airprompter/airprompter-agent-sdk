@@ -9,6 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { publicJwkOf } from "@airprompter/agent-sdk/core";
+import { HOSTED_ROOTS } from "@airprompter/agent-sdk/frameworks/steps";
 import { FakeControlPlane, serveOverHttp } from "@airprompter/agent-sdk/testing";
 import type { IDataObject } from "n8n-workflow";
 
@@ -17,6 +18,7 @@ import { AirPrompter } from "../../nodes/AirPrompter/AirPrompter.node";
 import { AirPrompterTrigger } from "../../nodes/AirPrompterTrigger/AirPrompterTrigger.node";
 import { abTest, harness } from "../helpers";
 import { executeContext, loadOptionsContext, pollContext, workflow } from "../n8nContext";
+import { variableField, variableText } from "../../src/n8n/variables";
 
 async function served(plane: FakeControlPlane) {
   const server = await serveOverHttp(plane, { port: 0 });
@@ -51,11 +53,14 @@ test("the credential declares the fields the nodes read, and its test verifies t
     const unpinned = await node.methods.credentialTest.airPrompterAgentApiTest.call({} as never, { id: "c", name: "c", type: "airPrompterAgentApi", data: { ...credentialsFor(h.plane, server.baseUrl), rootKey: "", hostedEnvironment: "staging" } } as never);
     assert.equal(unpinned.status, "Error");
     assert.match(unpinned.message, /root key is pinned/i);
-    // The credential text says Production needs the key in this version: true while the SDK it depends on (1.0.0-rc.4)
-    // pins only Dev. When the SDK pins Production, this fails: update the Root Public Key description and README.
-    const prodUnpinned = await node.methods.credentialTest.airPrompterAgentApiTest.call({} as never, { id: "c", name: "c", type: "airPrompterAgentApi", data: { ...credentialsFor(h.plane, server.baseUrl), rootKey: "", hostedEnvironment: "prod" } } as never);
-    assert.equal(prodUnpinned.status, "Error");
-    assert.match(prodUnpinned.message, /root key is pinned for the prod/i);
+    // The credential text says Production and Dev need no key: the SDK this node depends on (1.0.0-rc.5) pins both, and
+    // not Staging. A prod credential with no key uses the pinned prod root, so against this fake plane (signed by its
+    // own root) the test fails on verification, never on a missing root.
+    assert.ok(HOSTED_ROOTS.prod && HOSTED_ROOTS.dev && !HOSTED_ROOTS.staging, "the SDK pins prod and dev, not staging, as the credential text says");
+    const prodPinned = await node.methods.credentialTest.airPrompterAgentApiTest.call({} as never, { id: "c", name: "c", type: "airPrompterAgentApi", data: { ...credentialsFor(h.plane, server.baseUrl), rootKey: "", hostedEnvironment: "prod" } } as never);
+    assert.equal(prodPinned.status, "Error", "the fake plane's releases do not verify under AirPrompter's real prod root");
+    assert.doesNotMatch(prodPinned.message, /root key is pinned|root_not_pinned/i, prodPinned.message);
+    assert.match(prodPinned.message, /root_signature_invalid/, "refused because the fake root is not AirPrompter's prod root");
   } finally {
     await server.close();
   }
@@ -180,4 +185,37 @@ test("Trigger: baseline first, then one item per rollout change, deduped across 
   } finally {
     await server.close();
   }
+});
+
+test("4.5.0: a variable's type picks its resource-mapper field type, its choices options; a mapped value reaches Get prompt as text", () => {
+  const field = (type?: string, extra: Record<string, unknown> = {}) => variableField({ name: "v", required: false, trust: "operator", ...(type ? { type } : {}), ...extra });
+  const expected: Array<[string | undefined, string]> = [
+    [undefined, "string"],
+    ["text", "string"],
+    ["long_text", "string"],
+    ["number", "number"],
+    ["integer", "number"],
+    ["boolean", "boolean"],
+    ["date", "dateTime"],
+    ["datetime", "dateTime"],
+    ["email", "string"],
+    ["url", "url"],
+    ["a_later_type", "string"],
+  ];
+  for (const [type, n8nType] of expected) assert.equal(field(type).type, n8nType, `${type ?? "no type"} → ${n8nType}`);
+  const tone = field("text", { default: "warm", choices: ["warm", "formal"] });
+  assert.equal(tone.type, "options");
+  assert.deepEqual(tone.options, [{ name: "warm", value: "warm" }, { name: "formal", value: "formal" }]);
+  assert.equal(tone.defaultValue, "warm");
+  assert.equal(field("text", { choices: [] }).type, "string", "no empty options list");
+  assert.equal(variableField({ name: "ticket", required: true, trust: "end_user", type: "long_text" }).displayName, "ticket (end-user text)");
+
+  assert.equal(variableText("1,500"), "1,500");
+  assert.equal(variableText(150), "150");
+  assert.equal(variableText(true), "true");
+  assert.equal(variableText(new Date("2026-11-29T10:00:00Z")), "2026-11-29T10:00:00.000Z");
+  // n8n converts a dateTime field to a Luxon DateTime: its ISO text, never JSON with quotes around it.
+  const luxonLike = { toISO: () => "2026-11-29T00:00:00.000-05:00", toJSON: () => "2026-11-29T00:00:00.000-05:00" };
+  assert.equal(variableText(luxonLike), "2026-11-29T00:00:00.000-05:00");
+  assert.equal(variableText({ a: 1 }), '{"a":1}');
 });

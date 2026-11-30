@@ -57,7 +57,7 @@ def test_mapping_reproduces_the_protocol_vectors_byte_for_byte():
         assert canonical(produced) == canonical(case["expected"]), case["name"]
         # The closed attribute set: nothing that could carry text.
         keys = {a["key"] for rm in produced["resourceMetrics"] for sm in rm["scopeMetrics"] for m in sm["metrics"] for kind in ("histogram", "sum") for p in m.get(kind, {}).get("dataPoints", []) for a in p["attributes"]}
-        assert keys <= {"gen_ai.request.model", "gen_ai.token.type", "airprompter.prompt.tag", "airprompter.prompt.version", "airprompter.prompt.arm", "airprompter.status", "airprompter.usage.source", "error.type", "airprompter.check.outcome", "airprompter.feedback.signal", "airprompter.refusal.reason", "airprompter.generation"}
+        assert keys <= {"gen_ai.request.model", "gen_ai.token.type", "airprompter.prompt.tag", "airprompter.prompt.version", "airprompter.prompt.arm", "airprompter.status", "airprompter.usage.source", "airprompter.tools.reported", "error.type", "airprompter.check.outcome", "airprompter.feedback.signal", "airprompter.refusal.reason", "airprompter.generation"}
     assert spool_rows_to_otlp([])["resourceMetrics"][0]["scopeMetrics"][0]["metrics"] == [], "empty rows: a request with no metrics"
 
 

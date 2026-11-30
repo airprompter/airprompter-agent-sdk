@@ -23,38 +23,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Optional
 
-from .contract import Approved, ClientMethod, InstrumentRuntime, apply_settings, instrument_client, read_field
-
-
-def _first(value: Any) -> Any:
-    return value[0] if isinstance(value, (list, tuple)) and value else None
-
-
-class _ChatAccumulator:
-    """Chat Completions chunks folded into one completion: text deltas, the finish reason, the last chunk's usage."""
-
-    def __init__(self) -> None:
-        self.text = ""
-        self.finish: Optional[str] = None
-        self.usage: Any = None
-
-    def push(self, chunk: Any) -> None:
-        choice = _first(read_field(chunk, "choices"))
-        delta = read_field(read_field(choice, "delta"), "content")
-        if isinstance(delta, str):
-            self.text += delta
-        finish = read_field(choice, "finish_reason")
-        if isinstance(finish, str):
-            self.finish = finish
-        usage = read_field(chunk, "usage")
-        if usage is not None:
-            self.usage = usage
-
-    def final(self) -> Any:
-        result: dict[str, Any] = {"choices": [{"finish_reason": self.finish or "stop", "message": {"role": "assistant", "content": self.text}}]}
-        if self.usage is not None:
-            result["usage"] = self.usage
-        return result
+from .contract import Approved, ChatAccumulator as _ChatAccumulator, ClientMethod, InstrumentRuntime, apply_settings, instrument_client, place_chat, read_field
 
 
 class _ResponsesAccumulator:
@@ -91,27 +60,15 @@ OPENAI_METHODS = (
     ClientMethod(("responses", "with_raw_response", "create"), "responses", _ResponsesAccumulator),
 )
 
-_SYSTEM_ROLES = ("system", "developer")
-
 
 def apply_placement(params: Mapping[str, Any], placement: Approved, kind: str = "chat") -> dict[str, Any]:
     """A copy of ``params`` with the approved instructions in the system position, the placement's model and its sealed
     settings. Chat Completions replaces a leading ``system`` or ``developer`` message or prepends one; Responses sets
     ``instructions``. ``params`` is never mutated."""
-    out: dict[str, Any] = {**params, "model": placement.model}
     if kind == "responses":
-        out["instructions"] = placement.instructions
+        out: dict[str, Any] = {**params, "model": placement.model, "instructions": placement.instructions}
         return apply_settings("responses", out, placement.settings).params
-    messages = list(params.get("messages") or [])
-    role = read_field(messages[0], "role") if messages else None
-    # A leading developer message keeps its role: reasoning models read it as the system position.
-    system = {"role": role if role in _SYSTEM_ROLES else "system", "content": placement.instructions}
-    if role in _SYSTEM_ROLES:
-        messages[0] = system
-    else:
-        messages.insert(0, system)
-    out["messages"] = messages
-    return apply_settings("chat", out, placement.settings).params
+    return apply_settings("chat", place_chat(params, placement), placement.settings).params
 
 
 def instrument(client: Any, ap: InstrumentRuntime, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:

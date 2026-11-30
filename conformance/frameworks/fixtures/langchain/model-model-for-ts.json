@@ -1,0 +1,74 @@
+{
+  "framework": "langchain",
+  "language": "ts",
+  "frameworkVersion": "1.6.8",
+  "packages": {
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.5"
+  },
+  "kind": "model",
+  "note": "modelFor maps the release's id onto the deployment the caller sends: that model runs the approved text, and the row stays under the release's id.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "model": "gpt-4.1",
+    "systemPrompt": "The caller's own prompt.",
+    "modelFor": {
+      "gpt-5": "gpt-5-2026-08"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5-2026-08"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "count": 1,
+        "status": "ok"
+      }
+    ],
+    "runCounters": {
+      "passthrough": {}
+    }
+  }
+}

@@ -20,6 +20,10 @@
  * run.recordToolCall("support.reply", { step: "tools", ok: true });
  * run.end(); // one run row with count 1, however many calls; one step row per step
  * ```
+ *
+ * A row cannot change once written, so a record that arrives after `end` is dropped with one log. What the row can say
+ * is that a call began and had not settled: `beginMeasure` opens the call here (`callBegun`), and a slot with a call
+ * still open at the end writes `callsReported: false` and `usageSource: "unavailable"`.
  */
 
 import { evaluateChecks, latencyBucketIndex, LATENCY_BUCKET_EDGES_MS, RUN_REF_MAX_ENTRIES, stepName, type ErrorClass, type RunDimensions, type RunRefEntry, type UsageSource } from "../../core/index.js";
@@ -53,6 +57,8 @@ interface SlotState extends Counts {
   steps: Map<string, StepCounts>;
   /** True once this slot's tool calls are known to be seen: a tool record, a model call with `toolsObserved`, or a folded observation with `toolCalls`. Its step rows take the same value. */
   toolsReported: boolean;
+  /** Model calls begun through `callBegun` and not yet recorded. One still open when the run ends means a call the row does not hold. */
+  inFlight: number;
 }
 
 /** What the session needs from its registry. */
@@ -65,6 +71,11 @@ export interface RegistryHooks {
 
 const emptyCounts = (): Counts => ({ modelCalls: 0, input: 0, cachedInput: 0, output: 0, allReported: true, tools: { calls: 0, errors: 0 } });
 const usageOf = (counts: Counts): UsageSource => (counts.modelCalls > 0 && counts.allReported ? "reported" : "unavailable");
+/**
+ * Every call of the slot measured, a slot with none included: nothing recorded without usage, nothing still open. A slot
+ * that declined or failed to render served nothing.
+ */
+const callsReportedOf = (state: SlotState): boolean => state.allReported && state.inFlight === 0 && !state.pin.rowError;
 
 export class Session implements RunSession {
   readonly subject: string;
@@ -81,11 +92,18 @@ export class Session implements RunSession {
   private readonly logged = new Set<string>();
   private readonly stepNames = new Set<string>();
   private readonly lateTags: Record<string, string> = {};
+  /** The merged tags each slot resolved on, read once at its first placement: a re-place reads them again, never newer ones. */
+  private readonly slotTags = new Map<string, Readonly<Record<string, string>>>();
   private readonly openedAt: number;
   private lastErrorClass: ErrorClass | null = null;
   private lastActiveAt: number;
   private minted: string | undefined;
   private openScopes = 0;
+  /** `hold()`s not yet released: an `end` that arrives while one is out waits for the last release. */
+  private holds = 0;
+  private deferredEnd: { errorClass?: ErrorClass } | undefined;
+  /** The class a release reported (a stream's error): it decides the deferred end. */
+  private heldError: ErrorClass | null = null;
   private parked = false;
   private ended = false;
 
@@ -199,8 +217,31 @@ export class Session implements RunSession {
   }
 
   recordModelCall(slot: string, call: ModelCallRecord): void {
+    this.addModelCall(slot, call, undefined);
+  }
+
+  /**
+   * @internal AIR-2547, for `beginMeasure` only: a model call on this slot has begun and settles later. The answer
+   * records it, once, and closes it in the same step, answering false when the run had already ended. A run that ends
+   * before then writes `callsReported: false` for the slot: the record can only arrive after the row was written, and
+   * is dropped as late. With no pinned slot, or after the end, it opens nothing and records as `recordModelCall` does.
+   * Kept in step with the Python twin (`_call_begun`); `stripInternal` keeps it out of the `.d.ts`.
+   */
+  callBegun(slot: string): (call: ModelCallRecord) => boolean {
+    const state = this.ended ? undefined : this.states.get(slot);
+    const open = { pending: state !== undefined };
+    if (state) state.inFlight += 1;
+    return (call) => this.addModelCall(slot, call, open);
+  }
+
+  /** False when the call was not taken: the run had ended (logged as late) or the slot is not pinned. */
+  private addModelCall(slot: string, call: ModelCallRecord, open: { pending: boolean } | undefined): boolean {
     const state = this.recordable(slot);
-    if (!state) return;
+    if (!state) return false;
+    if (open?.pending) {
+      open.pending = false;
+      state.inFlight -= 1;
+    }
     this.lastErrorClass = call.errorClass ?? null;
     if (call.toolsObserved === true) state.toolsReported = true;
     const reported = call.usage?.source === "reported";
@@ -213,12 +254,13 @@ export class Session implements RunSession {
       step.latencySum += Number.isFinite(call.latencyMs) ? Math.max(0, Math.round(call.latencyMs)) : 0;
     }
     if (call.outputText !== undefined && state.pin.placement.kind === "approved") {
-      const declared = this.host.checksFor(slot, state.dims.arm);
+      const declared = this.host.checksFor(slot, state.dims.arm, state.pin.resolved?.variantId);
       if (declared.length > 0) {
         const outcome = evaluateChecks(declared, { text: call.outputText, outputTokens: reported ? tokens.output : null });
         state.checks = { passed: (state.checks?.passed ?? 0) + outcome.passed, failed: (state.checks?.failed ?? 0) + outcome.failed };
       }
     }
+    return true;
   }
 
   recordToolCall(slot: string, call: ToolCallRecord): void {
@@ -236,8 +278,32 @@ export class Session implements RunSession {
       this.touch();
       return;
     }
-    const errorClass = result.errorClass ?? this.lastErrorClass;
+    if (this.holds > 0) {
+      this.deferredEnd = result.errorClass ? { errorClass: result.errorClass } : {};
+      this.touch();
+      return;
+    }
+    const errorClass = this.heldError ?? result.errorClass ?? this.lastErrorClass;
     this.finish(errorClass ? { status: "error", errorClass } : { status: "ok", errorClass: null }, this.host.now());
+  }
+
+  hold(): (result?: { errorClass?: ErrorClass }) => void {
+    if (this.ended) return () => {};
+    this.holds += 1;
+    let released = false;
+    return (result = {}) => {
+      if (released) return;
+      released = true;
+      this.holds -= 1;
+      if (this.ended) return;
+      if (result.errorClass) this.heldError = result.errorClass;
+      this.touch();
+      if (this.holds === 0 && this.deferredEnd) {
+        const deferred = this.deferredEnd;
+        this.deferredEnd = undefined;
+        this.end(deferred);
+      }
+    };
   }
 
   /** The sweep's end, and `stop()`'s: the last record's class, else interrupted. An idle run's latency stops at its last activity. */
@@ -292,13 +358,13 @@ export class Session implements RunSession {
       if (verdict === "stands") return pinned;
       // A disable keeps the pin: `resolve` is the throwing path and refuses, and the run keeps its version if the
       // disable lifts. Only a disabled arm moves the run.
-      if (verdict === "disabled") return resolve(this.subject, this.tags());
+      if (verdict === "disabled") return resolve(this.subject, this.tagsOf(slot));
       this.host.log({ event: "run_replaced", runId: this.runId, slot });
       this.resolved.delete(slot);
       this.answers.delete(slot);
       this.pins.delete(slot);
     }
-    const resolved = resolve(this.subject, this.tags());
+    const resolved = resolve(this.subject, this.tagsOf(slot));
     this.resolved.set(slot, resolved);
     if (!this.states.has(slot)) {
       const dims = dimensionsOf(slot, resolved);
@@ -363,8 +429,9 @@ export class Session implements RunSession {
           dimensions: state.dims,
           status,
           errorClass,
-          usageSource: usageOf(state),
+          usageSource: callsReportedOf(state) ? usageOf(state) : "unavailable",
           toolsReported: state.toolsReported,
+          callsReported: callsReportedOf(state),
           agentRun,
           modelCalls: state.modelCalls,
           latencyMs,
@@ -420,7 +487,9 @@ export class Session implements RunSession {
     const release = this.host.release();
     if (!("resolver" in release)) return "stands";
     const { resolver } = release;
-    const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen: resolver.frozen(slot, this.tags()), experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
+    // 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+    const frozen = this.resolved.get(slot)?.variantId !== undefined ? false : resolver.frozen(slot, this.tags());
+    const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen, experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
     if (verdict.kind === "disabled") {
       this.once(`stamp\u0000${slot}`, () => this.host.stampDisabled(resolver.release.generation, verdict.stampTag));
       this.countOnce(`${slot}\u0000slot_disabled`, "slot_disabled");
@@ -432,7 +501,7 @@ export class Session implements RunSession {
   }
 
   private firstPlacement(slot: string): Promise<SlotPin> {
-    return placeSlot(slot, { host: this.host, subject: this.subject, tags: () => this.tags(), values: this.input.variables ?? {}, resolved: this.resolved.get(slot) });
+    return placeSlot(slot, { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot) });
   }
 
   /** The first settle of a pin: remember the answer, pin the version, count and log once. A pin settles once, however many callers awaited it. */
@@ -468,7 +537,7 @@ export class Session implements RunSession {
       const rowError = existing.pin.rowError ?? pin.rowError;
       existing.pin = { ...rest, ...(existing.pin.entry ? { entry: existing.pin.entry } : {}), ...(rowError ? { rowError } : {}) };
     } else {
-      this.states.set(slot, { ...emptyCounts(), pin, dims: pin.dims!, steps: new Map(), toolsReported: false });
+      this.states.set(slot, { ...emptyCounts(), pin, dims: pin.dims!, steps: new Map(), toolsReported: false, inFlight: 0 });
     }
     this.minted = undefined;
   }
@@ -505,6 +574,19 @@ export class Session implements RunSession {
     } catch {
       this.host.log({ event: "run_label_invalid", runId: this.runId, slot });
     }
+  }
+
+  /**
+   * The tags a slot resolves on: the run's merged tags at its first placement, kept for the run, so a later `setTags`
+   * never moves a slot already placed (its variant and its experiment audience), even when a disabled arm re-places it.
+   */
+  private tagsOf(slot: string): Readonly<Record<string, string>> {
+    let tags = this.slotTags.get(slot);
+    if (!tags) {
+      tags = this.tags();
+      this.slotTags.set(slot, tags);
+    }
+    return tags;
   }
 
   /** Read at each slot's first placement, so a late tag reaches a later slot. Bad request data must not crash a served call. */

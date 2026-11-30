@@ -1,5 +1,82 @@
 # Protocol changelog
 
+## 4.5.0 · A slot variable says what kind of value it takes (variable details)
+
+Additive, gated by a capability. A slot variable gains two optional members, and readers that know them check a value before rendering.
+
+- `slots[].variables[].type`: one of `text`, `long_text`, `number`, `integer`, `boolean`, `date`, `datetime`, `email`, `url`. Absent means `text`.
+  - It governs how a value is asked for and checked. Every value is still rendered as text.
+  - `variable-values.md` (NEW) defines the reading, the normalised text (`"150 "` is `150`, `True` is `yes`, `29 Nov 2026` is `2026-11-29`) and the refusals.
+- `slots[].variables[].choices`: 1–100 distinct strings, each 1–256 characters, in the author's order.
+  - Each fits the type.
+  - A hint for the asking UI: a runtime does not refuse a value outside it.
+- **Digest.** Both members are in the digest input when present (`canonical-json.md`), so a slot without them keeps its digest. Reference, TypeScript and Python agree, and a trust vector seals both.
+- **Capability `variable_details`.** A slot lists it in `requires` when any of its variables (or an arm override's for its tag) carries `type` or `choices`.
+  - A reader without it treats that slot as absent and serves the rest. It never serves a typed variable unchecked.
+  - Readers never recompute `releaseDigest`, so a 4.4 reader still verifies the manifest.
+- NEW `vectors/variable-values.json` (83 cases, `tools/gen_variable_value_vectors.py`) is the shared test for the Steps core and the service's run-start check.
+
+## 4.4.0 · Signed per-slot variant rules by segment tags (AIR-2223)
+
+Additive, gated by a capability. A slot may carry ordered rules that serve another approved version of the same slot to runs whose tags match, sealed into the signed release and evaluated in the customer's process (`audiences.md` › Variant rules). Tag values never reach AirPrompter.
+
+- `slot.variants` (`manifest.schema.json` › `$defs/slotVariant`): 1 to 16 rules `{ variantId, when, pin }` on top-level `slots` only. `variantId` matches `^[a-z0-9-]{1,32}$`, is unique within the slot and is never `default` (which names the slot's own pin). `when` is the existing condition tree (`$defs/audienceCondition`, same limits). `pin` is a slot entry of the slot's own `tag` and `kind`, shaped like an arm override, with no `variants` of its own (`$defs/pinnedSlot`, which arm overrides now use too); it may carry `requires`. A reader refuses a malformed rule set (`protocol_unsupported`); a `when` it cannot read is not malformed.
+- `resolveVariant(slot, tags)`: first match wins, in order; a rule whose `when` the reader cannot read stops the walk on the slot's own pin; a matching rule whose pin `requires` a capability the reader lacks serves the slot's own pin; no match serves the slot's own pin (`variantId` `"default"`). A run reads its merged tags (process tags, then `RunInput.tags`, then the run's `setTags`) at each slot's first place and keeps the result for the run. A chosen variant takes no experiment arm for that slot in that run.
+- Capability `variant_rules` (`capabilities.md`): a manifest lists it in `requiredCapabilities` when any slot carries `variants` (the schema checks it), so a reader that cannot read rules refuses the release rather than serving every segment the slot's own pin.
+- Release digest (`canonical-json.md`): `variants` enters a slot's digest input only when present, in rule order, each pin projected as a slot is. A slot without variants keeps its digest.
+- Payload walkers: a servable variant pin is a referenced payload (M9), and a variant pin carrying `requires` is a position whose payload a store or a carrier may go without, like a slot or an arm override (`trust-chain.md` › M9).
+- Vectors: NEW `vectors/variants.json` (40 cases, `tools/gen_variant_vectors.mjs`, answers written by hand) and the conformance operation `resolveVariant` (`conformance/ADAPTER.md`); `vectors/manifest-verify.json` gains a digest case for a slot with variant rules and two carrier cases for variant pins. Four refused examples: variants without `variant_rules`, a `default` variantId, a variant pin with variants, an arm override with variants.
+- Vectors and examples carry `4.5.0`.
+
+## 4.3.0 · A refused root document is reported on its own, not as a refused release (AIR-2565)
+
+Additive. A heartbeat gains one optional member, so a 4.2 reader that strips unknown members reads the heartbeat as before.
+
+- `rootRefusal: { reason, at }` (`heartbeat.schema.json`): a root document this instance turned down (R1–R5, `trust-chain.md` › Root metadata) since it last accepted one or started. `reason` is one of the five root codes and the latest refusal; `at` is when the instance first refused a root document for that reason, kept while the same reason repeats. It is cleared when a root document is accepted, an identical copy of the trusted one included, so it clears once a stale cache has caught up.
+- `applyState` and `refusal` speak only about releases. Before 4.3.0 a root document refused during a sync pass set `applyState: refused` and `refusal: root_*` until the next activation, though the pass went on to verify the manifest against the kept root and the instance kept serving. At the hosted root rotation one stale `root.json` (`root_rollback`) would have painted every instance refused. `refusal` keeps the root codes for M1 (the trusted root expired under a manifest), which is a release refusal.
+- A reader keeps `rootRefusal` and does not count it as refused. A writer sends it only with one of the five root codes; a reader accepts a later code and an unknown member inside it, as for `refusal`.
+- Vectors: `vectors/heartbeat-readers.json` gains three cases (a refused root document beside an active release, a later root code, an unknown member in `rootRefusal`). `examples/refused/heartbeat.request.root-refusal-release-code.json`: a release code in `rootRefusal` fails the writer schema.
+- No capability: nothing a manifest asks for changes.
+- Vectors and examples carry `4.3.0`.
+
+Also in 4.3.0, the OpenTelemetry mapping exports `toolsReported` (AIR-2616; additive to the mapping only, no row, schema or capability change):
+
+- Every window point carries `airprompter.tools.reported` (boolean, from the row's `toolsReported`), after `airprompter.usage.source`. `toolsReported` has been in the window key since 3.1.0, so two rows of one minute that differ only there exported the same attributes and a collector merged or rejected them as one series.
+- `vectors/otel-mapping.json`: every window point gains the attribute, and a new case, two windows that differ only in `toolsReported`, pins two distinct series. The conformance runner's closed attribute set gains the key.
+
+Also in 4.3.0, numbers (AIR-2611; a clarification, no schema or capability change):
+
+- `README.md` › Numbers: a reader holds a number as JavaScript's `JSON.parse` does. A number with no fractional part is that integer (JSON Schema 2020-12 agrees), so a reader never refuses `5000.0` where an integer belongs and compares `1.0` equal to `1`. `NaN` and `Infinity` are not JSON. An integer past 2^53 − 1 is not portable. `audiences.md` and `checks.md` say so where selectors and `const`/`enum` are compared.
+- Vectors, written as text since `JSON.stringify` cannot spell `1.0`: `vectors/audiences.json` gains a manifest with `manifestText` (the same signed manifest with `18.0`, `0.0`, `10000.0` and `1.0` in it); `vectors/checks.json` gains `json_schema` cases on the outputs `{"n":1.0,"m":2.0}` (passes) and `{"n":NaN}` (`not_json`); the `tolerance` list in `vectors/spool.json` gains a line with `"count":1.0` (read as 1) and one with `NaN` (`not_json`).
+
+## 4.2.0 · A rollout waits at each step until AirPrompter clears it (AIR-2251)
+
+Additive, gated by a capability. It includes 4.1.0 (`callsReportedRuns` on window rows, below): a consumer that skipped 4.1.0 takes both changes with this one.
+
+A hold-gated plan walks only as far as the newest rollout hold a host read, so a step is entered only after a person's click or AirPrompter's evidence check clears it (`assignment-hash.md` › Rollout holds).
+
+- Experiments gain `autoAdvance` (`false`: the plan is not walked inside a generation; a host serves `arms[].weightBps`) and `holdGated` (`true`: walked only as far as a hold allows). Both optional; absent, a plan walks on the clock as in 4.1.0.
+- A hold is `{ experimentId, atStepIndex }`: the highest step of that experiment's signed plan a host may serve. Three carriers, one shape (`$defs/rolloutHold`): the edge pointer's optional `holds`, the manifest answer's `x-agent-holds` header (JSON, on `200` and `304`), and the datastore edge record's optional `holds` with `holdsFetchedAt`. A click and a tick clear write the same value.
+- The live step: `liveRampStep(plan, at, atStepIndex) = min(the plan's step at at, atStepIndex)`; NEW `vectors/live-step.json` (17 cases) is the cross-language test, for the SDKs and the service's domain twin.
+- Step selection: `autoAdvance: false` → the arms' own weights; local switch `off` → frozen at the step the host last served (the arms' own weights if none), never below it; not hold-gated → the clock; hold-gated → `liveRampStep` at the newest read's time; with no usable read, or a read without this experiment's entry, the step last computed, else step 0; never past the clock's step now. A host keeps one observation, the newest read from any carrier; an older one never replaces it, and a read stamped after the host's now is not taken. A registry lists an entry for every hold-gated experiment on the target in every read. Datastore holds count at `holdsFetchedAt` and are ignored once older than the manifest's `leaseSeconds`. A run reads the step once, at each slot's first place.
+- Capability `rollout_hold` (`capabilities.md`): a manifest lists it when any experiment whose plan has more than one step is `holdGated: true` or `autoAdvance: false`, so a reader that cannot read holds refuses the manifest (`protocol_unsupported`) instead of walking freely.
+- Datastore format stays 1: the edge record gains `holds` and `holdsFetchedAt`, together or not at all (`datastore-format.md`); a reader before 4.2.0 refuses neither a record without them nor, being lenient on extra keys, one with them. `vectors/datastore.json` gains an edge record with holds and one with an empty list, and three refusals.
+- `vectors/ramp.json` gains `holds`: 27 step-selection cases (a hold at 0 past its boundary, a read before the boundary, a tick that never ran, two passed boundaries and one clear, a read without this experiment's entry, two experiments held independently, each carrier alone, datastore holds fetched before a boundary and older than `leaseSeconds`, the newer read winning, `pointer_hold`, the local switch, `autoAdvance: false`, a one-step plan, a plan capped below 10000, a timed walk).
+- Vectors and examples carry `4.2.0`.
+
+## 4.1.0 · A row says how many of its runs were measured (AIR-2547)
+
+Additive. Window rows stay v5 and gain one measure, so a 4.0 reader strips it and reads the row as before.
+
+- `callsReportedRuns`: how many of the row's runs had every model call measured. None was recorded without its usage, and none had begun and not settled when the run's row was written. A run that made no model call counts. It lies between 0 and `count`. It equals `count` when `usageSource` is not `unavailable`. In an `unavailable` row it counts the runs that made no model call, so a reader can tell a run that made no call from a run whose call was not measured. Before 4.1.0 both arrived as `modelCalls: 0`, `usageSource: "unavailable"`. A one-call observation counts when its `usageSource` is not `unavailable`. A feedback-only row carries 0. Required of a 4.1.0 writer. A row without it comes from an earlier writer and says nothing about its calls.
+- It is a measure, not a dimension: the window key is unchanged. A field in the key bumps `v` (spool-format.md › Readers). A 4.0 reader strips an unknown field, so with the flag in the key it would fold a measured row and an unmeasured row into one, under SET semantics.
+- A run session writes `usageSource: "reported"` only when no call it began was still open at the run's end, as well as every recorded call reporting usage. A declined or unrendered slot's error row (`model_unresolved`, `render_missing_variable`) is not counted: its version served nothing.
+- Readers take a row's measured runs as `count` when `usageSource` is not `unavailable`, else `callsReportedRuns`, and its measured tokens from the rows that are not `unavailable`. A row without the field reads as measured when not `unavailable`, else not (spool-format.md › `window`).
+- A record that arrives after its run's row was written is still dropped with a log, never a second row. The row says so through the call that was begun and not settled. An example is a LiteLLM log that fires after `ap.run` ended.
+- Vectors: `vectors/spool.json` gains three window cases for the three run shapes, a `model_unresolved` error run that is not counted, and two tolerance cases: a row without the field passes, and a value above `count` is corruption. Session vectors for the SDKs are in `conformance/frameworks/vectors/calls-reported.json`, outside `protocol/`.
+- No capability: a capability names a feature a reader of a manifest must understand (capabilities.md), and nothing a manifest asks for changes. A row reader that does not know the field strips it, as 3.1.0's row change needed none.
+- Vectors and examples carry `4.1.0`.
+
 ## 4.0.0 · Hosted execution leaves the wire (AIR-2317)
 
 Breaking. Agents run only on the customer's systems (owner ruling of 2026-11-06), so the hosted routes, their schemas and the `agent.run` scope leave the protocol. Removing routes, schemas and a scope is a breaking change, and a breaking change is a major (README › Versioning), so this is 4.0.0. The owner chose the major over a 3.x minor exception.

@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { AirPrompterAgent, type StartOptions } from "../packages/sdk/src/agent.js";
 import { HOSTED_ROOTS, publicJwkOf } from "../packages/sdk/src/core/index.js";

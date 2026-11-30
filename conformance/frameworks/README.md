@@ -94,9 +94,10 @@ Placements come from the run's `run_placed` logs (a decline folded in) and
 never carry text: the approved text and model are checked in `calls`.
 
 **Coverage.** `run.mjs`'s `REQUIRED_KINDS` and `FRAMEWORK_TRAITS` say which
-kinds each framework owes. Every framework adapter the SDKs ship (a module in
-either SDK's `frameworks/` but the contract) owes them, with or without a
-fixture folder, and so does every folder; the `frameworks` section fails,
+kinds each framework owes. Every framework adapter the SDKs ship owes them,
+with or without a fixture folder, and so does every folder. That is a module
+in either SDK's `frameworks/` but the contract, a folder there with an index
+(the TypeScript Steps core), and every package under `integrations/`; the `frameworks` section fails,
 naming the framework and the kind, for each one missing in the adapter's
 language. A kind a framework is excused from is in `EXEMPTIONS` in `run.mjs`,
 code reviewed like code, with the ticket that lifts it; an exemption that
@@ -117,12 +118,108 @@ runRefSecret, runRefPreviousSecrets })` (Python `host.start_agent(...)`)
 starts another agent on its own store and the same clock, for the kinds about
 another pod (`two-store`, `split-invocation`); its rows are collected too.
 The direct-client drivers share one program shape (`drivers/program.mjs`,
-`drivers/program.py`), described in `fixtures/openai/README.md`. A driver imports only what a developer's code
+`drivers/program.py`), described in `fixtures/openai/README.md`. The no-code
+step drivers (`steps`, `zapier`, `n8n`) share another (`drivers/step-program.mjs`),
+described in [`fixtures/steps/README.md`](fixtures/steps/README.md), and get
+`host.airprompter()`: the AirPrompter the step pulls the release from and
+reports to (`{ baseUrl, fetch, updateKey, scope, rootPublicJwk, requests,
+publish(name), setReachable(bool) }`; AIR-2406: `publish` serves one of the
+fixture's `releases`, which the harness seals as the generations after
+`release`, and `setReachable(false)` turns every request into a network error).
+It serves the harness's sealed release over the network, and the rows the
+steps upload are collected with the agents' own. A driver imports only what a developer's code
 imports: the SDK's root, the framework's subpath, the framework (TypeScript
 through `load`, which resolves from `sdk-typescript/node_modules` and refuses
 anything else of the SDK at run time). If a driver needs an SDK internal, the
 adapter is missing something; `../test/frameworks.test.mjs` also scans every
 driver (Python by its syntax tree) and fails on one.
+
+## No-code steps (AIR-2559)
+
+A step framework (`step: true` in `FRAMEWORK_TRAITS`) owes `passthrough`,
+`report-run`, `feedback` and `root-pin`, not the code-first kinds. The model
+runs in the platform's own AI step, so Get prompt renders outside any run and
+Report run is the run's only count. An integration is a package of this
+repository with its own install (`FRAMEWORK_HOMES`). Its driver loads it as
+its platform does, compiled (`npx tsc -p tsconfig.json` in its folder), and
+everything resolves from the integration's own `node_modules`, the SDK
+included. So it runs on the SDK version the integration pins, never this
+repository's build. Its fixtures name that SDK in `packages`, and
+`frameworkVersion` is the platform package its lockfile installs.
+`../test/frameworks.test.mjs` holds both to its package files. Its pins come
+from its own lockfile, so neither `pins.mjs` nor the weekly latest run reads
+them.
+
+### The Steps core's own vectors (AIR-2406)
+
+The Steps core is TypeScript only for now (owner, 2026-11-16: both platforms
+run Node). Its vectors are written so a Python port is held to the same
+results. The core alone also owes `stored-copy`, `lease`, `rollout`,
+`split-invocation` and `root-refused` (Get prompt, the arm chosen by Subject,
+the stored copy, the lease, the rollout diff, the split-invocation report, and
+a root that fails verification refused without a retry, with `passthrough`). A step program is plain data and its answers are the core's
+own error codes and fields, never an exception's text. The ids a platform
+dedupes on (a rollout event's id, a cursor's digests) are each SDK's own and
+no fixture judges them. When a Python `frameworks/steps` package lands, the
+coverage rule owes these kinds in Python with no change here. To port the
+fixtures, copy each `steps/*-ts.json` to `-py`, set `"language": "py"` and
+`frameworkVersion` to the Python SDK's version, and change nothing else. Then add `drivers/steps.py` beside the other Python
+drivers, and give the Python adapter's host the same `airprompter()`
+(`publish`, `set_reachable`, `serve_root`, its fake control plane).
+
+## Adding a framework
+
+What AIR-2234 to AIR-2237 do, and nothing else: a driver, fixtures, and the
+lines in `run.mjs` that name the framework.
+
+1. **Name it.** Add the framework to `FRAMEWORK_TRAITS` (does it stream, take a
+   node map, keep state?) and its package to `FRAMEWORK_PACKAGES`, per
+   language. `REQUIRED_KINDS` then says what it owes; the coverage rule fails
+   until each kind has a fixture or an `EXEMPTIONS` entry with its ticket.
+2. **Write the driver.** `drivers/<framework>.mjs` exports `driveRun({ ap,
+   fixture, clock, load, host })`; `examples/conformance-adapter/python/drivers/<framework>.py`
+   defines `drive_run(*, ap, fixture, clock, host, **_)`, sync or async.
+   Build the framework as its docs and the adapter's docs say, with the
+   adapter in place, over the provider transport in `recorded.mjs` /
+   `recorded.py` (or a fake model of the framework's real base class), so
+   nothing reaches a provider. Pass `clock` as the adapter's `now`, so a
+   latency replays the same. Return what the provider saw (`calls`), every run
+   reference the framework handed back (`runRefs`), and `results` /
+   `state` when the kind needs them. Import only what a developer's code
+   imports; `test/frameworks.test.mjs` scans for anything else.
+3. **Record the fixtures.** For each kind: the release (the same shape as the
+   run-session vectors'), the agent's options in your driver's terms, the run
+   input, the provider's turns in order, and what must come out. Run the
+   framework once against the real client and recorded transport, read what
+   the provider saw and what was written, check each field against what the
+   kind proves (the ticket's table), and write the expectations down by hand.
+   Name the version you recorded from in `frameworkVersion` (the installed
+   one; `packages` for the others the run depended on): the `frameworks`
+   section fails a fixture whose installed version differs. Exact-match only
+   what the kind is about: a call's `settings` named in a fixture must be the
+   call's settings exactly, so leave them out where a framework sends
+   defaults of its own that the kind does not judge.
+4. **Run it.** `node harness.mjs --adapter adapters/agent-sdk.mjs --only
+   frameworks --framework <name>`, and the Python adapter the same way. Prove
+   a case can fail: break the adapter's text or model insertion by hand and
+   watch the case fail by name, then put it back.
+5. **Pin it.** Python pins come from the fixtures (`pins.mjs py`), so CI
+   installs what you recorded from. TypeScript pins are `sdk-typescript`'s
+   exact devDependencies at the same versions. A version bump re-records:
+   rerun, check, change `frameworkVersion` across the folder.
+
+## CI
+
+- **`frameworks` lane** (`.github/workflows/ci.yml`, every PR): both
+  sections for both SDKs, the Python frameworks at their pins, Python's
+  session rows compared with TypeScript's report, and the telemetry upload
+  under a host's userland undici as the global dispatcher.
+- **Weekly** (`.github/workflows/wrap-latest.yml`): `pins.mjs --matrix` reads
+  each framework's newest release from npm or PyPI, and one job per
+  framework and language installs exactly that version and runs its
+  fixtures with `AIRPROMPTER_FRAMEWORKS_LATEST=1`. The job is named
+  `<framework>@<version> (<language>)`, and each case names the version it
+  ran.
 
 ## Adding an operation
 

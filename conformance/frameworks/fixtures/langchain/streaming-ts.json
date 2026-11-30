@@ -1,0 +1,102 @@
+{
+  "framework": "langchain",
+  "language": "ts",
+  "frameworkVersion": "1.6.8",
+  "packages": {
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.5"
+  },
+  "kind": "streaming",
+  "note": "agent.stream in messages mode: the model streams on the wire, its usage arrives from the stream, and the two calls and one tool are one run.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "systemPrompt": "The caller's own prompt.",
+    "tools": [
+      "lookup"
+    ],
+    "stream": true
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 40,
+          "output": 5
+        }
+      },
+      {
+        "content": "All done.",
+        "usage": {
+          "input": 50,
+          "output": 8
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        },
+        "status": "ok",
+        "usageSource": "reported",
+        "tokens": {
+          "input": 90,
+          "output": 13
+        }
+      }
+    ]
+  }
+}

@@ -10,4 +10,4 @@ Example::
 
 from __future__ import annotations
 
-SUPPORTED_CAPABILITIES: frozenset[str] = frozenset()
+SUPPORTED_CAPABILITIES: frozenset[str] = frozenset({"rollout_hold", "variable_details", "variant_rules"})

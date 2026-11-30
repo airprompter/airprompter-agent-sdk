@@ -101,16 +101,21 @@ export interface VerifyInput {
   requireCountersign?: boolean;
   /** A pull path: carry what this CLI cannot read itself (`verifyManifest`). The runtime verifies it again at apply. */
   carrying?: boolean;
+  /**
+   * A store's own slots: M9 may go without `optionalPayloads`, exactly as `store.load` and the runtime at start read
+   * them. A slot stored before this SDK gained its capability is absent, not corrupt; the next sync fetches it.
+   */
+  absentRequires?: boolean;
 }
 
 export function verifyChain(input: VerifyInput): ChainReport & { trustedRoot: RootMetadata } {
   const { trusted, report: rootReport } = resolveRoot(input.root, input.keySet, input.now);
   const base: ChainReport & { trustedRoot: RootMetadata } = { ok: false, step: "root", reason: null, root: rootReport, manifest: summarizeManifest(input.manifest, { carrying: input.carrying === true }), signingKeyId: null, storedGeneration: input.storedGeneration, trustedRoot: trusted };
   if (!rootReport.accepted) return { ...base, reason: rootReport.reason };
-  const envelope = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, payloads: null, carrying: input.carrying === true, absentRequires: input.carrying === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
+  const envelope = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, payloads: null, carrying: input.carrying === true, absentRequires: input.carrying === true || input.absentRequires === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
   if (!envelope.ok) return { ...base, step: "manifest", reason: envelope.reason };
   if (!input.payloads) return { ...base, ok: true, step: "manifest", signingKeyId: envelope.signingKeyId };
-  const full = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, payloads: input.payloads, carrying: input.carrying === true, absentRequires: input.carrying === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
+  const full = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, payloads: input.payloads, carrying: input.carrying === true, absentRequires: input.carrying === true || input.absentRequires === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
   if (!full.ok) return { ...base, step: "payloads", reason: full.reason, signingKeyId: envelope.signingKeyId };
   return { ...base, ok: true, step: "complete", signingKeyId: full.signingKeyId };
 }

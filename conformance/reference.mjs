@@ -80,40 +80,44 @@ export function inferenceDigestInput(inference) {
 }
 
 export function releaseDigestInput(slots) {
-  return [...slots]
-    .sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
-    .map((slot) => ({
-      tag: slot.tag,
-      kind: slot.kind,
-      artifactId: slot.artifactId,
-      versionId: slot.versionId,
-      versionOrdinal: slot.versionOrdinal,
-      contentHash: slot.contentHash,
-      byteLength: slot.byteLength,
-      model: slot.model,
-      ...(slot.modelRequired === true ? { modelRequired: true } : {}),
-      ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
-      ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
-      // 0.3.1: the inference block is digest-bound when present — its known keys, each only when set (a JSON null is unset).
-      ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
-      // `default` and `source` ride the digest only when the pin carries them, so a slot without them keeps its digest.
-      variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}) })),
-      ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
-      ...(slot.steps
-        ? {
-            steps: slot.steps.map((s) => ({
-              stepId: s.stepId,
-              ordinal: s.ordinal,
-              promptArtifactId: s.promptArtifactId,
-              promptVersionId: s.promptVersionId,
-              contentHash: s.contentHash,
-              byteLength: s.byteLength,
-              // 0.3.2: a step's own settings, projected as a slot's are.
-              ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}),
-            })),
-          }
-        : {}),
-    }));
+  return [...slots].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)).map(pinDigestInput);
+}
+
+/** One pin as the digest covers it; 4.4.0: `variants` only when present, in their order, each pin projected as a slot is. */
+function pinDigestInput(slot) {
+  return {
+    tag: slot.tag,
+    kind: slot.kind,
+    artifactId: slot.artifactId,
+    versionId: slot.versionId,
+    versionOrdinal: slot.versionOrdinal,
+    contentHash: slot.contentHash,
+    byteLength: slot.byteLength,
+    model: slot.model,
+    ...(slot.modelRequired === true ? { modelRequired: true } : {}),
+    ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
+    ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
+    // 0.3.1: the inference block is digest-bound when present — its known keys, each only when set (a JSON null is unset).
+    ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
+    // `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
+    variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}), ...(v.type !== undefined && v.type !== null ? { type: v.type } : {}), ...(v.choices !== undefined && v.choices !== null ? { choices: v.choices } : {}) })),
+    ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
+    ...(slot.steps
+      ? {
+          steps: slot.steps.map((s) => ({
+            stepId: s.stepId,
+            ordinal: s.ordinal,
+            promptArtifactId: s.promptArtifactId,
+            promptVersionId: s.promptVersionId,
+            contentHash: s.contentHash,
+            byteLength: s.byteLength,
+            // 0.3.2: a step's own settings, projected as a slot's are.
+            ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}),
+          })),
+        }
+      : {}),
+    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: present(pinDigestInput(rule.pin)) })) } : {}),
+  };
 }
 
 /** An open slot projects the listed members it has (canonical-json.md); undefined never reaches the encoder. */
@@ -223,6 +227,51 @@ export function rampWeightsAt(arms, ramp, nowMs) {
   let weights = arms.map((arm) => arm.weightBps);
   for (const step of ramp ?? []) if (Date.parse(step.notBefore) <= nowMs) weights = [...step.weightBps];
   return weights;
+}
+
+// ---------------------------------------------------------------------------
+// 4.2.0: rollout holds (assignment-hash.md › Rollout holds)
+// ---------------------------------------------------------------------------
+
+const timeIndex = (plan, atMs) => plan.reduce((index, step, i) => (Date.parse(step.notBefore) <= atMs ? i : index), -1);
+
+/** min(the plan's step at `at` (else step 0), atStepIndex); atStepIndex null is the clock alone. */
+export function liveRampStep(plan, { at, atStepIndex }) {
+  const walked = Math.max(0, timeIndex(plan, Date.parse(at)));
+  const index = atStepIndex === null ? walked : Math.max(0, Math.min(walked, atStepIndex));
+  return { index, weightBps: plan[index].weightBps };
+}
+
+/** The newest valid read of a list: datastore reads count at holdsFetchedAt, and not at all past the lease. */
+export function newestHoldRead(reads, { nowMs, leaseSeconds }) {
+  let newest = null;
+  for (const read of reads) {
+    const at = Date.parse(read.readAt);
+    if (at > nowMs || (read.carrier === "datastore" && nowMs - at > leaseSeconds * 1000)) continue;
+    if (!newest || at >= newest.readAtMs) newest = { holds: read.holds, readAtMs: at };
+  }
+  return newest;
+}
+
+/** One experiment's step on a host: the arms' own (-1), the clock, or the hold-gated step from the newest read. */
+export function heldRampStep({ experiment, nowMs, observation, autoAdvance, lastIndex }) {
+  const own = experiment.arms.map((arm) => arm.weightBps);
+  const plan = experiment.ramp;
+  if (!plan || plan.length === 0 || experiment.autoAdvance === false) return { step: -1, weightBps: own };
+  if (autoAdvance === "off") {
+    // Frozen at the step this host last served; the signed weights when it never served one.
+    if (lastIndex === null || lastIndex === undefined) return { step: -1, weightBps: own };
+    const frozen = Math.min(lastIndex, plan.length - 1);
+    return Date.parse(plan[frozen].notBefore) <= nowMs ? { step: frozen, weightBps: [...plan[frozen].weightBps] } : { step: -1, weightBps: own };
+  }
+  const walked = timeIndex(plan, nowMs);
+  if (experiment.holdGated !== true) return { step: walked, weightBps: walked >= 0 ? [...plan[walked].weightBps] : own };
+  // No usable read, or one without this experiment's entry: the step last computed, else step 0.
+  const entry = observation && observation.readAtMs <= nowMs ? observation.holds.find((hold) => hold.experimentId === experiment.experimentId) : undefined;
+  let index = entry ? liveRampStep(plan, { at: new Date(observation.readAtMs).toISOString(), atStepIndex: entry.atStepIndex }).index : (lastIndex ?? 0);
+  index = Math.max(0, Math.min(index, plan.length - 1, Math.max(walked, 0)));
+  if (Date.parse(plan[index].notBefore) > nowMs) return { step: -1, weightBps: own };
+  return { step: index, weightBps: [...plan[index].weightBps] };
 }
 
 export function effectiveArms({ arms, ramp, disabledArms, nowMs }) {
@@ -340,4 +389,24 @@ export function parseRunRef(token, keys) {
   const [agentId, target, runId, entries, ...extra] = parsed;
   if (![agentId, target, runId].every((value) => typeof value === "string" && value.length > 0) || !Array.isArray(entries) || entries.length > RUN_REF_READ.entries || !entries.every(runRefEntryValid)) return null;
   return { agentId, target, runId, entries, ...(extra.length > 0 ? { extra } : {}) };
+}
+
+// ---------------------------------------------------------------------------
+// 4.4.0: variant rules (audiences.md › Variant rules)
+// ---------------------------------------------------------------------------
+
+/**
+ * First match wins over `slot.variants`. A `when` this reader cannot read stops the walk on the slot's own pin; a
+ * matching rule whose pin `requires` a capability not in `capabilities` serves the slot's own pin too. No match: the slot.
+ */
+export function resolveVariant(slot, tags, capabilities = []) {
+  const fallback = { variantId: "default", pin: slot };
+  for (const rule of Array.isArray(slot.variants) ? slot.variants : []) {
+    const verdict = audiencePredicate({ selector: { mode: "when", when: rule?.when }, tags });
+    if (!verdict.valid) return fallback;
+    if (!verdict.matches) continue;
+    const requires = rule.pin?.requires;
+    return requires === undefined || (Array.isArray(requires) && requires.every((name) => capabilities.includes(name))) ? { variantId: rule.variantId, pin: rule.pin } : fallback;
+  }
+  return fallback;
 }

@@ -1,0 +1,85 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.86.0",
+  "packages": {
+    "@mastra/core": "1.86.0",
+    "zod": "4.6.7"
+  },
+  "kind": "model",
+  "note": "modelFor declines the release's id: the slot is model_unresolved, the agent runs untouched on its own prompt and model, and one error row is written against the version.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "modelFor": {
+      "gpt-5": null
+    },
+    "agents": [
+      {
+        "id": "support",
+        "model": "gpt-4.1"
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Hi.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "passthrough",
+        "reason": "model_unresolved",
+        "versionId": "ver_a",
+        "declined": true
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-4.1"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "model": "gpt-5",
+        "versionId": "ver_a",
+        "count": 1,
+        "agentRun": 1,
+        "status": "error",
+        "errorClass": "model_unresolved"
+      }
+    ],
+    "runCounters": {
+      "passthrough": {
+        "model_unresolved": 1
+      }
+    },
+    "events": {
+      "model_unresolved": 1
+    }
+  }
+}

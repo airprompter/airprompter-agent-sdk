@@ -1,0 +1,168 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.86.0",
+  "packages": {
+    "@mastra/core": "1.86.0",
+    "zod": "4.6.7"
+  },
+  "kind": "streaming",
+  "note": "The same tool loop through agent.stream, consumed to the end: the same hooks fire as in generate, each step's usage arrives from its own finish part, cached input included, and counts once.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "agents": [
+      {
+        "id": "support",
+        "model": "gpt-5",
+        "tools": [
+          "lookup"
+        ]
+      }
+    ],
+    "requests": [
+      {
+        "stream": true
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 30,
+          "output": 4,
+          "cachedInput": 12
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 30,
+          "output": 4,
+          "cachedInput": 12
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 30,
+          "output": 4,
+          "cachedInput": 12
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 30,
+          "output": 4,
+          "cachedInput": 12
+        }
+      },
+      {
+        "content": "Streamed and done.",
+        "usage": {
+          "input": 30,
+          "output": 8,
+          "cachedInput": 12
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "model": "gpt-5",
+        "versionId": "ver_a",
+        "arm": "none",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 5,
+        "status": "ok",
+        "errorClass": null,
+        "usageSource": "reported",
+        "toolsReported": true,
+        "tools": {
+          "calls": 4,
+          "errors": 0
+        },
+        "tokens": {
+          "input": 90,
+          "cachedInput": 60,
+          "output": 24
+        }
+      }
+    ]
+  }
+}

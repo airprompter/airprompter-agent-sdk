@@ -69,6 +69,23 @@ export const FRAMEWORK_TRAITS = {
   "openai-agents": { stream: true, map: true, state: true },
   mastra: { stream: true, map: true, state: true },
   "pydantic-ai": { stream: true, map: true, state: true },
+  // A no-code step (AIR-2559): the model runs in the platform's own AI step, so Get prompt renders outside any run and
+  // Report run is the run's one count. `steps` is the platform-neutral core (`/frameworks/steps`); Zapier and n8n are
+  // the integrations built on it, each on the SDK version its own package pins (FRAMEWORK_HOMES).
+  steps: { stream: false, map: false, state: false, step: true },
+  zapier: { stream: false, map: false, state: false, step: true },
+  n8n: { stream: false, map: false, state: false, step: true },
+};
+
+/**
+ * Frameworks that are packages of this repository with their own install, not the SDK's subpaths: an integration
+ * under `integrations/`. Its driver loads the integration as its platform does, from that folder, and the SDK the
+ * integration pins resolves from the folder's own node_modules (never this repository's build). Its pins come from its
+ * own lockfile, so neither `pins.mjs` nor the weekly latest run reads them.
+ */
+export const FRAMEWORK_HOMES = {
+  zapier: "integrations/zapier",
+  n8n: "integrations/n8n",
 };
 
 /**
@@ -87,17 +104,31 @@ export const FRAMEWORK_PACKAGES = {
   "openai-agents": { ts: "@openai/agents", py: "openai-agents" },
   mastra: { ts: "@mastra/core" },
   "pydantic-ai": { py: "pydantic-ai" },
+  zapier: { ts: "zapier-platform-core" },
+  n8n: { ts: "n8n-workflow" },
+};
+
+/**
+ * Packages that must move with a framework's newest release in the weekly run (its peer range), beside those a
+ * fixture's `packages` lists: LangChain's own core and providers move together.
+ */
+export const FRAMEWORK_COMPANIONS = {
+  langchain: { ts: ["@langchain/core", "@langchain/openai", "@langchain/anthropic", "@langchain/langgraph"], py: ["langchain-core"] },
+  langgraph: { ts: ["@langchain/core"], py: ["langchain-core"] },
 };
 
 const NAMED = (...names) => (framework) => names.includes(framework);
-const ADAPTER = (framework) => !FRAMEWORK_TRAITS[framework].sdk;
+const ADAPTER = (framework) => !FRAMEWORK_TRAITS[framework].sdk && !FRAMEWORK_TRAITS[framework].step;
+const STEP = (framework) => FRAMEWORK_TRAITS[framework].step === true;
 export const REQUIRED_KINDS = {
   "tool-loop": ADAPTER,
   streaming: (framework) => FRAMEWORK_TRAITS[framework].stream,
   "stream-escape": NAMED("openai-agents"),
   handoff: NAMED("openai", "anthropic", "ai-sdk", "langchain", "langgraph", "openai-agents", "mastra", "pydantic-ai"),
   "node-map": NAMED("langchain", "langgraph", "openai-agents", "mastra", "pydantic-ai"),
-  passthrough: ADAPTER,
+  // A step has no caller's prompt to pass through: the same reasons surface as the step's own error, and the fixture
+  // proves the placement Get prompt serves beside them.
+  passthrough: (framework) => ADAPTER(framework) || STEP(framework),
   interrupted: NAMED("langchain", "langgraph", "pydantic-ai", "openai-agents", "mastra"),
   model: ADAPTER,
   "late-tag": NAMED("langchain", "langgraph", "openai-agents", "pydantic-ai", "mastra", "ai-sdk"),
@@ -112,25 +143,40 @@ export const REQUIRED_KINDS = {
   "client-refuses-setting": NAMED("anthropic"),
   // Per language, on the SDK's own run API (the `agent` folder).
   "two-store": (framework) => FRAMEWORK_TRAITS[framework].sdk === true,
-  "split-invocation": (framework) => FRAMEWORK_TRAITS[framework].sdk === true,
+  // The Steps core owes it too (AIR-2406): Get prompt and Report run are always two invocations, and a report may land
+  // on another worker, after the release moved, or only on its retry.
+  "split-invocation": (framework) => FRAMEWORK_TRAITS[framework].sdk === true || framework === "steps",
+  // AIR-2559, a no-code step: Report run is the run's one count (Get prompt writes no row); feedback rides on the run
+  // reference Get prompt minted; and the client verifies against the root it pins, read from its root URL.
+  "report-run": STEP,
+  feedback: STEP,
+  "root-pin": STEP,
+  // AIR-2406, the Steps core's own vectors, language-neutral so a Python port is held to the same results: the stored
+  // copy served while AirPrompter is unreachable, the lease that ends it, and the rollout poll's diff. Owed by the core
+  // (in each language it ships in); the platforms inherit them from the core they pin and prove their own mapping in
+  // the four kinds above (their runtimes read the wall clock, so a lease cannot be run out under them).
+  "stored-copy": NAMED("steps"),
+  lease: NAMED("steps"),
+  rollout: NAMED("steps"),
+  // AIR-2565: a root document or a release the pinned root does not verify is a non-retryable `refused` (a platform
+  // stops and says so), a real network failure stays `unreachable` (a platform retries), and a refused root document
+  // never stops a verified stored copy. Owed by the core; the platforms prove the mapping once they pin it.
+  "root-refused": NAMED("steps"),
 };
 
-const every = (framework, reason) => Object.fromEntries(Object.keys(REQUIRED_KINDS).filter((kind) => REQUIRED_KINDS[kind](framework)).map((kind) => [kind, reason]));
 
 /**
  * The kinds a framework is excused from, per `<framework>/<language>`, each with the ticket that lifts it. Code, not
  * data, so an exemption is reviewed like code; `test/frameworks.test.mjs` pins the set, every reason names a ticket,
  * and an exemption for a kind that has a fixture fails as stale.
  */
-export const EXEMPTIONS = {
-  // S0's middleware: AIR-2234 moves it onto the adapter contract and adds every kind but its tool loop.
-  "langchain/ts": Object.fromEntries(Object.entries(every("langchain", "AIR-2234: S0's middleware moves onto the contract there")).filter(([kind]) => kind !== "tool-loop")),
-};
+export const EXEMPTIONS = {};
 
 /**
- * The framework adapters each SDK ships: a module in `frameworks/` that is not the contract (and not `steps`, the
- * no-code core, held to its own drivers in part 3, nor a `_`-named shared helper). Each owes its kinds whether or not
- * a fixture folder exists.
+ * The framework adapters each SDK ships: a module in `frameworks/` that is not the contract (nor a `_`-named shared
+ * helper), a folder there with an `index.ts` or `__init__.py` (the `steps` core), and every integration under
+ * `integrations/`.
+ * Each owes its kinds whether or not a fixture folder exists.
  */
 export function shippedAdapters(root = repo) {
   const out = [];
@@ -139,8 +185,18 @@ export function shippedAdapters(root = repo) {
   // Each SDK's own run API owes the per-language kinds.
   if (existsSync(ts)) out.push({ framework: "agent", language: "ts" });
   if (existsSync(py)) out.push({ framework: "agent", language: "py" });
-  if (existsSync(ts)) for (const file of readdirSync(ts)) if (file.endsWith(".ts") && file !== "contract.ts" && !file.startsWith("_")) out.push({ framework: file.slice(0, -3), language: "ts" });
-  if (existsSync(py)) for (const file of readdirSync(py)) if (file.endsWith(".py") && !["__init__.py", "contract.py"].includes(file) && !file.startsWith("_")) out.push({ framework: file.slice(0, -3).replaceAll("_", "-"), language: "py" });
+  if (existsSync(ts)) for (const file of readdirSync(ts)) {
+    if (file.endsWith(".ts") && file !== "contract.ts" && !file.startsWith("_")) out.push({ framework: file.slice(0, -3), language: "ts" });
+    else if (!file.startsWith("_") && existsSync(join(ts, file, "index.ts"))) out.push({ framework: file, language: "ts" });
+  }
+  // The integrations are TypeScript packages of their own (Python's follow the core in AIR-2406).
+  const integrations = join(root, "integrations");
+  if (existsSync(integrations)) for (const dir of readdirSync(integrations)) if (existsSync(join(integrations, dir, "package.json"))) out.push({ framework: dir, language: "ts" });
+  if (existsSync(py)) for (const file of readdirSync(py)) {
+    if (file.endsWith(".py") && !["__init__.py", "contract.py"].includes(file) && !file.startsWith("_")) out.push({ framework: file.slice(0, -3).replaceAll("_", "-"), language: "py" });
+    // A package there (AIR-2406's Steps core) owes its kinds the day it lands, like the TypeScript folder.
+    else if (!file.startsWith("_") && existsSync(join(py, file, "__init__.py"))) out.push({ framework: file.replaceAll("_", "-"), language: "py" });
+  }
   return out;
 }
 
@@ -291,6 +347,7 @@ export async function runSection(name, ctx) {
       EXEMPTIONS: options.exemptions ?? EXEMPTIONS,
       FIXTURES_DIR: fixturesDir,
       FRAMEWORK_PACKAGES,
+      FRAMEWORK_HOMES,
       VECTORS_DIR: options.vectorsDir ?? VECTORS_DIR,
     },
   });

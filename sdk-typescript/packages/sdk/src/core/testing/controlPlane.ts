@@ -19,7 +19,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { canonicalBytes, sha256Prefixed } from "../protocol/canonicalJson.js";
 import { keyThumbprint, publicJwkOf, releaseDigest, signBytes } from "../protocol/trust.js";
 import { PROTOCOL_VERSION } from "../protocol/version.js";
-import type { HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PrivateJwk, RootMetadata, RootMetadataSigned, Target } from "../protocol/types.js";
+import type { HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PrivateJwk, RolloutHold, RootMetadata, RootMetadataSigned, Target } from "../protocol/types.js";
 import type { FetchLike } from "../control/client.js";
 
 export const PROTOCOL = PROTOCOL_VERSION;
@@ -105,6 +105,8 @@ export class FakeControlPlane {
       model: spec.model ?? "claude-sonnet-5",
       variables: spec.variables ?? [],
       ...(spec.inference ? { inference: spec.inference } : {}),
+      // 4.5.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
+      ...((spec.variables ?? []).some((v) => v.type !== undefined || v.choices !== undefined) ? { requires: ["variable_details"] } : {}),
     };
     if (spec.steps) {
       slot.steps = spec.steps.map((step, index) => {
@@ -132,6 +134,10 @@ export class FakeControlPlane {
   edgePointerUrl: string | null = "https://edge.test/g/target-token/generation.json";
   /** S3: a party between the fleet and the edge pins the pointer at this generation; the origin moves on regardless. */
   pinnedPointer: { generation: number } | null = null;
+  /** 4.2.0: the rollout holds this registry serves (null: none, as a registry before 4.2.0); change them with `setHolds`. */
+  holds: RolloutHold[] | null = null;
+  /** 4.2.0: which carriers say the holds: the edge pointer's `holds`, the manifest answer's `x-agent-holds`. */
+  holdsCarriers: { pointer: boolean; header: boolean } = { pointer: true, header: true };
   /** S3: whether the heartbeat answer names the origin's generation (an older service does not). */
   heartbeatLatestGeneration = true;
   grantTtlMs = 15 * 60 * 1000;
@@ -231,6 +237,12 @@ export class FakeControlPlane {
     return manifest;
   }
 
+  /** 4.2.0: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves. */
+  setHolds(holds: RolloutHold[] | null): void {
+    this.holds = holds ? holds.map((hold) => ({ ...hold })) : null;
+    this.edgeEtag += 1;
+  }
+
   get manifest(): Manifest | null {
     return this.current?.manifest ?? null;
   }
@@ -263,7 +275,8 @@ export class FakeControlPlane {
         }
         const etag = `"edge-${this.edgeEtag}"`;
         if (init?.headers?.["if-none-match"] === etag) return respond(304);
-        return respond(200, JSON.stringify({ generation: this.current.manifest.payload.generation, releaseDigest: this.current.manifest.payload.releaseDigest, leaseSeconds: this.current.manifest.payload.leaseSeconds }), { etag });
+        const holds = this.holds && this.holdsCarriers.pointer ? { holds: this.holds } : {};
+        return respond(200, JSON.stringify({ generation: this.current.manifest.payload.generation, releaseDigest: this.current.manifest.payload.releaseDigest, leaseSeconds: this.current.manifest.payload.leaseSeconds, ...holds }), { etag });
       }
       if (parsed.pathname.endsWith("/root.json")) return respond(200, JSON.stringify(this.root));
       if (parsed.pathname === "/s3/agent-telemetry") {
@@ -286,7 +299,7 @@ export class FakeControlPlane {
           if (!(key in body)) return respond(400, JSON.stringify({ error: `heartbeat: missing ${key}` }));
         }
         for (const key of Object.keys(body)) {
-          if (!["protocol", "capabilities", "registration", "runCounters", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"].includes(key)) return respond(400, JSON.stringify({ error: `heartbeat: unknown ${key}` }));
+          if (!["protocol", "capabilities", "registration", "runCounters", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "rootRefusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"].includes(key)) return respond(400, JSON.stringify({ error: `heartbeat: unknown ${key}` }));
         }
         this.heartbeats.push(body);
         const answer: Record<string, unknown> = { pollSeconds: 30, uploadIntervalSeconds: this.uploadIntervalSeconds, heartbeatIntervalSeconds: this.heartbeatIntervalSeconds, expiresAt: new Date(Date.now() + this.heartbeatIntervalSeconds * 3000).toISOString() };
@@ -304,7 +317,7 @@ export class FakeControlPlane {
         if (manifestMatch[2] !== this.scope.target) return respond(403, JSON.stringify({ error: "x", details: { code: "target_mismatch" } }));
         if (!this.current) return respond(404, JSON.stringify({ error: "Not found" }));
         // The answer names the edge pointer, as the service does (a deployment without an edge omits the header).
-        const pointerHeader = this.edgePointerUrl ? { "x-agent-edge-pointer-url": this.edgePointerUrl } : {};
+        const pointerHeader: Record<string, string> = { ...(this.edgePointerUrl ? { "x-agent-edge-pointer-url": this.edgePointerUrl } : {}), ...(this.holds && this.holdsCarriers.header ? { "x-agent-holds": JSON.stringify(this.holds) } : {}) };
         if (init?.headers?.["if-none-match"] === this.current.etag) return respond(304, "", { etag: this.current.etag, ...pointerHeader });
         return respond(200, this.current.bytes, { etag: this.current.etag, "x-agent-generation": String(this.current.manifest.payload.generation), "content-type": "application/json", ...pointerHeader });
       }

@@ -75,6 +75,10 @@ class Recorder:
     def http_client(self) -> Any:
         return httpx.Client(transport=httpx.MockTransport(self.handler))
 
+    def async_http_client(self) -> Any:
+        """For an async client (``AsyncOpenAI``, which the OpenAI Agents SDK runs on)."""
+        return httpx.AsyncClient(transport=httpx.MockTransport(self.handler))
+
     def seen(self) -> list:
         return [{k: call[k] for k in ("model", "system", "settings", "stream")} for call in self.calls]
 
@@ -106,15 +110,26 @@ def openai_chat(turns: list, *, clock: Any = None) -> Recorder:
 
 
 def openai_responses(turns: list, *, clock: Any = None) -> Recorder:
-    """The OpenAI Responses API, plain. The system text is ``instructions``."""
+    """The OpenAI Responses API, plain or streamed. The system text is ``instructions``, which the response echoes back, as
+    OpenAI's does (the OpenAI Agents SDK keeps the whole response in its stream events)."""
 
     def answer(turn: dict, body: dict, n: int) -> Any:
         usage = usage_of(turn)
         output = [{"type": "function_call", "id": f"fc_{n}_{i}", "call_id": f"call_{n}_{i}", "name": c["name"], "arguments": c["arguments"], "status": "completed"} for i, c in enumerate(tool_calls_of(turn))]
         if turn.get("content"):
             output.append({"type": "message", "id": f"msg_{n}", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": turn["content"], "annotations": []}]})
-        return httpx.Response(200, json={"id": f"resp_{n}", "object": "response", "created_at": 1, "status": "completed", "model": body.get("model"), "output": output,
-                                         "usage": {"input_tokens": usage["input"], "output_tokens": usage["output"], "total_tokens": usage["input"] + usage["output"], "input_tokens_details": {"cached_tokens": usage["cachedInput"]}, "output_tokens_details": {"reasoning_tokens": 0}}})
+        response = {"id": f"resp_{n}", "object": "response", "created_at": 1, "status": "completed", "model": body.get("model"), **({"instructions": body["instructions"]} if "instructions" in body else {}), "output": output,
+                    "usage": {"input_tokens": usage["input"], "output_tokens": usage["output"], "total_tokens": usage["input"] + usage["output"], "input_tokens_details": {"cached_tokens": usage["cachedInput"]}, "output_tokens_details": {"reasoning_tokens": 0}}}
+        if not body.get("stream"):
+            return httpx.Response(200, json=response)
+        events = [{"event": "response.created", "data": {"type": "response.created", "response": {**response, "status": "in_progress", "output": [], "usage": None}}}]
+        for index, item in enumerate(output):
+            events.append({"event": "response.output_item.added", "data": {"type": "response.output_item.added", "output_index": index, "item": {**item, "status": "in_progress", "content": []} if item["type"] == "message" else item}})
+            if item["type"] == "message":
+                events += [{"event": "response.output_text.delta", "data": {"type": "response.output_text.delta", "item_id": item["id"], "output_index": index, "content_index": 0, "delta": piece}} for piece in pieces(item["content"][0]["text"])]
+            events.append({"event": "response.output_item.done", "data": {"type": "response.output_item.done", "output_index": index, "item": item}})
+        events.append({"event": "response.completed", "data": {"type": "response.completed", "response": response}})
+        return _sse([{**e, "data": {**e["data"], "sequence_number": i}} for i, e in enumerate(events)], False)
 
     return Recorder(turns, clock, answer, lambda body: [] if body.get("instructions") is None else [text_of(body["instructions"])], ("temperature", "top_p", "max_output_tokens", "reasoning"))
 

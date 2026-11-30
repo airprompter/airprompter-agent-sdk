@@ -19,7 +19,10 @@ from dataclasses import dataclass
 from typing import Any, Optional
 from urllib.parse import quote, urlencode
 
+from .._util import parse_json
 from ..http import HttpRequest, HttpResponse, Transport, close_transport, default_transport, require_transport, send
+from ..protocol.live_ramp_step import parse_rollout_holds
+from ..protocol.types import RolloutHold
 
 
 @dataclass
@@ -32,6 +35,8 @@ class ManifestFetch:
     http_status: Optional[int] = None
     #: The edge pointer this target's answers name (``x-agent-edge-pointer-url``); None on a deployment without an edge.
     edge_pointer_url: Optional[str] = None
+    #: 4.2.0: what ``x-agent-holds`` said on a 200 or a 304; None when absent or malformed (no read at all).
+    holds: Optional[list[RolloutHold]] = None
 
 
 @dataclass
@@ -49,9 +54,19 @@ class HeartbeatResult:
     code: Optional[str] = None
 
 
+def holds_header(value: Optional[str]) -> Optional[list[RolloutHold]]:
+    """``x-agent-holds`` as rollout holds: JSON in the edge pointer's ``holds`` shape, or None (absent, not JSON, malformed)."""
+    if value is None:
+        return None
+    try:
+        return parse_rollout_holds(parse_json(value))
+    except ValueError:
+        return None
+
+
 def _refusal_code(text: str) -> Optional[str]:
     try:
-        details = json.loads(text).get("details") or {}
+        details = parse_json(text).get("details") or {}
         code = details.get("code")
         return str(code) if code is not None else None
     except (ValueError, AttributeError):
@@ -87,7 +102,7 @@ class SyncClient:
             return EdgePointerFetch("not_modified")
         if response.status != 200:
             return EdgePointerFetch("unavailable")
-        return EdgePointerFetch("ok", pointer=json.loads(response.text), etag=response.header("etag"))
+        return EdgePointerFetch("ok", pointer=parse_json(response.text), etag=response.header("etag"))
 
     def manifest(self, *, if_none_match: Optional[str] = None, wait: Optional[int] = None) -> ManifestFetch:
         url = f"{self._base_url}/v1/agents/{quote(self._agent_id, safe='')}/targets/{self._target}/manifest"
@@ -97,8 +112,10 @@ class SyncClient:
         response = self._send("GET", url, headers)
         status = response.status
         edge_pointer_url = response.header("x-agent-edge-pointer-url")
+        # 4.2.0: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
+        holds = holds_header(response.header("x-agent-holds"))
         if status == 304:
-            return ManifestFetch("not_modified", edge_pointer_url=edge_pointer_url)
+            return ManifestFetch("not_modified", edge_pointer_url=edge_pointer_url, holds=holds)
         if status == 404:
             return ManifestFetch("not_found")
         if status == 401:
@@ -108,7 +125,7 @@ class SyncClient:
         if status != 200:
             return ManifestFetch("error", http_status=status)
         generation = response.header("x-agent-generation")
-        return ManifestFetch("ok", manifest=json.loads(response.text), etag=response.header("etag"), generation=int(generation) if generation else None, edge_pointer_url=edge_pointer_url)
+        return ManifestFetch("ok", manifest=parse_json(response.text), etag=response.header("etag"), generation=int(generation) if generation else None, edge_pointer_url=edge_pointer_url, holds=holds)
 
     def heartbeat(self, body: dict[str, Any]) -> HeartbeatResult:
         """T9: the heartbeat. Content-free by schema; the response carries the cadence, the expiry and (T12) the upload grant."""
@@ -116,7 +133,7 @@ class SyncClient:
         response = self._send("POST", url, self._headers(**{"content-type": "application/json"}), json.dumps(body).encode("utf-8"))
         status = response.status
         if status == 200:
-            return HeartbeatResult("ok", response=json.loads(response.text))
+            return HeartbeatResult("ok", response=parse_json(response.text))
         if status in (400, 401, 403, 429):
             return HeartbeatResult("refused", http_status=status, code=_refusal_code(response.text))
         return HeartbeatResult("error", http_status=status)

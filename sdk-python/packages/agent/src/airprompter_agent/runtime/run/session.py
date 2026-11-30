@@ -17,6 +17,10 @@ Example::
     run.record_model_call("support.reply", step="agent", model="gpt-5", latency_ms=300, usage=usage)
     run.record_tool_call("support.reply", step="tools", ok=True)
     run.end()  # one run row with count 1, however many calls; one step row per step
+
+A row cannot change once written, so a record that arrives after ``end`` is dropped with one log. What the row can say is
+that a call began and had not settled: ``begin_measure`` opens the call here (``_call_begun``), and a slot with a call
+still open at the end writes ``callsReported`` false and ``usageSource`` ``unavailable``.
 """
 
 from __future__ import annotations
@@ -99,6 +103,14 @@ class _SlotState(_Counts):
         self.dims = dims
         self.checks: Optional[dict[str, int]] = None
         self.steps: dict[tuple[str, str, str], _StepCounts] = {}
+        #: Model calls begun through ``_call_begun`` and not yet recorded. One still open at the end is a call the row lacks.
+        self.in_flight = 0
+
+    @property
+    def calls_reported(self) -> bool:
+        """Every call of the slot measured, a slot with none included: nothing recorded without usage, nothing open. A slot
+        that declined or failed to render served nothing."""
+        return self.all_reported and self.in_flight == 0 and not self.pin.row_error
 
     def add_checks(self, passed: int, failed: int) -> None:
         self.checks = {"passed": (self.checks or {}).get("passed", 0) + passed, "failed": (self.checks or {}).get("failed", 0) + failed}
@@ -155,11 +167,19 @@ class Session:
         self._logged: set[str] = set()
         self._step_names: set[str] = set()
         self._late_tags: dict[str, str] = {}
+        #: The merged tags each slot resolved on, read once at its first placement: a re-place reads them again, never newer ones.
+        self._slot_tags: dict[str, Mapping[str, str]] = {}
         self._opened_at = host.now()
         self._last_error_class: Optional[str] = None
         self._last_active_at = self._opened_at
         self._minted: Optional[str] = None
         self._open_scopes = 0
+        #: ``hold()``s not yet released: an ``end`` that arrives while one is out waits for the last release.
+        self._holds = 0
+        #: The deferred ``end``'s class, as a one-tuple (the class may be None); None when no end is waiting.
+        self._deferred_end: Optional[tuple[Optional[str]]] = None
+        #: The class a release reported (a stream's error): it decides the deferred end.
+        self._held_error: Optional[str] = None
         self._parked = False
         self._ended = False
         if input.tags:
@@ -266,10 +286,36 @@ class Session:
         """``output_text`` is read once for the slot's declared checks, then dropped: never kept, never recorded.
         ``tools_observed=True`` says the adapter sees this run's tool calls, so a run with none writes ``toolsReported``
         true and ``tools.calls`` 0."""
+        self._add_model_call(slot, None, model=model, latency_ms=latency_ms, step=step, usage=usage, error_class=error_class, output_text=output_text, tools_observed=tools_observed)
+
+    def _call_begun(self, slot: str) -> Callable[..., bool]:
+        """Internal, AIR-2547, for ``begin_measure`` and the LiteLLM pre-call hook only: a model call on this slot has
+        begun and settles later. The answer takes ``record_model_call``'s keywords and records the call, once, closing it
+        under the same lock, so the run's end never sees it both recorded and open; it answers False when the run had
+        already ended. A run that ends first writes
+        ``callsReported`` false for the slot: the record can only arrive after the row was written, and is dropped as
+        late. With no pinned slot, or after the end, it opens nothing and records as ``record_model_call`` does. Kept in
+        step with the TypeScript twin (``callBegun``)."""
+        with self._lock:
+            state = None if self._ended else self._states.get(slot)
+            if state is not None:
+                state.in_flight += 1
+        token = [state is not None]
+
+        def record(**call: Any) -> bool:
+            return self._add_model_call(slot, token, **call)
+
+        return record
+
+    def _add_model_call(self, slot: str, begun: Optional[list[bool]], *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, tools_observed: bool = False) -> bool:
+        """False when the call was not taken: the run had ended (logged as late) or the slot is not pinned."""
         with self._lock:
             state = self._recordable(slot)
             if state is None:
-                return
+                return False
+            if begun is not None and begun[0]:
+                begun[0] = False
+                state.in_flight -= 1
             self._last_error_class = error_class
             tokens, reported = _tokens_of(usage)
             state.add_call(tokens, reported)
@@ -281,12 +327,14 @@ class Session:
                 counts.add_latency(latency_ms)
             approved = state.pin.placement.kind == "approved"
             arm = state.dims.arm
+            variant_id = getattr(state.pin.resolved, "variant_id", None)
         if output_text is not None and approved:
-            declared = self._host.checks_for(slot, arm)
+            declared = self._host.checks_for(slot, arm, variant_id)
             if declared:
                 outcome = evaluate_checks(declared, output_text, tokens[2] if reported else None)
                 with self._lock:
                     state.add_checks(outcome["passed"], outcome["failed"])
+        return True
 
     def record_tool_call(self, slot: str, *, ok: bool, step: Optional[str] = None) -> None:
         with self._lock:
@@ -308,8 +356,40 @@ class Session:
                 self._parked = True
                 self._touch()
                 return
-            chosen = error_class if error_class is not None else self._last_error_class
+            if self._holds > 0:
+                self._deferred_end = (error_class,)
+                self._touch()
+                return
+            chosen = self._held_error or (error_class if error_class is not None else self._last_error_class)
         self._finish(("error", chosen) if chosen else ("ok", None), self._host.now())
+
+    def hold(self) -> Callable[..., None]:
+        """Defer ``end`` until every hold is released, for work that outlives the block that opened the run: a stream
+        returned out of ``with ap.run(...)``. The returned function releases once, ``release(error_class=...)`` when the
+        work failed, and that class decides the run's; a later call does nothing. A hold is not a scope: the idle sweep
+        still ends a run nothing records on, and a release after that does nothing."""
+        with self._lock:
+            if self._ended:
+                return lambda error_class=None: None
+            self._holds += 1
+        released = [False]
+
+        def release(error_class: Optional[str] = None) -> None:
+            with self._lock:
+                if released[0]:
+                    return
+                released[0] = True
+                self._holds -= 1
+                if self._ended:
+                    return
+                if error_class:
+                    self._held_error = error_class
+                self._touch()
+                deferred, self._deferred_end = (self._deferred_end, None) if self._holds == 0 else (None, self._deferred_end)
+            if deferred is not None:
+                self.end(error_class=deferred[0])
+
+        return release
 
     # ---------------------------------------------------------------- the registry's side
 
@@ -372,14 +452,14 @@ class Session:
                     return pinned
                 if verdict == "disabled":
                     # The pin stays, so a re-enable serves the same version: only the refusal is raised.
-                    resolve(self.subject, self._tags())
+                    resolve(self.subject, self._tags_of(slot))
                     return pinned
                 del self._resolved[slot]
                 if verdict == "replace":
                     self._host.log({"event": "run_replaced", "runId": self.run_id, "slot": slot})
                     self._answers.pop(slot, None)
                     self._pins.pop(slot, None)
-            resolved = resolve(self.subject, self._tags())
+            resolved = resolve(self.subject, self._tags_of(slot))
             self._resolved[slot] = resolved
             if slot not in self._states:
                 dims = dimensions_of(slot, resolved)
@@ -452,7 +532,7 @@ class Session:
 
     def _prepared(self, slot: str) -> Union[SlotPin, PreparedRender]:
         with self._lock:
-            context = PlaceContext(host=self._host, subject=self.subject, tags=self._tags, values=dict(self._input.variables or {}), resolved=self._resolved.get(slot))
+            context = PlaceContext(host=self._host, subject=self.subject, tags=lambda: self._tags_of(slot), values=dict(self._input.variables or {}), resolved=self._resolved.get(slot))
         return prepare_slot(slot, context)
 
     def _abandon(self, slot: str, future: Future, error: BaseException) -> None:
@@ -543,7 +623,7 @@ class Session:
                 row_error = state.pin.row_error
                 rows.append(
                     (
-                        RunTotals(dimensions=state.dims, status="error" if row_error else result[0], error_class=row_error or result[1], usage_source=state.usage_source, tools_reported=state.tools_reported, agent_run=1, model_calls=state.model_calls, latency_ms=latency_ms, tokens=state.tokens, tools=state.tools, checks=dict(state.checks) if state.checks else None),
+                        RunTotals(dimensions=state.dims, status="error" if row_error else result[0], error_class=row_error or result[1], usage_source=state.usage_source if state.calls_reported else "unavailable", tools_reported=state.tools_reported, calls_reported=state.calls_reported, agent_run=1, model_calls=state.model_calls, latency_ms=latency_ms, tokens=state.tokens, tools=state.tools, checks=dict(state.checks) if state.checks else None),
                         [StepTotals(dimensions=state.dims, step=step.step, status=step.status, error_class=step.error_class, usage_source=step.usage_source, tools_reported=state.tools_reported, model_calls=step.model_calls, latency={"buckets": list(step.buckets), "sum": step.latency_sum}, tokens=step.tokens, tools=step.tools) for step in state.steps.values()],
                     )
                 )
@@ -585,7 +665,9 @@ class Session:
             return "stands"
         resolver = release
         experiment = resolver.experiment_for(slot)
-        verdict = pin_verdict(slot=slot, arm=arm, disabled=resolver.disabled(), frozen=resolver.frozen(slot, self._tags()), experiment_id=experiment.get("experimentId") if experiment else None)
+        # 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+        frozen = False if getattr(self._resolved.get(slot), "variant_id", None) is not None else resolver.frozen(slot, self._tags())
+        verdict = pin_verdict(slot=slot, arm=arm, disabled=resolver.disabled(), frozen=frozen, experiment_id=experiment.get("experimentId") if experiment else None)
         if verdict.kind == "disabled":
             self._once(f"stamp\0{slot}", lambda: self._host.stamp_disabled(resolver.release.generation, verdict.stamp_tag))
             self._count_once(f"{slot}\0slot_disabled", "slot_disabled")
@@ -667,6 +749,17 @@ class Session:
             self._host.register_label(slot)
         except Exception:  # noqa: BLE001
             self._host.log({"event": "run_label_invalid", "runId": self.run_id, "slot": slot})
+
+    def _tags_of(self, slot: str) -> Mapping[str, str]:
+        """The tags a slot resolves on: the run's merged tags at its first placement, kept for the run, so a later
+        ``set_tags`` never moves a slot already placed (its variant and its experiment audience), even when a disabled
+        arm re-places it."""
+        with self._lock:
+            tags = self._slot_tags.get(slot)
+            if tags is None:
+                tags = self._tags()
+                self._slot_tags[slot] = tags
+            return tags
 
     def _tags(self) -> Mapping[str, str]:
         """Read at each slot's first placement, so a late tag reaches a later slot. Bad request data must not crash a served call."""

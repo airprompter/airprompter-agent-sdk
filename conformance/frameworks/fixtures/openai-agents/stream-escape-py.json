@@ -1,0 +1,107 @@
+{
+  "framework": "openai-agents",
+  "language": "py",
+  "frameworkVersion": "0.24.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "stream-escape",
+  "note": "A stream returned out of ap.run through heldStream (Python: run.hold(), released when stream_events() finishes) and read after ap.run returned is still one run with all its calls.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support-reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-4.1",
+        "tools": [
+          "lookup"
+        ]
+      }
+    ],
+    "slots": "support-reply",
+    "mode": "held"
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 100,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 110,
+          "output": 10
+        }
+      },
+      {
+        "content": "Read later.",
+        "usage": {
+          "input": 120,
+          "output": 20
+        }
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support-reply",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 3,
+        "tools": {
+          "calls": 2,
+          "errors": 0
+        },
+        "status": "ok"
+      }
+    ]
+  }
+}

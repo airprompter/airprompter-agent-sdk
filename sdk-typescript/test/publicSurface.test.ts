@@ -4,7 +4,7 @@
  * exports for another layer is not public; a name added here is, on purpose and in a minor release; a name removed
  * from here is a major release.
  *
- * `@airprompter/agent-sdk/frameworks/contract` and `/frameworks/steps` resolve but sit outside the promise (OUTSIDE):
+ * `@airprompter/agent-sdk/frameworks/contract`, `/frameworks/langgraph`, `/frameworks/openai-agents` and `/frameworks/steps` resolve but sit outside the promise (OUTSIDE):
  * they may change in any release.
  */
 
@@ -16,7 +16,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
-import ts from "typescript";
+import ts from "typescript-api";
 
 const root = process.cwd();
 const sdk = join(root, "packages", "sdk");
@@ -30,7 +30,7 @@ const SPECIFIERS = new Map(
 );
 
 /** Specifiers that resolve but promise nothing: the adapter contract (AIR-2231) and the Steps core (AIR-2405, until AIR-2233). */
-const OUTSIDE = ["@airprompter/agent-sdk/frameworks/contract", "@airprompter/agent-sdk/frameworks/steps"];
+const OUTSIDE = ["@airprompter/agent-sdk/frameworks/contract", "@airprompter/agent-sdk/frameworks/langgraph", "@airprompter/agent-sdk/frameworks/openai-agents", "@airprompter/agent-sdk/frameworks/steps"];
 
 /** One name per line, sorted, so a diff names exactly what moved. */
 const PROMISE: Record<string, { values: string[]; types: string[] }> = {
@@ -112,19 +112,23 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "evaluateChecks",
       "generateX25519KeyPair",
       "goldenReportsMeet",
+      "heldRampStep",
       "isAssignmentError",
       "keyThumbprint",
       "latencyBucketIndex",
+      "liveRampStep",
       "minuteOf",
       "nodeFs",
       "normalizeFeedback",
       "openBundle",
       "parseGoldenSet",
+      "parseRolloutHolds",
       "placeholdersOf",
       "publicJwkOf",
       "rampWeightsAt",
       "releaseDigest",
       "renderTemplate",
+      "resolveVariant",
       "runGoldenSet",
       "sha256Prefixed",
       "subjectHash",
@@ -145,6 +149,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "AudienceObservation",
       "AudienceSelector",
       "AudienceSnapshot",
+      "AutoAdvance",
       "Bundle",
       "BundleContents",
       "BundleReleaseInput",
@@ -177,6 +182,8 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "GoldenReport",
       "GoldenSet",
       "GoldenSetRef",
+      "HeldRampStep",
+      "HoldObservation",
       "HostedEnvironment",
       "JudgeResult",
       "JudgeRubric",
@@ -196,9 +203,12 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "ReleaseReader",
       "ReleaseSlot",
       "RenderInput",
+      "ResolvedVariant",
+      "RolloutHold",
       "RootKeyEntry",
       "RootMetadata",
       "RootMetadataSigned",
+      "RootRefusalCode",
       "RootRole",
       "RunDimensions",
       "RunRefEntry",
@@ -208,6 +218,8 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "SlotInference",
       "SlotStep",
       "SlotVariable",
+      "SlotVariableType",
+      "SlotVariant",
       "SpoolRow",
       "StepRow",
       "StepTotals",
@@ -302,6 +314,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
     types: [
       "AgentRuntime",
       "AppliedInference",
+      "ApplyInferenceOptions",
       "Attribution",
       "Disabled",
       "InferenceUnsupportedReason",
@@ -398,6 +411,20 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
     ],
     types: [
       "AirPrompterMiddlewareOptions",
+    ],
+  },
+  "@airprompter/agent-sdk/frameworks/mastra": {
+    values: [
+      "REQUEST_CONTEXT_KEYS",
+      "airprompterProcessor",
+    ],
+    types: [
+      "MastraHookArgs",
+      "MastraModelLike",
+      "MastraProcessor",
+      "MastraProcessorOptions",
+      "MastraSystemMessage",
+      "RequestContextLike",
     ],
   },
   "@airprompter/agent-otel/exporter": {

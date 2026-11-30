@@ -234,7 +234,70 @@ def test_a_root_url_answering_something_other_than_a_root_document_does_not_stop
             plane.promote([plane.slot(tag="support.reply", text=f"Reply {i}.", version_id=f"ver_reply_{i + 2}")])
             ap.sync_now()
             assert ap.prompt("support.reply").render().version_id == f"ver_reply_{i + 2}", f"the pass went on to the manifest after {junk!r}"
-        assert any(e.get("event") == "sync_refused" and e.get("reason") == "root_signature_invalid" for e in events)
+        assert any(e.get("event") == "root_refused" and e.get("reason") == "root_signature_invalid" for e in events)
+    finally:
+        ap.stop()
+
+
+def test_air_2565_a_refused_root_document_is_root_refusal_never_apply_state_refused(tmp_path, monkeypatch):
+    plane = promoted()
+    as_hosted(monkeypatch, "prod", public_jwk_of(plane.root_key))
+    v2 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2)
+    v1 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=1)
+    serving: dict = {"doc": v2, "down": False}
+    clock = {"ms": 1_796_119_200_000}  # 2026-12-01T10:00:00Z
+    base = plane.httpx_transport()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if serving["down"]:
+            raise httpx.ConnectError("unreachable", request=request)
+        if str(request.url) == PROD_URL:
+            return httpx.Response(200, content=json.dumps(serving["doc"]))
+        return base.handle_request(request)
+
+    events: list = []
+    ap = start(plane, str(tmp_path), events, transport=transport_of(handler), now=lambda: clock["ms"])
+    try:
+        assert ap.status().root_refusal is None
+        assert "rootRefusal" not in ap.heartbeat_body(), "nothing refused, nothing reported"
+
+        # A stale copy of root.json beside the new one (the rotation's case): refused, and the release keeps serving.
+        serving["doc"] = v1
+        clock["ms"] += 60_000
+        ap.sync_now()
+        refused_at = datetime.fromtimestamp(clock["ms"] / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        status = ap.status()
+        assert status.root_refusal == {"reason": "root_rollback", "at": refused_at}
+        assert status.apply_state == "active", "a root document is not a release"
+        assert status.last_refusal is None
+        body = ap.heartbeat_body()
+        assert body["applyState"] == "active"
+        assert "refusal" not in body, "refusal speaks only about releases"
+        assert body["rootRefusal"] == {"reason": "root_rollback", "at": refused_at}
+        ap.heartbeat_now()
+        assert plane.heartbeats[-1]["rootRefusal"] == {"reason": "root_rollback", "at": refused_at}, "the registry took the heartbeat"
+        assert any(e.get("event") == "root_refused" and e.get("reason") == "root_rollback" for e in events)
+        assert not any(e.get("event") == "sync_refused" and str(e.get("reason")).startswith("root_") for e in events)
+
+        # The same refusal again keeps when it began; a release signed under the kept root still activates beside it.
+        plane.promote([plane.slot(tag="support.reply", text="Reply kindly.", version_id="ver_reply_2")])
+        clock["ms"] += 60_000
+        ap.sync_now()
+        assert ap.prompt("support.reply").render().version_id == "ver_reply_2"
+        assert ap.status().root_refusal == {"reason": "root_rollback", "at": refused_at}
+
+        # A network failure is the sync outcome, not a refusal: the instance still reports the release it serves.
+        serving["down"] = True
+        ap.sync_now()
+        serving["down"] = False
+        assert ap.status().apply_state == "active"
+        assert ap.status().last_refusal is None
+
+        # The cache caught up: the trusted root, served again, is accepted, and the refusal clears.
+        serving["doc"] = v2
+        ap.sync_now()
+        assert ap.status().root_refusal is None
+        assert "rootRefusal" not in ap.heartbeat_body()
     finally:
         ap.stop()
 
@@ -281,8 +344,9 @@ def test_the_refusal_names_a_base_url_back_without_credentials(tmp_path):
 
 
 def test_keys_copied_into_examples_and_docs_are_the_hosted_prod_root():
-    """The production key is copied into an example and the n8n credential docs, neither run by CI: a rotation that
-    moves ``HOSTED_ROOTS`` without them fails here."""
+    """The production key is copied into one example that CI does not run: a rotation that moves ``HOSTED_ROOTS``
+    without it fails here. The Zapier and n8n docs copy no key at all: the SDK they depend on (``1.0.0-rc.5`` on) pins
+    prod, so a pasted copy could only go stale. One that comes back fails here too."""
     import ast
     import re
 
@@ -292,6 +356,10 @@ def test_keys_copied_into_examples_and_docs_are_the_hosted_prod_root():
         tree = ast.parse(f.read())
     copied = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PRODUCTION_ROOT" for t in node.targets)]
     assert copied == [prod]
-    with open(os.path.join(repo, "integrations", "n8n", "README.md"), encoding="utf-8") as f:
-        blocks = [json.loads(block) for block in re.findall(r"```json\n(\{\"kty\":\"EC\".*?\})\n```", f.read())]
-    assert blocks == [prod]
+    for integration in ("n8n", "zapier"):
+        with open(os.path.join(repo, "integrations", integration, "README.md"), encoding="utf-8") as f:
+            text = f.read()
+        # Any P-256 JWK, the prod key or another, and the prod key's coordinates in any shape (inline, split, escaped).
+        assert re.findall(r"\"kty\"\s*:\s*\"EC\"", text) == [], f"{integration}/README.md pastes a root key"
+        for coordinate in (prod["x"], prod["y"]):
+            assert coordinate not in text, f"{integration}/README.md carries the prod root's {coordinate[:8]}…"

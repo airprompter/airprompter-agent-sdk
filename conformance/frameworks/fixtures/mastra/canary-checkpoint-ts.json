@@ -1,0 +1,107 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.86.0",
+  "packages": {
+    "@mastra/core": "1.86.0",
+    "zod": "4.6.7"
+  },
+  "kind": "canary-checkpoint",
+  "note": "The approved text carries a canary; every requestContext key AirPrompter wrote across a pause and its resume holds run references only, never the canary. Mastra's own snapshot of the suspended message list is the framework's, not checked here (rule 6 as amended).",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme. CANARY-7d1e-approved-text",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "agents": [
+      {
+        "id": "support",
+        "model": "gpt-5",
+        "tools": [
+          "lookup",
+          {
+            "name": "approve",
+            "approval": true
+          }
+        ]
+      }
+    ],
+    "resume": {}
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "toolCalls": [
+          "approve"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Done.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme. CANARY-7d1e-approved-text"
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "stateExcludes": [
+      "CANARY-7d1e-approved-text"
+    ],
+    "rows": [
+      {
+        "tag": "support.reply",
+        "versionId": "ver_a",
+        "count": 1,
+        "modelCalls": 3,
+        "tools": {
+          "calls": 2,
+          "errors": 0
+        }
+      }
+    ]
+  }
+}

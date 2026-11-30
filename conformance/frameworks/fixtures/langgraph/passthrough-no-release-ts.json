@@ -1,0 +1,55 @@
+{
+  "framework": "langgraph",
+  "language": "ts",
+  "frameworkVersion": "1.7.5",
+  "packages": {
+    "@langchain/core": "1.5.1",
+    "@langchain/openai": "1.8.5"
+  },
+  "kind": "passthrough",
+  "note": "No verified release: the caller's prompt and model run, byte for byte, and nothing is written but the counter.",
+  "release": null,
+  "agent": {
+    "slots": "support.reply",
+    "systemPrompt": "The caller's own prompt.",
+    "baseline": true
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "content": "Thanks.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "passthrough",
+        "reason": "no_verified_release"
+      }
+    ],
+    "calls": [
+      {
+        "untouched": true,
+        "system": [
+          "The caller's own prompt."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [],
+    "runCounters": {
+      "passthrough": {
+        "no_verified_release": 1
+      }
+    }
+  }
+}

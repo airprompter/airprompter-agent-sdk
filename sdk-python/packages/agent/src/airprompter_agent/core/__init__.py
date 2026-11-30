@@ -59,6 +59,15 @@ from .protocol import (
     canonical_json,
     carried_payloads,
     effective_arms,
+    AutoAdvance,
+    HeldRampStep,
+    HoldObservation,
+    RolloutHold,
+    datastore_hold_observation,
+    held_ramp_step,
+    live_ramp_step,
+    newer_hold_observation,
+    parse_rollout_holds,
     key_thumbprint,
     ordered_steps,
     public_jwk_of,
@@ -104,6 +113,7 @@ except Exception:
 
 
 from .protocol.assignment import matches_audience, captured_audience_ids, valid_audience_selector, copy_audience_tags
+from .protocol.assignment import DEFAULT_VARIANT, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
 from ._util import instant
 from .protocol.assignment import valid_audience_ids, valid_audience_label, valid_audience_minute
 
@@ -112,6 +122,7 @@ from .protocol.assignment import valid_audience_ids, valid_audience_label, valid
 __all__ = [
     "ASSIGNMENT_MODULUS",
     "AssignmentError",
+    "AutoAdvance",
     "BundleError",
     "BundleRelease",
     "BundleReleaseRefused",
@@ -128,6 +139,8 @@ __all__ = [
     "GoldenInvoke",
     "GoldenReport",
     "GoldenSetError",
+    "HeldRampStep",
+    "HoldObservation",
     "HttpRequest",
     "HttpResponse",
     "JudgeResult",
@@ -142,6 +155,8 @@ __all__ = [
     "PROTOCOL_VERSION",
     "ReleaseReader",
     "ReleaseSlot",
+    "ResolvedVariant",
+    "RolloutHold",
     "RunDimensions",
     "RunTotals",
     "SDK_VERSION",
@@ -174,17 +189,21 @@ __all__ = [
     "evaluate_checks",
     "generate_x25519_key_pair",
     "golden_reports_meet",
+    "held_ramp_step",
     "key_thumbprint",
     "latency_bucket_index",
+    "live_ramp_step",
     "minute_of",
     "normalize_feedback",
     "open_bundle",
     "parse_golden_set",
+    "parse_rollout_holds",
     "placeholders_of",
     "public_jwk_of",
     "ramp_weights_at",
     "release_digest",
     "render_template",
+    "resolve_variant",
     "run_golden_set",
     "sha256_prefixed",
     "subject_hash",
@@ -201,6 +220,11 @@ __all__ = [
 # Imported for the layers above and never public: named here so each import is used on purpose, and so no one
 # reads one as a promise. tests/test_package_shape.py checks this and ``__all__`` cover every import, apart.
 _FOR_THE_LAYERS_ABOVE = (
+    DEFAULT_VARIANT,
+    servable_pins,
+    servable_variant_pins,
+    datastore_hold_observation,
+    newer_hold_observation,
     HOSTED_ROOTS,
     hosted_environment_of_root,
     require_transport,

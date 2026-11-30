@@ -50,7 +50,14 @@
         "client-refuses-setting",
         "two-store",
         "split-invocation",
-        "shadow"
+        "shadow",
+        "report-run",
+        "feedback",
+        "root-pin",
+        "stored-copy",
+        "lease",
+        "rollout",
+        "root-refused"
       ]
     },
     "note": {
@@ -65,6 +72,14 @@
           "type": "null"
         }
       ]
+    },
+    "releases": {
+      "type": "object",
+      "description": "Releases a no-code step program publishes later (`{ \"op\": \"publish\", \"release\": name }`), by name. The harness seals each as the next generation after `release`, in the order listed, with the same keys.",
+      "additionalProperties": {
+        "$ref": "vector.schema.json#/$defs/release"
+      },
+      "minProperties": 1
     },
     "agent": {
       "type": "object",
@@ -300,6 +315,33 @@
           "expect": {
             "required": [
               "stateExcludes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "report-run",
+              "feedback",
+              "root-pin",
+              "stored-copy",
+              "lease",
+              "rollout",
+              "root-refused"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "expect": {
+            "required": [
+              "runRef",
+              "results"
             ]
           }
         }

@@ -12,12 +12,12 @@ Example::
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from airprompter_agent.core import canonical_json
+from airprompter_agent.core._util import parse_json
+from airprompter_agent.core import canonical_json, instant, parse_rollout_holds
 
 DATASTORE_FORMAT = 1
 
@@ -76,7 +76,7 @@ _FIELDS = {
     "edge": ("pointerUrl", "pointerEtag", "manifestEtag", "lastOriginAt"),
     "control": ("generation", "heldBackBelow", "setAt"),
 }
-_OPTIONAL = {"control": ("reason", "setBy")}
+_OPTIONAL = {"edge": ("holds", "holdsFetchedAt"), "control": ("reason", "setBy")}
 
 
 def encode_datastore_record(fields: Mapping[str, Any]) -> str:
@@ -98,7 +98,7 @@ def _generation_ok(value: Any) -> bool:
 def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] = None) -> dict[str, Any]:
     """Decode and check a record of ``kind`` (and, for a release, the generation its key names). Never returns what it refused."""
     try:
-        record = json.loads(text)
+        record = parse_json(text)
     except (ValueError, TypeError):
         raise DatastoreRecordError("datastore_record_invalid", f"the {kind} record is not JSON") from None
     if not isinstance(record, dict):
@@ -124,5 +124,14 @@ def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] 
             raise DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout")
         if key_generation is not None and record["generation"] != key_generation:
             raise DatastoreRecordError("datastore_record_invalid", f"a generation {record['generation']} release under the key of generation {key_generation}")
+    # 4.2.0: the rollout holds the puller last read, and when: together or not at all.
+    if kind == "edge" and ("holds" in record or "holdsFetchedAt" in record):
+        holds = record.get("holds")
+        if parse_rollout_holds(holds) is None or any(len(hold) != 2 for hold in holds):
+            raise DatastoreRecordError("datastore_record_invalid", "the edge record's holds are not a list of {experimentId, atStepIndex}")
+        try:
+            instant(record.get("holdsFetchedAt") if isinstance(record.get("holdsFetchedAt"), str) else "")
+        except ValueError:
+            raise DatastoreRecordError("datastore_record_invalid", "the edge record's holds have no holdsFetchedAt") from None
     del record["format"]
     return record

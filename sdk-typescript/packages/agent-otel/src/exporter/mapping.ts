@@ -11,6 +11,10 @@
  *   airprompter.refusals               sum {refusal} by reason and generation
  *   airprompter.spool.dropped_segments / .dropped_bytes   the loss a budget caused, reported
  *
+ * Every window point carries the row's key: model, tag, version, arm, status,
+ * usage source, `airprompter.tools.reported` (boolean) and the error class, so
+ * two rows of one minute never export the same attributes.
+ *
  * Sums are delta and monotonic (feedback.sum is not monotonic); a window's
  * points span its minute. Nothing here can carry prompt text, output or an
  * end-user identifier — the rows have no field for them, and the attribute
@@ -82,6 +86,7 @@ function windowAttributes(row: WindowRow): OtlpAttribute[] {
     otlpAttribute("airprompter.prompt.arm", row.arm),
     otlpAttribute("airprompter.status", row.status),
     otlpAttribute("airprompter.usage.source", row.usageSource),
+    otlpAttribute("airprompter.tools.reported", row.toolsReported),
   ];
   if (row.errorClass) attrs.push(otlpAttribute("error.type", row.errorClass));
   return attrs;

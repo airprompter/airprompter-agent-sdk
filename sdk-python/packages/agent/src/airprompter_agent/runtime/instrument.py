@@ -1,6 +1,8 @@
 """A direct provider client (``openai``, ``anthropic``, sync or async) as an adapter: the proxy over its methods,
 placement from the run, and measurement into the run. Each provider adapter passes its method table and its
-``apply_placement``; this file holds what they share. The TypeScript twin is ``runtime/wrap/instrument.ts``.
+``apply_placement``; this file holds what they share. The TypeScript twin is ``runtime/wrap/instrument.ts``. Python only,
+for LiteLLM (AIR-2545): ``one_sampling``, ``measured``, positional arguments folded into keywords (``_as_keywords``),
+and a stream that iterates both ways tapped as the call was made (``tap_result(awaited=)``).
 
 =================================  ==============================================  ==============================
 Situation                          Placement                                       Measure
@@ -18,8 +20,13 @@ placement is ``passthrough``       untouched                                    
 The release's model wins or nothing is applied: a call naming another model with no ``model_for`` declines the slot
 (slot mode) or goes out as written and unobserved (scope mode), with one ``model_unresolved`` log. A failure here never
 fails the customer's call: the request goes out as the caller wrote it. A sealed setting whose keyword the installed
-client's method does not take (read from its signature before the call, never by a second request) is left off, with
-one ``adapter_inference_unsupported`` log (reason ``client``), and the call goes out with the rest of the placement.
+client's method does not take (read from its signature before the call, never by a second request), or that the
+adapter's ``refuses`` names for this call (an Anthropic client sending API version ``2026-10-21`` or later refuses every
+sampling parameter), is left off with reason ``client``, and the call goes out with the rest of the placement. Every
+sealed setting left off, whatever the reason (``shape``, ``one_sampling_parameter``, ``thinking``, ``client``), is
+logged as ``adapter_inference_unsupported`` with ``settings: [{setting, reason}]`` and the client's package version
+(``clientVersion``, when its user agent names one): once per slot, method, model and settings in slot mode; a
+``client`` drop once per slot, method and model in scope mode, the others on each call.
 
 Example::
 
@@ -33,18 +40,26 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import threading
-from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
+import re
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol, Sequence
 
 from .adapt import acquire_run, begin_measure, choose_model
 from .attribution import Attribution
 from .events import ADAPTER_EVENTS
-from .inference import _PARAMETER, INFERENCE_KEYS, _value_for, apply_inference
+from .inference import accepted_without, apply_inference
 from .observe import classify_error
 from .proxy import ClientMethod, Pending, is_async, proxy_client, tap_result
 from .run import AgentRuntime, Approved, RunSession
 
 #: The adapter's placement: instructions in the system position, the model and the settings, on a copy.
+#: ``instrument_client`` hands it a placement with empty settings and puts them on itself with ``apply_inference``, which
+#: also leaves off what the installed client cannot take: a setting an ``apply`` writes itself is replaced by the
+#: release's.
 ApplyPlacement = Callable[[Mapping[str, Any], Approved, str], dict[str, Any]]
+
+#: The keywords the client refuses for this call beyond its method's signature, from the client and the call's keyword
+#: arguments: the Anthropic adapter's API-version rule. Never raises into the call: a failure refuses nothing.
+Refuses = Callable[[Any, Mapping[str, Any]], Iterable[str]]
 
 
 class InstrumentRuntime(AgentRuntime, Protocol):
@@ -90,26 +105,29 @@ def _accepted_keywords(method: Callable[..., Any]) -> Optional[frozenset[str]]:
     return frozenset(p.name for p in parameters if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY))
 
 
-def _refused_by_client(kind: str, caller: Mapping[str, Any], params: dict[str, Any], inference: Mapping[str, Any], accepted: Optional[frozenset[str]]) -> list[dict[str, str]]:
-    """The sealed settings this placement put on ``params`` whose keyword the client does not take: removed from
-    ``params`` (the adapter's own copy) and returned as ``{"setting", "reason": "client"}``. A keyword only the caller
-    set is the caller's, and stays."""
-    if accepted is None or not inference:
-        return []
-    skipped = {entry["setting"] for entry in apply_inference(kind, caller, inference).unsupported}
-    refused: list[dict[str, str]] = []
-    for key in INFERENCE_KEYS:
-        parameter = _PARAMETER.get(kind, {}).get(key)
-        if parameter is None or key in skipped or _value_for(key, inference) is None:
-            continue
-        if parameter in params and parameter not in accepted:
-            value = params.pop(parameter)
-            # An openai release older than ``max_completion_tokens`` takes the cap as ``max_tokens``: the same lever.
-            if parameter == "max_completion_tokens" and "max_tokens" in accepted:
-                params["max_tokens"] = value
-                continue
-            refused.append({"setting": key, "reason": "client"})
-    return refused
+def _as_keywords(method: Callable[..., Any], args: tuple, kwargs: dict) -> tuple[tuple, dict]:
+    """Positional arguments as the keywords the method names them by (LiteLLM's ``completion(model, messages)``), so the
+    call is placed rather than passed through. Unchanged when the signature cannot be read or they do not bind by name:
+    the provider SDKs take keywords only, and their calls are passed through untouched, as before."""
+    if not args:
+        return args, kwargs
+    try:
+        named = list(inspect.signature(method).parameters.values())[: len(args)]
+    except Exception:  # noqa: BLE001
+        return args, kwargs
+    if len(named) < len(args) or any(p.kind is not inspect.Parameter.POSITIONAL_OR_KEYWORD or p.name in kwargs for p in named):
+        return args, kwargs
+    return (), {**{p.name: value for p, value in zip(named, args)}, **kwargs}
+
+
+def _client_version(client: Any) -> Optional[str]:
+    """The client package's version from its user agent (``Anthropic/Python 2.14.0``, ``OpenAI/Python 3.60.0``), or None."""
+    try:
+        agent = getattr(client, "user_agent", None)
+    except Exception:  # noqa: BLE001
+        return None
+    found = re.search(r"(\d+\.\d+\S*)$", agent) if isinstance(agent, str) else None
+    return found.group(1) if found else None
 
 
 def _model_of(params: Any) -> Optional[str]:
@@ -117,11 +135,16 @@ def _model_of(params: Any) -> Optional[str]:
     return model if isinstance(model, str) else None
 
 
-def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
-    """``client`` with its model calls placed and measured per the table above. Instrumenting twice is once: the first slot stays."""
+def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None, refuses: Optional[Refuses] = None, one_sampling: Optional[Callable[[str], bool]] = None, measured: Optional[Callable[[dict], dict]] = None) -> Any:
+    """``client`` with its model calls placed and measured per the table above. ``one_sampling(model)``: whether a model
+    takes one sampling parameter on this client's request shape (``apply_inference``), asked of the release's id and the
+    id sent. ``measured(kwargs)``: the keyword arguments of a call this client measures (placed, or observed in scope),
+    as they go out (LiteLLM drops its callback's marker, so the call is not counted twice); one that raises declines
+    the slot, or in scope mode sends the call as written, unobserved. Instrumenting twice is once: the first slot stays."""
     said: set[tuple[Any, ...]] = set()
     lock = threading.Lock()
     accepted: dict[str, Optional[frozenset[str]]] = {}
+    client_version = _client_version(client)
 
     def log(event: str, **fields: Any) -> None:
         # A customer logger that raises never reaches the call.
@@ -138,14 +161,35 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             said.add(key)
         log(event, **fields)
 
-    def fit_client(original: Callable[..., Any], kind: str, caller: Mapping[str, Any], params: dict[str, Any], inference: Mapping[str, Any], name: str, tag: Optional[str], model: str) -> None:
-        """Leave off the sealed settings the installed client cannot take: one log per slot, method, model and settings
-        (the installed client does not change while the process runs, so every later call would say the same)."""
+    def accepted_by(original: Callable[..., Any], name: str) -> Optional[frozenset[str]]:
+        """The keywords the client's method takes, read once per method (the installed client does not change while the
+        process runs)."""
         if name not in accepted:
             accepted[name] = _accepted_keywords(original)
-        refused = _refused_by_client(kind, caller, params, inference, accepted[name])
-        if refused:
-            once(ADAPTER_EVENTS["inference_unsupported"], key=(tag, name, model, tuple(entry["setting"] for entry in refused)), slot=tag, method=name, settings=refused)
+        return accepted[name]
+
+    def accepted_for(original: Callable[..., Any], name: str, kind: str, kwargs: Mapping[str, Any]) -> Optional[frozenset[str]]:
+        """What this call's client takes: its method's keywords, less what the adapter's ``refuses`` names."""
+        refused: Iterable[str] = ()
+        if refuses is not None:
+            try:
+                refused = tuple(refuses(client, kwargs))
+            except Exception:  # noqa: BLE001 — a rule that fails refuses nothing
+                refused = ()
+        return accepted_without(accepted_by(original, name), refused, kind, kwargs)
+
+    def say_unsupported(entries: list, name: str, tag: Optional[str], model: str) -> None:
+        """One log per slot, method, model and settings for the sealed settings left off: every later call would say the same."""
+        if entries:
+            version = {"clientVersion": client_version} if client_version else {}
+            once(ADAPTER_EVENTS["inference_unsupported"], key=(tag, name, model, tuple((entry["setting"], entry["reason"]) for entry in entries)), slot=tag, method=name, settings=entries, **version)
+
+    def single_sampling(*models: Optional[str]) -> bool:
+        """Whether any of the ids takes one sampling parameter; a rule that fails says no."""
+        try:
+            return one_sampling is not None and any(isinstance(m, str) and one_sampling(m) for m in models)
+        except Exception:  # noqa: BLE001
+            return False
 
     def model_from(release_model_id: str, kwargs: Mapping[str, Any]) -> Optional[str]:
         """The release's model for this call, or None when it runs elsewhere and nothing maps it."""
@@ -163,9 +207,10 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                 once(ADAPTER_EVENTS["model_unresolved"], slot=slot, method=name, model=placement.model)
                 run.decline(slot, "model_unresolved")  # type: ignore[arg-type]
                 return None
-            params = apply(kwargs, dataclasses.replace(placement, model=model), method.kind)
-            fit_client(original, method.kind, kwargs, params, placement.settings or {}, name, slot, placement.model)
-            return params, placement.model
+            params = apply(kwargs, dataclasses.replace(placement, model=model, settings={}), method.kind)
+            applied = apply_inference(method.kind, params, placement.settings or {}, accepted_for(original, name, method.kind, kwargs), one_sampling=single_sampling(placement.model, model))
+            say_unsupported(applied.unsupported, name, slot, placement.model)
+            return (measured(applied.params) if measured is not None else applied.params), placement.model
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["placement_failed"], slot=slot, method=name, reason=str(error))
             # The slot pinned a version this call will not serve: decline it, so no row or feedback names that version.
@@ -180,9 +225,13 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             return _EndOnly(run) if owned else _Nothing()
         return begin_measure(run, slot, model=send[1], now=now, on_settled=run.end if owned else None)  # type: ignore[arg-type]
 
+    def positional(name: str) -> None:
+        once(ADAPTER_EVENTS["placement_failed"], key=(slot, name, "positional"), slot=slot, method=name, reason="positional arguments the method does not name: passed through")
+
     def place(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str]]:
-        # The provider SDKs take keyword arguments only; a positional call is passed through untouched.
+        # Positional arguments left after ``_as_keywords``: the call is passed through untouched, said once.
         if args:
+            positional(name)
             return None
         try:
             placement = run.place(slot)  # type: ignore[arg-type]
@@ -193,6 +242,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
 
     async def place_async(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str]]:
         if args:
+            positional(name)
             return None
         try:
             placement = await run.place_async(slot)  # type: ignore[arg-type]
@@ -238,11 +288,11 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
         except BaseException as error:
             pending.fail(error)
             raise
-        return _tapped(out, method, pending, name)
+        return _tapped(out, method, pending, name, awaited=True)
 
-    def _tapped(out: Any, method: ClientMethod, pending: Pending, name: str) -> Any:
+    def _tapped(out: Any, method: ClientMethod, pending: Pending, name: str, awaited: bool = False) -> Any:
         try:
-            return tap_result(out, method, pending)
+            return tap_result(out, method, pending, awaited=awaited)
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["tap_failed"], slot=slot, method=name, reason=str(error))
             pending.settle(None)
@@ -266,12 +316,13 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                     unresolved = True
                     once(ADAPTER_EVENTS["model_unresolved"], slot=attribution.tag, method=name, model=attribution.model)
                 else:
-                    applied = apply_inference(method.kind, {**kwargs, "model": model}, attribution.inference or {})
+                    applied = apply_inference(method.kind, {**kwargs, "model": model}, attribution.inference or {}, accepted_for(original, name, method.kind, kwargs), one_sampling=single_sampling(attribution.model, model))
                     if applied.overridden:
                         log(ADAPTER_EVENTS["inference_overridden"], slot=attribution.tag, method=name, parameters=applied.overridden)
-                    if applied.unsupported:
-                        log(ADAPTER_EVENTS["inference_unsupported"], slot=attribution.tag, method=name, settings=applied.unsupported)
-                    fit_client(original, method.kind, kwargs, applied.params, attribution.inference or {}, name, attribution.tag, attribution.model)
+                    skipped = [entry for entry in applied.unsupported if entry["reason"] != "client"]
+                    if skipped:
+                        log(ADAPTER_EVENTS["inference_unsupported"], slot=attribution.tag, method=name, settings=skipped, **({"clientVersion": client_version} if client_version else {}))
+                    say_unsupported([entry for entry in applied.unsupported if entry["reason"] == "client"], name, attribution.tag, attribution.model)
                     kwargs = applied.params
             except Exception as error:  # noqa: BLE001
                 log(ADAPTER_EVENTS["placement_failed"], slot=attribution.tag, method=name, reason=str(error))
@@ -280,6 +331,12 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
         # Another model's numbers must not count against this version: the call goes out as written, unobserved.
         if unresolved:
             return original(*args, **kwargs)
+        if measured is not None:
+            try:
+                kwargs = measured(kwargs)
+            except Exception as error:  # noqa: BLE001 — not this version's numbers: out as written, unobserved
+                log(ADAPTER_EVENTS["placement_failed"], slot=attribution.tag, method=name, reason=str(error))
+                return original(*args, **kwargs)
         try:
             # Under the release's id, as every adapter measures, whatever id ``model_for`` sent the call under.
             pending = ap._begin_observation(attribution, attribution.model)
@@ -294,6 +351,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
         return _tapped(out, method, pending, name)
 
     def intercept(method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Any:
+        args, kwargs = _as_keywords(original, args, kwargs)
         if slot is not None:
             if method.helper:
                 once(ADAPTER_EVENTS["stream_helper_unmeasured"], slot=slot, method=name)
@@ -304,4 +362,4 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
     return proxy_client(client, methods, intercept)
 
 
-__all__ = ["ApplyPlacement", "InstrumentRuntime", "instrument_client"]
+__all__ = ["ApplyPlacement", "InstrumentRuntime", "Refuses", "instrument_client"]

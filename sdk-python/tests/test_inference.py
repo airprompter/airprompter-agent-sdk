@@ -3,6 +3,8 @@ LiteLLM keyword arguments, the workflow step, the golden invocation, the digest 
 
 from __future__ import annotations
 
+import json
+import pathlib
 import shutil
 import tempfile
 from types import SimpleNamespace
@@ -26,6 +28,24 @@ def state_dir():
 
 
 FULL = {"temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 800, "stopSequences": ["\n\nHuman:"], "reasoningEffort": "low"}
+
+
+#: The shared vectors: ``sdk-typescript/test/inference.test.ts`` answers the same.
+APPLY_VECTORS = json.loads((pathlib.Path(__file__).resolve().parents[2] / "conformance" / "frameworks" / "vectors" / "apply-inference.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("vector", APPLY_VECTORS["vectors"], ids=[v["name"] for v in APPLY_VECTORS["vectors"]])
+def test_apply_inference_vectors(vector):
+    frozen = json.loads(json.dumps(vector["params"]))
+    applied = apply_inference(vector["kind"], vector["params"], vector["inference"], vector.get("accepted"))
+    assert {"params": applied.params, "overridden": applied.overridden, "unsupported": applied.unsupported} == vector["expect"]
+    assert vector["params"] == frozen, "params are never mutated"
+
+
+def test_apply_inference_accepted_takes_any_collection_and_none_reports_no_client_refusal():
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}, accepted=frozenset({"max_tokens"})).unsupported == [{"setting": "temperatureMilli", "reason": "client"}]
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}, accepted=iter(["max_tokens"])).unsupported == [{"setting": "temperatureMilli", "reason": "client"}]
+    assert apply_inference("messages", {}, {"temperatureMilli": 200}).unsupported == []
 
 
 def test_apply_inference_null_keys_and_uncomparable_values():
@@ -100,3 +120,18 @@ def test_workflow_step_settings_and_golden_invocation(state_dir):
     run_golden_set(slot=golden, arm="none", text="Reply to {{name}}.", golden_set=golden_set, invoke=lambda inv: (seen.append(inv.inference), "Reply to Ada.")[1])
     assert seen == [FULL]
     ap.stop()
+
+
+def test_an_api_version_from_2026_10_21_refuses_every_sampling_parameter_and_narrows_what_the_client_takes():
+    from airprompter_agent.runtime.inference import accepted_without, refused_at_api_version
+
+    assert refused_at_api_version("2026-10-21") == {"temperature", "top_p", "top_k"}
+    assert refused_at_api_version(" 2027-01-01 ") == {"temperature", "top_p", "top_k"}
+    for version in ("2026-10-20", "2023-06-01", "bedrock-2023-05-31", "", None, 20261021):
+        assert refused_at_api_version(version) == frozenset(), version
+    assert accepted_without(None, (), "messages", {"model": "m"}) is None, "nothing refused: a client that takes anything still does"
+    assert accepted_without({"model", "temperature"}, {"temperature"}, "messages", {}) == {"model"}
+    narrowed = accepted_without(None, refused_at_api_version("2026-10-21"), "messages", {"model": "m", "metadata": {}})
+    assert {"model", "metadata", "max_tokens", "stop_sequences"} <= narrowed and not narrowed & {"temperature", "top_p"}
+    applied = apply_inference("messages", {"model": "m", "max_tokens": 10}, {"topPBps": 9000, "maxOutputTokens": 50}, narrowed)
+    assert (applied.params, applied.unsupported) == ({"model": "m", "max_tokens": 50}, [{"setting": "topPBps", "reason": "client"}])

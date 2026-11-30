@@ -191,5 +191,7 @@ test("audiences.json: signed major version, capability refusal and selector tamp
     assert.equal(verdict.ok,c.expected.ok,c.name);
     if (!verdict.ok) assert.equal(verdict.reason,c.expected.reason,c.name);
     if (c.disabledSlots) assert.deepEqual(disabledFrom(c.manifest.payload.directives).slots, c.disabledSlots, c.name);
+    // AIR-2611: the same manifest as text, parsed the way the wire is (JSON.parse reads 18.0 as 18).
+    if (c.manifestText) assert.equal(verifyManifest({ ...c, manifest: JSON.parse(c.manifestText) }).ok, c.expected.ok, `${c.name} (manifestText)`);
   }
 });

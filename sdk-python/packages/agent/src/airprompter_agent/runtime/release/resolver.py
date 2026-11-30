@@ -1,5 +1,5 @@
 """The runtime over a verified release (S10): which slot a subject gets, under which arm — the signed ramp plan walked
-on this host's clock (S9), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
+on this host's clock (S9), or only as far as the newest rollout hold allows (4.2.0), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
 rendered text with its run reference. Pure over a ``LoadedRelease``: the slot store, a daemon, and a bundle the
 customer loaded all look the same from here, and nothing here touches a file, a socket or a clock it was not handed.
 
@@ -23,7 +23,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
 from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_slots
+from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
+from airprompter_agent.core import DEFAULT_VARIANT, resolve_variant
 from airprompter_agent.core import slot_hashes
 from airprompter_agent.core import minute_of
 from airprompter_agent.core import LoadedRelease, ReleaseSlot
@@ -58,6 +60,8 @@ class Rendered:
     inference: Optional[Mapping[str, Any]] = None
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
+    #: 4.4.0: the variant rule this render served; None for the slot's own pin. Local only: never in a row or the reference.
+    variant_id: Optional[str] = None
     #: Internal (the LiteLLM adapter reads it; in no promise): rendered inside an open run, so ``run_ref`` is that run's.
     _run_bound: bool = field(default=False, repr=False, compare=False)
 
@@ -143,6 +147,8 @@ def _entry(*, tag: str, artifact_id: str, version_id: str, model: str, arm: str,
 class AudienceReleaseSlot(ReleaseSlot):
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
+    #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
+    variant_id: Optional[str] = None
 
 
 class ReleaseResolver:
@@ -158,6 +164,9 @@ class ReleaseResolver:
         delimiters: Any = None,
         standing_directives: Optional[tuple[int, Sequence[Mapping[str, Any]]]] = None,
         tags: Optional[Callable[[], Mapping[str,str]]] = None,
+        hold_observation: Optional[Callable[[], Optional[HoldObservation]]] = None,
+        auto_advance: "str | Callable[[], str]" = "on",
+        ramp_steps: Optional[dict[str, int]] = None,
     ):
         self._tags = tags or (lambda: {})
         self.release = release
@@ -170,6 +179,13 @@ class ReleaseResolver:
         #: Directives that outrank the release's own: (generation, directives) — the facade keeps the latest verified
         #: manifest's directives standing across a downgrade.
         self._standing = standing_directives
+        #: 4.2.0: the newest rollout-hold read, kept by the facade's one merge point; a hold-gated plan walks only as far as
+        #: it allows. None: no read (a hold-gated plan serves step 0).
+        self._hold_observation = hold_observation or (lambda: None)
+        #: 4.2.0: the local switch. ``"off"`` serves every experiment's own arm weights and never walks a plan.
+        self._auto_advance = auto_advance
+        #: 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
+        self._ramp_steps = ramp_steps
 
     @property
     def _payload(self) -> Mapping[str, Any]:
@@ -210,7 +226,19 @@ class ReleaseResolver:
         if not experiment:
             return None
         disabled = self.disabled().arms_for(experiment.get("experimentId"))
-        return effective_arms(arms=experiment["arms"], ramp=experiment.get("ramp"), disabled_arms=disabled, now_ms=self._now_ms())
+        step = self.ramp_step(experiment)
+        return effective_arms(arms=experiment["arms"], ramp=experiment.get("ramp"), disabled_arms=disabled, now_ms=self._now_ms(), weight_bps=step.weight_bps)
+
+    def ramp_step(self, experiment: Mapping[str, Any]) -> HeldRampStep:
+        """4.2.0: the plan step this host serves for an experiment now (``held_ramp_step``): the clock's walk, a hold-gated
+        plan's step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once
+        per slot, at its first place, so a clear or a re-hold changes the next run, never one in flight."""
+        memory = self._ramp_steps
+        experiment_id = experiment.get("experimentId")
+        step = held_ramp_step(experiment=experiment, now_ms=self._now_ms(), observation=self._hold_observation(), auto_advance=self._auto_advance() if callable(self._auto_advance) else self._auto_advance, last_index=memory.get(experiment_id) if memory is not None else None)
+        if memory is not None and step.index is not None:
+            memory[experiment_id] = step.index
+        return step
 
     def has_slot(self, tag: str) -> bool:
         """Whether this release holds a servable slot with this tag. Reads no disable and assigns nothing."""
@@ -240,6 +268,12 @@ class ReleaseResolver:
         cohort = {"run_minute": minute_of(now), **({"audience_ids": captured_audience_ids(payload["observations"], tag, local_tags, now)} if "observations" in payload else {})}
         # S16: the experiment for this slot — its own salt and arms, so two slots split independently.
         experiment = self.experiment_for(tag)
+        # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+        # for this run (arm none, bucket None), so an experiment's freeze does not stop it; a slot disable still does
+        # (above). A variant pin this release does not hold serves the slot, as no match would.
+        variant = resolve_variant(slot, local_tags)
+        if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
+            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id))
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
@@ -273,7 +307,7 @@ class ReleaseResolver:
         run_minute = getattr(resolved, "run_minute", None) or minute_of(self._now_ms())
         audience_ids = getattr(resolved, "audience_ids", None)
         facts = RunRefFacts(self._agent_id, self._target, new_run_id(), (_entry(tag=slot["tag"], artifact_id=slot["artifactId"], version_id=slot["versionId"], model=slot["model"], arm=resolved.arm, bucket=resolved.bucket, run_minute=run_minute, audience_ids=audience_ids),))
-        return Rendered(text=rendered_text, model=slot["model"], version_id=slot["versionId"], artifact_id=slot["artifactId"], arm=resolved.arm, generation=generation, run_ref=mint_run_ref(facts, self._run_ref_key), tag=slot["tag"], inference=copy_inference(slot.get("inference")), audience_ids=audience_ids, run_minute=run_minute)
+        return Rendered(text=rendered_text, model=slot["model"], version_id=slot["versionId"], artifact_id=slot["artifactId"], arm=resolved.arm, generation=generation, run_ref=mint_run_ref(facts, self._run_ref_key), tag=slot["tag"], inference=copy_inference(slot.get("inference")), audience_ids=audience_ids, run_minute=run_minute, variant_id=getattr(resolved, "variant_id", None))
 
     def render_text(self, *, tag: str, text: str, variables: Sequence[Mapping[str, Any]], values: Mapping[str, Any], fenced: Optional[Iterable[str]] = None) -> str:
         """The one render path: a prompt's text or a workflow step's, with the slot's declarations and this

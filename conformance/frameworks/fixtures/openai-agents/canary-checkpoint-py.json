@@ -1,0 +1,73 @@
+{
+  "framework": "openai-agents",
+  "language": "py",
+  "frameworkVersion": "0.24.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "canary-checkpoint",
+  "note": "OpenAI echoes instructions in every response, and the SDK keeps the response as provider data in the RunState a developer stores. The adapter strips it: the serialized RunState holds no approved text.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support-reply",
+        "text": "CANARY-APPROVED-TEXT-7f3a",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-4.1",
+        "tools": [
+          "lookup"
+        ]
+      }
+    ],
+    "slots": "support-reply"
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ]
+      },
+      {
+        "content": "Done."
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "CANARY-APPROVED-TEXT-7f3a"
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "CANARY-APPROVED-TEXT-7f3a"
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "rows": [
+      {
+        "tag": "support-reply",
+        "count": 1,
+        "modelCalls": 2
+      }
+    ],
+    "stateExcludes": [
+      "CANARY-APPROVED-TEXT-7f3a"
+    ]
+  }
+}

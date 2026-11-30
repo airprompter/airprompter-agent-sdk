@@ -85,6 +85,10 @@ class FakeControlPlane:
         self.heartbeats: list[dict[str, Any]] = []
         #: S3: the generation a pinned pointer keeps answering with (None: the pointer follows promotions).
         self.pinned_pointer: Optional[int] = None
+        #: 4.2.0: the rollout holds this registry serves (None: none, as a registry before 4.2.0); change them with ``set_holds``.
+        self.holds: Optional[list[dict[str, Any]]] = None
+        #: 4.2.0: which carriers say the holds: the edge pointer's ``holds``, the manifest answer's ``x-agent-holds``.
+        self.holds_carriers: dict[str, bool] = {"pointer": True, "header": True}
         #: S3: whether the heartbeat answer names the origin's generation (an older service does not).
         self.heartbeat_latest_generation = True
         self.heartbeat_interval_seconds = 300
@@ -176,6 +180,9 @@ class FakeControlPlane:
             "model": model,
             "variables": variables or [],
         }
+        # 4.5.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
+        if any("type" in v or "choices" in v for v in variables or []):
+            slot["requires"] = ["variable_details"]
         if steps:
             slot["steps"] = []
             for index, step in enumerate(steps):
@@ -216,6 +223,11 @@ class FakeControlPlane:
         self.edge_etag += 1
         return manifest
 
+    def set_holds(self, holds: Optional[list[dict[str, Any]]]) -> None:
+        """4.2.0: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves."""
+        self.holds = [dict(hold) for hold in holds] if holds is not None else None
+        self.edge_etag += 1
+
     @property
     def manifest(self) -> Optional[dict[str, Any]]:
         return self._current["manifest"] if self._current else None
@@ -247,7 +259,8 @@ class FakeControlPlane:
                 etag = f'"edge-{self.edge_etag}"'
                 if request.headers.get("if-none-match") == etag:
                     return httpx.Response(304)
-                return httpx.Response(200, json={"generation": payload["generation"], "releaseDigest": payload["releaseDigest"], "leaseSeconds": payload["leaseSeconds"]}, headers={"etag": etag})
+                pointer_holds = {"holds": self.holds} if self.holds is not None and self.holds_carriers["pointer"] else {}
+                return httpx.Response(200, json={"generation": payload["generation"], "releaseDigest": payload["releaseDigest"], "leaseSeconds": payload["leaseSeconds"], **pointer_holds}, headers={"etag": etag})
             if path.endswith("/root.json"):
                 return httpx.Response(200, json=self.root)
             if auth != f"Bearer {self.api_key}":
@@ -262,7 +275,7 @@ class FakeControlPlane:
                 for key in ("protocol", "instanceId", "sdk", "syncMode", "generation", "applyState", "storageProtection", "catalog", "lease", "spool"):
                     if key not in body:
                         return httpx.Response(400, json={"error": f"heartbeat: missing {key}"})
-                allowed = {"protocol", "capabilities", "registration", "runCounters", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"}
+                allowed = {"protocol", "capabilities", "registration", "runCounters", "instanceId", "instanceClass", "sdk", "host", "syncMode", "heartbeatIntervalSeconds", "generation", "activeReleaseDigest", "stagedReleaseDigest", "applyState", "refusal", "rootRefusal", "signingKeyId", "storageProtection", "catalog", "lease", "localRollback", "spool", "unlockRequestsSeen", "disabled", "applyPolicy"}
                 for key in body:
                     if key not in allowed:
                         return httpx.Response(400, json={"error": f"heartbeat: unknown {key}"})
@@ -287,6 +300,8 @@ class FakeControlPlane:
                     return httpx.Response(404, json={"error": "Not found"})
                 # The answer names the edge pointer, as the service does (a deployment without an edge omits the header).
                 pointer_header = {"x-agent-edge-pointer-url": self.edge_pointer_url} if self.edge_pointer_url else {}
+                if self.holds is not None and self.holds_carriers["header"]:
+                    pointer_header["x-agent-holds"] = json.dumps(self.holds)
                 if request.headers.get("if-none-match") == self._current["etag"]:
                     return httpx.Response(304, headers={"etag": self._current["etag"], **pointer_header})
                 return httpx.Response(200, content=self._current["bytes"], headers={"etag": self._current["etag"], "x-agent-generation": str(self._current["manifest"]["payload"]["generation"]), "content-type": "application/json", **pointer_header})

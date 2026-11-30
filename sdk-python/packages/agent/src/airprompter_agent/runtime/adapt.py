@@ -18,11 +18,12 @@ from __future__ import annotations
 import inspect
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Mapping, NamedTuple, Optional, TypeVar, Union
+from typing import Any, Awaitable, Callable, Iterable, Mapping, NamedTuple, Optional, TypeVar, Union
 
 from airprompter_agent.core import output_text_of
 from airprompter_agent.core._util import now_ms
 
+from .events import ADAPTER_EVENTS
 from .inference import INFERENCE_KEYS, AppliedInference, apply_inference, temperature_of, top_p_of
 from .observe import classify_error, classify_result, normalize_usage
 from .run import AgentRuntime, RunInput, RunSession
@@ -98,9 +99,60 @@ def settings_for(settings: Mapping[str, Any], keys: Mapping[str, str], caller: O
     return mapped
 
 
-def apply_settings(kind: str, params: Mapping[str, Any], settings: Mapping[str, Any]) -> AppliedInference:
-    """The sealed settings on a direct client's request: a copy, the release's values over the call site's."""
-    return apply_inference(kind, params, settings or {})
+def apply_settings(kind: str, params: Mapping[str, Any], settings: Mapping[str, Any], accepted: Optional[Iterable[str]] = None) -> AppliedInference:
+    """The sealed settings on a direct client's request: a copy, the release's values over the call site's. With
+    ``accepted`` (the keywords the client's method takes), a setting the client would refuse is left off and reported
+    with reason ``client`` (``apply_inference``)."""
+    return apply_inference(kind, params, settings or {}, accepted)
+
+
+#: ``(owner of the logger, adapter, slot, model, settings)`` already said by ``say_unsupported_once``. Past this many the
+#: set is cleared: a repeat log after that is noise, never a lost one.
+_SAID_MAX = 4096
+_said: set[tuple[Any, ...]] = set()
+_said_lock = threading.Lock()
+
+
+def say_unsupported_once(logger: Optional[Callable[[Mapping[str, Any]], Any]], *, adapter: str, slot: str, model: str, method: str, settings: list) -> None:
+    """One ``adapter_inference_unsupported`` log through ``logger`` (``ap.log``, or any callable taking the event) per
+    logger, adapter, slot, model and settings, for an adapter with no instrumented client to hold the once-set (LiteLLM's
+    ``litellm_params``). No logger, or one that raises, says nothing and never fails the call."""
+    if logger is None or not settings:
+        return
+    owner = getattr(logger, "__self__", logger)  # ``ap.log`` is a new bound method on every read; the agent is one
+    key = (id(owner), adapter, slot, model, tuple((entry["setting"], entry["reason"]) for entry in settings))
+    with _said_lock:
+        if key in _said:
+            return
+        if len(_said) >= _SAID_MAX:
+            _said.clear()
+        _said.add(key)
+    try:
+        logger({"event": ADAPTER_EVENTS["inference_unsupported"], "adapter": adapter, "slot": slot, "method": method, "model": model, "settings": settings})
+    except Exception:  # noqa: BLE001 — a customer logger that raises never reaches the call
+        pass
+
+
+def _begin_call(run: RunSession, slot: str) -> Callable[..., bool]:
+    """The recorder for one call that has begun, taking ``record_model_call``'s keywords and answering False when the run
+    had already ended (the record dropped as late). A run session opens the call now, so a run that ends before the call
+    settles says its calls were not all measured (``callsReported`` false); any other ``RunSession`` just records. Never
+    raises."""
+    begun = getattr(run, "_call_begun", None)
+    if callable(begun):
+        try:
+            record = begun(slot)
+        except Exception:  # noqa: BLE001 — measuring never fails the customer's call
+            pass
+        else:
+            # Only an explicit False is a late drop: a recorder that answers nothing took the call.
+            return lambda **call: record(**call) is not False
+
+    def recorded(**call: Any) -> bool:
+        run.record_model_call(slot, **call)
+        return True  # a session of the caller's own says nothing about a late drop
+
+    return recorded
 
 
 class Measure:
@@ -116,6 +168,7 @@ class Measure:
         self._read = read
         self._tools_observed = tools_observed
         self._on_settled = on_settled
+        self._record = _begin_call(run, slot)
         self._started = self._now()
         self._settled = False
         self._lock = threading.Lock()
@@ -142,13 +195,13 @@ class Measure:
                 # Only when set: a session written to the RunSession Protocol need not take it.
                 base["tools_observed"] = True
             if error is not None:
-                self._run.record_model_call(self._slot, **base, error_class=classify_error(error))
+                self._record(**base, error_class=classify_error(error))
             else:
                 try:
                     shaped = self._read(result) if self._read else result
-                    self._run.record_model_call(self._slot, **base, usage=normalize_usage(shaped), error_class=classify_result(shaped), output_text=output_text_of(shaped))
+                    self._record(**base, usage=normalize_usage(shaped), error_class=classify_result(shaped), output_text=output_text_of(shaped))
                 except Exception:  # noqa: BLE001 — an unreadable result still counts as a call, with no usage
-                    self._run.record_model_call(self._slot, **base)
+                    self._record(**base)
         except Exception:  # noqa: BLE001 — measuring never fails the customer's call
             pass
         finally:
@@ -190,4 +243,4 @@ async def measure_call_async(run: RunSession, slot: str, call: Callable[[], Unio
     return result  # type: ignore[return-value]
 
 
-__all__ = ["AcquiredRun", "MappedSettings", "Measure", "acquire_run", "apply_settings", "begin_measure", "choose_model", "measure_call", "measure_call_async", "settings_for"]
+__all__ = ["AcquiredRun", "MappedSettings", "Measure", "acquire_run", "apply_settings", "begin_measure", "choose_model", "measure_call", "measure_call_async", "say_unsupported_once", "settings_for"]

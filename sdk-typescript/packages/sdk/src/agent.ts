@@ -27,15 +27,15 @@
  */
 
 import { createHmac, randomBytes } from "node:crypto";
-import { AGENT_ID, errorNamed, nodeFs, runRefKeyFrom, servableExperiments, servableSlots, SUPPORTED_CAPABILITIES, TARGET_SLUG } from "./core/index.js";
+import { AGENT_ID, errorNamed, nodeFs, runRefKeyFrom, servableExperiments, servablePins, servableSlots, servableVariantPins, SUPPORTED_CAPABILITIES, TARGET_SLUG } from "./core/index.js";
 import type { FsPort } from "./core/index.js";
 import { realpathSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
-import { rampWeightsAt } from "./core/index.js";
+import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
 import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
-import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, SlotVariable, Target, UploadSink } from "./core/index.js";
+import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback } from "./core/index.js";
@@ -66,6 +66,8 @@ export const SDK_NAME = "agent-sdk-ts";
 export { PROTOCOL_VERSION, SDK_VERSION };
 /** A vendored bundle this close to its notAfter logs `vendored_bundle_expiring_soon` at start (the platform warns at the same distance). */
 export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30;
+/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (4.3.0). */
+const ROOT_REFUSALS: readonly RootRefusalCode[] = ["root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"];
 
 export type SyncMode = "resident" | "on_invoke" | "offline";
 
@@ -226,6 +228,15 @@ export interface StartOptions {
    * unlocks it deliberately. Without it, golden sets ride the release unrun (`ap.golden()` runs them on demand).
    */
   golden?: { invoke: GoldenInvoke; concurrency?: number };
+  /**
+   * 4.2.0, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
+   * default) walks a hold-gated plan only as far as the rollout hold AirPrompter clears (by a person's click or its
+   * evidence check), and any other plan on the clock. `"off"` never walks further: each experiment stays on the step
+   * this process last served for it, or serves the arm weights its signed manifest states (the step AirPrompter sealed)
+   * when it never served one, so only a new generation moves it on. `ap.setAutoAdvance()` flips it while running; a
+   * retreat (`disable`) still lands either way.
+   */
+  autoAdvance?: AutoAdvance;
 }
 
 export type HeartbeatSdkName = NonNullable<StartOptions["sdk"]>["name"];
@@ -270,9 +281,13 @@ export interface AgentRampStatus {
   tag: string;
   weightBps: number[];
   arms: string[];
+  /** The plan step this host serves; -1 for the arms' own weights (before the plan's first step, or the plan not walked). */
   step: number;
+  /** The next step's earliest start. A hold-gated plan (`holdGated`) moves then only once a hold read after it allows. */
   nextStepAt: string | null;
   plan: Array<{ notBefore: string; weightBps: number[] }>;
+  /** 4.2.0: the plan walks only as far as the newest rollout hold allows. */
+  holdGated: boolean;
 }
 
 export interface AgentStatus {
@@ -280,7 +295,13 @@ export interface AgentStatus {
   generation: number;
   stagedGeneration: number | null;
   applyState: "active" | "staged" | "awaiting_unlock" | "refused" | "vendored_fallback";
+  /** The last release this host refused (a manifest or bundle that failed the chain, or `model_unavailable`); null once one activates. Never a root document. */
   lastRefusal: string | null;
+  /**
+   * 4.3.0: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
+   * that reason was first refused). The release in hand keeps serving: it never makes `applyState` "refused".
+   */
+  rootRefusal: { reason: RootRefusalCode; at: string } | null;
   storageProtection: StorageProtection;
   signingKeyId: string | null;
   /** When the lease runs out: last successful contact + leaseSeconds (a vendored bundle's notAfter when nothing ever synced). */
@@ -512,6 +533,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private syncing: Promise<void> | null = null;
   private lastRefusal: string | null = null;
+  /** 4.3.0: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
+  private rootRefusal: { reason: RootRefusalCode; at: string } | null = null;
   /** T15: the required models the last `model_unavailable` refusal named; empty once a release activates. */
   private unavailableModels: string[] = [];
   private stagedManifest: Manifest | null = null;
@@ -529,6 +552,18 @@ export class AirPrompterAgent implements AgentRuntime {
    */
   private standingDirectives: { generation: number; directives: Directive[] } | null = null;
   private strandedTried: number | null = null;
+  /**
+   * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
+   * (read at the answer's time), the datastore edge record (read at its `holdsFetchedAt`). `observeHolds` is the one
+   * place it changes; the resolver only reads it.
+   */
+  private holdObservation: HoldObservation | null = null;
+  /** The holds of the edge pointer last fetched: a pointer 304 re-reads them. */
+  private edgeHolds: RolloutHold[] | null = null;
+  /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
+  private readonly rampSteps = new Map<string, number>();
+  /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
+  private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
   /** S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged. */
   private manifestApplyPolicy: { generation: number; value: ApplyPolicy } | null = null;
@@ -594,6 +629,7 @@ export class AirPrompterAgent implements AgentRuntime {
     /** The fallback when no secret is set: the store's id, shared by every process on this host and nowhere else. */
     runRefSeed: string = ownInstanceId,
   ) {
+    this.autoAdvanceMode = options.autoAdvance ?? "on";
     this.spoolDir = placement.dir;
     this.spoolDirFrom = placement.from;
     this.discovery = placement.discovery;
@@ -624,7 +660,7 @@ export class AirPrompterAgent implements AgentRuntime {
       variables: this.variables,
       stampLease: () => this.guardLease(),
       stampDisabled: (generation, tag) => this.stampRefusal("disabled", generation, tag),
-      checksFor: (tag, arm) => this.declaredChecksFor(tag, arm),
+      checksFor: (tag, arm, variantId) => this.declaredChecksFor(tag, arm, variantId),
       mintRunRef: (runId, entries) => mintRunRef({ agentId: this.options.agentId, target: this.options.target, runId, entries }, this.runRefKey),
       parseRunRef: (runRef) => parseRunRef(runRef, this.runRefKeys),
       log: (event) => this.log(event),
@@ -659,6 +695,9 @@ export class AirPrompterAgent implements AgentRuntime {
     }
     if (typeof options.agentId !== "string" || !AGENT_ID.test(options.agentId)) {
       throw new AgentStartError("invalid_options", "options.agentId must be an agent id: a letter or digit, then up to 127 letters, digits, dots, underscores, colons or hyphens");
+    }
+    if (options.autoAdvance !== undefined && options.autoAdvance !== "on" && options.autoAdvance !== "off") {
+      throw new AgentStartError("invalid_options", `options.autoAdvance is "on" or "off" (got ${JSON.stringify(options.autoAdvance)})`);
     }
     const rootUrl = rootUrlFor(options);
     const stateDir = options.stateDir ?? defaultStateDir();
@@ -750,6 +789,8 @@ export class AirPrompterAgent implements AgentRuntime {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -969,6 +1010,8 @@ export class AirPrompterAgent implements AgentRuntime {
       this.log({ event: "datastore_row_unusable", region: key.region, generation: plan.row.generation, reason: (error as Error).message });
       return record(plan, { outcome: "refused", generation: plan.row.generation, reason: "unusable", detail: (error as Error).message });
     }
+    // 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+    this.observeHolds(datastoreHoldObservation(plan.edge, { nowMs: this.nowMs(), leaseSeconds: contents.manifest.payload.leaseSeconds }));
     const control = plan.control;
     if (!control) {
       const heldBackBelow = store.state.heldBackBelow;
@@ -1004,6 +1047,8 @@ export class AirPrompterAgent implements AgentRuntime {
     try {
       const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
+        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
+        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
         store.acceptRoot(contents.keySet);
       }
@@ -1352,6 +1397,8 @@ export class AirPrompterAgent implements AgentRuntime {
         strandedTried: this.strandedTried,
         edgePointerUrl: this.options.sync?.edgePointerUrl ?? null,
         edgeEtag: this.edgeEtag,
+        edgeHolds: this.edgeHolds,
+        onHolds: (observation) => this.observeHolds(observation),
         skipPointer: this.pointerBehind,
         ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}),
         countersignRoot: this.options.countersignRoot ?? null,
@@ -1362,8 +1409,15 @@ export class AirPrompterAgent implements AgentRuntime {
           this.spool.refusal({ at: this.nowIso(), reason: "model_unavailable", generation, tag: null }, this.nowMs());
         },
         onRefusal: (reason, generation) => {
-          this.lastRefusal = reason;
-          this.log({ event: "sync_refused", reason, generation });
+          // Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
+          if (generation !== null) this.lastRefusal = reason;
+          this.log({ event: "sync_refused", reason, generation, ...(reason === "unauthorized" || reason === "forbidden" ? { host: this.controlPlaneHost() } : {}) });
+        },
+        onRootRefusal: (reason) => this.refuseRoot(reason),
+        onRootAccepted: () => {
+          this.rootRefusal = null;
+          // AIR-2610: trusted from here on, so the apply decision in this pass (a golden set loading the staged slot) verifies against it.
+          this.trustedRoot = this.store?.state.root ?? this.trustedRoot;
         },
         onDirectives: (payload, options) => {
           if (options?.reduceOnly) return this.takeDisables(payload);
@@ -1374,6 +1428,7 @@ export class AirPrompterAgent implements AgentRuntime {
       this.etag = result.etag;
       this.strandedTried = result.strandedTried;
       this.edgeEtag = result.edgeEtag;
+      this.edgeHolds = result.edgeHolds;
       if (this.rootFetched) this.rootEtag = result.trustedRoot === this.rootFetched.root ? this.rootFetched.etag : null;
       this.rootFetched = null;
       this.trustedRoot = result.trustedRoot;
@@ -1450,6 +1505,15 @@ export class AirPrompterAgent implements AgentRuntime {
    * hand; `auto` loosens it, and a later manifest that says `unlock_required` tightens it again (a manifest may always
    * tighten). Logged, and host-wide through the store (every process sharing it reads the pin). Never called by sync.
    */
+  /**
+   * 4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
+   * never walks further (the signed arm weights for one never served); on walks again from there.
+   */
+  setAutoAdvance(mode: AutoAdvance): void {
+    if (mode !== "on" && mode !== "off") throw new AgentStartError("invalid_options", `autoAdvance is "on" or "off" (got ${JSON.stringify(mode)})`);
+    this.autoAdvanceMode = mode;
+  }
+
   async setApplyPolicy(value: ApplyPolicy, input: { by?: string } = {}): Promise<AgentStatus["applyPolicy"]> {
     const store = this.store;
     if (!store) throw new AgentStartError("no_verified_release", "no store to record the policy in");
@@ -1497,6 +1561,14 @@ export class AirPrompterAgent implements AgentRuntime {
     return { agent: detail.agent, slots: detail.slots, arms: Object.values(detail.armsByExperiment).flat() };
   }
 
+  /**
+   * 4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept and
+   * an older one never replaces it (`newerHoldObservation`). The resolver reads the result at each slot's first place.
+   */
+  private observeHolds(observation: HoldObservation | null): void {
+    this.holdObservation = newerHoldObservation(this.holdObservation, observation, this.nowMs());
+  }
+
   /** S10: the runtime over the active release — resolution, the ramp walk and rendering live in `@airprompter/agent-sdk/runtime`. */
   private resolver(): ReleaseResolver {
     const release = this.active;
@@ -1512,6 +1584,9 @@ export class AirPrompterAgent implements AgentRuntime {
       tags: () => this.audienceTags,
       ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}),
       standingDirectives: this.standingDirectives,
+      holdObservation: () => this.holdObservation,
+      autoAdvance: () => this.autoAdvanceMode,
+      rampSteps: this.rampSteps,
     });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
     return resolver;
@@ -1527,6 +1602,12 @@ export class AirPrompterAgent implements AgentRuntime {
     return Array.isArray(this.options.models) ? [...this.options.models] : Object.keys(this.options.models);
   }
 
+  /** The host this agent's control plane calls go to (baseUrl's, never its user:password or the key), named when the key is refused. */
+  private controlPlaneHost(): string {
+    const base = this.options.baseUrl ?? "https://api.airprompter.com";
+    return URL.canParse(base) ? new URL(base).host : "the configured baseUrl";
+  }
+
   /** Explain a failed boot sync with an actionable, content-free message. */
   private describeFetchFailure(): string {
     const scope = `${this.options.agentId} on ${this.options.target}`;
@@ -1538,8 +1619,8 @@ export class AirPrompterAgent implements AgentRuntime {
       case "refused":
         return `the manifest for ${scope} was fetched but refused: ${reason ?? "unknown"}`;
       case "unavailable":
-        if (reason === "unauthorized") return `the control plane refused this key for ${scope} (HTTP 401) — the key is wrong, revoked, or minted for another environment`;
-        if (reason === "forbidden") return `the control plane forbade the read for ${scope} (HTTP 403${detail ? ` ${detail}` : ""})`;
+        if (reason === "unauthorized") return `the control plane at ${this.controlPlaneHost()} refused this key for ${scope} (HTTP 401) — the key is wrong, revoked, or minted for another environment (check baseUrl)`;
+        if (reason === "forbidden") return `the control plane at ${this.controlPlaneHost()} forbade the read for ${scope} (HTTP 403${detail ? ` ${detail}` : ""})`;
         if (reason === "network") return `the control plane at ${this.options.baseUrl ?? "the configured baseUrl"} could not be reached${detail ? `: ${detail}` : ""}`;
         return `the control plane answered ${reason ?? "an error"} for ${scope}`;
       case null:
@@ -1547,6 +1628,14 @@ export class AirPrompterAgent implements AgentRuntime {
       default:
         return `the sync ended ${this.lastSyncOutcome} for ${scope} without a release`;
     }
+  }
+
+  /** A candidate root document failed R1–R5: logged, and reported as `rootRefusal` (its first time for this reason kept). */
+  private refuseRoot(reason: RefusalCode): void {
+    // R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature, as an unreadable body does.
+    const code: RootRefusalCode = (ROOT_REFUSALS as readonly string[]).includes(reason) ? (reason as RootRefusalCode) : "root_signature_invalid";
+    if (this.rootRefusal?.reason !== code) this.rootRefusal = { reason: code, at: this.nowIso() };
+    this.log({ event: "root_refused", reason: code });
   }
 
   heartbeatBody(): Record<string, unknown> {
@@ -1575,6 +1664,8 @@ export class AirPrompterAgent implements AgentRuntime {
       applyState,
       ...(status.applyState === "refused" && status.lastRefusal && /^[a-z_]+$/.test(status.lastRefusal) ? { refusal: status.lastRefusal } : {}),
       ...(status.applyState === "refused" && status.lastRefusal === "model_unavailable" && this.unavailableModels.length > 0 ? { unavailableModels: this.unavailableModels.slice(0, 16) } : {}),
+      // 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+      ...(status.rootRefusal ? { rootRefusal: status.rootRefusal } : {}),
       ...(status.signingKeyId ? { signingKeyId: status.signingKeyId } : {}),
       storageProtection: status.storageProtection,
       // The variable names this application can fill from its own sources, names and never values, so the seal can warn
@@ -1616,7 +1707,7 @@ export class AirPrompterAgent implements AgentRuntime {
           this.log({ event: "heartbeat", intervalSeconds: this.heartbeatIntervalSeconds, expiresAt: result.response.expiresAt ?? null, grant: this.uploadGrant ? this.uploadGrant.grantId : null });
         } else if (result.status === "refused") {
           this.lastHeartbeatRefusal = result.code ?? `http_${result.httpStatus}`;
-          this.log({ event: "heartbeat_refused", httpStatus: result.httpStatus, code: result.code, ...(result.message ? { message: result.message } : {}), ...(result.issues.length ? { issues: result.issues } : {}) });
+          this.log({ event: "heartbeat_refused", httpStatus: result.httpStatus, code: result.code, ...(result.httpStatus === 401 || result.httpStatus === 403 ? { host: this.controlPlaneHost() } : {}), ...(result.message ? { message: result.message } : {}), ...(result.issues.length ? { issues: result.issues } : {}) });
         } else {
           this.log({ event: "heartbeat_failed", httpStatus: result.httpStatus });
         }
@@ -1838,7 +1929,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string } {
     const resolver = this.resolver();
     const active = this.active!;
     const outcome = resolver.resolve(tag, subject, tags);
@@ -1848,7 +1939,7 @@ export class AirPrompterAgent implements AgentRuntime {
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
     this.guardLease();
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute! };
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}) };
   }
 
   /** Replace process tags locally. Registration remembers key names, never their values. */
@@ -2021,9 +2112,9 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** Observe a provider call without changing its return or error. */
-  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute"> & { step?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
+  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { step?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
     // T29: the slot's declared output checks run on the result here, on the host, and only their counts leave. A step's output is not the slot's.
-    const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm) : [];
+    const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId) : [];
     const evaluate: ObserveOptions["evaluate"] | undefined =
       declared.length > 0
         ? (result, usage) => {
@@ -2041,8 +2132,8 @@ export class AirPrompterAgent implements AgentRuntime {
    * T29: run the slot's declared output checks on an output you already have (an app that calls the model without
    * `observe()`, or one that wants the per-check results), and count them on the window. Never throws.
    */
-  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute">, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
-    const declared = this.declaredChecksFor(rendered.tag, rendered.arm);
+  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId">, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
+    const declared = this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId);
     const text = typeof output === "string" ? output : outputTextOf(output);
     if (declared.length === 0 || text === null) return { passed: 0, failed: 0, results: [] };
     const outcome = evaluateChecks(declared, { text, outputTokens: options.outputTokens ?? null });
@@ -2052,17 +2143,28 @@ export class AirPrompterAgent implements AgentRuntime {
     return outcome;
   }
 
-  /** A servable slot as an arm serves it: the arm's override when it carries one. */
-  private slotOn(payload: ManifestPayload, tag: string, arm: string): ManifestSlot | undefined {
+  /**
+   * A servable slot as an arm serves it: the arm's override when it carries one, or (4.4.0) the variant pin the run
+   * chose, by `variantId`: a variant serves under arm `none`, so the arm alone cannot tell it from the slot. A run
+   * reference carries no variant id, so a reader with only a reference (the judge's rubric) names the version served.
+   */
+  private slotOn(payload: ManifestPayload, tag: string, arm: string, served: { variantId?: string | undefined; versionId?: string | undefined } = {}): ManifestSlot | undefined {
     const override = servableExperiments(payload).find((experiment) => experiment.tag === tag)?.arms.find((entry) => entry.arm === arm)?.overrides.find((entry) => entry.tag === tag);
-    return override ?? servableSlots(payload).find((entry) => entry.tag === tag);
+    const slot = servableSlots(payload).find((entry) => entry.tag === tag);
+    if (served.variantId !== undefined && slot) {
+      const rule = Array.isArray(slot.variants) ? slot.variants.find((entry) => entry?.variantId === served.variantId) : undefined;
+      if (rule && servableVariantPins(slot).includes(rule.pin)) return rule.pin;
+    }
+    const base = override ?? slot;
+    if (served.versionId === undefined || !slot || base?.versionId === served.versionId) return base;
+    return servableVariantPins(slot).find((pin) => pin.versionId === served.versionId) ?? base;
   }
 
-  /** The active manifest's checks for a slot on an arm (the arm's override when it carries one). */
-  private declaredChecksFor(tag: string, arm: string): NonNullable<ManifestSlot["outputChecks"]> {
+  /** The active manifest's checks for a slot on an arm (the arm's override, or the variant the run chose, when it carries one). */
+  private declaredChecksFor(tag: string, arm: string, variantId?: string): NonNullable<ManifestSlot["outputChecks"]> {
     const payload = this.active?.manifest.payload;
     if (!payload) return [];
-    return this.slotOn(payload, tag, arm)?.outputChecks ?? [];
+    return this.slotOn(payload, tag, arm, { variantId })?.outputChecks ?? [];
   }
 
   // ------------------------------------------------------------------ the direct path's scope
@@ -2099,12 +2201,8 @@ export class AirPrompterAgent implements AgentRuntime {
 
   private async runGoldenFor(manifest: Manifest, payloads: ReadonlyMap<string, Uint8Array>, invoke: GoldenInvoke, concurrency: number | undefined, onlyTag?: string): Promise<GoldenReport[]> {
     const payload = manifest.payload;
-    const targets: Array<{ slot: ManifestSlot; arm: string }> = servableSlots(payload).filter((slot) => slot.goldenSet && (!onlyTag || slot.tag === onlyTag)).map((slot) => ({ slot, arm: "none" }));
-    for (const experiment of servableExperiments(payload)) {
-      for (const arm of experiment.arms) {
-        for (const override of arm.overrides) if (override.goldenSet && (!onlyTag || override.tag === onlyTag)) targets.push({ slot: override, arm: arm.arm });
-      }
-    }
+    // Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
+    const targets = servablePins(payload).filter(({ pin }) => pin.goldenSet && (!onlyTag || pin.tag === onlyTag)).map(({ pin, arm }) => ({ slot: pin, arm }));
     const reports: GoldenReport[] = [];
     for (const { slot, arm } of targets) {
       const setBytes = payloads.get(slot.goldenSet!.contentHash);
@@ -2144,7 +2242,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private promptRubricFor(runRef: string): JudgeRubric {
     const entry = parseRunRef(runRef, this.runRefKeys)?.entries[0];
     const payload = this.active?.manifest.payload;
-    const slot = entry && payload ? this.slotOn(payload, entry.tag, entry.arm) : undefined;
+    const slot = entry && payload ? this.slotOn(payload, entry.tag, entry.arm, { versionId: entry.versionId }) : undefined;
     const text = slot ? this.active?.payloads.get(slot.contentHash) : undefined;
     const criteria = text ? rubricFromPrompt(Buffer.from(text).toString("utf8")) : [];
     return { name: "prompt", criteria, protection: [...JUDGE_RUBRICS.protection.criteria] };
@@ -2276,12 +2374,15 @@ export class AirPrompterAgent implements AgentRuntime {
     const payload = this.active?.manifest.payload;
     if (!payload) return { sources, unsourced: [] };
     const seen = new Map<string, { tag: string; arm: string; names: string[] }>();
+    // A slot's variant pins serve under arm `none` beside the slot: their names merge under one entry.
     const consider = (slot: ManifestSlot, arm: string) => {
       const names = unsourced({ variables: slot.variables, values: {}, registry: this.variables });
-      if (names.length > 0) seen.set(`${slot.tag}\u0000${arm}`, { tag: slot.tag, arm, names });
+      if (names.length === 0) return;
+      const key = `${slot.tag}\u0000${arm}`;
+      const merged = [...new Set([...(seen.get(key)?.names ?? []), ...names])];
+      seen.set(key, { tag: slot.tag, arm, names: merged });
     };
-    for (const slot of servableSlots(payload)) consider(slot, "none");
-    for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) consider(override, arm.arm);
+    for (const { pin, arm } of servablePins(payload)) consider(pin, arm);
     return { sources, unsourced: [...seen.values()].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : a.arm < b.arm ? -1 : 1)) };
   }
 
@@ -2294,12 +2395,11 @@ export class AirPrompterAgent implements AgentRuntime {
     const ramps: AgentRampStatus[] = manifest
       ? servableExperiments(manifest).map((experiment) => {
           const arms = this.resolver().arms(experiment);
-          const nowMs = this.nowMs();
           const plan = experiment.ramp ?? [];
-          let step = -1;
-          for (let i = 0; i < plan.length; i += 1) if (instant(plan[i]!.notBefore) <= nowMs) step = i;
-          const next = plan[step + 1] ?? null;
-          return { experimentId: experiment.experimentId, tag: experiment.tag, weightBps: arms ? arms.map((arm) => arm.weightBps) : rampWeightsAt(experiment.arms, experiment.ramp, nowMs), arms: experiment.arms.map((arm) => arm.arm), step, nextStepAt: next ? next.notBefore : null, plan: plan.map((entry) => ({ notBefore: entry.notBefore, weightBps: [...entry.weightBps] })) };
+          const held = this.resolver().rampStep(experiment);
+          // The next step only when this host walks the plan at all.
+          const next = experiment.autoAdvance === false || this.autoAdvanceMode === "off" ? null : (plan[held.step + 1] ?? null);
+          return { experimentId: experiment.experimentId, tag: experiment.tag, weightBps: arms ? arms.map((arm) => arm.weightBps) : held.weightBps, arms: experiment.arms.map((arm) => arm.arm), step: held.step, nextStepAt: next ? next.notBefore : null, plan: plan.map((entry) => ({ notBefore: entry.notBefore, weightBps: [...entry.weightBps] })), holdGated: experiment.holdGated === true };
         })
       : [];
     return {
@@ -2308,6 +2408,7 @@ export class AirPrompterAgent implements AgentRuntime {
       stagedGeneration: this.stagedManifest?.payload.generation ?? null,
       applyState: this.stagedManifest ? "awaiting_unlock" : this.lastRefusal ? "refused" : this.source === "vendored_bundle" ? "vendored_fallback" : "active",
       lastRefusal: this.lastRefusal,
+      rootRefusal: this.rootRefusal ? { ...this.rootRefusal } : null,
       storageProtection: this.store?.storageProtection ?? "custom",
       signingKeyId: this.active?.signingKeyId ?? null,
       leaseExpiresAt,
@@ -2491,8 +2592,8 @@ function defaultStateDir(): string {
   return join(home, ".local", "state");
 }
 
-/** T34: whether any slot (or arm override) of a manifest carries a golden set. */
+/** T34: whether any slot (its variant pins, or an arm override) of a manifest carries a golden set. */
 function manifestHasGolden(manifest: Manifest): boolean {
   const payload = manifest.payload;
-  return servableSlots(payload).some((slot) => !!slot.goldenSet) || servableExperiments(payload).some((experiment) => experiment.arms.some((arm) => arm.overrides.some((override) => !!override.goldenSet)));
+  return servablePins(payload).some(({ pin }) => !!pin.goldenSet);
 }

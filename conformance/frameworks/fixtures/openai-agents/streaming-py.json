@@ -1,0 +1,110 @@
+{
+  "framework": "openai-agents",
+  "language": "py",
+  "frameworkVersion": "0.24.0",
+  "packages": {
+    "openai": "3.60.0"
+  },
+  "kind": "streaming",
+  "note": "The same agent streamed with run(..., { stream: true }) and consumed inside ap.run: each call streams, every call is measured into one run.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support-reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "agents": [
+      {
+        "name": "support",
+        "model": "gpt-4.1",
+        "tools": [
+          "lookup"
+        ]
+      }
+    ],
+    "slots": "support-reply",
+    "mode": "stream"
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 100,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 110,
+          "output": 10
+        }
+      },
+      {
+        "content": "Streamed answer.",
+        "usage": {
+          "input": 120,
+          "output": 20
+        }
+      }
+    ]
+  },
+  "expect": {
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5",
+        "stream": true
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "runIdStable": true
+    },
+    "rows": [
+      {
+        "tag": "support-reply",
+        "count": 1,
+        "modelCalls": 3,
+        "tools": {
+          "calls": 2,
+          "errors": 0
+        },
+        "status": "ok",
+        "tokens": {
+          "input": 330,
+          "output": 40
+        }
+      }
+    ]
+  }
+}

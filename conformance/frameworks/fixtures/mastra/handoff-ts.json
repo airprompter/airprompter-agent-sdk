@@ -1,0 +1,187 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.86.0",
+  "packages": {
+    "@mastra/core": "1.86.0",
+    "zod": "4.6.7"
+  },
+  "kind": "handoff",
+  "note": "A triage agent delegates to a reply sub-agent (Mastra's agent-reply tool), both with the one processor and a slot map by agent id: the sub-agent joins the parent's run through airprompter.active, so one run, one reference with two entries, two run rows whose agentRun sums to 1, the reply slot on its experiment arm, and feedback on the final reference reaches both. The delegation is the parent's tool call.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage the ticket into billing or technical.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_reply",
+        "tag": "support.reply",
+        "salt": "AAECAwQFBgcICQoLDA0ODw",
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 0
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 10000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "You answer support tickets for Acme, kindly.",
+                "versionId": "ver_b",
+                "model": "gpt-5"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "triage": "support.triage",
+      "reply": "support.reply"
+    },
+    "agents": [
+      {
+        "id": "triage",
+        "model": "gpt-5",
+        "agents": [
+          "reply"
+        ]
+      },
+      {
+        "id": "reply",
+        "model": "gpt-5"
+      }
+    ],
+    "feedback": {
+      "thumbs": "up"
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          {
+            "name": "agent-reply",
+            "arguments": {
+              "prompt": "Answer the billing question."
+            }
+          }
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Replied.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Done.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_t",
+        "arm": "none"
+      },
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_b",
+        "arm": "candidate"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme, kindly."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 2,
+      "runIdStable": true,
+      "count": 1
+    },
+    "results": {
+      "feedback": true
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_t",
+        "arm": "none",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        },
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          }
+        }
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "count": 1,
+        "agentRun": 0,
+        "modelCalls": 1,
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          }
+        }
+      }
+    ]
+  }
+}

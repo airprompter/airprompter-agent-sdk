@@ -1,0 +1,174 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.86.0",
+  "packages": {
+    "@mastra/core": "1.86.0",
+    "zod": "4.6.7"
+  },
+  "kind": "slot-typo",
+  "note": "A map with an agent id it does not list and a slot the release does not hold: each logs once and moves runCounters, and both sub-agents run as they would without AirPrompter, on their own prompts beside the parent's own, never the approved text.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage the ticket into billing or technical.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "triage": "support.triage",
+      "reply": "support.replly"
+    },
+    "agents": [
+      {
+        "id": "triage",
+        "model": "gpt-5",
+        "instructions": "The triage agent's own prompt.",
+        "agents": [
+          "reply",
+          "helper"
+        ]
+      },
+      {
+        "id": "reply",
+        "model": "gpt-5"
+      },
+      {
+        "id": "helper",
+        "model": "gpt-5",
+        "instructions": "The helper's own prompt."
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          {
+            "name": "agent-reply",
+            "arguments": {
+              "prompt": "Reply."
+            }
+          }
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Replied.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "toolCalls": [
+          {
+            "name": "agent-helper",
+            "arguments": {
+              "prompt": "Help."
+            }
+          }
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Helped.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Done.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_t",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ]
+      },
+      {
+        "system": [
+          "The caller's own prompt.",
+          "The triage agent's own prompt."
+        ]
+      },
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ]
+      },
+      {
+        "system": [
+          "The helper's own prompt.",
+          "The triage agent's own prompt."
+        ]
+      },
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ]
+      }
+    ],
+    "events": {
+      "run_step_unmapped": {
+        "count": 1,
+        "fields": {
+          "name": "helper"
+        }
+      },
+      "run_slot_not_in_release": {
+        "count": 1,
+        "fields": {
+          "slot": "support.replly"
+        }
+      }
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_t",
+        "count": 1,
+        "modelCalls": 3,
+        "tools": {
+          "calls": 2,
+          "errors": 0
+        }
+      }
+    ],
+    "runCounters": {
+      "passthrough": {
+        "slot_not_in_release": 1,
+        "unmapped_step": 1
+      }
+    }
+  }
+}

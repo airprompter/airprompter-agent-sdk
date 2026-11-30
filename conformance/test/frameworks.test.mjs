@@ -14,7 +14,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SECTIONS, runHarness, vectorsDir } from "../harness.mjs";
-import { EXEMPTIONS, FIXTURES_DIR, REQUIRED_KINDS, VECTORS_DIR, coverageGaps, loadFixtures, matchRowSet, runSection, schemaErrors, shippedAdapters, subsetMatches } from "../frameworks/run.mjs";
+import { EXEMPTIONS, FIXTURES_DIR, FRAMEWORK_HOMES, FRAMEWORK_PACKAGES, REQUIRED_KINDS, VECTORS_DIR, coverageGaps, loadFixtures, matchRowSet, runSection, schemaErrors, shippedAdapters, subsetMatches } from "../frameworks/run.mjs";
 import { comparableLines } from "../frameworks/operations/sessionScenario.mjs";
 import { newSealer } from "../frameworks/release.mjs";
 
@@ -182,13 +182,38 @@ test("the coverage rule fails a framework missing a required kind, naming both, 
 test("the tree's own coverage holds for both languages, every shipped adapter is counted, and the exemptions are these", () => {
   assert.deepEqual(coverageGaps(loadFixtures()), []);
   const shipped = shippedAdapters().map((a) => `${a.framework}/${a.language}`).sort();
-  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/ts", "litellm/py", "openai/py", "openai/ts"]);
-  // Pinned: an exemption is added or lifted here on purpose, with its ticket.
-  assert.deepEqual(Object.fromEntries(Object.entries(EXEMPTIONS).map(([key, kinds]) => [key, Object.keys(kinds).sort()])), {
-    "langchain/ts": ["canary-checkpoint", "handoff", "interrupted", "late-tag", "model", "node-map", "passthrough", "settings", "slot-typo", "streaming"],
-  });
+  // AIR-2559: the Steps core and the Zapier and n8n integrations built on it are counted like any adapter.
+  assert.deepEqual(shipped, ["agent/py", "agent/ts", "ai-sdk/ts", "anthropic/py", "anthropic/ts", "langchain/py", "langchain/ts", "langgraph/py", "langgraph/ts", "litellm/py", "mastra/ts", "n8n/ts", "openai-agents/py", "openai-agents/ts", "openai/py", "openai/ts", "steps/ts", "zapier/ts"]);
+  // Pinned: an exemption is added or lifted here on purpose, with its ticket. AIR-2234 lifted LangChain's, the last one.
+  assert.deepEqual(Object.fromEntries(Object.entries(EXEMPTIONS).map(([key, kinds]) => [key, Object.keys(kinds).sort()])), {});
   assert.ok(!Object.values(EXEMPTIONS).some((kinds) => Object.values(kinds).some((reason) => /AIR-2233 part 2/.test(reason))), "part 2 left no exemption of its own");
   for (const kinds of Object.values(EXEMPTIONS)) for (const reason of Object.values(kinds)) assert.match(reason, /\bAIR-\d+\b/);
+});
+
+test("AIR-2406: the Steps core owes its own vectors in every language it ships in; a step program refuses what its driver cannot give", async () => {
+  const owed = (framework) => Object.keys(REQUIRED_KINDS).filter((kind) => REQUIRED_KINDS[kind](framework)).sort();
+  const core = ["feedback", "lease", "passthrough", "report-run", "rollout", "root-pin", "root-refused", "split-invocation", "stored-copy"];
+  assert.deepEqual(owed("steps"), core);
+  for (const platform of ["zapier", "n8n"]) assert.deepEqual(owed(platform), ["feedback", "passthrough", "report-run", "root-pin"], `${platform} inherits the core's own kinds`);
+  // A Python Steps core owes the same kinds the day its package lands, with nothing in run.mjs to change.
+  const gaps = coverageGaps(loadFixtures(), { language: "py", adapters: [{ framework: "steps", language: "py" }] });
+  assert.deepEqual(gaps.filter((g) => g.framework === "steps").map((g) => g.kind).sort(), core);
+  // The vectors are language-neutral: plain data in the program, the expectations in the core's error codes.
+  for (const { fixture } of loadFixtures().filter((e) => e.folder === "steps")) {
+    for (const step of fixture.agent.steps) assert.ok(["getPrompt", "reportRun", "rolloutEvents", "offline", "online", "advance", "publish", "rootDocument"].includes(step.op), `${fixture.kind}: ${step.op}`);
+    for (const answer of fixture.expect.results.steps) if (answer.error !== undefined) assert.match(answer.error, /^[a-z_]+$/, `${fixture.kind}: a step's error is the core's code, never an exception's text`);
+  }
+  const { runSteps } = await import("../frameworks/drivers/step-program.mjs");
+  const origin = { requests: [], setReachable() {}, publish() {} };
+  const call = { getPrompt: async () => ({ runRef: "r" }), reportRun: async () => {} };
+  const program = { agent: { steps: [{ op: "advance", ms: 1 }, { op: "getPrompt", slot: "s", storage: "b" }, { op: "rolloutEvents" }, { op: "rolloutEvents", since: "nope" }, { op: "rootDocument", serve: "foreign" }] } };
+  const { results } = await runSteps({ fixture: program, origin, call, errorOf: (e) => e.message });
+  assert.match(results.steps[0].error, /wall clock/);
+  assert.match(results.steps[1].error, /one platform storage/);
+  assert.match(results.steps[2].error, /no rollout poll/);
+  assert.match(results.steps[4].error, /cannot serve another root document/);
+  const withPoll = await runSteps({ fixture: program, origin, call: { ...call, rolloutEvents: async () => ({ events: [], cursor: {} }) }, errorOf: (e) => e.message });
+  assert.match(withPoll.results.steps[3].error, /no earlier poll/);
 });
 
 test("a vector file that fails its schema is refused; a wrong session answer fails by vector and expectation", async () => {
@@ -264,7 +289,8 @@ test("a framework section an adapter cannot answer is skipped, never passed", as
 // and the drivers' own helpers. Never an SDK internal, a build path or the CI kit. TypeScript drivers also get `load`,
 // which refuses the same at run time (adapters/agent-sdk-run.mjs).
 
-const ALLOWED_SDK_TS = /^@airprompter\/agent-sdk(\/frameworks\/(?!contract$)[a-z0-9-]+)?$/;
+// An integration's driver also loads the integration it proves (the Zapier app's package).
+const ALLOWED_SDK_TS = /^@airprompter\/(agent-sdk(\/frameworks\/(?!contract$)[a-z0-9-]+)?|zapier)$/;
 
 /** Every import a TypeScript driver makes; a dynamic import, `require` or `load` whose argument is not a literal string is itself a violation. */
 export function tsDriverViolations(source) {
@@ -367,13 +393,49 @@ test("the driver scan refuses an SDK internal however it is spelt, and every dri
   } catch {
     // no Python drivers yet
   }
-  // A known gap, each with the ticket that closes it: LiteLLM's subpath has no measuring helper, so its driver measures
-  // with the contract's `measure_call`, as LiteLLM's own docs tell a developer to (AIR-2545, `instrument(litellm)`).
-  const KNOWN = { "litellm.py": ["airprompter_agent.frameworks.contract"] };
-  for (const file of pyFiles) assert.deepEqual(pyDriverViolations(readFileSync(join(pyDir, file), "utf8")), KNOWN[file] ?? [], file);
-  assert.ok(pyFiles.includes("litellm.py"), "the known gap names a driver that exists: delete it with AIR-2545");
+  for (const file of pyFiles) assert.deepEqual(pyDriverViolations(readFileSync(join(pyDir, file), "utf8")), [], file);
+});
+
+test("an integration's fixtures name the versions its own package pins: the SDK it depends on, and its platform package", () => {
+  // AIR-2559: an integration runs on the SDK its package pins, not this repository's build, so a pin change re-records.
+  for (const [framework, home] of Object.entries(FRAMEWORK_HOMES)) {
+    const manifest = JSON.parse(readFileSync(join(repo, home, "package.json"), "utf8"));
+    const lock = JSON.parse(readFileSync(join(repo, home, "package-lock.json"), "utf8"));
+    const fixtures = loadFixtures(FIXTURES_DIR).filter((e) => e.folder === framework);
+    assert.ok(fixtures.length > 0, `${framework} has fixtures`);
+    const platform = FRAMEWORK_PACKAGES[framework].ts;
+    for (const { file, fixture } of fixtures) {
+      assert.equal(fixture.packages?.["@airprompter/agent-sdk"], manifest.dependencies["@airprompter/agent-sdk"], `${file}: the SDK ${home} pins`);
+      assert.equal(fixture.frameworkVersion, lock.packages[`node_modules/${platform}`]?.version, `${file}: ${platform} as ${home}'s lockfile installs it`);
+    }
+  }
 });
 
 test("the fixture tree's folders are the frameworks named in their fixtures", () => {
   for (const entry of loadFixtures(FIXTURES_DIR)) assert.equal(entry.fixture.framework, entry.folder, entry.file);
+});
+
+test("pins come from the fixtures, one version per package and language; --framework runs one framework", async () => {
+  const { pinsOf } = await import("../frameworks/pins.mjs");
+  // TypeScript's pins are also sdk-typescript's exact devDependencies: one version, wherever it is read.
+  const manifest = JSON.parse(readFileSync(join(repo, "sdk-typescript", "package.json"), "utf8"));
+  const own = new Set(Object.values(FRAMEWORK_PACKAGES).map((p) => p.ts).filter(Boolean));
+  for (const [name, { version, file }] of pinsOf().ts) if (own.has(name)) assert.equal(manifest.devDependencies?.[name], version, `${name} ${version} (${file}) is sdk-typescript's exact devDependency`);
+  const tree1 = tree({ "openai/tool-loop-py.json": fixtureOf({ language: "py", frameworkVersion: "3.60.0" }), "openai/settings-py.json": fixtureOf({ language: "py", kind: "settings", frameworkVersion: "3.60.0", packages: { httpx: "0.28.1" } }), "agent/two-store-py.json": fixtureOf({ framework: "agent", language: "py", kind: "two-store", frameworkVersion: "1.0.0rc5" }) });
+  const tree2 = tree({ "openai/tool-loop-py.json": fixtureOf({ language: "py", frameworkVersion: "3.60.0" }), "openai/settings-py.json": fixtureOf({ language: "py", kind: "settings", frameworkVersion: "3.61.0" }) });
+  const both = tree({ "openai/tool-loop-ts.json": fixtureOf(), "anthropic/tool-loop-ts.json": fixtureOf({ framework: "anthropic" }) });
+  try {
+    const pins = pinsOf(loadFixtures(tree1));
+    assert.deepEqual([...pins.py].map(([name, { version }]) => `${name}==${version}`).sort(), ["httpx==0.28.1", "openai==3.60.0"], "the SDK's own folder pins nothing");
+    assert.throws(() => pinsOf(loadFixtures(tree2)), /openai \(py\) is pinned to 3\.6[01]\.0 in .* and 3\.6[01]\.0 in /);
+    const only = collector();
+    await runSection("frameworks", only.ctx(stub("ts", { driveRun: () => ({}) }), { fixturesDir: both, adapters: [], framework: "anthropic" }));
+    assert.ok(only.checks.every((c) => !c.label.startsWith("openai ")), "another framework's cases do not run");
+    assert.ok(only.checks.some((c) => c.label.startsWith("anthropic tool-loop")));
+    const none = collector();
+    await runSection("frameworks", none.ctx(stub("py", { driveRun: () => ({}) }), { fixturesDir: both, adapters: [], framework: "anthropic" }));
+    assert.ok(none.failed().some((c) => c.label === "frameworks: anthropic"), "a filter that selects nothing fails");
+  } finally {
+    for (const dir of [tree1, tree2, both]) rmSync(dir, { recursive: true, force: true });
+  }
 });

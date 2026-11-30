@@ -1,0 +1,137 @@
+{
+  "framework": "langchain",
+  "language": "ts",
+  "frameworkVersion": "1.6.8",
+  "packages": {
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.5"
+  },
+  "kind": "node-map",
+  "note": "A slot map sends each agent name to its slot and the name is the step; a nested agent the map does not name passes through unmeasured, with its own prompt, and logs once.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage the ticket into billing or technical.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": {
+      "triage": "support.triage"
+    },
+    "name": "triage",
+    "systemPrompt": "The caller's own prompt.",
+    "tools": [
+      {
+        "name": "ask_helper",
+        "agent": "helper"
+      }
+    ],
+    "agents": {
+      "helper": {
+        "name": "helper",
+        "systemPrompt": "The helper's own prompt."
+      }
+    }
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "ask_helper"
+        ],
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "helped",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      },
+      {
+        "content": "Sent.",
+        "usage": {
+          "input": 20,
+          "output": 4
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_t",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "The helper's own prompt."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "count": 1
+    },
+    "events": {
+      "run_step_unmapped": {
+        "count": 1,
+        "fields": {
+          "name": "helper"
+        }
+      }
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_t",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        }
+      }
+    ],
+    "steps": [
+      {
+        "tag": "support.triage",
+        "step": "triage"
+      }
+    ],
+    "runCounters": {
+      "passthrough": {
+        "unmapped_step": 1
+      }
+    }
+  }
+}

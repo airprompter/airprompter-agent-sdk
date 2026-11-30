@@ -1,0 +1,166 @@
+{
+  "framework": "mastra",
+  "language": "ts",
+  "frameworkVersion": "1.86.0",
+  "packages": {
+    "@mastra/core": "1.86.0",
+    "zod": "4.6.7"
+  },
+  "kind": "tool-loop",
+  "note": "Five model calls and four tools in Mastra's own loop are one run, every call on the release's text and model. The processor counts the tools from the steps' content, the second one thrown: Mastra feeds the error to the model and the run recovers, so it counts as a failed call, not a failed run. Each step's own usage is recorded once; the result's summed usage is never added on top.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.reply",
+    "agents": [
+      {
+        "id": "support",
+        "model": "gpt-5",
+        "tools": [
+          {
+            "name": "lookup",
+            "fails": 2
+          }
+        ]
+      }
+    ]
+  },
+  "input": {
+    "subject": "user-1"
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 100,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 110,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 120,
+          "output": 10
+        }
+      },
+      {
+        "toolCalls": [
+          "lookup"
+        ],
+        "usage": {
+          "input": 130,
+          "output": 10
+        }
+      },
+      {
+        "content": "All done.",
+        "usage": {
+          "input": 140,
+          "output": 20
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_a",
+        "arm": "none"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 1,
+      "runIdStable": true,
+      "count": 1
+    },
+    "rows": [
+      {
+        "tag": "support.reply",
+        "model": "gpt-5",
+        "versionId": "ver_a",
+        "arm": "none",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 5,
+        "status": "ok",
+        "errorClass": null,
+        "usageSource": "reported",
+        "toolsReported": true,
+        "tools": {
+          "calls": 4,
+          "errors": 1
+        },
+        "tokens": {
+          "input": 600,
+          "output": 60
+        }
+      }
+    ],
+    "steps": [
+      {
+        "tag": "support.reply",
+        "step": "support",
+        "modelCalls": 5
+      }
+    ],
+    "runCounters": {
+      "passthrough": {}
+    }
+  }
+}

@@ -1,6 +1,7 @@
 /**
  * The runtime over a verified release (S10): which slot a subject gets,
  * under which arm — the signed ramp plan walked on this host's clock (S9),
+ * or only as far as the newest rollout hold allows (4.2.0),
  * a disabled arm's share handed to the control, a disabled agent or slot
  * refused — and the rendered text with its run reference. Pure over a
  * `LoadedRelease`: the slot store, a daemon, and a bundle the customer
@@ -15,6 +16,7 @@
  * ```ts
  * const runtime = new ReleaseResolver({ release, runRefKey, agentId, target: "prod", instanceId, nowMs: Date.now });
  * const resolved = runtime.resolve("support.triage", userId); // sticky: the same user gets the same arm on every host
+ * // 4.4.0: a slot's variant rules run first, on the tags given (a run passes its merged tags once, at the slot's first place)
  * if (!resolved.ok) return refuse(resolved.reason); // "disabled" (a directive) | "no_slot"
  * const r = runtime.render(resolved, { team: "Billing", ticket: userMessage }); // ticket is end_user: fenced in the text
  * const flow = runtime.resolve("onboarding.flow");
@@ -23,7 +25,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { frozenExperiment, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, minuteOf, assignArm, effectiveArms, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type Delimiters, type Directive, type Experiment, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type Target } from "../../core/index.js";
+import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -39,6 +41,8 @@ export interface Rendered {
   /** Original cohort, frozen at render. */
   audienceIds?: readonly string[];
   runMinute?: string;
+  /** 4.4.0: the variant rule this render served; absent for the slot's own pin. Local only: never in a row or the reference. */
+  variantId?: string;
 }
 
 export interface Disabled {
@@ -69,9 +73,22 @@ export interface ResolverInput {
    * across a downgrade, so a `disable` issued on generation N still binds a host serving N-1.
    */
   standingDirectives?: { generation: number; directives: readonly Directive[] } | null;
+  /**
+   * 4.2.0: the newest rollout-hold read, kept by the facade's one merge point (`agent.ts`); a hold-gated plan walks only
+   * as far as it allows. Absent: no read (a hold-gated plan serves step 0).
+   */
+  holdObservation?: () => HoldObservation | null;
+  /** 4.2.0: the local switch. `"off"` serves every experiment's own arm weights and never walks a plan. Default `"on"`. */
+  autoAdvance?: AutoAdvance | (() => AutoAdvance);
+  /**
+   * 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver (a read
+   * with no entry for an experiment keeps it there).
+   */
+  rampSteps?: Map<string, number>;
 }
 
-export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
+/** `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`). */
+export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
 
 export { disabledFrom } from "../../core/index.js";
 
@@ -125,7 +142,20 @@ export class ReleaseResolver {
   arms(experimentOrTag?: Experiment | string): ExperimentArm[] | null {
     const experiment = typeof experimentOrTag === "string" ? this.experimentFor(experimentOrTag) : (experimentOrTag ?? this.experiments()[0] ?? null);
     if (!experiment) return null;
-    return effectiveArms({ arms: experiment.arms, ramp: experiment.ramp, disabledArms: disabledArmsFor(this.disabled(), experiment.experimentId), nowMs: this.input.nowMs() });
+    const step = this.rampStep(experiment);
+    return effectiveArms({ arms: experiment.arms, ramp: experiment.ramp, disabledArms: disabledArmsFor(this.disabled(), experiment.experimentId), nowMs: this.input.nowMs(), weightBps: step.weightBps });
+  }
+
+  /**
+   * 4.2.0: the plan step this host serves for an experiment now (`heldRampStep`): the clock's walk, a hold-gated plan's
+   * step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once per slot,
+   * at its first place, so a clear or a re-hold changes the next run, never one in flight.
+   */
+  rampStep(experiment: Experiment): HeldRampStep {
+    const memory = this.input.rampSteps;
+    const step = heldRampStep({ experiment, nowMs: this.input.nowMs(), observation: this.input.holdObservation?.() ?? null, autoAdvance: (typeof this.input.autoAdvance === "function" ? this.input.autoAdvance() : this.input.autoAdvance) ?? "on", lastIndex: memory?.get(experiment.experimentId) ?? null });
+    if (memory && step.index !== null) memory.set(experiment.experimentId, step.index);
+    return step;
   }
 
   /** Whether this release holds a servable slot with this tag. Reads no disable and assigns nothing. */
@@ -152,6 +182,11 @@ export class ReleaseResolver {
     if (!slot || !present(slot)) return { ok: false, reason: "no_slot", tag };
     // S16: the experiment for this slot — its own salt and arms, so two slots split independently.
     const experiment = this.experimentFor(tag);
+    // 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+    // for this run (arm none, bucket null), so an experiment's freeze does not stop it; a slot disable still does
+    // (above). A variant pin this release does not hold serves the slot, as no match would.
+    const variant = resolveVariant(slot, tags);
+    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...cohort };
     if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
     if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
@@ -173,14 +208,14 @@ export class ReleaseResolver {
   }
 
   /** Render a resolved prompt. `fenced` can tighten declared trust; `text` avoids decoding a payload twice. */
-  render(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string}, values: Record<string, string | number | boolean | null | undefined> = {}, options: { fenced?: ReadonlySet<string>; text?: string } = {}): Rendered {
+  render(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string;variantId?: string}, values: Record<string, string | number | boolean | null | undefined> = {}, options: { fenced?: ReadonlySet<string>; text?: string } = {}): Rendered {
     const { slot, arm, bucket } = resolved;
     const generation = this.input.release.generation;
     if (resolved.audienceIds && !resolved.runMinute) throw new Error("audience_cohort_invalid");
     const cohort = {runMinute: resolved.runMinute ?? minuteOf(this.input.nowMs()), ...(resolved.audienceIds ? {audienceIds: resolved.audienceIds} : {})};
     const text = this.renderText({ tag: slot.tag, text: options.text ?? this.textOf(slot), variables: slot.variables, values, fenced: options.fenced });
     const facts: RunRefFacts = { agentId: this.input.agentId, target: this.input.target, runId: newRunId(), entries: [{ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, model: slot.model, arm, bucket, ...cohort }] };
-    return { text, model: slot.model, ...(slot.inference ? { inference: snapshotInference(slot.inference) } : {}), artifactId: slot.artifactId, versionId: slot.versionId, arm, generation, runRef: mintRunRef(facts, Buffer.from(this.input.runRefKey)), tag: slot.tag, ...cohort };
+    return { text, model: slot.model, ...(slot.inference ? { inference: snapshotInference(slot.inference) } : {}), artifactId: slot.artifactId, versionId: slot.versionId, arm, generation, runRef: mintRunRef(facts, Buffer.from(this.input.runRefKey)), tag: slot.tag, ...cohort, ...(resolved.variantId ? { variantId: resolved.variantId } : {}) };
   }
 
   /** Render prompt or workflow text with the slot declarations and configured delimiters. */

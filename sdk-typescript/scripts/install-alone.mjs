@@ -3,11 +3,12 @@
 // packed (`npm pack`, what `npm publish` would ship) and installed into a
 // fresh project, with nothing else present.
 //
-//   - `@airprompter/agent-sdk` alone: every subpath but the LangChain adapter
-//     imports, ESM and CommonJS, with no optional peer installed (the OpenAI,
-//     Anthropic and AI SDK adapters import nothing of their framework at run
-//     time); the LangChain adapter names the peer it is missing, and imports
-//     once that peer is there.
+//   - `@airprompter/agent-sdk` alone: every subpath but the LangChain and
+//     LangGraph adapters imports, ESM and CommonJS, with no optional peer
+//     installed (the OpenAI, Anthropic and AI SDK adapters import nothing of
+//     their framework at run time, and OpenAI Agents only at its first model
+//     call); each of those two names the peer it is
+//     missing, and imports once its peers are there.
 //   - each satellite beside it: exactly one copy of the SDK resolves, and the
 //     satellite's own import works, ESM and CommonJS.
 //   - a TypeScript `.cts` file under `module: Node16` type-checks against
@@ -37,17 +38,25 @@ const SDK_SUBPATHS = {
   "@airprompter/agent-sdk/runtime": ["ReleaseResolver", "observeCall"],
   "@airprompter/agent-sdk/telemetry": ["SpoolWriter", "DirectorySink", "SpoolUploader"],
   "@airprompter/agent-sdk/testing": ["FakeControlPlane", "MemoryFs"],
-  // The contract and the direct-client and AI SDK adapters: no peer is needed to import them.
+  // The contract and the direct-client, AI SDK and Mastra adapters: no peer is needed to import them.
   "@airprompter/agent-sdk/frameworks/contract": ["chooseModel", "settingsFor", "measureCall", "instrumentClient"],
   "@airprompter/agent-sdk/frameworks/openai": ["instrument", "applyPlacement"],
   "@airprompter/agent-sdk/frameworks/anthropic": ["instrument", "applyPlacement"],
   "@airprompter/agent-sdk/frameworks/ai-sdk": ["airprompterMiddleware"],
+  "@airprompter/agent-sdk/frameworks/mastra": ["airprompterProcessor"],
+  // OpenAI Agents loads `@openai/agents` at its first model call, never at import.
+  "@airprompter/agent-sdk/frameworks/openai-agents": ["governAgent", "heldStream"],
   // No peers: the Steps core uses Node built-ins only, so it imports with the SDK alone.
   "@airprompter/agent-sdk/frameworks/steps": ["createAutomationClient", "usageFrom"],
 };
 // Pinned to what the workspace tests against, so a framework's new release cannot fail this with no commit behind it.
 const WORKSPACE_DEV_DEPENDENCIES = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).devDependencies;
-const ADAPTER = { spec: "@airprompter/agent-sdk/frameworks/langchain", names: ["airprompter"], peers: ["langchain", "@langchain/core", "zod"].map((peer) => `${peer}@${WORKSPACE_DEV_DEPENDENCIES[peer]}`) };
+const pinned = (peers) => peers.map((peer) => `${peer}@${WORKSPACE_DEV_DEPENDENCIES[peer]}`);
+const ADAPTERS = [
+  { spec: "@airprompter/agent-sdk/frameworks/langchain", names: ["airprompter"], missing: /Cannot find (package|module) 'langchain/, peers: pinned(["langchain", "@langchain/core", "zod"]) },
+  // `langchain` is loaded only when a model is built (`initChatModel`), so `@langchain/core` alone imports it.
+  { spec: "@airprompter/agent-sdk/frameworks/langgraph", names: ["airprompterChatModel"], missing: /Cannot find (package|module) '@langchain\/core/, peers: pinned(["@langchain/core"]) },
+];
 const SATELLITES = {
   "agent-otel": { spec: "@airprompter/agent-otel/exporter", names: ["otlpUploadSink", "spoolRowsToOtlp"] },
   "datastore-s3": { spec: "@airprompter/datastore-s3", names: ["s3KvStore"] },
@@ -103,16 +112,21 @@ try {
   Object.entries(SDK_SUBPATHS).forEach(([spec, names], index) => imports(alone, `subpath-${index}`, spec, names));
   console.log(`install-alone: @airprompter/agent-sdk alone: ${Object.keys(SDK_SUBPATHS).length} subpaths import clean, ESM and CJS, with no optional peer present`);
 
-  // The adapter's peer is optional: absent, the adapter says so; present, it loads.
-  writeFileSync(join(alone, "adapter.mjs"), esmCheck(ADAPTER.spec, ADAPTER.names));
-  writeFileSync(join(alone, "adapter.cjs"), cjsCheck(ADAPTER.spec, ADAPTER.names));
-  for (const file of ["adapter.mjs", "adapter.cjs"]) {
-    const absent = spawnSync("node", [file], { cwd: alone, encoding: "utf8" });
-    if (absent.status === 0 || !/(Cannot find (package|module) 'langchain)/.test(absent.stderr)) throw new Error(`${file}: with langchain absent the adapter must name it; got status ${absent.status}: ${absent.stderr}`);
+  // An adapter's peers are optional: absent, the adapter names one; present, it loads.
+  ADAPTERS.forEach((adapter, index) => {
+    const label = `adapter-${index}`;
+    writeFileSync(join(alone, `${label}.mjs`), esmCheck(adapter.spec, adapter.names));
+    writeFileSync(join(alone, `${label}.cjs`), cjsCheck(adapter.spec, adapter.names));
+    for (const file of [`${label}.mjs`, `${label}.cjs`]) {
+      const absent = spawnSync("node", [file], { cwd: alone, encoding: "utf8" });
+      if (absent.status === 0 || !adapter.missing.test(absent.stderr)) throw new Error(`${file}: with its peer absent ${adapter.spec} must name it; got status ${absent.status}: ${absent.stderr}`);
+    }
+  });
+  for (const adapter of ADAPTERS) {
+    run(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-save", ...adapter.peers], alone);
+    imports(alone, `adapter-${ADAPTERS.indexOf(adapter)}`, adapter.spec, adapter.names);
+    console.log(`install-alone: ${adapter.spec} names its missing peer, and imports with ${adapter.peers.join(", ")} present`);
   }
-  run(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-save", ...ADAPTER.peers], alone);
-  imports(alone, "adapter", ADAPTER.spec, ADAPTER.names);
-  console.log(`install-alone: ${ADAPTER.spec} names its missing peer, and imports with ${ADAPTER.peers.join(", ")} present`);
 
   for (const [name, { spec, names }] of Object.entries(SATELLITES)) {
     const beside = project(name);

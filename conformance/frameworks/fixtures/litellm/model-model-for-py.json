@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "1.111.0",
   "kind": "model",
-  "note": "modelFor maps the release's id onto the id the application sends (a gateway alias): the alias goes on the wire, the release's id on the row.",
+  "note": "instrument(litellm): modelFor maps the release's id onto the id the application sends (openai/gateway-gpt-5, a gateway alias on LiteLLM's openai provider): the alias goes on the wire (LiteLLM sends it without its provider prefix), the release's id on the row.",
   "release": {
     "slots": [
       {
@@ -60,7 +60,7 @@
         "system": [
           "You answer support tickets for Acme."
         ],
-        "model": "openai/gateway-gpt-5"
+        "model": "gateway-gpt-5"
       }
     ],
     "rows": [

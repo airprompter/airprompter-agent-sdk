@@ -6,16 +6,19 @@ Example::
     iso_ms(1_789_221_790_123)             # "2026-09-12T14:03:10.123Z"
     b64url_encode(bytes([0, 255]))        # "AP8" — no padding, URL-safe
     random_id("i-")                       # "i-YwN9yAmSX4YlvxN4": an instance id
+    parse_json('{"weightBps": 5000.0}')   # {"weightBps": 5000}: a zero fraction is the integer, as JavaScript reads it
 """
 
 from __future__ import annotations
 
 import base64
 import datetime as dt
+import json
+import math
 import os
 import re
 import time
-from typing import Optional, Union
+from typing import Any, Mapping, Optional, Union
 
 Number = Union[int, float]
 
@@ -29,6 +32,66 @@ def b64url_encode(data: bytes) -> str:
 def b64url_decode(text: str) -> bytes:
     padded = text + "=" * (-len(text) % 4)
     return base64.urlsafe_b64decode(padded)
+
+
+_MAX_SAFE_INTEGER = 2**53 - 1
+
+
+def _js_double(value: float) -> Number:
+    return int(value) if value.is_integer() else value
+
+
+def _js_int(value: int) -> Number:
+    """An integer as a JavaScript number holds it: exact up to 2**53 - 1, else the nearest double (Infinity past them all)."""
+    if -_MAX_SAFE_INTEGER <= value <= _MAX_SAFE_INTEGER:
+        return value
+    try:
+        return _js_double(float(value))
+    except OverflowError:
+        return float("inf") if value > 0 else float("-inf")
+
+
+def js_number(text: str) -> Number:
+    """A JSON number with a fraction or an exponent, as JavaScript reads it: one with no fractional part (``5.0``,
+    ``1e3``) is that integer. JavaScript has one number type and JSON Schema 2020-12 calls ``5.0`` an integer, so every
+    protocol reader does: ``5.0`` is ``5`` and ``1.0`` equals ``1`` (AIR-2611, ``protocol/README.md`` › Numbers)."""
+    return _js_double(float(text))
+
+
+def _js_integer_literal(text: str) -> Number:
+    # Past 2**53 JavaScript rounds an integer literal to a double; float() rounds the same way, and to inf past 1e308.
+    return _js_int(int(text)) if len(text) <= 16 else _js_double(float(text))
+
+
+def _refuse_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON")
+
+
+def parse_json(text: Union[str, bytes]) -> Any:
+    """JSON text as the TypeScript SDK's ``JSON.parse`` reads it: numbers as JavaScript holds them (``js_number``; an
+    integer past 2**53 is the nearest double), and ``NaN``, ``Infinity`` and ``-Infinity`` refused, since they are not
+    JSON. Every document from the wire, a bundle or a model goes through this, so Python never refuses what TypeScript
+    accepts, accepts what it refuses, or tells apart two numbers it reads as one. Raises ``ValueError``."""
+    return json.loads(text, parse_float=js_number, parse_int=_js_integer_literal, parse_constant=_refuse_constant)
+
+
+def js_numbers(value: Any) -> Any:
+    """An already parsed value as ``parse_json`` would have read it: each number as JavaScript holds it (5.0 is 5),
+    recursively through mappings and lists. Returns the value itself when nothing changes, so it is cheap on the SDK's
+    own documents; a changed mapping comes back as a dict."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        return _js_double(value) if math.isfinite(value) else value
+    if isinstance(value, int):
+        return _js_int(value)
+    if isinstance(value, Mapping):
+        changed = {key: js_numbers(item) for key, item in value.items()}
+        return value if all(changed[key] is value[key] for key in changed) else changed
+    if isinstance(value, (list, tuple)):
+        items = [js_numbers(item) for item in value]
+        return value if all(new is old for new, old in zip(items, value)) else (items if isinstance(value, list) else tuple(items))
+    return value
 
 
 def now_ms() -> int:

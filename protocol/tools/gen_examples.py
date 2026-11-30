@@ -32,7 +32,7 @@ def digest_input(slots):
     for s in sorted(slots, key=lambda s: s["tag"]):
         p = {k: s[k] for k in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model")}
         # default and source are digest-bound when present.
-        p["variables"] = [{"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {})} for v in s["variables"]]
+        p["variables"] = [{"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {}), **({"type": v["type"]} if v.get("type") is not None else {}), **({"choices": v["choices"]} if v.get("choices") is not None else {})} for v in s["variables"]]
         if "steps" in s:
             p["steps"] = [{**{k: st[k] for k in ("stepId", "ordinal", "promptArtifactId", "promptVersionId", "contentHash", "byteLength")}, **({"inference": inference_input(st["inference"])} if st.get("inference") is not None else {})} for st in s["steps"]]
         if s.get("inference") is not None:
@@ -180,6 +180,9 @@ manifest_payload = {
         {"kind": "disable", "scope": "arm", "experimentId": "exp_6a0d4e2c", "arm": "candidate", "issuedAt": "2026-09-12T10:30:00Z", "reason": "p95 latency doubled on the reply candidate"},
     ],
 }
+# 4.4.0: one variant rule on the reply slot, for the refused variant examples.
+variant_rule = {"variantId": "enterprise", "when": {"key": "plan", "in": ["enterprise", "business"]}, "pin": reply_other}
+
 manifest = {
     "payload": manifest_payload,
     "signatures": [{"keyId": key_platform, "alg": "ES256", "sig": placeholder_sig}],
@@ -311,6 +314,9 @@ refused = {
     "manifest.variable-default-on-required.json": {"schema": "manifest", "reason": "a default belongs to an optional variable ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "default": "there"}]}]}}},
     "manifest.variable-default-on-end-user.json": {"schema": "manifest", "reason": "an end-user variable never carries a default ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[0], "variables": [{"name": "ticket_body", "required": False, "trust": "end_user", "default": "no ticket"}]}]}}},
     "manifest.variable-source-unknown.json": {"schema": "manifest", "reason": "a variable's source is caller or runtime ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "source": "seal"}]}]}}},
+    # 4.5.0: a type is one of nine words; choices are distinct, non-empty strings.
+    "manifest.variable-type-unknown.json": {"schema": "manifest", "reason": "a variable's type is one of the nine in variable-values.md ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "type": "file"}]}]}}},
+    "manifest.variable-choices-repeated.json": {"schema": "manifest", "reason": "a variable's choices are distinct ", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**slots[1], "variables": [{"name": "customer_name", "required": True, "trust": "operator", "choices": ["warm", "warm"]}]}]}}},
     "manifest.slot-disable-without-tag.json": {"schema": "manifest", "reason": "a slot-scoped disable names the slot", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "slot", "issuedAt": "2026-09-12T10:00:00Z"}]}}},
     "manifest.arm-disable-without-arm.json": {"schema": "manifest", "reason": "an arm-scoped disable names the arm (S9)", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "arm", "issuedAt": "2026-09-12T10:00:00Z"}]}}},
     "manifest.arm-disable-without-experiment.json": {"schema": "manifest", "reason": "an arm-scoped disable names its experiment: arm names repeat across experiments", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "arm", "arm": "candidate", "issuedAt": "2026-09-12T10:00:00Z"}]}}},
@@ -319,6 +325,11 @@ refused = {
     # One wire: another major is refused, and the older shapes are unknown members.
     "manifest.protocol2.json": {"schema": "manifest", "reason": "protocol major 2 is not this wire: only 4.x is", "document": {**manifest, "payload": {**manifest_payload, "protocol": "2.0.0"}}},
     "manifest.audience-empty-conditions.json": {"schema": "manifest", "reason": "an empty condition list cannot mean fleet-wide", "document": {**manifest, "payload": {**manifest_payload, "observations": [{**manifest_payload["observations"][0], "selector": {"mode": "when", "when": {"all": []}}}]}}},
+    # 4.4.0: variant rules. A rule on the reply slot serves `reply_other` to enterprise plans.
+    "manifest.variants-without-capability.json": {"schema": "manifest", "reason": "a manifest whose slot carries variants lists variant_rules in requiredCapabilities (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**s, "variants": [variant_rule]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.variant-id-default.json": {"schema": "manifest", "reason": "default names the slot's own pin and is never a variantId (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "variantId": "default"}]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.variant-pin-with-variants.json": {"schema": "manifest", "reason": "a variant's pin carries no variants of its own (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "pin": {**reply_other, "variants": [variant_rule]}}]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.override-with-variants.json": {"schema": "manifest", "reason": "an arm override carries no variants (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "experiments": [manifest_payload["experiments"][0], {**manifest_payload["experiments"][1], "arms": [manifest_payload["experiments"][1]["arms"][0], {**manifest_payload["experiments"][1]["arms"][1], "overrides": [{**reply_other, "variants": [variant_rule]}]}]}]}}},
     "manifest.slot-requires-empty.json": {"schema": "manifest", "reason": "a slot of another kind names at least one capability it requires", "document": {**manifest, "payload": {**manifest_payload, "slots": [{"tag": "support.triage", "kind": "rubric", "requires": []}]}}},
     "key-set.wrong-curve.json": {"schema": "key-set", "reason": "only P-256 keys in this protocol major", "document": {**key_set, "signed": {**key_set["signed"], "keys": {key_root: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": {**jwk, "crv": "P-384"}}}}}},
     "key-set.non-thumbprint-key-id.json": {"schema": "key-set", "reason": "key ids are thumbprints, lowercase hex", "document": {**key_set, "signed": {**key_set["signed"], "keys": {**key_set["signed"]["keys"], "root-2026-09-prod": key_set["signed"]["keys"][key_root]}}}},
@@ -328,6 +339,7 @@ refused = {
     "heartbeat.request.with-prompt-text.json": {"schema": "heartbeat-request", "reason": "content-free by schema: no free-form members", "document": {**heartbeat_request, "lastPrompt": "You are..."}},
     "heartbeat.request.hostname-instance.json": {"schema": "heartbeat-request", "reason": "instanceId is random and opaque, never a hostname", "document": {**heartbeat_request, "instanceId": "web-01.acme.internal"}},
     "heartbeat.request.audience-values.json": {"schema": "heartbeat-request", "reason": "registration never carries observed tag values", "document": {**heartbeat_request, "registration": {**heartbeat_request["registration"], "tagValues": {"region": "eu-west-1"}}}},
+    "heartbeat.request.root-refusal-release-code.json": {"schema": "heartbeat-request", "reason": "rootRefusal names a root-document refusal (R1-R5), never a release's (4.3.0)", "document": {**heartbeat_request, "rootRefusal": {"reason": "signature_invalid", "at": "2026-09-12T10:02:00.000Z"}}},
     "heartbeat.request.policy-source-unknown.json": {"schema": "heartbeat-request", "reason": "the apply policy's source is a closed set (S4)", "document": {**heartbeat_request, "applyPolicy": {"effective": "auto", "source": "cloud"}}},
     "heartbeat.response.grant-too-large.json": {"schema": "heartbeat-response", "reason": "a grant never allows objects above 1 MiB", "document": {**heartbeat_response, "uploadGrant": {**heartbeat_response["uploadGrant"], "maxObjectBytes": 10485760}}},
     "heartbeat.response.http-grant.json": {"schema": "heartbeat-response", "reason": "grants are https only", "document": {**heartbeat_response, "uploadGrant": {**heartbeat_response["uploadGrant"], "url": "http://telemetry-ingest.example/"}}},
@@ -410,6 +422,8 @@ REFUSED_AT = {
     "manifest.variable-default-on-required.json": ("/payload/slots/0", "schema_invalid"),
     "manifest.variable-default-on-end-user.json": ("/payload/slots/0", "schema_invalid"),
     "manifest.variable-source-unknown.json": ("/payload/slots/0", "schema_invalid"),
+    "manifest.variable-type-unknown.json": ("/payload/slots/0", "schema_invalid"),
+    "manifest.variable-choices-repeated.json": ("/payload/slots/0", "schema_invalid"),
     "manifest.slot-disable-without-tag.json": ("/payload/directives/0", "schema_invalid"),
     "manifest.arm-disable-without-arm.json": ("/payload/directives/0", "schema_invalid"),
     "manifest.arm-disable-without-experiment.json": {"schema": "manifest", "reason": "an arm-scoped disable names its experiment: arm names repeat across experiments", "document": {**manifest, "payload": {**manifest_payload, "directives": [{"kind": "disable", "scope": "arm", "arm": "candidate", "issuedAt": "2026-09-12T10:00:00Z"}]}}},
@@ -419,6 +433,10 @@ REFUSED_AT = {
     "manifest.protocol2.json": ("/payload/protocol", "protocol_unsupported"),
     "manifest.audience-empty-conditions.json": ("/payload/observations/0/selector", "protocol_unsupported"),
     "manifest.slot-requires-empty.json": ("/payload/slots/0/requires", "schema_invalid"),
+    "manifest.variants-without-capability.json": ("/payload", "schema_invalid"),
+    "manifest.variant-id-default.json": ("/payload/slots/1", "protocol_unsupported"),
+    "manifest.variant-pin-with-variants.json": ("/payload/slots/1", "protocol_unsupported"),
+    "manifest.override-with-variants.json": ("/payload/experiments/1/arms/1/overrides/0", "protocol_unsupported"),
     "key-set.wrong-curve.json": ("/signed/keys", "schema_invalid"),
     "key-set.non-thumbprint-key-id.json": ("/signed/keys", "schema_invalid"),
     "key-set.missing-targets-role.json": ("/signed/roles", "schema_invalid"),
@@ -428,6 +446,7 @@ REFUSED_AT = {
     "heartbeat.request.hostname-instance.json": ("/instanceId", "schema_invalid"),
     "heartbeat.request.audience-values.json": ("/registration", "schema_invalid"),
     "heartbeat.request.policy-source-unknown.json": ("/applyPolicy/source", "schema_invalid"),
+    "heartbeat.request.root-refusal-release-code.json": ("/rootRefusal/reason", "schema_invalid"),
     "heartbeat.response.grant-too-large.json": ("/uploadGrant/maxObjectBytes", "schema_invalid"),
     "heartbeat.response.http-grant.json": ("/uploadGrant/url", "schema_invalid"),
     "edge-pointer.generation-zero.json": ("/generation", "schema_invalid"),

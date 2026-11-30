@@ -1,19 +1,23 @@
 # AirPrompter Agent SDK
 
-Client-side software for **AirPrompter Team Agents**: the SDKs, CLI, telemetry
-daemon and wire protocol that let an application owned by you (or by a company you
-work with) run prompts and workflows that were approved in AirPrompter —
-behind your own firewall, on your own model keys, with a local copy that
-survives restarts and works offline.
+**Progressive delivery for agents.** Add AirPrompter to the agent you already
+built, in the framework you already use, and it runs the prompt, model and
+settings your team approved in AirPrompter, keeps each run on one version
+while a new one ramps up, and reports tokens, latency, errors and feedback per
+run. This repository is the client side of **AirPrompter Team Agents**: the
+SDKs, framework adapters, CLI, telemetry daemon and wire protocol that let an
+application owned by you (or by a company you work with) run approved prompts
+and workflows behind your own firewall, on your own model keys, with a local
+copy that survives restarts and works offline.
 
-AirPrompter is the control plane: it holds approved versions, seals them
-into signed releases, and decides what a target *may* run. Your runtime is
-the data plane: it pulls, verifies, stores encrypted, decides *when* a
-release goes live, calls the model, and reports content-free measurements.
+AirPrompter holds approved versions, seals them into signed releases, and
+decides what a target *may* run. Your runtime pulls, verifies, stores
+encrypted, decides *when* a release goes live, calls the model, and reports
+content-free measurements.
 Nothing in AirPrompter can open a connection to you, read your end-user
 content, or make bytes live on a locked runtime.
 
-> Status: **protocol 4.0.0** (`protocol/v4.0.0`) and **SDK 1.0.0-rc.5**<!-- release-candidate -->, a release candidate for 1.0.0<!-- /release-candidate -->.
+> Status: **protocol 4.2.0** (`protocol/v4.2.0`) and **SDK 1.0.0-rc.5**<!-- release-candidate -->, a release candidate for 1.0.0<!-- /release-candidate -->.
 > One SDK release publishes five lockstep npm packages and five lockstep
 > PyPI distributions through the repository release workflow.
 

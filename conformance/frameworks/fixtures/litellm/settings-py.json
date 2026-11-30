@@ -3,7 +3,7 @@
   "language": "py",
   "frameworkVersion": "1.111.0",
   "kind": "settings",
-  "note": "The release's sealed inference reaches the call in the provider's own key names, exactly, over the caller's own temperature.",
+  "note": "instrument(litellm): the release's sealed inference reaches the call in the provider's own key names, exactly, over the caller's own temperature. On gpt-4.1: LiteLLM refuses top_p and stop for gpt-5 as unsupported by the model.",
   "release": {
     "slots": [
       {
@@ -25,7 +25,10 @@
   "agent": {
     "clients": [
       {
-        "slot": "support.reply"
+        "slot": "support.reply",
+        "modelFor": {
+          "gpt-4.1": "gpt-4.1"
+        }
       }
     ],
     "steps": [

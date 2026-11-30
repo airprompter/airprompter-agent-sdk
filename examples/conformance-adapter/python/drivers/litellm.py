@@ -1,166 +1,141 @@
-"""The LiteLLM driver (Python): the real ``litellm.completion`` with its own ``mock_response`` (a full OpenAI-shaped
-response per recorded turn, so the usage is the fixture's), and the AirPrompter callback in ``litellm.callbacks``, as
-the adapter's docs say to write it:
+"""The LiteLLM driver (Python): the real ``litellm`` 1.111 over its real OpenAI path, its provider client (``client=``,
+LiteLLM's own option) on a recorded ``httpx.MockTransport``, so what the fixture reads is what the provider was sent.
+Two programs, as the adapter's docs say to write them:
 
-- inside ``ap.run``: place the slot, put the release's model and settings on the call (``litellm_params``) and its
-  text first in the messages, and measure the call where it is made (``measure_call``);
-- a sync ``stream=True`` call inside ``ap.run`` marked with ``litellm_metadata((run, slot))``: LiteLLM logs it after the
-  stream ends, on a worker thread without the caller's context; the callback finds the run by its reference;
-- with no run: ``litellm_metadata(rendered)`` on a prompt rendered outside any run, a one-call row.
-
-LiteLLM has no client object, so ``modelFor`` is the application's: the id it sends the release's model under, or
-``None`` to decline the slot (``run.decline``). The calls the fixture reads are the keyword arguments each
-``litellm.completion`` received. ``measure_call`` comes from ``frameworks.contract``: LiteLLM's own subpath has no
-measuring helper yet (AIR-2545, ``instrument(litellm)``).
+- by default, ``instrument(litellm, ap, slot=, model_for=, now=)``, running the fixture's program (``program.py``):
+  ``completion`` calls, plain or streamed, with the application's own tool loop, and a bare ``litellm`` baseline when
+  the fixture asks for one. ``agent.async: true`` runs the same program on ``acompletion`` inside ``async with ap.run``.
+- ``agent.callback: true``: the callback in ``litellm.callbacks``, for a stream marked with ``litellm_metadata``:
+  ``(run, slot)`` inside ``ap.run`` with ``litellm_params(placed)`` and the approved text first (LiteLLM logs it after
+  the stream ends, on a worker thread without the caller's context), or a prompt rendered outside any run (a one-call
+  row). Every step streams.
 
 Example::
 
-    result = drive_run(ap=ap, fixture=fixture, clock=clock)
+    result = drive_run(ap=ap, fixture=fixture, clock=clock)   # {"calls": [...], "runRefs": [...]}
 """
 from __future__ import annotations
 
-import json
+import asyncio
 import os
 import threading
-from typing import Any
+from typing import Any, Callable
 
 # The bundled model map, never a fetch: it decides which settings LiteLLM accepts per model, so it is pinned with LiteLLM.
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 import litellm  # noqa: E402
+import openai  # noqa: E402
 
-from airprompter_agent.frameworks.contract import measure_call  # noqa: E402  AIR-2545 moves this onto the litellm subpath
-from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, litellm_metadata, litellm_params  # noqa: E402
-from drivers.program import run_input  # noqa: E402
+from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, instrument, litellm_metadata, litellm_params  # noqa: E402
+from drivers.program import model_for_of, run_input, run_program, seen_with_baseline  # noqa: E402
+from drivers.recorded import httpx, openai_chat  # noqa: E402
 
 #: How long the logger may take after a stream ends; past it the case fails rather than reading a missing record as none.
 LOGGER_WAIT_S = 20
-
-SETTINGS = ("temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "reasoning_effort")
+MAX_TURNS_PER_STEP = 12
 
 
 def _tool(name: str) -> dict:
     return {"type": "function", "function": {"name": name, "description": f"the {name} tool", "parameters": {"type": "object", "properties": {}}}}
 
 
-def _response(turn: dict, n: int, model: str) -> dict:
-    usage = turn.get("usage") or {}
-    tool_calls = [{"id": f"call_{n}_{i}", "type": "function", "function": {"name": name, "arguments": "{}"}} for i, name in enumerate(turn.get("toolCalls") or [])]
-    message: dict = {"role": "assistant", "content": turn.get("content") or ""}
-    if tool_calls:
-        message["tool_calls"] = tool_calls
-    inp, out, cached = usage.get("input", 3), usage.get("output", 2), usage.get("cachedInput", 0)
-    return {"id": f"chatcmpl-{n}", "object": "chat.completion", "created": 1, "model": model, "choices": [{"index": 0, "finish_reason": turn.get("finish") or ("tool_calls" if tool_calls else "stop"), "message": message}],
-            "usage": {"prompt_tokens": inp, "completion_tokens": out, "total_tokens": inp + out, "prompt_tokens_details": {"cached_tokens": cached}}}
+def _request(step: dict, history: list) -> dict:
+    if not history:
+        if step.get("system") is not None:
+            history.append({"role": "system", "content": step["system"]})
+        history.append({"role": "user", "content": step.get("user", "hi")})
+    request = {"model": step["model"], "messages": list(history), **({"tools": [_tool(n) for n in step["tools"]]} if step.get("tools") else {}), **(step.get("params") or {})}
+    if step.get("stream"):
+        request["stream"] = True  # no ``stream_options``: LiteLLM asks the provider for a stream's usage itself
+    return request
 
 
-class _Seen:
-    def __init__(self, turns: list, clock: Any):
-        self.turns, self.clock, self.calls = turns, clock, []
-
-    def completion(self, **kwargs: Any) -> Any:
-        """One ``litellm.completion``, its next recorded turn as the mock response; the arguments are kept as the provider would see them."""
-        sent = {k: v for k, v in kwargs.items() if k != "metadata"}
-        self.calls.append({"raw": json.dumps(sent, sort_keys=True), "request": json.dumps(sent, sort_keys=True), "model": sent.get("model"), "system": [m["content"] for m in sent.get("messages", []) if m.get("role") in ("system", "developer")], "settings": {k: sent[k] for k in SETTINGS if k in sent}, "stream": sent.get("stream") is True})
-        turn = self.turns[min(len(self.calls) - 1, len(self.turns) - 1)]
-        if self.clock is not None:
-            self.clock.ms += turn.get("latencyMs", 100)
-        if kwargs.get("stream"):
-            # LiteLLM 1.111 logs a mocked stream only from a text mock (a full response mocked as a stream is never
-            # logged), so a streamed turn is its text, and the usage is LiteLLM's own count of it.
-            return litellm.completion(**kwargs, mock_response=turn.get("content") or "")
-        return litellm.completion(**kwargs, mock_response=_response(turn, len(self.calls), kwargs.get("model") or "none"))
-
-    def seen(self) -> list:
-        return [{k: c[k] for k in ("model", "system", "settings", "stream")} for c in self.calls]
+def _fold(chunk: Any, state: dict) -> None:
+    delta = chunk.choices[0].delta if chunk.choices else None
+    if delta is None:
+        return
+    state["content"] += delta.content or ""
+    for call in delta.tool_calls or []:
+        state["calls"][call.index] = {"id": call.id, "type": "function", "function": {"name": call.function.name, "arguments": call.function.arguments or "{}"}}
 
 
-def _turns(seen: _Seen, step: dict, history: list, call: Any) -> None:
-    """The application's tool loop for one step: ``call(messages, extra)`` makes one completion."""
-    for _ in range(12):
-        response = call(list(history), {"tools": [_tool(n) for n in step["tools"]]} if step.get("tools") else {})
-        message = response.choices[0].message
-        tool_calls = getattr(message, "tool_calls", None) or []
-        if not tool_calls:
-            return
-        history.append({"role": "assistant", "content": message.content or "", "tool_calls": [{"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}} for c in tool_calls]})
-        history.extend({"role": "tool", "tool_call_id": c.id, "content": "found it"} for c in tool_calls)
+def _answered(out: Any, step: dict, state: dict, history: list) -> list:
+    """The application's tool loop: the tools the model asked for, run, with their results in the history."""
+    if not step.get("stream"):
+        message = out.choices[0].message
+        state["content"] = message.content or ""
+        state["calls"] = {i: {"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}} for i, c in enumerate(message.tool_calls or [])}
+    tool_calls = [state["calls"][i] for i in sorted(state["calls"])]
+    if not tool_calls:
+        return []
+    history.append({"role": "assistant", "content": state["content"], "tool_calls": tool_calls})
+    history.extend({"role": "tool", "tool_call_id": call["id"], "content": "found it"} for call in tool_calls)
+    return [call["function"]["name"] for call in tool_calls]
 
 
-def _program(ap: Any, fixture: dict, seen: _Seen, *, bare: bool, logged: threading.Semaphore) -> list:
-    agent, refs = fixture["agent"], []
-    mapping = agent["clients"][0].get("modelFor")
+def _turn(llm: Any, client: Any, step: dict, history: list) -> list:
+    state: dict = {"content": "", "calls": {}}
+    out = llm.completion(**_request(step, history), client=client)
+    if step.get("stream"):
+        for chunk in out:
+            _fold(chunk, state)
+    return _answered(out, step, state, history)
 
-    def step_in(run: Any, step: dict) -> None:
-        slot = agent["clients"][step.get("client", 0)]["slot"]
-        placed = run.place(slot) if run is not None and not bare else None
-        approved = placed is not None and placed.kind == "approved"
-        params = litellm_params(placed) if approved else {}
-        if approved and mapping is not None:
-            wire = mapping.get(placed.model)
-            if wire is None:
-                run.decline(slot, "model_unresolved")
-                approved, params = False, {}
-            else:
-                params = {**params, "model": wire}
-        if approved and step.get("sendModel") == "caller":
-            params = {k: v for k, v in params.items() if k != "model"}  # the call site dropped the release's model
-        system = placed.instructions if approved else step.get("system")
-        history = ([{"role": "system", "content": system}] if system is not None else []) + [{"role": "user", "content": step.get("user", "hi")}]
-        caller = {"model": step["model"], **(step.get("params") or {})}
 
-        def call(messages: list, extra: dict) -> Any:
-            kwargs = {**caller, **params, "messages": messages, **extra}
-            if step.get("stream"):
-                kwargs["stream"] = True
-                if approved:
-                    kwargs["metadata"] = litellm_metadata((run, slot))
-                for _ in seen.completion(**kwargs):
-                    pass
-                if approved and not logged.acquire(timeout=LOGGER_WAIT_S):  # the logger runs after the stream, on its own thread
-                    raise TimeoutError(f"LiteLLM's logger did not fire within {LOGGER_WAIT_S} s of the stream's end")
-                return _Final()
-            if approved:
-                return measure_call(run, slot, lambda: seen.completion(**kwargs), model=placed.model, now=seen.clock)
-            return seen.completion(**kwargs)
+async def _aturn(llm: Any, client: Any, step: dict, history: list) -> list:
+    state: dict = {"content": "", "calls": {}}
+    out = await llm.acompletion(**_request(step, history), client=client)
+    if step.get("stream"):
+        async for chunk in out:
+            _fold(chunk, state)
+    return _answered(out, step, state, history)
 
-        _turns(seen, step, history, call)
-        if run is not None:
-            refs.append(run.run_ref)
 
-    if bare or (agent.get("scope") or "run") == "none":
+async def _run_async(ap: Any, fixture: dict, turn: Callable[..., Any], *, scope: Any = None) -> list:
+    """``run_program`` on ``acompletion``: the same steps, inside ``async with ap.run`` (or with no run)."""
+    refs: list = []
+    agent = fixture["agent"]
+
+    async def body(run: Any) -> None:
         for step in agent["steps"]:
-            if bare or not step.get("stream"):
-                step_in(None, step)
-                continue
-            # No run: a prompt rendered outside any run, marked on the call; the callback writes its one-call row.
-            slot = agent["clients"][step.get("client", 0)]["slot"]
-            rendered = ap.prompt(slot).render({})
-            kwargs = {"model": rendered.model, "messages": [{"role": "system", "content": rendered.text}, {"role": "user", "content": step.get("user", "hi")}], "stream": True, "metadata": litellm_metadata(rendered)}
-            for _ in seen.completion(**kwargs):
-                pass
-            if not logged.acquire(timeout=LOGGER_WAIT_S):
-                raise TimeoutError(f"LiteLLM's logger did not fire within {LOGGER_WAIT_S} s of the stream's end")
+            history: list = []
+            for _ in range(MAX_TURNS_PER_STEP):
+                if not await turn(step, history):
+                    break
+            if run is not None:
+                refs.append(run.run_ref)
+
+    if (scope or agent.get("scope") or "run") == "run":
+        async with ap.run(run_input(fixture.get("input"))) as run:
+            await body(run)
     else:
-        with ap.run(run_input(fixture.get("input"))) as run:
-            for step in agent["steps"]:
-                step_in(run, step)
+        await body(None)
     return refs
 
 
-class _Final:
-    """A streamed call's end, for the tool loop: a stream step asks for no tools."""
+def _program(ap: Any, fixture: dict, llms: list, provider: Any, *, scope: Any = None) -> list:
+    agent = fixture["agent"]
+    if agent.get("async"):
+        client = openai.AsyncOpenAI(api_key="test-only", http_client=httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)), max_retries=0)
+        return asyncio.run(_run_async(ap, fixture, lambda step, history: _aturn(llms[step.get("client", 0)], client, step, history), scope=scope))
+    client = openai.OpenAI(api_key="test-only", http_client=provider.http_client(), max_retries=0)
+    return run_program(ap, fixture, lambda step, history, run: _turn(llms[step.get("client", 0)], client, step, history), scope=scope)
 
-    class _Choice:
-        class message:  # noqa: N801 — read as response.choices[0].message
-            content = ""
-            tool_calls = None
 
-    choices = [_Choice]
+def _drive_instrumented(ap: Any, fixture: dict, clock: Any) -> dict:
+    provider = openai_chat(fixture["recorded"]["turns"], clock=clock)
+    llms = [instrument(litellm, ap, slot=spec.get("slot"), model_for=model_for_of(spec.get("modelFor")), now=clock) for spec in fixture["agent"]["clients"]]
+    refs = _program(ap, fixture, llms, provider)
+    baseline = None
+    if fixture["agent"].get("baseline"):
+        baseline = openai_chat(fixture["recorded"]["turns"])
+        _program(ap, fixture, [litellm] * len(llms), baseline, scope="none")
+    return {"calls": seen_with_baseline(provider, baseline), "runRefs": refs}
 
 
 class _Callback(AirPrompterLiteLLMCallback):
-    """The callback, counting the logger's calls marked for AirPrompter (a measured call's own log must not stand in for a stream's)."""
+    """The callback, counting the logger's calls marked for AirPrompter, so the case waits for each stream's log."""
 
     logged: threading.Semaphore
 
@@ -188,13 +163,37 @@ def _callback(ap: Any) -> Any:
     return callback
 
 
-def drive_run(*, ap: Any, fixture: dict, clock: Any, **_: Any) -> dict:
+def _drive_callback(ap: Any, fixture: dict, clock: Any) -> dict:
     logged = _callback(ap).logged
-    seen = _Seen(fixture["recorded"]["turns"], clock)
-    refs = _program(ap, fixture, seen, bare=False, logged=logged)
-    calls = seen.seen()
-    if fixture["agent"].get("baseline"):
-        baseline = _Seen(fixture["recorded"]["turns"], None)
-        _program(ap, fixture, baseline, bare=True, logged=threading.Semaphore(0))
-        calls = [{**c, "untouched": i < len(baseline.calls) and baseline.calls[i]["raw"] == seen.calls[i]["raw"]} for i, c in enumerate(calls)]
-    return {"calls": calls, "runRefs": refs}
+    provider = openai_chat(fixture["recorded"]["turns"], clock=clock)
+    client = openai.OpenAI(api_key="test-only", http_client=provider.http_client(), max_retries=0)
+    agent, refs = fixture["agent"], []
+
+    def stream(kwargs: dict) -> None:
+        for _ in litellm.completion(**kwargs, client=client):
+            pass
+        if not logged.acquire(timeout=LOGGER_WAIT_S):  # the logger runs after the stream, on its own thread
+            raise TimeoutError(f"LiteLLM's logger did not fire within {LOGGER_WAIT_S} s of the stream's end")
+
+    for step in agent["steps"]:
+        assert step.get("stream"), "a callback fixture streams every step: the callback's case is a stream"
+    if (agent.get("scope") or "run") == "none":
+        for step in agent["steps"]:
+            # No run: a prompt rendered outside any run, marked on the call; the callback writes its one-call row.
+            rendered = ap.prompt(agent["clients"][step.get("client", 0)]["slot"]).render({})
+            stream({"model": rendered.model, "messages": [{"role": "system", "content": rendered.text}, {"role": "user", "content": step.get("user", "hi")}], "stream": True, "metadata": litellm_metadata(rendered)})
+        return {"calls": provider.seen(), "runRefs": refs}
+    with ap.run(run_input(fixture.get("input"))) as run:
+        for step in agent["steps"]:
+            slot = agent["clients"][step.get("client", 0)]["slot"]
+            placed = run.place(slot)
+            params = litellm_params(placed)
+            if step.get("sendModel") == "caller":
+                params = {k: v for k, v in params.items() if k != "model"}  # the call site dropped the release's model
+            stream({"model": step["model"], **params, "messages": [{"role": "system", "content": placed.instructions}, {"role": "user", "content": step.get("user", "hi")}], "stream": True, "metadata": litellm_metadata((run, slot))})
+            refs.append(run.run_ref)
+    return {"calls": provider.seen(), "runRefs": refs}
+
+
+def drive_run(*, ap: Any, fixture: dict, clock: Any, **_: Any) -> dict:
+    return _drive_callback(ap, fixture, clock) if fixture["agent"].get("callback") else _drive_instrumented(ap, fixture, clock)

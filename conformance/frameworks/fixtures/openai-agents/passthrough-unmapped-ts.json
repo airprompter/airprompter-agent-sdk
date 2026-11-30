@@ -1,7 +1,7 @@
 {
   "framework": "openai-agents",
   "language": "ts",
-  "frameworkVersion": "0.21.0",
+  "frameworkVersion": "0.22.0",
   "packages": {
     "openai": "7.65.0",
     "zod": "4.6.7"

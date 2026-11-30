@@ -81,16 +81,15 @@ this repository's version: `version-lockstep` fails while an example names
 another, and `--set` moves it with the packages. Between a version bump and
 its release, the pin names a version npm does not have yet, and `npm
 install` in the folder fails. Copy from the newest `sdk-typescript/v…` tag
-that has the example in that window. The examples start at `1.0.0-rc.5`: until it is on npm,
-`node examples/ci/run.mjs` from a clone is the way to run one.
+that has the example in that window, or run it from a clone with `node
+examples/ci/run.mjs <example>`. Every example here is in `1.0.0-rc.6`, on
+npm and PyPI, with the adapter it imports.
 
 An adapter merged after the newest release is in the pin but not yet on
 npm or PyPI: the pinned release installs, without the adapter the example
 imports. Until the next release ships it (`--published` skips that example
 with a warning saying so), run it from a clone with `node
-examples/ci/run.mjs <example>`. On `main` today that is LangGraph, Mastra,
-the OpenAI Agents SDK and the Python LangChain example, whose adapters came
-after `1.0.0-rc.5`.
+examples/ci/run.mjs <example>`. On `main` today no example waits for one.
 
 The examples ship no lockfile for the same reason: a lockfile cannot
 resolve a version before it is on npm. The framework packages are pinned

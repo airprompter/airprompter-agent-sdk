@@ -8,7 +8,7 @@ license = "BSD-3-Clause"
 requires-python = ">=3.10"
 dependencies = [
   "airprompter-agent[openai-agents]==1.0.0rc5",
-  "openai-agents==0.24.0",
+  "openai-agents==0.26.0",
 ]
 
 [build-system]

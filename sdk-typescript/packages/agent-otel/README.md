@@ -12,7 +12,7 @@ never to AirPrompter: no grant, no Agent key, no second sidecar. An
 ## Install
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.7 @airprompter/agent-otel@1.0.0-rc.7
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8 @airprompter/agent-otel@1.0.0-rc.8
 ```
 
 The SDK is a peer (exactly this version on a release candidate, this version or later within the major

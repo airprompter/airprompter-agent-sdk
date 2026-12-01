@@ -8,7 +8,7 @@ AI SDK and LangChain, and content-free telemetry.
 ## Install
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.7
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8
 ```
 
 <!-- release-candidate -->

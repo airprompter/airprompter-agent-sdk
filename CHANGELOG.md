@@ -10,6 +10,20 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+## 1.0.0-rc.8 — 2026-12-01 (protocol 4.6.0)
+
+The eighth release candidate. It ships one runtime fix: an offline host restarted after its root document expired serves the release it verified again, in both SDKs (AIR-2002, below). Protocol unchanged (4.6.0): no wire, schema, capability or store-format change, so rc.8 and rc.7 read and write the same `store.json`, and a rollback to rc.7 needs no step. Python moves in lockstep (`1.0.0rc8`).
+
+**The CLI's version moves with it (lockstep):** `cli/src` uses nothing changed here (it takes only `PROTOCOL_VERSION` from the SDK's entry module, not the start path the fix is in), so tagging `cli/v1.0.0-rc.8` is the release's call.
+
+**Zapier and n8n** still pin `1.0.0-rc.6` (the rc.7 entry below); they move in a later release.
+
+**Also on main since rc.7, outside the published packages:**
+- **No-stranding conformance** (AIR-2002): `protocol/vectors/no-stranding.json` (34 cases, four `open`), a repository-only `no-stranding` harness section with a `serveAfter` operation, unit tests in both SDKs, and a cross-version test that runs the published 1.0.0-rc.6 and pins that it still strands on the root-expiry restart. The protocol changelog carries the vector under Unreleased; `protocol/VERSION` stays 4.6.0.
+- **Fork compat tags** (AIR-2314): the release's `compat-tags` job tags the Python forks too (pins from `conformance/frameworks/pins.mjs py`), reads every fork back after `--apply`, and fails when a tag it owes is missing; until the owner adds `FORK_SYNC_TOKEN` it stays green with a `::warning` listing the tags still owed (`forks/README.md`).
+- The `sdk` entry's size budget moves from 330000 to 331000 bytes for the fix.
+- `sdk-typescript/README.md`: the format-3 note says again that an SDK or CLI of 1.0.0-rc.6 or older refuses such a store (the rc.7 version bump had changed it to rc.7, which reads format 3).
+
 ### Fixed
 
 - **An offline host restarted after its root document expired serves the release it verified** (AIR-2002), in both SDKs. At start, the stored root was kept only if it passed R1 to R5 against the pinned key; an expired one failed R5 and was swapped for the pinned root, which names no signing key, so the store loaded nothing and the host came up at generation 0 passing through. The stored root is now kept when it fails only on expiry: its signatures still chain to the pinned key (R1 to R4), the store loads the release under D39, and new manifests are refused `root_expired` until a newer root is accepted, as `protocol/trust-chain.md` › "Expiry degrades, it never bricks" says. 1.0.0-rc.7 and earlier strand such a host; the no-stranding vector's case pins it (`sdkSince: 1.0.0-rc.8`).

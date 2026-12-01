@@ -8,7 +8,7 @@ Object keys match `@airprompter/datastore-s3`, so Python and TypeScript share a 
 ## Install
 
 ```bash
-pip install "airprompter-agent==1.0.0rc7" "airprompter-datastore-s3==1.0.0rc7" boto3
+pip install "airprompter-agent==1.0.0rc8" "airprompter-datastore-s3==1.0.0rc8" boto3
 ```
 
 It depends on `airprompter-agent` (exactly this version on a release candidate, this version or later

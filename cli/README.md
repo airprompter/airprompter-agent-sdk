@@ -201,7 +201,10 @@ case and repeat (the case as JSON on stdin: `tag`, `caseId`, `text`, `model`, `a
 `variables`, `versionId`, `repeat`, and `input` when the case carries the
 user's message; the answer on stdout; a set with `repeats` runs each case
 that many times and passes it only when every repeat passes) or `--outputs answers.json` takes what a
-harness already produced (`{"<tag>/<caseId>": "…"}`); `verify` refuses and
+harness already produced (`{"<tag>/<caseId>": "…"}`, and one answer per
+repeat as `"<tag>/<caseId>#<repeat>"` for a set that repeats; a single
+answer reused for every repeat is warned about, not counted as independent
+runs); `verify` refuses and
 `apply` stages without activating when a set falls below its floor, and
 only counts are printed (`protocol/golden-sets.md`). A generation below the stored one is refused unless
 `--force`, and then it is a forced downgrade stamped on evidence. The

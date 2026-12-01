@@ -6,7 +6,7 @@
  * framework middleware calling `session.place(slot)` gets the forced version, staged or active, so the customer's CI can
  * run the whole agent on a candidate before it serves anyone. Each version must be pinned for its slot by the staged or
  * the active release (the slot, a variant pin or an arm override), else `ForceVersionUnknownError`
- * (`force_version_unknown`). The run writes no run row. Only this subpath can force a version: no production entry point
+ * (`force_version_unknown`). The run writes no run row. Only this subpath exports a way to force a version: no production entry point
  * exports a way to.
  *
  * @example
@@ -40,7 +40,7 @@ export interface AgentTesting {
   run<T>(options: { force: Readonly<Record<string, string>>; variables?: Readonly<Record<string, string | number | boolean | null>> }, fn: () => T | Promise<T>): Promise<T>;
 }
 
-/** The test-only door to an agent: production code imports the root entry, which has no way to force a version. */
+/** The test-only door to an agent: production code imports the root entry, which exports no way to force a version. */
 export function testing(ap: AirPrompterAgent): AgentTesting {
   const door = (ap as unknown as Record<typeof FORCED_RUN, ForcedRunDoor | undefined>)[FORCED_RUN];
   if (typeof door !== "function") throw new TypeError("testing(ap): ap is not an AirPrompterAgent of this SDK");

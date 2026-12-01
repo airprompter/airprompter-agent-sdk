@@ -17,8 +17,8 @@ import { publicJwkOf } from "../../sdk-typescript/packages/sdk/src/core/protocol
 import type { ManifestSlot } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane } from "../../sdk-typescript/test/helpers/controlPlane.js";
 import { run } from "../src/cli.js";
-import { goldenInvokeOf } from "../src/golden.js";
-import { EXIT, type Context } from "../src/io.js";
+import { goldenInvokeOf, runGoldenSets } from "../src/golden.js";
+import { EXIT, Output, type Context } from "../src/io.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
 const scopeArgs = ["--org", scope.organizationId, "--agent", scope.agentId, "--environment", scope.target];
@@ -125,5 +125,42 @@ test("AIR-2227: --run hands the program the case's input, the version under test
   const base = { tag: "support.reply", caseId: "refund", text: "Be kind.", model: "gpt-5", arm: "none", variables: { team: "Billing" }, versionId: "ver_2", repeat: 2, run: async <T,>(fn: () => T | Promise<T>) => fn() };
   assert.deepEqual(JSON.parse((await invoke({ ...base, input: "I was charged twice" })) as string), { tag: "support.reply", caseId: "refund", text: "Be kind.", model: "gpt-5", arm: "none", variables: { team: "Billing" }, input: "I was charged twice", versionId: "ver_2", repeat: 2 });
   assert.equal("input" in JSON.parse((await invoke(base)) as string), false, "a case without input sends none");
+  rmSync(work, { recursive: true, force: true });
+});
+
+test("AIR-2227: --outputs takes one answer per repeat (<tag>/<caseId>#<repeat> wins); one answer for every repeat is warned about and never claimed as k repeats", async () => {
+  const work = mkdtempSync(join(tmpdir(), "ap-cli-golden-"));
+  const plane = new FakeControlPlane(scope);
+  const set = { ...SET, repeats: 3 };
+  const bytes = canonicalBytes(set);
+  const plain = plane.slot({ tag: "support.triage", text: "Triage as JSON: {{ticket}}", variables: [{ name: "ticket", required: true, trust: "end_user" }] });
+  const slot: ManifestSlot = { ...plain, goldenSet: { setId: SET.setId, cases: 2, contentHash: sha256Prefixed(bytes), byteLength: bytes.length, minPassBps: 10000, repeats: 3 } };
+  const payloads = new Map<string, Uint8Array>([[sha256Prefixed(bytes), Buffer.from(bytes)], [plain.contentHash, plane.payloads.get(plain.contentHash)!]]);
+  const manifest = { payload: { slots: [slot], experiments: [] } } as unknown as Parameters<typeof runGoldenSets>[0]["manifest"];
+  const runWith = async (answers: Record<string, string>) => {
+    const h = harness(plane, work);
+    const file = join(work, "answers.json");
+    writeFileSync(file, JSON.stringify(answers));
+    const out = new Output(h.ctx, false);
+    const ran = await runGoldenSets({ manifest, payloads, invoke: goldenInvokeOf({ run: undefined, outputs: file }), concurrency: 1, out });
+    return { ran, stdout: h.stdout, stderr: h.stderr };
+  };
+  // Per repeat: the third repeat of shipping fails, and only that answer says so.
+  const perRepeat = await runWith({ "support.triage/billing": '{"category":"billing"}', "support.triage/shipping": "Order 1234 is on its way", "support.triage/shipping#3": "no idea" });
+  assert.equal(perRepeat.ran.met, false);
+  assert.deepEqual(perRepeat.ran.reports[0]!.results.map((r) => [r.caseId, r.ok, r.failedRepeat ?? null]), [["billing", true, null], ["shipping", false, 3]]);
+  assert.ok(perRepeat.stderr.some((l) => l.includes("one answer for all 3 repeats") && l.includes("billing")), "billing reused its one answer: warned");
+  // Every repeat answered on its own: k independent passes, said as such, no warning.
+  const own: Record<string, string> = {};
+  for (const repeat of [1, 2, 3]) Object.assign(own, { [`support.triage/billing#${repeat}`]: '{"category":"billing"}', [`support.triage/shipping#${repeat}`]: "Order 1234 is on its way" });
+  const independent = await runWith(own);
+  assert.equal(independent.ran.met, true);
+  assert.ok(independent.stdout.includes("golden support.triage: 2/2 passed every one of 3 repeats, floor 100% → met"), independent.stdout.join("\n"));
+  assert.deepEqual(independent.stderr, []);
+  // One answer per case for every repeat: met, but never claimed as three repeats.
+  const once = await runWith({ "support.triage/billing": '{"category":"billing"}', "support.triage/shipping": "Order 1234 is on its way" });
+  assert.equal(once.ran.met, true);
+  assert.equal(once.stdout.some((l) => l.includes("every one of 3 repeats")), false);
+  assert.ok(once.stdout.some((l) => l.includes("2 case(s) had one answer for all 3 repeats: not independent runs")), once.stdout.join("\n"));
   rmSync(work, { recursive: true, force: true });
 });

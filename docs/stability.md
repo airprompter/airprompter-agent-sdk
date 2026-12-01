@@ -27,7 +27,7 @@ TypeScript, one package and four beside it, each on the same version:
 | `@airprompter/agent-sdk/sync` | Pulling and holding releases: the encrypted slot store and its key providers, the sync pass, the pointer-first pull, the apply windows, your datastore (`KvStore` and the release rows over it). |
 | `@airprompter/agent-sdk/runtime` | Serving a release you already hold: `ReleaseResolver`, the slot's sealed settings (`applyInference`), the run's types, `observeCall`, the `ap.attribute` scope, variable sources. |
 | `@airprompter/agent-sdk/telemetry` | The content-free spool (`SpoolWriter`, `DirectorySink`, `MemorySink`) and its uploader (`SpoolUploader`). |
-| `@airprompter/agent-sdk/testing` | The CI kit: `FakeControlPlane`, `MemoryFs`, `FakeClock`, `serveOverHttp`, and `testing(ap).run` (a run forced to a version under test; only this subpath can force one). |
+| `@airprompter/agent-sdk/testing` | The CI kit: `FakeControlPlane`, `MemoryFs`, `FakeClock`, `serveOverHttp`, and `testing(ap).run` (a run forced to a version under test; no production entry point exports a way to force one). |
 | `@airprompter/agent-sdk/frameworks/openai` | The OpenAI client adapter. |
 | `@airprompter/agent-sdk/frameworks/anthropic` | The Anthropic client adapter. |
 | `@airprompter/agent-sdk/frameworks/ai-sdk` | The AI SDK middleware. |
@@ -52,7 +52,7 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_agent.sync` | As `@airprompter/agent-sdk/sync`, with the `kms`, `vault` and `os_keystore` key providers. |
 | `airprompter_agent.runtime` | As `@airprompter/agent-sdk/runtime`. |
 | `airprompter_agent.telemetry` | As `@airprompter/agent-sdk/telemetry`. |
-| `airprompter_agent.testing` | The CI kit: `MemoryFs`, `FakeClock`, and `testing(ap).run` / `arun` (a run forced to a version under test; only this module can force one). |
+| `airprompter_agent.testing` | The CI kit: `MemoryFs`, `FakeClock`, and `testing(ap).run` / `arun` (a run forced to a version under test; no production entry point exports a way to force one). |
 | `airprompter_agent.frameworks.openai` | The openai client adapter, sync and async. |
 | `airprompter_agent.frameworks.anthropic` | The anthropic client adapter, sync and async. |
 | `airprompter_agent.frameworks.litellm` | LiteLLM as an adapter (`instrument`), and its callback for calls outside a run. |

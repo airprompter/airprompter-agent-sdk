@@ -96,7 +96,8 @@ export function parseGoldenSet(bytes: Uint8Array, reference?: Pick<GoldenSetRef,
     for (const [name, value] of Object.entries(entry.variables)) {
       if (!VARIABLE_NAME.test(name) || typeof value !== "string") throw new GoldenSetError("case_invalid", `${entry.caseId}: variable ${name} is not a named string`);
     }
-    if (entry.input !== undefined && (typeof entry.input !== "string" || entry.input.length < 1 || entry.input.length > GOLDEN_MAX_INPUT)) throw new GoldenSetError("case_invalid", `${entry.caseId}: input is not a string of 1…${GOLDEN_MAX_INPUT} characters`);
+    // Characters (code points), as the schema counts them.
+    if (entry.input !== undefined && (typeof entry.input !== "string" || [...entry.input].length < 1 || [...entry.input].length > GOLDEN_MAX_INPUT)) throw new GoldenSetError("case_invalid", `${entry.caseId}: input is not a string of 1…${GOLDEN_MAX_INPUT} characters`);
     if (!Array.isArray(entry.expect) || entry.expect.length < 1 || entry.expect.length > GOLDEN_MAX_EXPECTATIONS) throw new GoldenSetError("case_invalid", `${entry.caseId}: 1…${GOLDEN_MAX_EXPECTATIONS} expectations`);
     const names = new Set<string>();
     for (const check of entry.expect as Array<Partial<OutputCheck>>) {
@@ -189,7 +190,7 @@ const callFn = async <T>(_context: unknown, fn: () => T | Promise<T>): Promise<T
  * a case's repeats run one after another.
  */
 export async function runGoldenSet(input: {
-  slot: Pick<ManifestSlot, "tag" | "model" | "variables" | "inference"> & Partial<Pick<ManifestSlot, "versionId">>;
+  slot: Pick<ManifestSlot, "tag" | "model" | "variables" | "inference" | "versionId">;
   arm: string;
   text: string;
   set: GoldenSet;
@@ -217,7 +218,7 @@ export async function runGoldenSet(input: {
         variables: entry.variables,
         ...(input.slot.inference ? { inference: input.slot.inference } : {}),
         ...(entry.input !== undefined ? { input: entry.input } : {}),
-        versionId: input.slot.versionId ?? "",
+        versionId: input.slot.versionId,
         repeat,
         run: (fn) => openRun({ caseId: entry.caseId, variables: entry.variables, repeat }, fn),
       });

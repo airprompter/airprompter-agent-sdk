@@ -22,6 +22,7 @@ Example::
 
 from __future__ import annotations
 
+import inspect
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -36,8 +37,8 @@ from .types import RunInput
 
 T = TypeVar("T")
 
-#: Forced runs whose release a judge can still find, newest kept.
-MAX_FORCED_RELEASES = 64
+#: Forced runs whose release a judge (and the feedback refusal) can still find, newest kept: one golden pass is up to 50 cases × 5 repeats per pin, and an entry only points at a release already held.
+MAX_FORCED_RELEASES = 4096
 
 
 class ForceVersionUnknownError(Exception):
@@ -184,11 +185,19 @@ class ForcedReleases:
 
 
 def open_forced_run(runs: Any, input: ForcedRunInput, fn: Callable[[], T]) -> T:
-    """Open a forced run, run ``fn`` inside its scope, and end it however ``fn`` returns."""
+    """Open a forced run, run ``fn`` inside its scope, and end it however ``fn`` returns. An ``fn`` that returns an
+    awaitable is refused with ``TypeError``: the run would end before the awaitable ran, and the agent would then place
+    the active release. Async code uses ``open_forced_run_async`` (``testing(ap).arun``)."""
     session = runs._open_forced(input)
     try:
         with runs.with_run(session):
-            return fn()
+            result = fn()
+            if inspect.isawaitable(result):
+                close = getattr(result, "close", None)
+                if callable(close):
+                    close()  # a coroutine never started: closing it spares the "never awaited" warning
+                raise TypeError("a forced run's fn returned an awaitable: use testing(ap).arun(...) for async code, or await inside fn")
+            return result
     finally:
         session.close()
 
@@ -199,6 +208,6 @@ async def open_forced_run_async(runs: Any, input: ForcedRunInput, fn: Callable[[
     try:
         async with runs.with_run(session):
             result = fn()
-            return await result if hasattr(result, "__await__") else result
+            return await result if inspect.isawaitable(result) else result
     finally:
         session.close()

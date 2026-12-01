@@ -64,7 +64,7 @@ test("the set parses under its rules and against the manifest's reference; a run
 
   const seen: string[] = [];
   const report = await runGoldenSet({
-    slot: { tag: "support.triage", model: "gpt-5", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
+    slot: { tag: "support.triage", model: "gpt-5", versionId: "ver_1", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
     arm: "none",
     text: "Triage: {{ticket_body}}",
     set: SET,
@@ -81,7 +81,7 @@ test("the set parses under its rules and against the manifest's reference; a run
   assert.deepEqual(report.results.map((r) => [r.caseId, r.ok, r.failed]), [["billing", true, []], ["shipping", true, []], ["no-guarantee", false, ["no-guarantee"]]]);
   assert.equal(JSON.stringify(report).includes("GUARANTEED"), false, "a report never carries an output");
   // A call that throws is a failed case with the error's class, not its text.
-  const thrown = await runGoldenSet({ slot: { tag: "t", model: "m", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] }, arm: "none", text: "x", set: { ...SET, cases: [SET.cases[0]!] }, invoke: async () => { throw new TypeError("secret detail"); } });
+  const thrown = await runGoldenSet({ slot: { tag: "t", model: "m", versionId: "ver_1", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] }, arm: "none", text: "x", set: { ...SET, cases: [SET.cases[0]!] }, invoke: async () => { throw new TypeError("secret detail"); } });
   assert.deepEqual(thrown.results, [{ caseId: "billing", ok: false, failed: [], error: "TypeError" }]);
 });
 

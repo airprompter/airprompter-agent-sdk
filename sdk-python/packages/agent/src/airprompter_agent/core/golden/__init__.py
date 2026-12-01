@@ -62,10 +62,15 @@ def _whole(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def golden_repeats_of(golden: Mapping[str, Any]) -> int:
-    """How many times each case of a set (or the pin naming it) runs: ``repeats``, else once."""
+def golden_repeats_of(golden: Mapping[str, Any]) -> Any:
+    """How many times each case of a set (or the pin naming it) runs: ``repeats``, else once. A malformed pin value comes
+    back as it is, so it never equals the payload's (``reference_mismatch``), as in the TypeScript twin."""
     repeats = golden.get("repeats")
-    return repeats if _whole(repeats) else 1
+    return 1 if repeats is None else repeats
+
+
+def _same_repeats(a: Any, b: Any) -> bool:
+    return type(a) is type(b) and a == b
 
 
 def parse_golden_set(data: bytes, reference: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
@@ -98,8 +103,8 @@ def parse_golden_set(data: bytes, reference: Optional[Mapping[str, Any]] = None)
                 raise GoldenSetError("case_invalid", f"{case_id}: variable {name} is not a named string")
         if "input" in entry:
             text = entry["input"]
-            # Lengths in UTF-16 code units, as the TypeScript twin and the schema count them.
-            if not isinstance(text, str) or not 1 <= len(text.encode("utf-16-le")) // 2 <= GOLDEN_MAX_INPUT:
+            # Characters (code points), as the schema and the TypeScript twin count them.
+            if not isinstance(text, str) or not 1 <= len(text) <= GOLDEN_MAX_INPUT:
                 raise GoldenSetError("case_invalid", f"{case_id}: input is not a string of 1…{GOLDEN_MAX_INPUT} characters")
         expect = entry.get("expect")
         if not isinstance(expect, list) or len(expect) < 1 or len(expect) > GOLDEN_MAX_EXPECTATIONS:
@@ -113,7 +118,7 @@ def parse_golden_set(data: bytes, reference: Optional[Mapping[str, Any]] = None)
     if reference is not None and (reference.get("setId") != doc["setId"] or reference.get("cases") != len(cases)):
         raise GoldenSetError("reference_mismatch", f"the manifest names {reference.get('setId')} with {reference.get('cases')} cases; the payload is {doc['setId']} with {len(cases)}")
     # 4.7.0: the pin's repeats and the payload's are one number; absent on both is once.
-    if reference is not None and golden_repeats_of(reference) != golden_repeats_of(doc):
+    if reference is not None and not _same_repeats(golden_repeats_of(reference), golden_repeats_of(doc)):
         raise GoldenSetError("reference_mismatch", f"the manifest runs {reference.get('setId')} {golden_repeats_of(reference)} time(s); the payload says {golden_repeats_of(doc)}")
     return doc
 
@@ -218,12 +223,14 @@ def run_golden_set(
     after another. ``open_run`` (the facade's) is what ``invocation.run`` opens: a run forced to the version under test."""
     cases: Sequence[Mapping[str, Any]] = golden_set["cases"]
     repeats = golden_repeats_of(golden_set)
+    if not isinstance(slot.get("versionId"), str) or not slot["versionId"]:
+        raise ValueError("run_golden_set: the slot names no versionId (the version under test)")
     opener = open_run or _call_fn
 
     def once(entry: Mapping[str, Any], repeat: int) -> tuple[list[str], Optional[str]]:
         try:
             rendered = render_template(tag=slot["tag"], text=text, variables=slot.get("variables", []), values=entry["variables"], delimiters=delimiters)
-            answer = invoke(GoldenInvocation(tag=slot["tag"], case_id=entry["caseId"], text=rendered, model=slot["model"], arm=arm, variables=entry["variables"], inference=slot.get("inference"), input=entry.get("input"), version_id=str(slot.get("versionId") or ""), repeat=repeat, _open_run=opener))
+            answer = invoke(GoldenInvocation(tag=slot["tag"], case_id=entry["caseId"], text=rendered, model=slot["model"], arm=arm, variables=entry["variables"], inference=slot.get("inference"), input=entry.get("input"), version_id=slot["versionId"], repeat=repeat, _open_run=opener))
             if isinstance(answer, str):
                 output_text, output_tokens = answer, None
             else:

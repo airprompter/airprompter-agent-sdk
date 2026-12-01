@@ -2618,6 +2618,8 @@ export class AirPrompterAgent implements AgentRuntime {
     if (typeof runRef !== "string") return false;
     const all = parseRunRef(runRef, this.runRefKeys)?.entries;
     if (!all || all.length === 0) return false;
+    // AIR-2227: a forced (golden or `testing(ap).run`) run is not a run: nothing files against it.
+    if (this.forcedReleaseOf(runRef)) return void this.log({ event: "feedback_rejected", rejected: { runRef: "forced_run" } }), false;
     const entries = options.slot === undefined ? all : all.filter((entry) => entry.tag === options.slot);
     if (entries.length === 0) return false;
     if (options.model !== undefined && (typeof options.model !== "string" || options.model.length < 1 || options.model.length > 128 || /[\u0000-\u001f\u007f]/u.test(options.model))) {
@@ -2652,6 +2654,7 @@ export class AirPrompterAgent implements AgentRuntime {
     if (typeof runRef !== "string" || report === null || typeof report !== "object") return refuse("invalid_input");
     const all = parseRunRef(runRef, this.runRefKeys)?.entries;
     if (!all || all.length === 0) return refuse("run_ref_invalid");
+    if (this.forcedReleaseOf(runRef)) return refuse("forced_run"); // AIR-2227: a forced run is never counted
     const entries = report.slot === undefined ? all : all.filter((entry) => entry.tag === report.slot);
     if (entries.length === 0) return refuse("slot_not_in_run");
     // Usage belongs to one model step, and one step ran one slot: it is never split across a reference's entries.

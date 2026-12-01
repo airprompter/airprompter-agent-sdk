@@ -88,6 +88,11 @@ export class Output {
     if (!this.json) this.ctx.stdout(text);
   }
 
+  /** A warning on stderr, in either mode: stdout stays one JSON document under `--json`. */
+  warn(text: string): void {
+    this.ctx.stderr(`warning: ${text}`);
+  }
+
   field(key: string, value: unknown, label = key): void {
     this.set(key, value);
     this.line(`${label}: ${formatValue(value)}`);

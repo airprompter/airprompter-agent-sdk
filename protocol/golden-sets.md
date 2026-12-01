@@ -119,21 +119,28 @@ golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.inv
 - The case's `expect` reads the final output text. A case does not assert
   which tools ran.
 - A forced run writes no run row, step row or passthrough count: a golden
-  run is not a run. Only `goldenPass` is written, once per case.
+  run is not a run. Only `goldenPass` is written, once per case. Nothing
+  files against its reference either: `ap.feedback()` and `ap.reportRun()`
+  refuse it and write nothing.
 - `invoke` as a single model call keeps working: `run` is optional.
 - A forced run's reference maps back to the release under test, so a
-  customer-side judge inside it grades against that release.
+  customer-side judge inside it grades against that release (and returns
+  its result, filing nothing).
 
 Outside the host gate, `testing(ap).run({ force: { [slot]: versionId } }, fn)`
 from the SDK's testing entry (`@airprompter/agent-sdk/testing`, Python
 `airprompter_agent.testing`) does the same in the customer's CI. The
 version must be pinned for that slot by the active or the staged release
 (the slot, a variant pin or an arm override), else `force_version_unknown`.
-No production entry point can force a version.
+No production entry point exports a way to force a version.
 
 The CLI's `--run <command>` gets `input` (when the case has one),
 `versionId` and `repeat` in the case's JSON on stdin; it runs once per case
-and repeat.
+and repeat. `--outputs <file>` takes one answer per repeat as
+`"<tag>/<caseId>#<repeat>"` (or `{"<tag>": {"<caseId>#<repeat>": …}}`),
+which wins over the case's plain `"<tag>/<caseId>"`. A case with only its
+plain answer gives every repeat that one answer: the CLI warns, and does not
+report it as k independent passes.
 
 ## What leaves the host
 
@@ -142,7 +149,10 @@ and repeat.
   with no `count` (a golden run is not a run). The rollout reads pass counts
   per arm from it. With repeats, the boolean is whether the case passed
   every repeat; the signal carries no `repeats` (a reader takes it from the
-  pin). `goldenPass` is reserved in the feedback catalogue: the
+  pin). A window folds every `goldenPass` it receives for a version and arm,
+  so if two pins of one version ever carried different `repeats` (an older
+  host still running the set once, say), their results mix in the sum: the
+  window says how many cases passed, not under which `repeats`. `goldenPass` is reserved in the feedback catalogue: the
   runtime writes it, `ap.feedback()` refuses it (`reserved_name`), `custom`
   cannot shadow it.
 - **The apply decision.** On stage, before the apply policy is consulted: a

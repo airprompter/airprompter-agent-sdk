@@ -2821,6 +2821,9 @@ class AirPrompterAgent:
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         if facts is None or not facts.entries:
             return False
+        if self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced (golden or testing) run is not a run: nothing files against it
+            self._log({"event": "feedback_rejected", "rejected": {"runRef": "forced_run"}})
+            return False
         entries = list(facts.entries) if slot is None else [entry for entry in facts.entries if entry["tag"] == slot]
         if not entries:
             return False
@@ -2858,6 +2861,8 @@ class AirPrompterAgent:
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         if facts is None or not facts.entries:
             return refuse("run_ref_invalid")
+        if self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced run is never counted
+            return refuse("forced_run")
         entries = list(facts.entries) if fields.get("slot") is None else [e for e in facts.entries if e["tag"] == fields["slot"]]
         if not entries:
             return refuse("slot_not_in_run")

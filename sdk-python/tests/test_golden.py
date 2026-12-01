@@ -73,7 +73,7 @@ def test_parse_and_run_counts_never_the_output():
             return {"text": json.dumps({"category": "shipping", "note": "order 1234"}), "output_tokens": 9}
         return "Refund GUARANTEED, no worries"
 
-    report = run_golden_set(slot={"tag": "support.triage", "model": "gpt-5", "variables": VARIABLES}, arm="none", text="Triage: {{ticket_body}}", golden_set=SET, invoke=invoke, concurrency=2)
+    report = run_golden_set(slot={"tag": "support.triage", "model": "gpt-5", "versionId": "ver_1", "variables": VARIABLES}, arm="none", text="Triage: {{ticket_body}}", golden_set=SET, invoke=invoke, concurrency=2)
     assert sorted(seen) == sorted(["Triage: <ticket_body>I was charged twice</ticket_body>", "Triage: <ticket_body>Order 1234 has not arrived</ticket_body>", "Triage: <ticket_body>Will I get a refund?</ticket_body>"])
     assert (report.cases, report.passed, report.failed, report.pass_bps, report.meets_threshold) == (3, 2, 1, 6666, False)
     assert [(r.case_id, r.ok, r.failed) for r in report.results] == [("billing", True, []), ("shipping", True, []), ("no-guarantee", False, ["no-guarantee"])]
@@ -82,7 +82,7 @@ def test_parse_and_run_counts_never_the_output():
     def explode(call):
         raise TypeError("secret detail")
 
-    thrown = run_golden_set(slot={"tag": "t", "model": "m", "variables": VARIABLES}, arm="none", text="x", golden_set={**SET, "cases": [SET["cases"][0]]}, invoke=explode)
+    thrown = run_golden_set(slot={"tag": "t", "model": "m", "versionId": "ver_1", "variables": VARIABLES}, arm="none", text="x", golden_set={**SET, "cases": [SET["cases"][0]]}, invoke=explode)
     assert [(r.case_id, r.ok, r.error) for r in thrown.results] == [("billing", False, "TypeError")]
 
 

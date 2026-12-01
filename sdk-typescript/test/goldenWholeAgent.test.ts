@@ -166,11 +166,13 @@ test("a sealed judge inside a forced golden run reads the staged release's rubri
   const reply = plane.slot({ tag: "support.reply", text: "Reply for {{team}}", variables: VARIABLES, versionId: "ver_1" });
   plane.promote([reply, rubricSlot(plane, "support.reply", "ACTIVE criterion")]);
   const prompts: string[] = [];
+  const scores: Array<number | null> = [];
   let agent: AirPrompterAgent | null = null;
   const ap = await start(plane, stateDir, {
     golden: {
       invoke: async ({ run }) => run(async () => {
-        await agent!.judge(agent!.currentRun()!.runRef, "an answer", "sealed", async (prompt) => { prompts.push(prompt); return '{"verdicts":[{"criterion":1,"verdict":"pass"}]}'; });
+        const judged = await agent!.judge(agent!.currentRun()!.runRef, "an answer", "sealed", async (prompt) => { prompts.push(prompt); return '{"verdicts":[{"criterion":1,"verdict":"pass"}]}'; });
+        scores.push(judged.score);
         return "ok";
       }),
     },
@@ -185,6 +187,37 @@ test("a sealed judge inside a forced golden run reads the staged release's rubri
   assert.equal(prompts.length, 1, "one judgement inside the one forced run");
   assert.ok(prompts[0]!.includes("1. STAGED criterion"), "the release under test's rubric");
   assert.equal(prompts[0]!.includes("ACTIVE criterion"), false, "never the active release's");
+  assert.deepEqual(scores, [1], "the judge still returns its result to the caller");
   await ap.stop();
+  // A golden run is not a run: the judgement files nothing on the candidate's arm window, only goldenPass leaves.
+  const rows = ap.drainMemorySink() as unknown as Array<Omit<WindowRow, "type"> & { type: string }>;
+  const outcomes = rows.flatMap((row) => (row.type === "window" && row.outcomes ? Object.keys(row.outcomes) : []));
+  assert.deepEqual([...new Set(outcomes)], ["goldenPass"], "no judgeScore or flagged from a forced run");
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("a forced testing(ap).run reference files nothing: judge, feedback and reportRun all refuse it", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-golden-agent-"));
+  const plane = new FakeControlPlane(scope);
+  const reply = plane.slot({ tag: "support.reply", text: "Reply for {{team}}", variables: VARIABLES, versionId: "ver_1" });
+  plane.promote([reply, rubricSlot(plane, "support.reply", "ACTIVE criterion")]);
+  const ap = await start(plane, stateDir);
+  // Criterion 1 is the sealed task criterion, criterion 2 the first protection criterion: a fail on both is a 0 score and a flag.
+  const verdict = async () => '{"verdicts":[{"criterion":1,"verdict":"fail"},{"criterion":2,"verdict":"fail"}]}';
+  const outcome = await testing(ap).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => {
+    const runRef = ap.currentRun()!.runRef;
+    const sealed = await ap.judge(runRef, "an answer", "sealed", verdict);
+    return { runRef, score: sealed.score, flagged: sealed.flagged, thumbs: ap.feedback(runRef, { thumbs: "up" }), report: ap.reportRun(runRef, { outputTokens: 4 }) };
+  });
+  assert.deepEqual({ ...outcome, runRef: undefined }, { runRef: undefined, score: 0, flagged: true, thumbs: false, report: false }, "the judge returns its result; nothing files");
+  // After the forced run ends its reference is still refused.
+  assert.equal(ap.feedback(outcome.runRef, { thumbs: "down" }), false);
+  // An ordinary run's reference still files, so the refusal is the forced run's alone.
+  const ordinary = await ap.run({ subject: "user-1", variables: { team: "Ops" } }, async (session) => (await session.place("support.reply"), session.runRef));
+  assert.equal(ap.feedback(ordinary, { thumbs: "up" }), true);
+  await ap.stop();
+  const rows = ap.drainMemorySink() as unknown as Array<Omit<WindowRow, "type"> & { type: string }>;
+  const outcomes = rows.flatMap((row) => (row.type === "window" && row.outcomes ? Object.keys(row.outcomes) : []));
+  assert.deepEqual([...new Set(outcomes)], ["thumbs"], "only the ordinary run's thumbs: no judgeScore, flagged or forced thumbs");
   rmSync(stateDir, { recursive: true, force: true });
 });

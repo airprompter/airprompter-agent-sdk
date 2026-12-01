@@ -7,11 +7,13 @@ only in ``airprompter_agent.testing``: the root package never loads it."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+import warnings
 
 import pytest
 
@@ -155,6 +157,7 @@ def test_a_sealed_judge_inside_a_forced_golden_run_reads_the_staged_rubric(state
     reply = plane.slot(tag="support.reply", text="Reply for {{team}}", variables=VARIABLES, version_id="ver_1")
     plane.promote([reply, rubric_slot(plane, "support.reply", "ACTIVE criterion")])
     prompts: list[str] = []
+    scores: list = []
     holder: dict = {}
 
     def judged() -> str:
@@ -164,7 +167,7 @@ def test_a_sealed_judge_inside_a_forced_golden_run_reads_the_staged_rubric(state
             prompts.append(prompt)
             return '{"verdicts":[{"criterion":1,"verdict":"pass"}]}'
 
-        ap.judge(ap.current_run().run_ref, "an answer", "sealed", model)
+        scores.append(ap.judge(ap.current_run().run_ref, "an answer", "sealed", model).score)
         return "ok"
 
     ap = start(plane, state_dir, golden=GoldenOptions(invoke=lambda call: call.run(judged)), telemetry={"sink": "memory"})
@@ -178,4 +181,80 @@ def test_a_sealed_judge_inside_a_forced_golden_run_reads_the_staged_rubric(state
     assert len(prompts) == 1, "one judgement inside the one forced run"
     assert "1. STAGED criterion" in prompts[0], "the release under test's rubric"
     assert "ACTIVE criterion" not in prompts[0], "never the active release's"
+    assert scores == [1.0], "the judge still returns its result to the caller"
+    ap.stop()
+    # A golden run is not a run: the judgement files nothing on the candidate's arm window, only goldenPass leaves.
+    rows = ap.drain_memory_sink()
+    outcomes = {name for row in rows if row.get("type") == "window" for name in (row.get("outcomes") or {})}
+    assert outcomes == {"goldenPass"}, "no judgeScore or flagged from a forced run"
+
+
+def test_a_forced_testing_run_reference_files_nothing(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    reply = plane.slot(tag="support.reply", text="Reply for {{team}}", variables=VARIABLES, version_id="ver_1")
+    plane.promote([reply, rubric_slot(plane, "support.reply", "ACTIVE criterion")])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    # Criterion 1 is the sealed task criterion, criterion 2 the first protection criterion: a fail on both is a 0 score and a flag.
+    verdict = lambda prompt: '{"verdicts":[{"criterion":1,"verdict":"fail"},{"criterion":2,"verdict":"fail"}]}'
+
+    def inside() -> dict:
+        run_ref = ap.current_run().run_ref
+        sealed = ap.judge(run_ref, "an answer", "sealed", verdict)
+        return {"run_ref": run_ref, "score": sealed.score, "flagged": sealed.flagged, "thumbs": ap.feedback(run_ref, {"thumbs": "up"}), "report": ap.report_run(run_ref, output_tokens=4)}
+
+    outcome = testing(ap).run({"support.reply": "ver_1"}, inside, variables={"team": "Ops"})
+    assert {k: v for k, v in outcome.items() if k != "run_ref"} == {"score": 0.0, "flagged": True, "thumbs": False, "report": False}, "the judge returns its result; nothing files"
+    assert ap.feedback(outcome["run_ref"], {"thumbs": "down"}) is False, "after the forced run ends its reference is still refused"
+    with ap.run(subject="user-1", variables={"team": "Ops"}) as session:
+        session.place("support.reply")
+        ordinary = session.run_ref
+    assert ap.feedback(ordinary, {"thumbs": "up"}) is True, "an ordinary run's reference still files"
+    ap.stop()
+    rows = ap.drain_memory_sink()
+    outcomes = {name for row in rows if row.get("type") == "window" for name in (row.get("outcomes") or {})}
+    assert outcomes == {"thumbs"}, "only the ordinary run's thumbs: no judgeScore, flagged or forced thumbs"
+
+
+def test_a_sync_forced_run_refuses_an_fn_that_returns_an_awaitable(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1")])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    placed: list[str] = []
+
+    async def async_agent() -> str:
+        with ap.run(subject="user-1") as session:
+            placed.append(session.place("support.reply").kind)
+        return "escaped"
+
+    # The refused coroutine is closed, so collecting it raises no "coroutine ... was never awaited" RuntimeWarning (that
+    # warning fires at finalisation, where an "error" filter would only reach sys.unraisablehook: record and collect).
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(TypeError, match="arun"):
+            testing(ap).run({"support.reply": "ver_1"}, async_agent, variables={"team": "Ops"})
+        gc.collect()
+    never_awaited = [w for w in caught if issubclass(w.category, RuntimeWarning) and "never awaited" in str(w.message)]
+    assert never_awaited == [], "the refused coroutine was closed, not left to warn"
+    assert placed == [], "the coroutine never ran outside the forced run"
+    assert ap.current_run() is None, "the forced run ended"
+    ap.stop()
+
+
+def test_a_golden_invoke_whose_run_body_is_async_fails_its_case_and_never_reaches_the_active_release(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1")])
+    placed: list[str] = []
+    holder: dict = {}
+
+    async def async_agent() -> str:
+        with holder["ap"].run(subject="user-1") as session:
+            placed.append(session.place("support.reply").kind)
+        return "CANDIDATE"
+
+    ap = start(plane, state_dir, golden=GoldenOptions(invoke=lambda call: call.run(async_agent), concurrency=1), telemetry={"sink": "memory"})
+    holder["ap"] = ap
+    plane.promote([candidate(plane)])
+    ap.sync_now()
+    assert placed == [], "the async body never ran, so it never placed the active release"
+    assert ap.generation == 1 and ap.status().golden["met"] is False, "both cases failed with TypeError: the candidate stays staged"
     ap.stop()

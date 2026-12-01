@@ -31,8 +31,8 @@ import type { RunHost, RunRecorder } from "./ports.js";
 import { Session, type RegistryHooks } from "./session.js";
 import type { RunInput } from "./types.js";
 
-/** Forced runs whose release a judge can still find, newest kept. */
-export const MAX_FORCED_RELEASES = 64;
+/** Forced runs whose release a judge (and the feedback refusal) can still find, newest kept: one golden pass is up to 50 cases × 5 repeats per pin, and an entry only points at a release already held. */
+export const MAX_FORCED_RELEASES = 4096;
 
 /** A forced run writes nothing. */
 export const NO_ROWS: RunRecorder = { recordRun: () => {}, recordStep: () => {}, countPassthrough: () => {} };

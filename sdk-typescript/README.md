@@ -384,8 +384,8 @@ golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.inv
 ```
 
 In CI, `testing(ap).run({ force: { "support.reply": versionId } }, fn)` from
-`@airprompter/agent-sdk/testing` does the same; production entry points
-cannot force a version.
+`@airprompter/agent-sdk/testing` does the same; no production entry point
+exports a way to force a version.
 
 Judging comes from your side. Keep `runRef` beside your own record and later
 call `ap.feedback(runRef, { thumbs: "up" })` (or `"down"`) from any process

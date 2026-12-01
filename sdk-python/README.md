@@ -590,13 +590,16 @@ so the callback never counts it twice. `litellm_params(placed)` is the release's
 arguments, for a call you place yourself; outside a run, `litellm_params(rendered)` (or a workflow step) with
 `metadata=litellm_metadata(rendered)`. A Claude model gets the temperature and not `top_p` beside it, and the callback
 counts that run as one that left a sealed setting off (`settingsLeftOffRuns`), as `instrument` does: in a run from the
-run's own placement, outside one from what `litellm_metadata` carries. A call LiteLLM sent with `top_p` is not counted.
+run's own placement, otherwise (outside a run, a prompt or workflow step rendered inside one) from what
+`litellm_metadata` carries. A call LiteLLM reports it sent with both `temperature` and `top_p` is not counted; when
+LiteLLM does not report what it sent, the placement or the metadata decides.
 
-**Troubleshooting: the callback never fires, or fires for an agent you stopped.** LiteLLM (1.111) keeps one callback
+**Troubleshooting: the callback never fires, or fires for an agent you stopped.** LiteLLM 1.111 (as tested; other
+releases may differ) keeps one callback
 per class in its success and failure lists, and copies `litellm.callbacks` into them the first time it sees them.
 Register one `AirPrompterLiteLLMCallback` per process, at start-up, pointed at your agent; a second one of the same
 class is not added, and setting `litellm.callbacks = []` does not remove the first. To replace it, drop the old one with
-`litellm.logging_callback_manager.drop_callbacks([old])` before registering the new one.
+`litellm.logging_callback_manager.drop_callbacks([old])` (LiteLLM 1.111) before registering the new one.
 
 ### OpenAI Agents SDK
 

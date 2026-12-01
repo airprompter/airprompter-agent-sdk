@@ -299,7 +299,8 @@ class Session:
 
     def _placement(self, slot: str) -> Optional[Placement]:
         """Internal (the LiteLLM callback, AIR-2648): the slot's placement in this run, read only. It never pins, touches
-        the run or logs, so a logger thread can ask after the call; None when the slot was never placed."""
+        the run or logs, so a logger thread can ask after the call. None when the slot was never pinned; a slot pinned by
+        a render (``ap.prompt``/``ap.workflow`` inside the run) answers ``Passthrough(slot, "no_slot")``."""
         with self._lock:
             state = self._states.get(slot)
             return self._answers.get(slot, state.pin.placement if state is not None else None)

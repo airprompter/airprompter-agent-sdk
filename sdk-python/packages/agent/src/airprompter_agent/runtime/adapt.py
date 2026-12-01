@@ -140,10 +140,11 @@ def _approved_of(target: Any) -> Optional[Approved]:
     serves (its tag, text, model and sealed settings); None for anything else, a passthrough or a slot name."""
     if isinstance(target, Approved):
         return target
-    if not isinstance(getattr(target, "model", None), str) or not hasattr(target, "inference"):
+    step, tag, text, inference = (getattr(target, name, None) for name in ("step_id", "tag", "text", "inference"))
+    slot = step.split("#")[0] if isinstance(step, str) else tag
+    if not isinstance(getattr(target, "model", None), str) or not isinstance(slot, str) or not isinstance(text, str) or not isinstance(inference, (Mapping, type(None))):
         return None
-    step = getattr(target, "step_id", None)
-    return Approved(slot=step.split("#")[0] if step else target.tag, instructions=target.text, model=target.model, settings=dict(target.inference or {}))
+    return Approved(slot=slot, instructions=text, model=target.model, settings=dict(inference or {}))
 
 
 def _one_sampling_chat(placed: Optional[Approved], one_sampling: Callable[[str], bool]) -> tuple[dict[str, Any], list[dict[str, str]]]:

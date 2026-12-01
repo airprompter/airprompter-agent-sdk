@@ -211,7 +211,7 @@ class AirPrompterLiteLLMCallback(_Base):
         error_class = classify_error(error) if error is not None else classify_result(response_obj)
         run = opened[0] if opened is not None else self._run_of(fields, entry)
         # Passed only when set: a RunSession or runtime of the caller's own written before 4.6.0 keeps working.
-        left_off = {"settings_left_off": True} if self._left_off(kwargs, fields, run, slot, model) else {}
+        left_off = {"settings_left_off": True} if self._left_off(kwargs, fields, entry, run, slot, model) else {}
         call = {"model": model, "latency_ms": latency, "step": step, "usage": usage, "error_class": error_class, "output_text": output_text_of(response_obj) if error is None else None, **left_off}
         if opened is not None:
             # The run the pre-call hook opened it on settles it, whatever context this log runs in. An ended run drops it
@@ -236,17 +236,18 @@ class AirPrompterLiteLLMCallback(_Base):
         tokens = {"input": usage.input, "cachedInput": usage.cached_input, "output": usage.output}
         self._ap.report(tag=slot, version_id=str(entry["versionId"]), arm=str(entry.get("arm", "none")), model=model, status="error" if error_class else "ok", error_class=error_class, latency_ms=latency, tokens=tokens, usage_source=usage.source, **cohort)
 
-    @staticmethod
-    def _left_off(kwargs: Mapping[str, Any], fields: Mapping[str, Any], run: Optional[RunSession], slot: str, model: str) -> bool:
-        """Top-p left off a Claude call: by a live run's own placement of the slot (so ``(run, slot)`` counts), else by the
-        unsigned mark, on a Claude model the signed reference names. A call LiteLLM sent with top-p left nothing off."""
-        if isinstance(kwargs.get("optional_params"), Mapping) and kwargs["optional_params"].get("top_p") is not None:
+    def _left_off(self, kwargs: Mapping[str, Any], fields: Mapping[str, Any], entry: Mapping[str, Any], run: Optional[RunSession], slot: str, model: str) -> bool:
+        """A sampling setting left off a Claude call: by a live run's own placement of the slot while it serves the reference
+        (so ``(run, slot)`` counts), else (a step, a render's pin, a re-pin, a session of your own) by the unsigned mark on
+        a Claude model the reference names. ``optional_params`` showing both sent vetoes; absent, placement or mark decides."""
+        sent = kwargs.get("optional_params")
+        if isinstance(sent, Mapping) and sent.get("top_p") is not None and sent.get("temperature") is not None:
             return False
         placement = getattr(run, "_placement", None)
-        if callable(placement):
-            return bool(_one_sampling_chat(_approved_of(placement(slot)), _claude)[1])
-        mark = fields.get("settingsLeftOff")
-        return isinstance(mark, list) and "topPBps" in mark and _claude(model)
+        approved = _approved_of(placement(slot)) if callable(placement) and not fields.get("step") and self._serves(run, entry) else None
+        if approved is not None:
+            return bool(_one_sampling_chat(approved, _claude)[1])
+        return isinstance(fields.get("settingsLeftOff"), list) and "topPBps" in fields["settingsLeftOff"] and _claude(model)
 
     @staticmethod
     def _same_model(kwargs: Mapping[str, Any], fields: Mapping[str, Any], model: str) -> bool:

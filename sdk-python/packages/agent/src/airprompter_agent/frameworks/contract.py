@@ -82,6 +82,7 @@ from airprompter_agent.runtime.adapter import (
     settings_for,
 )
 
+
 def _approved_of(target: Any) -> Optional[Approved]:
     """Internal, for the LiteLLM adapter (AIR-2648): a placement, or a rendered prompt or workflow step as the placement
     it serves; None for anything else."""

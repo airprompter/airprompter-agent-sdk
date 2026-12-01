@@ -15,9 +15,9 @@ One install. Everything below is in the one package; you import the part you
 use, and a part you do not import is not loaded.
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.7
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8
 # With a satellite, pin each one to the same version:
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.7 @airprompter/datastore-s3@1.0.0-rc.7 @airprompter/agent-otel@1.0.0-rc.7
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8 @airprompter/datastore-s3@1.0.0-rc.8 @airprompter/agent-otel@1.0.0-rc.8
 ```
 
 <!-- release-candidate -->
@@ -234,7 +234,7 @@ finds the file it can read), and refuses a newer one with
 `AgentStartError("store_newer")` naming the package that wrote it.
 One exception: while `store.json` keeps a Freeze from a release this host
 has not activated (format 3, `persistRefusedDisables`, on by default),
-an SDK or CLI of 1.0.0-rc.7 or older refuses it with `store_newer`, and
+an SDK or CLI of 1.0.0-rc.6 or older refuses it with `store_newer`, and
 rolling the writer back does not help; see `protocol/store-format.md` ›
 Format 3 to recover.
 

@@ -11,7 +11,7 @@ puller and a TypeScript runtime read each other's.
 ## Install
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.7 @airprompter/datastore-postgres@1.0.0-rc.7 pg
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8 @airprompter/datastore-postgres@1.0.0-rc.8 pg
 ```
 
 The SDK is a peer (exactly this version on a release candidate, this version or later within the major

@@ -96,7 +96,7 @@ function pinDigestInput(slot) {
     model: slot.model,
     ...(slot.modelRequired === true ? { modelRequired: true } : {}),
     ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
-    ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
+    ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps, ...(slot.goldenSet.repeats !== undefined && slot.goldenSet.repeats !== null ? { repeats: slot.goldenSet.repeats } : {}) } } : {}),
     // 0.3.1: the inference block is digest-bound when present — its known keys, each only when set (a JSON null is unset).
     ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
     // `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.

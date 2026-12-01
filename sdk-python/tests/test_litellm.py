@@ -681,3 +681,20 @@ def test_a_run_that_no_longer_serves_the_reference_falls_to_the_mark_the_call_ca
             monkeypatch.setattr(callback, "_serves", lambda run, entry: False)  # re-pinned after the call was opened
             _logged(callback, metadata, "claude-sonnet-5", litellm_call_id=name)
     assert _left_off_by_tag(sealed) == {"support.reply": (2, 1)}, "the placement's mark counts; the slot name carries none"
+
+
+def test_a_forced_runs_reference_is_never_counted_even_without_the_run_bound_mark(agent):
+    from airprompter_agent.testing import testing
+
+    callback = AirPrompterLiteLLMCallback(agent)
+    start = dt.datetime(2026, 9, 12, 14, 3, 10)
+    usage = {"usage": {"prompt_tokens": 3, "completion_tokens": 2}}
+    forced = testing(agent).run({"support.triage": agent.prompt("support.triage").render(team="Ops", ticket="t").version_id}, lambda: agent.prompt("support.triage").render(team="Ops", ticket="t"))
+    metadata = litellm_metadata(forced)
+    # A future path that hands out a forced target without `_run_bound`: the reference alone must keep it out.
+    unbound = {"airprompter": {k: v for k, v in metadata["airprompter"].items() if k != "run"}}
+    callback.log_success_event({"model": "gpt-5", "litellm_params": {"metadata": unbound}}, usage, start, start + dt.timedelta(milliseconds=5))
+    production = agent.prompt("support.triage").render(team="Ops", ticket="t")
+    callback.log_success_event({"model": "gpt-5", "litellm_params": {"metadata": litellm_metadata(production)}}, usage, start, start + dt.timedelta(milliseconds=5))
+    windows = [w for w in _windows(agent) if w.get("count")]
+    assert [(w["versionId"], w["count"]) for w in windows] == [(production.version_id, 1)], "only the production call is counted"

@@ -73,7 +73,7 @@ def test_parse_and_run_counts_never_the_output():
             return {"text": json.dumps({"category": "shipping", "note": "order 1234"}), "output_tokens": 9}
         return "Refund GUARANTEED, no worries"
 
-    report = run_golden_set(slot={"tag": "support.triage", "model": "gpt-5", "variables": VARIABLES}, arm="none", text="Triage: {{ticket_body}}", golden_set=SET, invoke=invoke, concurrency=2)
+    report = run_golden_set(slot={"tag": "support.triage", "model": "gpt-5", "versionId": "ver_1", "variables": VARIABLES}, arm="none", text="Triage: {{ticket_body}}", golden_set=SET, invoke=invoke, concurrency=2)
     assert sorted(seen) == sorted(["Triage: <ticket_body>I was charged twice</ticket_body>", "Triage: <ticket_body>Order 1234 has not arrived</ticket_body>", "Triage: <ticket_body>Will I get a refund?</ticket_body>"])
     assert (report.cases, report.passed, report.failed, report.pass_bps, report.meets_threshold) == (3, 2, 1, 6666, False)
     assert [(r.case_id, r.ok, r.failed) for r in report.results] == [("billing", True, []), ("shipping", True, []), ("no-guarantee", False, ["no-guarantee"])]
@@ -82,7 +82,7 @@ def test_parse_and_run_counts_never_the_output():
     def explode(call):
         raise TypeError("secret detail")
 
-    thrown = run_golden_set(slot={"tag": "t", "model": "m", "variables": VARIABLES}, arm="none", text="x", golden_set={**SET, "cases": [SET["cases"][0]]}, invoke=explode)
+    thrown = run_golden_set(slot={"tag": "t", "model": "m", "versionId": "ver_1", "variables": VARIABLES}, arm="none", text="x", golden_set={**SET, "cases": [SET["cases"][0]]}, invoke=explode)
     assert [(r.case_id, r.ok, r.error) for r in thrown.results] == [("billing", False, "TypeError")]
 
 
@@ -108,7 +108,7 @@ def test_stage_runs_the_set_before_deciding(state_dir):
     ap.sync_now()
     assert ap.generation == 1
     assert ap.status().apply_state == "awaiting_unlock" and ap.status().staged_generation == 2
-    assert ap.status().golden == {"generation": 2, "met": False, "reports": [{"tag": "support.triage", "arm": "none", "cases": 3, "passed": 2, "minPassBps": 10000}]}
+    assert ap.status().golden == {"generation": 2, "met": False, "reports": [{"tag": "support.triage", "arm": "none", "cases": 3, "passed": 2, "minPassBps": 10000, "repeats": 1}]}
     assert len(invoked) == 3 and all(t.startswith("Triage this ticket") for t in invoked)
     failed = next(e for e in events if e.get("event") == "golden_set_failed")
     assert {k: failed[k] for k in ("generation", "tag", "arm", "passed", "cases", "minPassBps")} == {"generation": 2, "tag": "support.triage", "arm": "none", "passed": 2, "cases": 3, "minPassBps": 10000}
@@ -119,7 +119,7 @@ def test_stage_runs_the_set_before_deciding(state_dir):
     plane.promote([golden_slot(plane, "ver_3")])
     ap.sync_now()
     assert ap.generation == 3 and ap.status().apply_state == "active"
-    assert ap.status().golden == {"generation": 3, "met": True, "reports": [{"tag": "support.triage", "arm": "none", "cases": 3, "passed": 3, "minPassBps": 10000}]}
+    assert ap.status().golden == {"generation": 3, "met": True, "reports": [{"tag": "support.triage", "arm": "none", "cases": 3, "passed": 3, "minPassBps": 10000, "repeats": 1}]}
     reports = ap.golden()
     assert len(reports) == 1 and reports[0].passed == 3
     ap.stop()
@@ -142,6 +142,78 @@ def test_first_sync_with_a_golden_set_under_a_pinned_root(state_dir):
     assert ap.generation == 1
     assert ap.status().golden["met"] is True
     ap.stop()
+
+
+def test_pass_k_runs_each_case_k_times_and_reads_repeats_and_input_under_their_rules():
+    """AIR-2227: a case passes only when every repeat passes; a case stops at its first failed repeat."""
+    repeated = {**SET, "repeats": 3}
+    data = canonical_bytes(repeated)
+    assert parse_golden_set(data, {"setId": "gs_1", "cases": 3, "repeats": 3})["repeats"] == 3
+    for reference in ({"setId": "gs_1", "cases": 3}, {"setId": "gs_1", "cases": 3, "repeats": 2}):
+        with pytest.raises(GoldenSetError) as mismatch:
+            parse_golden_set(data, reference)
+        assert mismatch.value.reason == "reference_mismatch"
+    for bad in (1, 6, 2.5, "3", True):
+        with pytest.raises(GoldenSetError) as out_of_range:
+            parse_golden_set(json.dumps({**SET, "repeats": bad}).encode())
+        assert out_of_range.value.reason == "not_a_golden_set", bad
+    assert parse_golden_set(canonical_bytes({**SET, "cases": [{**SET["cases"][0], "input": "I was charged twice"}]}))["cases"][0]["input"] == "I was charged twice"
+    for bad_input in ("", "x" * 4097, 7):
+        with pytest.raises(GoldenSetError) as bad_case:
+            parse_golden_set(json.dumps({**SET, "cases": [{**SET["cases"][0], "input": bad_input}]}).encode())
+        assert bad_case.value.reason == "case_invalid"
+    plane = FakeControlPlane(SCOPE)
+    slot = golden_slot(plane)
+    assert release_digest([{**slot, "goldenSet": {**slot["goldenSet"], "repeats": 3}}]) != release_digest([slot])
+    assert release_digest([{**slot, "goldenSet": {**slot["goldenSet"], "repeats": None}}]) == release_digest([slot])
+
+    calls: dict[str, list[int]] = {}
+
+    def invoke(call):
+        assert call.version_id == "ver_9"
+        calls.setdefault(call.case_id, []).append(call.repeat)
+        if call.case_id == "billing":
+            return '{"category":"billing"}'
+        if call.case_id == "shipping":
+            return '{"category":"lost"}' if call.repeat == 3 else '{"category":"shipping","order":1234}'
+        return "Refund guaranteed"
+
+    report = run_golden_set(slot={"tag": "support.triage", "model": "gpt-5", "versionId": "ver_9", "variables": VARIABLES}, arm="none", text="Triage: {{ticket_body}}", golden_set=repeated, invoke=invoke, concurrency=1)
+    assert calls == {"billing": [1, 2, 3], "shipping": [1, 2, 3], "no-guarantee": [1]}
+    assert (report.passed, report.failed, report.pass_bps, report.repeats, report.meets_threshold) == (1, 2, 3333, 3, False)
+    assert [(r.case_id, r.ok, r.failed_repeat) for r in report.results] == [("billing", True, None), ("shipping", False, 3), ("no-guarantee", False, 1)]
+
+
+def test_pass_k_on_stage_a_flaky_candidate_stays_staged(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="support.triage", text="Triage v1 {{ticket_body}}", variables=VARIABLES, version_id="ver_0")])
+    runs: dict[str, int] = {}
+    events: list[dict] = []
+
+    def invoke(call):
+        runs[call.case_id] = runs.get(call.case_id, 0) + 1
+        if call.case_id == "billing":
+            return '{"category":"billing"}'
+        if call.case_id == "shipping":
+            return '{"category":"lost"}' if call.repeat == 2 else '{"category":"shipping","order":1234}'
+        return "No promises."
+
+    ap = start(plane, state_dir, golden=GoldenOptions(invoke=invoke, concurrency=1), telemetry={"sink": "memory"}, logger=events.append)
+    repeated = {**SET, "repeats": 3}
+    data = canonical_bytes(repeated)
+    plane.payloads[sha256_prefixed(data)] = data
+    plain = plane.slot(tag="support.triage", text="Triage this ticket as JSON with a category.\n<ticket>{{ticket_body}}</ticket>\n", variables=VARIABLES, version_id="ver_1")
+    plane.promote([{**plain, "goldenSet": {"setId": "gs_1", "cases": 3, "contentHash": sha256_prefixed(data), "byteLength": len(data), "minPassBps": 10000, "repeats": 3}}], required_capabilities=["scenario_repeats"])
+    ap.sync_now()
+    assert ap.generation == 1 and ap.status().apply_state == "awaiting_unlock"
+    assert runs == {"billing": 3, "shipping": 2, "no-guarantee": 3}
+    assert ap.status().golden == {"generation": 2, "met": False, "reports": [{"tag": "support.triage", "arm": "none", "cases": 3, "passed": 2, "minPassBps": 10000, "repeats": 3}]}
+    failed = next(e for e in events if e.get("event") == "golden_set_failed")
+    assert (failed["passed"], failed["cases"], failed["repeats"]) == (2, 3, 3)
+    assert next(e for e in events if e.get("event") == "golden_set_run")["repeats"] == 3
+    ap.stop()
+    windows = [r for r in ap.drain_memory_sink() if r["type"] == "window"]
+    assert [(w["versionId"], w.get("outcomes", {}).get("goldenPass")) for w in windows] == [("ver_1", {"n": 3, "sum": 2, "sumSq": 2})]
 
 
 def test_judge_files_only_the_score(state_dir):

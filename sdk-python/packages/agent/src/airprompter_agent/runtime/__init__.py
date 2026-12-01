@@ -49,6 +49,7 @@ from .run import (
     RunScope,
     RunSession,
 )
+from .run import ForcedRunInput, ForceVersionUnknownError, ReleaseUnderTest, forced_pin, forced_resolved, open_forced_run, open_forced_run_async
 
 # The names 1.0 promises (docs/stability.md), one per line: tests/test_package_shape.py pins them. Every other name
 # imported above is the layer's own, for the layers above it, and not public.
@@ -93,7 +94,10 @@ _FOR_THE_LAYERS_ABOVE = (
     DEFAULT_RUN_IDLE_TIMEOUT_MS,
     FillPlan,
     FilledRender,
+    ForcedRunInput,
+    ForceVersionUnknownError,
     PendingObservation,
+    ReleaseUnderTest,
     Run,
     RunRegistry,
     RunScope,
@@ -105,6 +109,10 @@ _FOR_THE_LAYERS_ABOVE = (
     disabled_from,
     fill_async,
     fill_sync,
+    forced_pin,
+    forced_resolved,
+    open_forced_run,
+    open_forced_run_async,
     plan_fill,
     unsourced,
 )

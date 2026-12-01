@@ -15146,6 +15146,101 @@
         }
       ],
       "releaseDigest": "sha256:9dbdf96340f6d0350272597fc9aa1757ee9d2cdda3723a07f8488c75286a4d8a"
+    },
+    {
+      "name": "a golden set without repeats: the digest it had before 4.7.0 (each case runs once)",
+      "slots": [
+        {
+          "tag": "support.reply",
+          "kind": "prompt",
+          "artifactId": "prm_1c4d5e6f7a8b",
+          "versionId": "ver_01j9x4k2n0aa",
+          "versionOrdinal": 3,
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "byteLength": 37,
+          "model": "gpt-5",
+          "variables": [
+            {
+              "name": "customer_name",
+              "required": true,
+              "trust": "operator"
+            }
+          ]
+        },
+        {
+          "tag": "support.triage",
+          "kind": "prompt",
+          "artifactId": "prm_8b2f3c1d9e4a",
+          "versionId": "ver_01j9x4k2m7q8",
+          "versionOrdinal": 7,
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "byteLength": 69,
+          "model": "claude-sonnet-5",
+          "variables": [
+            {
+              "name": "ticket_body",
+              "required": true,
+              "trust": "end_user"
+            }
+          ],
+          "goldenSet": {
+            "setId": "gs_20260912",
+            "cases": 2,
+            "contentHash": "sha256:de855439e79ab4cac321c5d07b44c55de15cf3548c53a62e3a2fa1b8df2a8840",
+            "byteLength": 445,
+            "minPassBps": 10000
+          }
+        }
+      ],
+      "releaseDigest": "sha256:b52567187810bb67d105fa5e52faa0979bb58ecdf74543b295a4b976e69238fa"
+    },
+    {
+      "name": "a golden set with repeats: repeats enter its digest input (4.7.0, scenario_repeats)",
+      "slots": [
+        {
+          "tag": "support.reply",
+          "kind": "prompt",
+          "artifactId": "prm_1c4d5e6f7a8b",
+          "versionId": "ver_01j9x4k2n0aa",
+          "versionOrdinal": 3,
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "byteLength": 37,
+          "model": "gpt-5",
+          "variables": [
+            {
+              "name": "customer_name",
+              "required": true,
+              "trust": "operator"
+            }
+          ]
+        },
+        {
+          "tag": "support.triage",
+          "kind": "prompt",
+          "artifactId": "prm_8b2f3c1d9e4a",
+          "versionId": "ver_01j9x4k2m7q8",
+          "versionOrdinal": 7,
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "byteLength": 69,
+          "model": "claude-sonnet-5",
+          "variables": [
+            {
+              "name": "ticket_body",
+              "required": true,
+              "trust": "end_user"
+            }
+          ],
+          "goldenSet": {
+            "setId": "gs_20260912",
+            "cases": 2,
+            "contentHash": "sha256:de855439e79ab4cac321c5d07b44c55de15cf3548c53a62e3a2fa1b8df2a8840",
+            "byteLength": 445,
+            "minPassBps": 10000,
+            "repeats": 3
+          }
+        }
+      ],
+      "releaseDigest": "sha256:b60bfc34b049ba3b63810bac134e99fbbc03e53b1940ccb67a85e61b40484b99"
     }
   ]
 }

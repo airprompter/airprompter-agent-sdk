@@ -169,7 +169,7 @@ class AirPrompterLiteLLMCallback(_Base):
         if run is not None and not self._serves(run, entry):
             # A run resumed under the same id, or re-pinned, now serves another version: this call is not its.
             run = None
-        if run is None and fields.get("run") is True and not fields.get("runRefIsRun", True):
+        if run is None and fields.get("run") is True and not fields.get("runRefIsRun", True) and not getattr(self._ap, "_is_forced_run", lambda _ref: False)(fields.get("runRef")):
             run = self._ap.current_run()
         return run
 
@@ -225,8 +225,8 @@ class AirPrompterLiteLLMCallback(_Base):
         if run is not None:
             run.record_model_call(slot, **call)
             return
-        if fields.get("run") is True:
-            # Its run ended before LiteLLM logged it: counted once there or not at all; its row already said not measured.
+        if fields.get("run") is True or getattr(self._ap, "_is_forced_run", lambda _ref: False)(fields.get("runRef")) is True:
+            # Its run ended before LiteLLM logged it (counted once there or not at all), or (AIR-2227) a forced run's: never here.
             self._log(ADAPTER_EVENTS["late_record"], slot=slot, method="completion")
             return
         cohort = {"artifact_id": entry.get("artifactId"), "audience_ids": tuple(entry["audienceIds"]) if entry.get("audienceIds") is not None else None, "run_minute": entry.get("runMinute"), "step": step, **left_off}

@@ -91,7 +91,10 @@ airprompter unlock  --agent … --environment prod --generation "$GENERATION"
 
 `verify --golden` runs the release's golden sets against your model
 before the unlock and refuses below their floor; `--run` receives each
-case as JSON on stdin and prints the answer.
+case (and each repeat, when the set repeats) as JSON on stdin and prints the
+answer. With `--outputs`, give a repeating set one answer per repeat
+(`"<tag>/<caseId>#<repeat>"`); a single answer reused for every repeat is
+warned about and not counted as independent runs.
 
 ## 4. Golden sets as the gate itself
 

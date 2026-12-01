@@ -20,7 +20,9 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { newRunId, type ErrorClass, type UsageSource } from "../../core/index.js";
+import { isForcedRunRef, newRunId, type ErrorClass, type LoadedRelease, type UsageSource } from "../../core/index.js";
+import type { ReleaseResolver } from "../release/resolver.js";
+import { asForced, ForcedReleases, ForcedSession, forcedHost, NO_ROWS, type ForcedRunInput } from "./forced.js";
 import type { Resolved } from "./placement.js";
 import type { RunHost, RunRecorder } from "./ports.js";
 import { Session, type RegistryHooks } from "./session.js";
@@ -52,6 +54,7 @@ export class RunRegistry {
   private readonly scope = new AsyncLocalStorage<Session>();
   private readonly said = new Map<string, Set<string>>();
   private readonly hooks: RegistryHooks;
+  private readonly forcedReleases = new ForcedReleases();
 
   constructor(private readonly host: RunHost, recorder: RunRecorder) {
     this.hooks = {
@@ -71,10 +74,24 @@ export class RunRegistry {
 
   open(input: RunInput = {}): RunSession {
     this.sweep();
+    // AIR-2227: inside a forced run, a framework that opens or resumes a run gets the forced one, whatever it resumes.
+    const forced = asForced(this.current());
+    if (forced) {
+      if (input.resume !== undefined && (typeof input.resume !== "string" || this.host.parseRunRef(input.resume)?.runId !== forced.runId)) {
+        if (this.hooks.firstTime("resume_ignored", "forced_run")) this.host.log({ event: "run_resume_ignored", reason: "forced_run" });
+      }
+      return forced;
+    }
     let runId: string | undefined;
     if (input.resume !== undefined) {
-      runId = typeof input.resume === "string" ? this.host.parseRunRef(input.resume)?.runId : undefined;
+      const facts = typeof input.resume === "string" ? this.host.parseRunRef(input.resume) : null;
+      runId = facts?.runId;
       if (runId === undefined) this.host.log({ event: "run_resume_refused" });
+      // A forced run's reference never resumes outside it: no production run carries a forced run's id.
+      else if (isForcedRunRef(facts) || this.forcedReleases.releaseOf(runId) || asForced(this.live.get(runId))) {
+        if (this.hooks.firstTime("resume_refused", "forced_run")) this.host.log({ event: "run_resume_refused", reason: "forced_run" });
+        runId = undefined;
+      }
     }
     const existing = runId === undefined ? undefined : this.live.get(runId);
     if (existing) {
@@ -88,6 +105,36 @@ export class RunRegistry {
   }
 
   /**
+   * @internal AIR-2227 (`forced.ts`): a run pinned to versions of a release under test, which writes nothing. Its id is
+   * remembered with that release, so a judge given its reference grades it against the release under test.
+   */
+  openForced(input: ForcedRunInput): ForcedSession {
+    this.sweep();
+    if (this.live.size >= MAX_OPEN_RUNS) this.endOldest();
+    const session = new ForcedSession(newRunId(), input.variables ? { variables: input.variables } : {}, forcedHost(this.host, input.resolver), { ...this.hooks, recorder: NO_ROWS }, input.release, input.resolver, input.forced);
+    this.live.set(session.runId, session);
+    this.forcedReleases.remember(session.runId, input.release);
+    return session;
+  }
+
+  /** @internal AIR-2227: the release under test of the forced run a verified reference names, else undefined (an ordinary run, or one long forgotten). */
+  forcedReleaseOf(runRef: unknown): LoadedRelease | undefined {
+    const runId = typeof runRef === "string" ? this.host.parseRunRef(runRef)?.runId : undefined;
+    return runId === undefined ? undefined : this.forcedReleases.releaseOf(runId);
+  }
+
+  /** @internal AIR-2227: the resolver the direct path renders a slot with inside a forced run that forces it, else undefined. */
+  forcedResolverFor(slot: string): ReleaseResolver | undefined {
+    const forced = asForced(this.current());
+    return forced?.forces(slot) ? forced.resolver : undefined;
+  }
+
+  /** @internal AIR-2227: the forced run this scope is inside, else undefined. */
+  currentForced(): ForcedSession | undefined {
+    return asForced(this.current());
+  }
+
+  /**
    * @internal AIR-2231, the adapter contract only: the live run a verified reference names, or undefined. Lookup only: it
    * never opens, extends, resumes or revives a run, and an unknown, ended, parked, idle-expired or badly signed reference answers
    * undefined. The reference verifies only under this agent's own key, so it cannot name another agent's run. Kept in step
@@ -98,6 +145,8 @@ export class RunRegistry {
     const runId = this.host.parseRunRef(runRef)?.runId;
     const session = runId === undefined ? undefined : this.live.get(runId);
     if (!session || session.isEnded || (session as unknown as { parked: boolean }).parked || session.idle(this.host.now())) return undefined;
+    // AIR-2227: a forced run is found only from inside it.
+    if (asForced(session) && this.current() !== session) return undefined;
     return session;
   }
 

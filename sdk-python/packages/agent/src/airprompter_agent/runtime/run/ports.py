@@ -57,7 +57,9 @@ class RunHost(Protocol):
         """The output checks the active release declares for a slot on an arm; with the variant the run chose, that pin's own (4.4.0)."""
         ...
 
-    def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]]) -> str: ...
+    def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]], extra: Sequence[Any] = ()) -> str:
+        """A run reference under this agent's key; ``extra``: body elements past the fourth."""
+        ...
 
     def parse_run_ref(self, run_ref: str) -> Optional[RunRefFacts]:
         """The facts, or None when the reference does not verify."""

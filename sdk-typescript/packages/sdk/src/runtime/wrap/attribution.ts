@@ -21,6 +21,8 @@ export interface Attribution {
   model: string;
   /** The slot's inference settings, applied to the wrapped call (`inference.ts`). */
   inference?: SlotInference;
+  /** 4.7.0 (AIR-2227): the render came from a forced run, so a call outside that run is never counted. */
+  forced?: true;
 }
 
 /**

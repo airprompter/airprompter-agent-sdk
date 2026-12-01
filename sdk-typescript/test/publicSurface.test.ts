@@ -384,10 +384,13 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
     values: [
       "FakeClock",
       "FakeControlPlane",
+      "ForceVersionUnknownError",
       "MemoryFs",
       "serveOverHttp",
+      "testing",
     ],
     types: [
+      "AgentTesting",
       "SlotSpec",
     ],
   },

@@ -64,7 +64,7 @@ test("the set parses under its rules and against the manifest's reference; a run
 
   const seen: string[] = [];
   const report = await runGoldenSet({
-    slot: { tag: "support.triage", model: "gpt-5", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
+    slot: { tag: "support.triage", model: "gpt-5", versionId: "ver_1", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
     arm: "none",
     text: "Triage: {{ticket_body}}",
     set: SET,
@@ -81,7 +81,7 @@ test("the set parses under its rules and against the manifest's reference; a run
   assert.deepEqual(report.results.map((r) => [r.caseId, r.ok, r.failed]), [["billing", true, []], ["shipping", true, []], ["no-guarantee", false, ["no-guarantee"]]]);
   assert.equal(JSON.stringify(report).includes("GUARANTEED"), false, "a report never carries an output");
   // A call that throws is a failed case with the error's class, not its text.
-  const thrown = await runGoldenSet({ slot: { tag: "t", model: "m", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] }, arm: "none", text: "x", set: { ...SET, cases: [SET.cases[0]!] }, invoke: async () => { throw new TypeError("secret detail"); } });
+  const thrown = await runGoldenSet({ slot: { tag: "t", model: "m", versionId: "ver_1", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] }, arm: "none", text: "x", set: { ...SET, cases: [SET.cases[0]!] }, invoke: async () => { throw new TypeError("secret detail"); } });
   assert.deepEqual(thrown.results, [{ caseId: "billing", ok: false, failed: [], error: "TypeError" }]);
 });
 
@@ -106,7 +106,7 @@ test("on stage the runtime runs the set before deciding: below the floor the rel
   assert.equal(ap.generation, 1, "still serving generation 1");
   assert.equal(ap.status().applyState, "awaiting_unlock");
   assert.equal(ap.status().stagedGeneration, 2);
-  assert.deepEqual(ap.status().golden, { generation: 2, met: false, reports: [{ tag: "support.triage", arm: "none", cases: 3, passed: 2, minPassBps: 10000 }] });
+  assert.deepEqual(ap.status().golden, { generation: 2, met: false, reports: [{ tag: "support.triage", arm: "none", cases: 3, passed: 2, minPassBps: 10000, repeats: 1 }] });
   assert.equal(invoked.length, 3);
   assert.ok(invoked.every((t) => t.startsWith("Triage this ticket")), "the staged release's text, not the active one's");
   const failed = events.find((e) => e.event === "golden_set_failed")!;
@@ -123,7 +123,7 @@ test("on stage the runtime runs the set before deciding: below the floor the rel
   await ap.syncNow();
   assert.equal(ap.generation, 3);
   assert.equal(ap.status().applyState, "active");
-  assert.deepEqual(ap.status().golden, { generation: 3, met: true, reports: [{ tag: "support.triage", arm: "none", cases: 3, passed: 3, minPassBps: 10000 }] });
+  assert.deepEqual(ap.status().golden, { generation: 3, met: true, reports: [{ tag: "support.triage", arm: "none", cases: 3, passed: 3, minPassBps: 10000, repeats: 1 }] });
 
   // On demand, on the active release: the same run, the same counting.
   const reports = await ap.golden();
@@ -149,6 +149,75 @@ test("AIR-2610: a first sync whose release carries a golden set, under a pinned 
   assert.equal(ap.generation, 1, "the golden set loaded the staged slot against the accepted root, not the bare pinned key");
   assert.equal(ap.status().golden?.met, true);
   await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("AIR-2227 pass^k: a set with repeats runs each case k times and passes a case only when every repeat passes; repeats and input are read under their rules", async () => {
+  const repeated = { ...SET, repeats: 3 };
+  const bytes = canonicalBytes(repeated);
+  assert.equal(parseGoldenSet(bytes, { setId: "gs_1", cases: 3, repeats: 3 }).repeats, 3);
+  assert.throws(() => parseGoldenSet(bytes, { setId: "gs_1", cases: 3 }), (e: unknown) => e instanceof GoldenSetError && e.reason === "reference_mismatch", "a pin without repeats runs once: the payload's 3 is a mismatch");
+  assert.throws(() => parseGoldenSet(canonicalBytes(SET), { setId: "gs_1", cases: 3, repeats: 2 }), (e: unknown) => e instanceof GoldenSetError && e.reason === "reference_mismatch");
+  for (const bad of [1, 6, 2.5, "3"]) assert.throws(() => parseGoldenSet(Buffer.from(JSON.stringify({ ...SET, repeats: bad }))), (e: unknown) => e instanceof GoldenSetError && e.reason === "not_a_golden_set", `repeats ${String(bad)}`);
+  assert.equal(parseGoldenSet(canonicalBytes({ ...SET, cases: [{ ...SET.cases[0]!, input: "I was charged twice" }] })).cases[0]!.input, "I was charged twice");
+  for (const bad of ["", "x".repeat(4097), 7]) assert.throws(() => parseGoldenSet(canonicalBytes({ ...SET, cases: [{ ...SET.cases[0]!, input: bad }] })), (e: unknown) => e instanceof GoldenSetError && e.reason === "case_invalid");
+  // The digest: repeats only when present, so a set run once keeps its digest.
+  const plane = new FakeControlPlane(scope);
+  const slot = goldenSlot(plane, SET);
+  assert.notEqual(releaseDigest([{ ...slot, goldenSet: { ...slot.goldenSet!, repeats: 3 } }]), releaseDigest([slot]));
+  assert.equal(releaseDigest([{ ...slot, goldenSet: { ...slot.goldenSet!, repeats: null } } as unknown as ManifestSlot]), releaseDigest([slot]), "a null repeats is unset");
+
+  const calls: Record<string, number[]> = {};
+  const report = await runGoldenSet({
+    slot: { tag: "support.triage", model: "gpt-5", versionId: "ver_9", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
+    arm: "none",
+    text: "Triage: {{ticket_body}}",
+    set: repeated,
+    invoke: async ({ caseId, repeat, versionId }) => {
+      assert.equal(versionId, "ver_9");
+      (calls[caseId] ??= []).push(repeat);
+      if (caseId === "billing") return '{"category":"billing"}';
+      if (caseId === "shipping") return repeat === 3 ? '{"category":"lost"}' : '{"category":"shipping","order":1234}'; // flaky: the third run fails
+      return "Refund guaranteed"; // fails on the first run
+    },
+  });
+  assert.deepEqual(calls, { billing: [1, 2, 3], shipping: [1, 2, 3], "no-guarantee": [1] }, "a case stops at its first failed repeat");
+  assert.deepEqual({ passed: report.passed, failed: report.failed, passBps: report.passBps, repeats: report.repeats, met: report.meetsThreshold }, { passed: 1, failed: 2, passBps: 3333, repeats: 3, met: false });
+  assert.deepEqual(report.results.map((r) => [r.caseId, r.ok, r.failedRepeat ?? null]), [["billing", true, null], ["shipping", false, 3], ["no-guarantee", false, 1]]);
+});
+
+test("AIR-2227 pass^k on stage: a candidate whose flaky case fails one of three repeats is below the floor and stays staged; the log and status carry repeats", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  plane.promote([plane.slot({ tag: "support.triage", text: "Triage v1 {{ticket_body}}", variables: [{ name: "ticket_body", required: true, trust: "end_user" }], versionId: "ver_0" })]);
+  const runs: Record<string, number> = {};
+  const events: Record<string, unknown>[] = [];
+  const ap = await start(plane, stateDir, {
+    golden: {
+      concurrency: 1,
+      invoke: async ({ caseId, repeat }) => {
+        runs[caseId] = (runs[caseId] ?? 0) + 1;
+        if (caseId === "billing") return '{"category":"billing"}';
+        if (caseId === "shipping") return repeat === 2 ? '{"category":"lost"}' : '{"category":"shipping","order":1234}';
+        return "No promises.";
+      },
+    },
+    logger: (e) => events.push(e),
+  });
+  const repeated = { ...SET, repeats: 3 };
+  const plain = goldenSlot(plane, repeated);
+  plane.promote([{ ...plain, goldenSet: { ...plain.goldenSet!, repeats: 3 } }], { requiredCapabilities: ["scenario_repeats"] });
+  await ap.syncNow();
+  assert.equal(ap.generation, 1, "two of three cases passed every repeat: 6666 bps < 10000, the candidate stays staged");
+  assert.equal(ap.status().applyState, "awaiting_unlock");
+  assert.deepEqual(runs, { billing: 3, shipping: 2, "no-guarantee": 3 });
+  assert.deepEqual(ap.status().golden, { generation: 2, met: false, reports: [{ tag: "support.triage", arm: "none", cases: 3, passed: 2, minPassBps: 10000, repeats: 3 }] });
+  const failed = events.find((e) => e.event === "golden_set_failed")!;
+  assert.deepEqual({ passed: failed.passed, cases: failed.cases, repeats: failed.repeats }, { passed: 2, cases: 3, repeats: 3 });
+  assert.equal(events.find((e) => e.event === "golden_set_run")!.repeats, 3);
+  await ap.stop();
+  const windows = ap.drainMemorySink().filter((r) => (r as { type: string }).type === "window") as WindowRow[];
+  assert.deepEqual(windows.map((w) => [w.versionId, w.outcomes?.goldenPass]), [["ver_1", { n: 3, sum: 2, sumSq: 2 }]], "one goldenPass per case, not per repeat");
   rmSync(stateDir, { recursive: true, force: true });
 });
 

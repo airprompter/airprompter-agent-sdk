@@ -47,7 +47,7 @@ resolves the same pins with no flag.
 | `airprompter_agent.sync` | Your CI pulls and verifies releases (`sync_once`), or a host holds them in the encrypted slot store and decides when they apply (`SlotStore`, the apply policy and its windows, the customer's datastore). Key providers are extras: `[kms]`, `[vault]`, `[keyring]`. |
 | `airprompter_agent.runtime` | Your application renders and assigns over a release **it already holds**: a bundle you loaded, a release from the store or a datastore row, with no store or network of its own (`BundleRelease` from `.core` + `ReleaseResolver`); the run session, `observe_call` and the `ap.attribute` scope. |
 | `airprompter_agent.telemetry` | Your own instrumentation writes the content-free spool (`SpoolWriter`, `DirectorySink` / `MemorySink`) and ships it under a grant (`SpoolUploader`, or to any `UploadSink`). |
-| `airprompter_agent.testing` | The kit a customer's CI imports: `MemoryFs`, `FakeClock`. Never loaded by the runtime. |
+| `airprompter_agent.testing` | The kit a customer's CI imports: `MemoryFs`, `FakeClock`, and `testing(ap).run` (a run forced to a version under test; no production entry point exports a way to force one). Never loaded by the runtime. |
 
 Each layer's `__all__` is what 1.0 promises: [docs/stability.md](../docs/stability.md)
 says what is inside the promise and what is not, and
@@ -379,6 +379,20 @@ passes ``slot=``; no rubric returns a null score without calling your model).
 ``"protection"``, ``"helpfulness"`` or a ``JudgeRubric`` work too, and
 ``"prompt"`` (the prompt's ``## Success criteria``) is deprecated. Only
 ``judgeScore`` / ``flagged`` are filed — ``protocol/golden-sets.md``.
+
+A set may repeat each case up to five times (``repeats``): a case passes
+only when every repeat passes, so a lucky pass does not count. A case may
+carry the user's message (``call.input``), and ``invoke`` may run your
+whole agent on the version under test through ``call.run(fn)``: inside
+it, your framework's middleware places the candidate (staged or active),
+and the run writes no run row. Build the agent with tool stand-ins: a tool
+``invoke`` runs, runs for real::
+
+    golden=GoldenOptions(invoke=lambda call: call.run(lambda: test_agent.invoke({"messages": [{"role": "user", "content": call.input}]})["output"]))
+
+In CI, ``testing(ap).run({"support.reply": version_id}, fn)`` (or
+``await testing(ap).arun(...)``) from ``airprompter_agent.testing`` does
+the same; no production entry point exports a way to force a version.
 
 Judging comes from your side. Keep `run_ref` beside your own record and later
 call `ap.feedback(run_ref, thumbs="up")` (or `"down"`) from any process

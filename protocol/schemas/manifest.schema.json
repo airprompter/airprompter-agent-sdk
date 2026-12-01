@@ -493,6 +493,27 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10000
+        },
+        "repeats": {
+          "description": "4.7.0 (`scenario_repeats`): each case runs this many times and passes only when every repeat passes (pass^k, golden-sets.md). 2…5; omitted for once, so \"once\" has one encoding. In the digest input only when present (canonical-json.md). A manifest whose any servable pin's golden set carries it lists `scenario_repeats` in `requiredCapabilities`.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 5
+        }
+      }
+    },
+    "pinWithGoldenRepeats": {
+      "description": "4.7.0: a pin whose golden set runs each case more than once (the `scenario_repeats` rule below).",
+      "type": "object",
+      "required": [
+        "goldenSet"
+      ],
+      "properties": {
+        "goldenSet": {
+          "type": "object",
+          "required": [
+            "repeats"
+          ]
         }
       }
     },
@@ -1265,6 +1286,107 @@
                 "type": "array",
                 "contains": {
                   "const": "variant_rules"
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "4.7.0: a manifest whose any slot, variant pin or arm override carries a golden set with `repeats` lists `scenario_repeats` in `requiredCapabilities`, so a reader that would run each case once refuses it rather than test a weaker question (golden-sets.md).",
+          "if": {
+            "type": "object",
+            "anyOf": [
+              {
+                "required": [
+                  "slots"
+                ],
+                "properties": {
+                  "slots": {
+                    "type": "array",
+                    "contains": {
+                      "$ref": "#/$defs/pinWithGoldenRepeats"
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "slots"
+                ],
+                "properties": {
+                  "slots": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "variants"
+                      ],
+                      "properties": {
+                        "variants": {
+                          "type": "array",
+                          "contains": {
+                            "type": "object",
+                            "required": [
+                              "pin"
+                            ],
+                            "properties": {
+                              "pin": {
+                                "$ref": "#/$defs/pinWithGoldenRepeats"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "experiments"
+                ],
+                "properties": {
+                  "experiments": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "arms"
+                      ],
+                      "properties": {
+                        "arms": {
+                          "type": "array",
+                          "contains": {
+                            "type": "object",
+                            "required": [
+                              "overrides"
+                            ],
+                            "properties": {
+                              "overrides": {
+                                "type": "array",
+                                "contains": {
+                                  "$ref": "#/$defs/pinWithGoldenRepeats"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "requiredCapabilities"
+            ],
+            "properties": {
+              "requiredCapabilities": {
+                "type": "array",
+                "contains": {
+                  "const": "scenario_repeats"
                 }
               }
             }

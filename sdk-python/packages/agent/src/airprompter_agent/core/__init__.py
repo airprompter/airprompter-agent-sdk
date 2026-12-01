@@ -90,7 +90,7 @@ from .protocol import (
 )
 from .release.bundle_release import BundleRelease, BundleReleaseRefused
 from .release.reader import LoadedRelease, ReleaseReader, ReleaseSlot
-from .render.run_ref import RUN_REF_MAX_ENTRIES, RunRefFacts, mint_run_ref, new_run_id, parse_run_ref, run_ref_key_from
+from .render.run_ref import FORCED_RUN_MARK, RUN_REF_MAX_ENTRIES, RunRefFacts, is_forced_run_ref, mint_run_ref, new_run_id, parse_run_ref, run_ref_key_from
 from .render.template import (
     Delimiters,
     MissingVariableError,
@@ -243,6 +243,8 @@ _FOR_THE_LAYERS_ABOVE = (
     AGENT_ID,
     JUDGE_RUBRICS,
     RUN_REF_MAX_ENTRIES,
+    FORCED_RUN_MARK,
+    is_forced_run_ref,
     RunRefFacts,
     SLOT_TAG,
     STEP_STATUSES,

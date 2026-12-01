@@ -12,20 +12,66 @@ Example::
     clock = FakeClock(0)
     sink = DirectorySink("/spool", "i-testinstance", fs=fs)   # airprompter_agent.telemetry, over the fake
     clock.advance(60_000)                # the minute turns; nothing waits on wall time
+
+``testing(ap).run({"support.reply": version_id}, fn)`` (AIR-2227) runs ``fn`` inside a run forced to those versions:
+framework middleware calling ``session.place(slot)`` gets the forced version, staged or active, so CI can run the whole
+agent on a candidate before it serves anyone (``arun`` for an ``fn`` that returns an awaitable). Each version must be
+pinned for its slot by the staged or the active release (the slot, a variant pin or an arm override), else
+``ForceVersionUnknownError`` (``force_version_unknown``). The run writes no run row, and nothing files against its
+reference. No production entry point exports a way to force a version::
+
+    answer = testing(ap).run({"support.reply": "ver_candidate"}, lambda: agent_with_tool_stubs.invoke(message), variables={"team": "Billing"})
 """
 
 from __future__ import annotations
 
 import errno
 import re
-from typing import Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Optional, TypeVar, Union
 
+from airprompter_agent.runtime import ForceVersionUnknownError
+
+if TYPE_CHECKING:
+    from airprompter_agent.agent import AirPrompterAgent
+
+T = TypeVar("T")
 
 # The names 1.0 promises (docs/stability.md): tests/test_package_shape.py pins them. The ports (`FsPort`, `ClockPort`) are `core`'s.
 __all__ = [
+    "AgentTesting",
     "FakeClock",
+    "ForceVersionUnknownError",
     "MemoryFs",
+    "testing",
 ]
+
+
+class AgentTesting:
+    """What ``testing(ap)`` offers: runs forced to a version under test (AIR-2227)."""
+
+    def __init__(self, ap: "AirPrompterAgent"):
+        if not callable(getattr(ap, "_forced_run", None)):
+            raise TypeError("testing(ap): ap is not an AirPrompterAgent of this SDK")
+        self._ap = ap
+
+    def run(self, force: Mapping[str, str], fn: Callable[[], T], *, variables: Optional[Mapping[str, Any]] = None) -> T:
+        """Run ``fn`` inside a run forced to ``force`` (slot → version id), with ``variables`` filling the forced slots'
+        variables. The run ends when ``fn`` returns and writes no run row. Raises ``ForceVersionUnknownError`` when neither
+        the staged nor the active release pins a forced version for its slot."""
+        return self._ap._forced_run(force, variables, fn)
+
+    async def arun(self, force: Mapping[str, str], fn: Callable[[], Union[T, Awaitable[T]]], *, variables: Optional[Mapping[str, Any]] = None) -> T:
+        """``run`` for async code: an awaitable ``fn`` returns is awaited inside the forced run."""
+        return await self._ap._forced_run_async(force, variables, fn)
+
+
+def testing(ap: "AirPrompterAgent") -> AgentTesting:
+    """The test-only door to an agent: production code imports the root package, which exports no way to force a version."""
+    return AgentTesting(ap)
+
+
+# A customer's pytest module imports ``testing``; its name must not make pytest collect it as a test.
+testing.__test__ = False  # type: ignore[attr-defined]
 
 
 def _failure(code: str, path: str) -> OSError:

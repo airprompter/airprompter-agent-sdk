@@ -118,6 +118,8 @@ export interface GoldenSetRef {
   byteLength: number;
   /** Pass-rate floor in basis points; below it a staged release is not activated. */
   minPassBps: number;
+  /** 4.7.0 (`scenario_repeats`): each case runs this many times (2…5) and passes only when every repeat passes. Absent: once. */
+  repeats?: number;
 }
 
 export interface ExperimentArm {

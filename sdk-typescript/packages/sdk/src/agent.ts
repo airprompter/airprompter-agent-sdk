@@ -36,7 +36,7 @@ import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/ind
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
 import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
-import { copyAudienceTags, validAudienceKey, validAudienceLabel, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
+import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
@@ -48,10 +48,11 @@ import { SlotStore, StoreError, isStoreError, type LoadedSlot } from "./sync/ind
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
 import { ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
+import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
 import { currentAttribution, withAttribution, type Attribution } from "./runtime/index.js";
 import { evaluateChecks, outputTextOf, type CheckOutcome } from "./core/index.js";
-import { goldenReportsMeet, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport } from "./core/index.js";
+import { goldenReportsMeet, minuteOf, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport, type LoadedRelease } from "./core/index.js";
 import { JUDGE_RUBRICS, JudgeError, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFor, rubricFromPrompt, sealedJudgeRubric, type JudgeResult, type JudgeRubric, type SealedRubric } from "./core/index.js";
 import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "./telemetry/index.js";
 import { parseWindow, windowState, type UpdateWindow } from "./sync/index.js";
@@ -357,7 +358,7 @@ export interface AgentStatus {
   /** The last sync pass this process ran (resident / on_invoke). */
   lastSyncAt: string | null;
   /** T34: the last golden-set run before activation — counts only; null until one ran. */
-  golden: { generation: number; met: boolean; reports: Array<{ tag: string; arm: string; cases: number; passed: number; minPassBps: number }> } | null;
+  golden: { generation: number; met: boolean; reports: Array<{ tag: string; arm: string; cases: number; passed: number; minPassBps: number; repeats: number }> } | null;
   /** T40: the customer's datastore this runtime hydrates from — absent when none was given. */
   datastore?: DatastoreStatus;
   /**
@@ -711,7 +712,7 @@ export class AirPrompterAgent implements AgentRuntime {
       stampLease: () => this.guardLease(),
       stampDisabled: (generation, tag) => this.stampRefusal("disabled", generation, tag),
       checksFor: (tag, arm, variantId) => this.declaredChecksFor(tag, arm, variantId),
-      mintRunRef: (runId, entries) => mintRunRef({ agentId: this.options.agentId, target: this.options.target, runId, entries }, this.runRefKey),
+      mintRunRef: (runId, entries, extra) => mintRunRef({ agentId: this.options.agentId, target: this.options.target, runId, entries, ...(extra ? { extra } : {}) }, this.runRefKey),
       parseRunRef: (runRef) => parseRunRef(runRef, this.runRefKeys),
       log: (event) => this.log(event),
       now: () => this.nowMs(),
@@ -1456,7 +1457,7 @@ export class AirPrompterAgent implements AgentRuntime {
       const reports = await this.runGoldenFor(manifest, this.store!.state.staged ? this.store!.load(this.store!.state.staged, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null }).payloads : new Map(), this.options.golden.invoke, this.options.golden.concurrency);
       if (!goldenReportsMeet(reports)) {
         this.stagedManifest = manifest;
-        for (const report of reports.filter((r) => !r.meetsThreshold)) this.log({ event: "golden_set_failed", generation: manifest.payload.generation, tag: report.tag, arm: report.arm, passed: report.passed, cases: report.cases, minPassBps: report.minPassBps });
+        for (const report of reports.filter((r) => !r.meetsThreshold)) this.log({ event: "golden_set_failed", generation: manifest.payload.generation, tag: report.tag, arm: report.arm, passed: report.passed, cases: report.cases, minPassBps: report.minPassBps, repeats: report.repeats });
         return "staged";
       }
     }
@@ -2252,20 +2253,23 @@ export class AirPrompterAgent implements AgentRuntime {
     // awaited must not mix generation N+1's text with generation N's run reference. The payload is decoded once here
     // and handed to the resolver's render.
     const prepare = (values: RenderValues) => {
-      const resolver = this.resolver();
+      // AIR-2227: inside a forced run that forces this slot, the release under test renders it (it may be staged).
+      const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
       const localTags = tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
       this.rememberAudienceTagKeys(Object.keys(localTags));
       // Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
       const { resolved, run } = this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags), { entry: true });
       const text = resolver.textOf(resolved.slot);
       const plan = planFill({ tag, variables: resolved.slot.variables, text, values, registry: this.variables });
-      return { resolver, resolved, text, plan, run };
+      // AIR-2227: rendered inside a forced run, which writes nothing, even once it has ended.
+      return { resolver, resolved, text, plan, run, forced: this.runs.currentForced() !== undefined };
     };
     const finish = (prepared: ReturnType<typeof prepare>, filled: FilledRender): Rendered => {
-      const rendered = this.renderObserved(() => prepared.resolver.render(prepared.resolved, filled.values, { fenced: filled.fenced, text: prepared.text }), { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) });
+      const rendered = this.renderObserved(() => prepared.resolver.render(prepared.resolved, filled.values, { fenced: filled.fenced, text: prepared.text }), { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) }, prepared.forced);
       this.sayStricter(tag, prepared.resolved.slot, filled);
       // The run's reference, which names every slot the run used, replaces the one-slot ref.
-      return prepared.run && !prepared.run.isEnded ? { ...rendered, runRef: prepared.run.runRef } : rendered;
+      // A forced run's render keeps the run's (marked) reference even when it finishes after the run ended.
+      return prepared.run && (!prepared.run.isEnded || prepared.forced) ? { ...rendered, runRef: prepared.run.runRef } : rendered;
     };
     /** Synchronous: the call site's values and literal sources. A callable source in the way is `VariableSourceRequiredError`. */
     const render = (values: RenderValues = {}): Rendered => {
@@ -2275,7 +2279,7 @@ export class AirPrompterAgent implements AgentRuntime {
     /** The same render, with callable sources awaited (each under its own timeout), values fenced by the stricter trust. */
     const renderAsync = async (values: RenderValues = {}): Promise<Rendered> => {
       const prepared = prepare(values);
-      const filled = await this.fillObserved(prepared.plan, { tag, subject: options.subject, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm }, { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) });
+      const filled = await this.fillObserved(prepared.plan, { tag, subject: options.subject, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm }, { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) }, prepared.forced);
       return finish(prepared, filled);
     };
     /** The required names a render would still lack after these values and the registered sources — check it at start-up. */
@@ -2287,23 +2291,23 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** Count a render failure against its selected artifact and audience. */
-  private renderObserved<T>(render: () => T, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }): T {
+  private renderObserved<T>(render: () => T, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }, forced = false): T {
     try {
       return render();
     } catch (error) {
-      if (errorNamed(error, "MissingVariableError") && !this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
+      if (errorNamed(error, "MissingVariableError") && !forced && !this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
       throw error;
     }
   }
 
   /** Count a variable-source failure against its selected artifact and audience. */
-  private async fillObserved(plan: FillPlan, context: { tag: string; subject: string | undefined; versionId: string; arm: string }, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }): Promise<FilledRender> {
+  private async fillObserved(plan: FillPlan, context: { tag: string; subject: string | undefined; versionId: string; arm: string }, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }, forced = false): Promise<FilledRender> {
     try {
       return await fillAsync(plan, context, this.variables);
     } catch (error) {
       if (isVariableSourceError(error)) {
         this.log({ event: "variable_source_failed", tag: context.tag, name: error.variable, reason: error.reason });
-        if (!this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
+        if (!forced && !this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
       }
       throw error;
     }
@@ -2327,20 +2331,37 @@ export class AirPrompterAgent implements AgentRuntime {
   workflow(tag: string, options: { subject?: string } = {}) {
     // Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
     const { resolved } = this.runs.resolveThrough(tag, options.subject ?? newSubject(), undefined, (subject, runTags) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined), { entry: false });
-    const workflow = this.resolver().workflow(resolved);
+    // AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
+    const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
+    const served = resolver.workflow(resolved);
+    // Inside any forced run each step's reference is the forced run's, marked: nothing files against it, on any instance.
+    const forced = this.runs.currentForced();
+    const workflow = forced ? { ...served, steps: served.steps.map((step) => ({ ...step, runRef: this.forcedStepRef(step.runRef, forced) })) } : served;
     /** Render one workflow step with the workflow's variable rules. */
-    const resolver = this.resolver();
     const row = { tag, artifactId: resolved.slot.artifactId, versionId: resolved.slot.versionId, arm: workflow.arm, model: workflow.model, ...(resolved.audienceIds ? { audienceIds: resolved.audienceIds } : {}), ...(resolved.runMinute ? { runMinute: resolved.runMinute } : {}) };
     const renderStepAsync = async (stepId: string, values: RenderValues = {}): Promise<string> => {
       const step = workflow.steps.find((entry) => entry.stepId === stepId);
       if (!step) throw new Error(`no step ${stepId} on ${tag}`);
       const plan = planFill({ tag: step.stepId, variables: resolved.slot.variables, text: step.text, values, registry: this.variables });
-      const filled = await this.fillObserved(plan, { tag: step.stepId, subject: options.subject, versionId: step.versionId, arm: workflow.arm }, row);
-      const text = this.renderObserved(() => resolver.renderText({ tag: step.stepId, text: step.text, variables: resolved.slot.variables, values: filled.values, fenced: filled.fenced }), row);
+      const filled = await this.fillObserved(plan, { tag: step.stepId, subject: options.subject, versionId: step.versionId, arm: workflow.arm }, row, forced !== undefined);
+      const text = this.renderObserved(() => resolver.renderText({ tag: step.stepId, text: step.text, variables: resolved.slot.variables, values: filled.values, fenced: filled.fenced }), row, forced !== undefined);
       this.sayStricter(step.stepId, resolved.slot, filled);
       return text;
     };
     return { ...workflow, renderStepAsync };
+  }
+
+  /** AIR-2227: a rendered prompt or step a forced run handed out (its reference carries the mark), or an attribution from one (`forced`). */
+  private isForcedTarget(target: { runRef?: unknown; forced?: unknown }): boolean {
+    return target.forced === true || (typeof target.runRef === "string" && isForcedRunRef(parseRunRef(target.runRef, this.runRefKeys)));
+  }
+
+  /** AIR-2227: a workflow step's reference re-minted under a forced run's id, with the forced mark (the run's own when it cannot be). */
+  private forcedStepRef(runRef: string, run: RunSession & { runId: string }): string {
+    const facts = parseRunRef(runRef, this.runRefKey);
+    if (!facts) return run.runRef;
+    const runId = run.runId;
+    return mintRunRef({ ...facts, runId, extra: [...(facts.extra ?? []), FORCED_RUN_MARK] }, this.runRefKey);
   }
 
   /** Open a run, or get the live one named by `resume`. Its slots stay on one version, and it counts once. */
@@ -2386,7 +2407,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** Observe a provider call without changing its return or error. */
-  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { step?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
+  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { step?: string; runRef?: string; forced?: true }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
     // T29: the slot's declared output checks run on the result here, on the host, and only their counts leave. A step's output is not the slot's.
     const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId) : [];
     const evaluate: ObserveOptions["evaluate"] | undefined =
@@ -2399,19 +2420,21 @@ export class AirPrompterAgent implements AgentRuntime {
           }
         : undefined;
     // Inside a run that pinned this slot, the call folds into the run's counters: one request counts once.
-    return observeCall(rendered, call, (observation) => void (this.runs.take(observation) || this.spool.observe(observation, this.nowMs())), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
+    // AIR-2227: a forced run's render observed outside the run (after it ended, off its scope, or inside a production run) is never counted.
+    const forced = this.isForcedTarget(rendered);
+    return observeCall(rendered, call, (observation) => void (((!forced || this.runs.currentForced() !== undefined) && this.runs.take(observation)) || (forced ? this.log({ event: "observation_dropped", reason: "forced_run" }) : this.spool.observe(observation, this.nowMs()))), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
   }
 
   /**
    * T29: run the slot's declared output checks on an output you already have (an app that calls the model without
    * `observe()`, or one that wants the per-check results), and count them on the window. Never throws.
    */
-  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId">, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
+  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { runRef?: string; forced?: true }, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
     const declared = this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId);
     const text = typeof output === "string" ? output : outputTextOf(output);
     if (declared.length === 0 || text === null) return { passed: 0, failed: 0, results: [] };
     const outcome = evaluateChecks(declared, { text, outputTokens: options.outputTokens ?? null });
-    if (options.record !== false && (outcome.passed > 0 || outcome.failed > 0)) {
+    if (options.record !== false && (outcome.passed > 0 || outcome.failed > 0) && !this.isForcedTarget(rendered)) {
       this.spool.checks({ tag: rendered.tag, artifactId: rendered.artifactId, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model, ...(rendered.audienceIds !== undefined ? {audienceIds:rendered.audienceIds} : {}), runMinute:rendered.runMinute! }, { passed: outcome.passed, failed: outcome.failed }, this.nowMs());
     }
     return outcome;
@@ -2444,14 +2467,14 @@ export class AirPrompterAgent implements AgentRuntime {
   // ------------------------------------------------------------------ the direct path's scope
 
   /** Run `fn` with every instrumented call inside it (across awaits) attributed to `rendered`: the caller placed the text. */
-  attribute<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "inference" | "audienceIds" | "runMinute"> | (Pick<Rendered, "artifactId" | "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string }), fn: () => T): T {
+  attribute<T>(rendered: (Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "inference" | "audienceIds" | "runMinute"> & { runRef?: string; forced?: true }) | (Pick<Rendered, "artifactId" | "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string; forced?: true }), fn: () => T): T {
     // A workflow step attributes under the slot tag with its step id in `step`; its arm is the one its run reference
     // carries (the workflow's), unless the caller names one.
     const entry = "runRef" in rendered && rendered.runRef ? parseRunRef(rendered.runRef, this.runRefKeys)?.entries[0] : undefined;
     const tag = "stepId" in rendered ? (entry?.tag ?? rendered.stepId.split("#")[0]!) : rendered.tag;
     const arm = rendered.arm ?? entry?.arm ?? "none";
     const cohort = "audienceIds" in rendered ? rendered : entry;
-    return withAttribution({ ...(cohort?.audienceIds ? {audienceIds: cohort.audienceIds} : {}), runMinute: cohort?.runMinute!, artifactId: entry?.artifactId ?? rendered.artifactId, tag, ...("stepId" in rendered ? { step: rendered.stepId } : {}), versionId: rendered.versionId, arm, model: rendered.model, ...(rendered.inference ? { inference: rendered.inference } : {}) }, fn);
+    return withAttribution({ ...(cohort?.audienceIds ? {audienceIds: cohort.audienceIds} : {}), runMinute: cohort?.runMinute!, artifactId: entry?.artifactId ?? rendered.artifactId, tag, ...("stepId" in rendered ? { step: rendered.stepId } : {}), versionId: rendered.versionId, arm, model: rendered.model, ...(rendered.inference ? { inference: rendered.inference } : {}), ...(this.isForcedTarget(rendered) ? { forced: true as const } : {}) }, fn);
   }
 
   /** The attribution an enclosing `attribute()` scope set, if any: how an instrumented client with no slot finds its render. */
@@ -2478,6 +2501,9 @@ export class AirPrompterAgent implements AgentRuntime {
     // Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
     const targets = servablePins(payload).filter(({ pin }) => pin.goldenSet && (!onlyTag || pin.tag === onlyTag)).map(({ pin, arm }) => ({ slot: pin, arm }));
     const reports: GoldenReport[] = [];
+    // AIR-2227: `invocation.run` forces this release's pin (staged or active), never re-read from the active release.
+    const release = { manifest, generation: payload.generation, payloads };
+    const resolver = this.resolverOver(release);
     for (const { slot, arm } of targets) {
       const setBytes = payloads.get(slot.goldenSet!.contentHash);
       const text = payloads.get(slot.contentHash);
@@ -2486,15 +2512,46 @@ export class AirPrompterAgent implements AgentRuntime {
         continue;
       }
       const set = parseGoldenSet(setBytes, slot.goldenSet!);
-      const report = await runGoldenSet({ slot, arm, text: Buffer.from(text).toString("utf8"), set, invoke, ...(concurrency !== undefined ? { concurrency } : {}), ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
+      const openRun = <T>(context: { variables: Readonly<Record<string, string>> }, fn: () => T | Promise<T>) => openForcedRun(this.runs, { release, resolver, forced: new Map([[slot.tag, { slot, arm, bucket: null, runMinute: minuteOf(this.nowMs()) }]]), variables: context.variables }, fn);
+      const report = await runGoldenSet({ slot, arm, text: Buffer.from(text).toString("utf8"), set, invoke, openRun, ...(concurrency !== undefined ? { concurrency } : {}), ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
       // One `goldenPass` per case on the arm's window: the rollout reads pass counts per arm; nothing else leaves the host.
       const outcomeRunMinute = new Date(Math.floor(this.nowMs()/60_000)*60_000).toISOString();
       for (const result of report.results) this.spool.outcomes({ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, arm, model: slot.model, outcomeRunMinute }, { goldenPass: result.ok }, this.nowMs());
-      this.log({ event: "golden_set_run", generation: payload.generation, tag: slot.tag, arm, setId: set.setId, cases: report.cases, passed: report.passed, minPassBps: report.minPassBps, met: report.meetsThreshold });
+      this.log({ event: "golden_set_run", generation: payload.generation, tag: slot.tag, arm, setId: set.setId, cases: report.cases, passed: report.passed, minPassBps: report.minPassBps, repeats: report.repeats, met: report.meetsThreshold });
       reports.push(report);
     }
-    this.lastGolden = { generation: payload.generation, met: goldenReportsMeet(reports), reports: reports.map((r) => ({ tag: r.tag, arm: r.arm, cases: r.cases, passed: r.passed, minPassBps: r.minPassBps })) };
+    this.lastGolden = { generation: payload.generation, met: goldenReportsMeet(reports), reports: reports.map((r) => ({ tag: r.tag, arm: r.arm, cases: r.cases, passed: r.passed, minPassBps: r.minPassBps, repeats: r.repeats })) };
     return reports;
+  }
+
+  /**
+   * @internal AIR-2227, `testing(ap).run` only (`@airprompter/agent-sdk/testing`): a run forced to these versions, each
+   * pinned for its slot by the staged release, else the active one (the slot, a variant pin or an arm override).
+   */
+  [FORCED_RUN]: ForcedRunDoor = async (options, fn) => {
+    const staged = this.store?.state.staged && this.stagedManifest ? this.store.load(this.store.state.staged, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null }) : null;
+    const entries = Object.entries(options.force);
+    for (const release of [staged, this.active]) {
+      const forced = release ? entries.map(([tag, versionId]) => [tag, forcedResolved(release.manifest.payload, tag, versionId, this.nowMs())] as const) : [];
+      if (release && forced.every(([, resolved]) => resolved)) return openForcedRun(this.runs, { release, resolver: this.resolverOver(release), forced: new Map(forced.map(([tag, resolved]) => [tag, resolved!])), ...(options.variables ? { variables: options.variables } : {}) }, fn);
+    }
+    const [tag, versionId] = entries.find(([slot, version]) => ![staged, this.active].some((release) => release && forcedResolved(release.manifest.payload, slot, version, 0))) ?? entries[0] ?? ["", ""];
+    throw new ForceVersionUnknownError(tag, versionId);
+  };
+
+  /** @internal AIR-2227: the release a forced run's reference was served from (a golden case's, or `testing(ap).run`'s), else null: what a judge grades it against. */
+  private forcedReleaseOf(runRef: string): LoadedRelease | null {
+    return this.runs.forcedReleaseOf(runRef) ?? null;
+  }
+
+  /** AIR-2227: a forced run's reference, by its mark (every reference a forced run hands out carries it): nothing files against it. */
+  private isForcedRun(runRef: string): boolean {
+    return isForcedRunRef(parseRunRef(runRef, this.runRefKeys));
+  }
+
+  /** A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags. */
+  private resolverOver(release: LoadedRelease): ReleaseResolver {
+    return new ReleaseResolver({ release, runRefKey: this.runRefKey, agentId: this.options.agentId, target: this.options.target, instanceId: this.ownInstanceId, nowMs: () => this.nowMs(), tags: () => this.audienceTags, ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
   }
 
   /**
@@ -2503,7 +2560,8 @@ export class AirPrompterAgent implements AgentRuntime {
    * release as the slot's rubric, `rubricFor`), or `"prompt"` (deprecated, removed at the next major: the `## Success
    * criteria` section of the prompt the run rendered). `invoke` receives the judge prompt and returns the reply. Grade
    * one finished run: its `runRef` and its final answer, once. The score (share of resolved task criteria that passed)
-   * lands as `judgeScore` on the run's arm window, a failed protection criterion as `flagged`; the output, the rubric
+   * lands as `judgeScore` on the run's arm window, a failed protection criterion as `flagged` (a forced or golden run's
+   * reference files nothing: the result is still returned); the output, the rubric
    * text and the reply never reach the spool. `"sealed"` reads the release the run was served from; a run that used
    * several rubric-bearing slots names one with `options.slot` (else `JudgeError` `judge_slot_required`); with no rubric
    * it returns a null score without calling `invoke` and files nothing (`judge_no_rubric`).
@@ -2524,19 +2582,21 @@ export class AirPrompterAgent implements AgentRuntime {
     } else resolved = typeof rubric !== "string" ? rubric : rubric === "prompt" ? this.promptRubricFor(runRef) : JUDGE_RUBRICS[rubric];
     const reply = await invoke(judgePrompt(resolved, output));
     const result = parseJudgeReply(reply, resolved);
-    const filed = this.feedback(runRef, judgeSignalsOf(result), slot !== undefined ? { slot } : {});
-    this.log({ event: "judged", rubric: resolved.name, ...(rubricHash ? { contentHash: rubricHash } : {}), criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed });
+    const forced = this.isForcedRun(runRef);
+    const filed = !forced && this.feedback(runRef, judgeSignalsOf(result), slot !== undefined ? { slot } : {});
+    this.log({ event: "judged", rubric: resolved.name, ...(rubricHash ? { contentHash: rubricHash } : {}), criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed, ...(forced ? { notFiled: "forced_run" } : {}) });
     return result;
   }
 
   /**
    * 4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one when
-   * only it pins every version the run used; none when neither does. (AIR-2227 adds a forced or golden run's own release under test.) Which slots
-   * the run used are its reference's entries; a rubric-bearing one is a slot `rubricFor` finds a rubric for.
+   * only it pins every version the run used; none when neither does. A forced or golden run (AIR-2227) reads its own
+   * release under test first. Which slots the run used are its reference's entries; a rubric-bearing one is a slot
+   * `rubricFor` finds a rubric for.
    */
   private sealedRubricFor(runRef: string, onlySlot: string | undefined): { tag: string; rubric: SealedRubric } | null {
     const entries = parseRunRef(runRef, this.runRefKeys)?.entries ?? [];
-    const release = this.releaseServing(entries);
+    const release = this.forcedReleaseOf(runRef) ?? this.releaseServing(entries);
     if (!release) return null;
     const invalid = (tag: string, reason: string) => this.log({ event: "judge_rubric_invalid", tag, reason });
     const tags = [...new Set(entries.map((entry) => entry.tag))].filter((tag) => onlySlot === undefined || tag === onlySlot);
@@ -2584,8 +2644,11 @@ export class AirPrompterAgent implements AgentRuntime {
    */
   feedback(runRef: string, signals: RunRating & { rating?: never } & Record<string, unknown>, options: { model?: string; slot?: string } = {}): boolean {
     if (typeof runRef !== "string") return false;
-    const all = parseRunRef(runRef, this.runRefKeys)?.entries;
+    const facts = parseRunRef(runRef, this.runRefKeys);
+    const all = facts?.entries;
     if (!all || all.length === 0) return false;
+    // AIR-2227: a forced (golden or `testing(ap).run`) run is not a run: nothing files against it, on any instance.
+    if (isForcedRunRef(facts)) return void this.log({ event: "feedback_rejected", rejected: { runRef: "forced_run" } }), false;
     const entries = options.slot === undefined ? all : all.filter((entry) => entry.tag === options.slot);
     if (entries.length === 0) return false;
     if (options.model !== undefined && (typeof options.model !== "string" || options.model.length < 1 || options.model.length > 128 || /[\u0000-\u001f\u007f]/u.test(options.model))) {
@@ -2618,8 +2681,10 @@ export class AirPrompterAgent implements AgentRuntime {
       return false;
     };
     if (typeof runRef !== "string" || report === null || typeof report !== "object") return refuse("invalid_input");
-    const all = parseRunRef(runRef, this.runRefKeys)?.entries;
+    const facts = parseRunRef(runRef, this.runRefKeys);
+    const all = facts?.entries;
     if (!all || all.length === 0) return refuse("run_ref_invalid");
+    if (isForcedRunRef(facts)) return refuse("forced_run"); // AIR-2227: a forced run is never counted
     const entries = report.slot === undefined ? all : all.filter((entry) => entry.tag === report.slot);
     if (entries.length === 0) return refuse("slot_not_in_run");
     // Usage belongs to one model step, and one step ran one slot: it is never split across a reference's entries.

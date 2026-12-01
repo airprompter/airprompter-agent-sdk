@@ -33,7 +33,7 @@ tag, kind, artifactId, versionId, versionOrdinal (integer or null),
 contentHash, byteLength, model, modelRequired (only when true),
 outputChecks[{ kind, name, …the kind's own members }]   (only when present; checks.md),
 variables[{ name, required, trust, default (only when present), source (only when present), type (only when present), choices (only when present) }],
-goldenSet{ setId, cases, contentHash, byteLength, minPassBps }   (only when present; golden-sets.md),
+goldenSet{ setId, cases, contentHash, byteLength, minPassBps, repeats (only when present; 4.7.0) }   (only when present; golden-sets.md),
 inference{ maxOutputTokens, reasoningEffort, stopSequences, temperatureMilli, topPBps }   (only when present; each key only when set),
 requires   (only when present; trust-chain.md › Slots a reader cannot serve),
 steps[{ stepId, ordinal, promptArtifactId, promptVersionId, contentHash, byteLength, inference{…} }]   (workflow pins only; a step's inference as above)

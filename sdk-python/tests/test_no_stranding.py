@@ -16,7 +16,7 @@ VECTOR = json.loads((Path(__file__).resolve().parents[2] / "protocol" / "vectors
 
 def test_the_vector_has_every_kind_of_event_the_cold_start_and_combined_sequences():
     kinds = {event["kind"] for case in VECTOR["cases"] for event in case["events"]}
-    for kind in ("key_revoked", "control_plane", "payload_missing", "next_manifest_protocol", "next_manifest_capability", "lease_lapsed", "root_rotated", "restart"):
+    for kind in ("key_revoked", "control_plane", "payload_missing", "next_manifest_protocol", "next_manifest_capability", "lease_lapsed", "root_rotated", "root_expired", "restart"):
         assert kind in kinds, kind
     assert len(VECTOR["cases"]) >= 12
     assert any(case["verified"] is None for case in VECTOR["cases"])
@@ -26,6 +26,10 @@ def test_the_vector_has_every_kind_of_event_the_cold_start_and_combined_sequence
 @pytest.mark.parametrize("case", VECTOR["cases"], ids=[case["name"] for case in VECTOR["cases"]])
 def test_no_stranding(case):
     got = serve_after({"slot": VECTOR["slot"], "verified": case["verified"], "events": case["events"]})
+    if case.get("open"):
+        # Still missed, as recorded; once met, the case's ``open`` goes.
+        assert got != case["expected"], "this SDK now gives the expected answer: remove `open` from the case"
+        return
     assert got == case["expected"]
     # The guarantee itself, whatever the vector says: a host that verified a release renders; healthz never refuses.
     if case["verified"]:

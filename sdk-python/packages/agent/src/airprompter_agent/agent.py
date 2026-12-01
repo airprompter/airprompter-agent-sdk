@@ -827,10 +827,11 @@ class AirPrompterAgent:
             if error.code in ("kek_unavailable", "store_corrupt", "store_newer"):
                 raise AgentStartError(error.code, str(error)) from error
             raise
-        # The stored root (accepted on an earlier run) is trusted only if it still verifies against the pinned key.
+        # The stored root is trusted if it still chains to the pinned key (R1–R4); expired, it still loads the release in hand (D39, AIR-2002).
         stored = store.state.get("root")
         now_iso = iso_ms(now() if now else now_ms())
-        trusted = stored if stored and verify_root_metadata(candidate=stored, trusted=pinned_root, now=now_iso).ok else pinned_root
+        stored_verdict = verify_root_metadata(candidate=stored, trusted=pinned_root, now=now_iso) if stored else None
+        trusted = stored if stored_verdict is not None and (stored_verdict.ok or stored_verdict.reason == "root_expired") else pinned_root
         # S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
         # their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
         agent = cls(options, store, trusted, cls.new_instance_id(), _spool_placement(options, store.dir, now() if now else now_ms()), store.instance_id)

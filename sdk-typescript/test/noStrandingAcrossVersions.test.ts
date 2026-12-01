@@ -5,7 +5,8 @@
  * - A 4.5.0 SDK fed by a 4.6.0 service passes the whole no-stranding vector.
  * - This SDK fed by a 4.5.0 service passes it too.
  * - A host upgraded from 4.5.0 to 4.6.0, or rolled back, while AirPrompter is unreachable keeps serving what it
- *   verified from its store.
+ *   verified from its store. A rollback holds only while the store holds no kept Freeze: 1.0.0-rc.6 refuses a store
+ *   with the format 3 record (`store_newer`), fail-closed by design (`protocol/store-format.md` › Format 3).
  *
  * The vector's own minor cases (a later and an earlier minor) hold the same rule in both languages on every SDK; this
  * file proves it once on code that shipped. When the dev dependency moves, keep it one protocol minor behind.
@@ -22,6 +23,8 @@ import * as kit from "../packages/sdk/src/core/testing/index.js";
 
 interface Case {
   name: string;
+  open?: string;
+  sdkSince?: string;
   verified: { text: string; leaseSeconds?: number } | null;
   events: Array<Record<string, unknown>>;
   expected: Record<string, unknown>;
@@ -49,12 +52,25 @@ const olderReader = noStrandingOps({ agent: previous, plane: kit, core }).serveA
 // This SDK's agent; the earlier SDK's control plane, which seals at its own protocol. Root ceremonies use this kit's helpers.
 const olderService = noStrandingOps({ agent, plane: { ...kit, FakeControlPlane: previousTesting.FakeControlPlane }, core }).serveAfter;
 
+/** The vector's rule: an open case is passed while still missed; any other case answers exactly `expected`. */
+function judge(c: Case, got: Record<string, unknown>): void {
+  if (c.open) assert.notDeepEqual(got, c.expected, "this SDK now gives the expected answer: remove `open` from the case");
+  else assert.deepEqual(got, c.expected);
+}
+
 for (const c of vector.cases) {
-  test(`a ${previous.PROTOCOL_VERSION} SDK fed by a ${PROTOCOL_VERSION} service: ${c.name}`, async () => {
-    assert.deepEqual(await olderReader({ slot: vector.slot, verified: c.verified, events: c.events }), c.expected);
-  });
+  if (c.sdkSince) {
+    // Fixed after the earlier build shipped: it still misses the case, and this SDK meets it (the test below).
+    test(`a ${previous.PROTOCOL_VERSION} SDK still misses what ${c.sdkSince} fixed: ${c.name}`, async () => {
+      assert.notDeepEqual(await olderReader({ slot: vector.slot, verified: c.verified, events: c.events }), c.expected);
+    });
+  } else {
+    test(`a ${previous.PROTOCOL_VERSION} SDK fed by a ${PROTOCOL_VERSION} service: ${c.name}`, async () => {
+      judge(c, await olderReader({ slot: vector.slot, verified: c.verified, events: c.events }));
+    });
+  }
   test(`this SDK fed by a ${previous.PROTOCOL_VERSION} service: ${c.name}`, async () => {
-    assert.deepEqual(await olderService({ slot: vector.slot, verified: c.verified, events: c.events }), c.expected);
+    judge(c, await olderService({ slot: vector.slot, verified: c.verified, events: c.events }));
   });
 }
 

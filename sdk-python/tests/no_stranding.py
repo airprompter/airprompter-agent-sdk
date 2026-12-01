@@ -21,6 +21,7 @@ from typing import Any, Optional
 from airprompter_agent import AirPrompterAgent
 from airprompter_agent.agent import SyncOptions, TelemetryOptions
 from airprompter_agent.core import HttpRequest, HttpResponse
+from airprompter_agent.core._util import instant, iso_ms
 from airprompter_agent.core.protocol.canonical_json import canonical_bytes
 from airprompter_agent.core.protocol.trust import key_thumbprint, public_jwk_of, sign_bytes
 
@@ -29,6 +30,8 @@ from .control_plane import FakeControlPlane, new_key, root_document
 SCOPE = {"organizationId": "org_ns", "agentId": "agt_no_stranding", "target": "prod"}
 KW = {"organization_id": "org_ns", "agent_id": "agt_no_stranding", "target": "prod"}
 ROOT_URL = "https://edge.test/roots/prod/root.json"
+#: Events that only move the clock or the service's state: no sync pass follows them.
+_CLOCK_ONLY = ("lease_lapsed", "root_expired", "recovered")
 
 
 def serve_after(args: dict[str, Any]) -> dict[str, Any]:
@@ -42,7 +45,12 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
     clock = {"ms": time.time() * 1000.0}
     plane.now = lambda: clock["ms"]
     # What the service does now: answers, refuses (a status), or is gone (``timeout``); and whether this host's key still works.
-    state: dict[str, Any] = {"outage": None, "revoked": False, "root": plane.root, "root_key": plane.root_key, "signer": plane.signing_key}
+    # Every root document expires a year after its ceremony on the case's clock, never on a fixed date.
+    def root_expires() -> str:
+        return iso_ms(clock["ms"] + 365 * 86_400_000)
+
+    first_root = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", expires=root_expires())
+    state: dict[str, Any] = {"outage": None, "revoked": False, "root": first_root, "root_key": plane.root_key, "signer": plane.signing_key}
     served = plane.transport()
 
     def transport(request: HttpRequest) -> HttpResponse:
@@ -81,6 +89,9 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
             state["revoked"] = False
         elif kind == "lease_lapsed":
             clock["ms"] += event["seconds"] * 1000.0
+        elif kind == "root_expired":
+            # The clock moves a day past the root document's own expiry (and with it every lease).
+            clock["ms"] = instant(state["root"]["signed"]["expires"]) + 86_400_000.0
         elif kind == "payload_missing":
             promote(event["text"], drop_payload=True)
         elif kind == "next_manifest":
@@ -90,22 +101,23 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
         elif kind == "next_manifest_capability":
             promote(event["text"], required_capabilities=[event["capability"]])
         elif kind == "root_rotated":
-            # A ceremony: root version + 1 lists a new signing key (and, unless ``retireOldKey``, the old one beside it), signed
-            # by the root key the host trusts. With ``newRootKey`` the root key itself moves too (R4): the old key signs to
-            # authorize the new one, and the new one signs as the next document will need.
+            # A ceremony: root version + 1 lists a new signing key that signs from then on, signed by the root key the host
+            # trusts. The old signing key stays beside it unless ``retireOldKey``; with ``notAfterSeconds`` it stays with a
+            # ``notAfter`` that many seconds from now. With ``newRootKey`` the root key itself moves (R4): the old root key
+            # signs to authorize the new one, and the new one signs as the next document will need.
             nxt = new_key()
             next_root = new_key() if event.get("newRootKey") else state["root_key"]
-            document = root_document(root_key=next_root, signing_keys=[nxt] if event.get("retireOldKey") else [state["signer"], nxt], environment="prod", version=state["root"]["signed"]["version"] + 1)
-            if next_root is not state["root_key"]:
-                old = state["root_key"]
-                document = {"signed": document["signed"], "signatures": [{"keyId": key_thumbprint(old), "alg": "ES256", "sig": sign_bytes(canonical_bytes(document["signed"]), old)}, *document["signatures"]]}
-            state["root"] = document
+            document = root_document(root_key=next_root, signing_keys=[nxt] if event.get("retireOldKey") else [state["signer"], nxt], environment="prod", version=state["root"]["signed"]["version"] + 1, expires=root_expires())
+            if event.get("notAfterSeconds") is not None:
+                document["signed"]["keys"][key_thumbprint(state["signer"])]["notAfter"] = iso_ms(clock["ms"] + event["notAfterSeconds"] * 1000)
+            signers = [state["root_key"]] if next_root is state["root_key"] else [state["root_key"], next_root]
+            state["root"] = {"signed": document["signed"], "signatures": [{"keyId": key_thumbprint(key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(document["signed"]), key)} for key in signers]}
             state["root_key"] = next_root
             state["signer"] = nxt
         elif kind == "root_untrusted":
             # A root document the host cannot follow (not signed by a key it trusts), and releases signed under it.
             nxt = new_key()
-            state["root"] = root_document(root_key=new_key(), signing_keys=[nxt], environment="prod", version=state["root"]["signed"]["version"] + 1)
+            state["root"] = root_document(root_key=new_key(), signing_keys=[nxt], environment="prod", version=state["root"]["signed"]["version"] + 1, expires=root_expires())
             state["signer"] = nxt
         else:
             raise ValueError(f"unknown event {kind}")
@@ -131,7 +143,7 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
                 continue
             if verified:
                 apply(event)
-            if event["kind"] not in ("lease_lapsed", "recovered"):
+            if event["kind"] not in _CLOCK_ONLY:
                 passes(ap, event.get("failures", 1))
         return _answer(ap, slot)
     finally:

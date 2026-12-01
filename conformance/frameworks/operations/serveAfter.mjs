@@ -24,6 +24,12 @@ export default {
         fail(label, `serveAfter refused: ${answer.error.reason} ${answer.error.message ?? ""}`.trim());
         continue;
       }
+      // An open case is one the SDKs do not meet yet (its `open` says why): passed while still missed, failed once met.
+      if (c.open) {
+        if (sameJson(answer.result, c.expected)) fail(label, "this SDK now gives the expected answer: remove `open` from the case in protocol/tools/gen_no_stranding_vectors.mjs");
+        else ok(`${label} (open, still missed: ${c.open.split(":")[0]})`);
+        continue;
+      }
       // The guarantee before the details: a host that verified a release renders it, and nothing is ever refused by healthz.
       if (c.verified && answer.result.renders !== true) fail(label, `a host that verified a release stopped serving it: ${short(answer.result)}`);
       else if (sameJson(answer.result, c.expected)) ok(label);

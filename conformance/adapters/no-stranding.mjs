@@ -26,6 +26,9 @@ import { join } from "node:path";
 const SCOPE = { organizationId: "org_ns", agentId: "agt_no_stranding", target: "prod" };
 const ROOT_URL = "https://edge.test/roots/prod/root.json";
 
+/** Events that only move the clock or the service's state: no sync pass follows them. */
+const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered"]);
+
 /** A response the SDK's `fetch` port takes. */
 function respond(status, body = "") {
   const bytes = Buffer.from(body, "utf8");
@@ -47,7 +50,9 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
     // What the service does now: answers, refuses (a status), or is gone (`timeout`); and whether this host's key still works.
     let outage = null;
     let revoked = false;
-    let rootDocument = plane.root;
+    // Every root document expires a year after its ceremony on the case's clock, never on a fixed date.
+    const rootExpires = () => new Date(clock.ms + 365 * 86_400_000).toISOString();
+    let rootDocument = kit.rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", expires: rootExpires() });
     let rootKey = plane.rootKey;
     let signer = plane.signingKey;
     const served = plane.fetch();
@@ -89,7 +94,7 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
           continue;
         }
         if (verified) apply(event);
-        if (event.kind !== "lease_lapsed" && event.kind !== "recovered") await passes(ap, event.failures ?? 1);
+        if (!CLOCK_ONLY.has(event.kind)) await passes(ap, event.failures ?? 1);
       }
       return await answer(ap, slot);
     } finally {
@@ -112,6 +117,10 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
         case "lease_lapsed":
           clock.ms += event.seconds * 1000;
           return;
+        case "root_expired":
+          // The clock moves a day past the root document's own expiry (and with it every lease).
+          clock.ms = Date.parse(rootDocument.signed.expires) + 86_400_000;
+          return;
         case "payload_missing":
           promote(event.text, { dropPayload: true });
           return;
@@ -125,13 +134,16 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
           promote(event.text, { requiredCapabilities: [event.capability] });
           return;
         case "root_rotated": {
-          // A ceremony: root version + 1 lists a new signing key (and, unless `retireOldKey`, the old one beside it),
-          // signed by the root key the host trusts. With `newRootKey` the root key itself moves too (R4).
+          // A ceremony: root version + 1 lists a new signing key that signs from then on, signed by the root key the host
+          // trusts. The old signing key stays beside it unless `retireOldKey`; with `notAfterSeconds` it stays with a
+          // `notAfter` that many seconds from now. With `newRootKey` the root key itself moves (R4): the old root key
+          // signs to authorize the new one, and the new one signs as the next document will need.
           const next = kit.newKey();
           const nextRoot = event.newRootKey ? kit.newKey() : rootKey;
-          const document = kit.rootDocument({ rootKey: nextRoot, signingKeys: event.retireOldKey ? [next] : [signer, next], environment: "prod", version: rootDocument.signed.version + 1 });
-          // A moved root key signs with the old key (which authorizes it) and the new one (which the next document needs).
-          rootDocument = nextRoot === rootKey ? document : { signed: document.signed, signatures: [{ keyId: core.keyThumbprint(rootKey), alg: "ES256", sig: core.signBytes(core.canonicalBytes(document.signed), rootKey) }, ...document.signatures] };
+          const document = kit.rootDocument({ rootKey: nextRoot, signingKeys: event.retireOldKey ? [next] : [signer, next], environment: "prod", version: rootDocument.signed.version + 1, expires: rootExpires() });
+          if (event.notAfterSeconds !== undefined) document.signed.keys[core.keyThumbprint(signer)].notAfter = new Date(clock.ms + event.notAfterSeconds * 1000).toISOString();
+          const signers = nextRoot === rootKey ? [rootKey] : [rootKey, nextRoot];
+          rootDocument = { signed: document.signed, signatures: signers.map((key) => ({ keyId: core.keyThumbprint(key), alg: "ES256", sig: core.signBytes(core.canonicalBytes(document.signed), key) })) };
           rootKey = nextRoot;
           signer = next;
           return;
@@ -140,7 +152,7 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
           // A root document the host cannot follow (not signed by a key it trusts), and releases signed under it.
           const strangerRoot = kit.newKey();
           const next = kit.newKey();
-          rootDocument = kit.rootDocument({ rootKey: strangerRoot, signingKeys: [next], environment: "prod", version: rootDocument.signed.version + 1 });
+          rootDocument = kit.rootDocument({ rootKey: strangerRoot, signingKeys: [next], environment: "prod", version: rootDocument.signed.version + 1, expires: rootExpires() });
           signer = next;
           return;
         }

@@ -246,7 +246,12 @@ takes no experiment arm (`arm == "none"`). See
    `store.json` was written by a newer package than this one (S8,
    `protocol/store-format.md`: N and N-1 are read, N is written, an older
    file migrates on first write, a newer one is refused naming its
-   writer). Serving an unverified release
+   writer). One exception: while `store.json` keeps a Freeze from a
+   release this host has not activated (format 3,
+   `persist_refused_disables`, on by default), an SDK or CLI of
+   1.0.0-rc.6 or older refuses it with `store_newer`, and rolling the
+   writer back does not help; see `protocol/store-format.md` › Format 3
+   to recover. Serving an unverified release
    is never an option.
 4. **The fleet pattern** — your store carries the release, your runtimes
    apply it. One puller job holds the Agent key: `pull_bundle(client=,

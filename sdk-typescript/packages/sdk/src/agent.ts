@@ -141,7 +141,7 @@ export interface StartOptions {
    * `pollSeconds`, else with a backoff of its own). `requireAtBoot: true` (opt-in) refuses to start instead
    * (`AgentStartError("datastore_unavailable")`) when the first read fails, disables.json included. A shared disable
    * survives a restart during an outage of both the datastore and the control plane only through store.json
-   * (`persistRefusedDisables`). Known gap: a fresh host with an empty disk, while both are down, has nothing that tells
+   * (`persistRefusedDisables`, on by default). Known gap: a fresh host with an empty disk, while both are down, has nothing that tells
    * it about a shared disable.
    */
   datastore?: { store: ReleaseDatastore; region?: string | null; pollSeconds?: number; requireAtBoot?: boolean };
@@ -250,8 +250,10 @@ export interface StartOptions {
   /**
    * AIR-2610: keep the disables of a verified release this host has not activated in store.json (format 3), so a
    * restart during an outage keeps them; at start they are re-verified against the trusted root, and one that fails is
-   * dropped and logged (`refused_disables_rejected`). Off by default until format-3 readers have shipped (readers
-   * before writers, `protocol/store-format.md`); every reader here already honours a record it finds.
+   * dropped and logged (`refused_disables_rejected`). On by default (AIR-2631); readers ship in the same release, so an
+   * SDK or CLI of rc.6 or older refuses a store holding the record (`store_newer`, `protocol/store-format.md` › Format 3).
+   * `false` writes no new record and clears a kept one only when a newer release replaces it; a kept record is honoured
+   * at start either way.
    */
   persistRefusedDisables?: boolean;
 }
@@ -1746,15 +1748,15 @@ export class AirPrompterAgent implements AgentRuntime {
     if (!options.restoring) this.keepRefusedDisables(payload, disables.length > 0 ? manifest : undefined);
   }
 
-  /** AIR-2610 (b1): store.json keeps the newest verified, unactivated manifest with a disable (with `persistRefusedDisables`); one without clears it. */
+  /** AIR-2610 (b1): store.json keeps the newest verified, unactivated manifest with a disable (unless `persistRefusedDisables: false`, AIR-2631); one without clears it. */
   private keepRefusedDisables(payload: Manifest["payload"], manifest: Manifest | undefined): void {
     const store = this.store;
     const held = store?.state.refusedDisables?.manifest.payload.generation;
     if (!store || (held !== undefined && held > payload.generation)) return;
     this.storeWrite(payload.generation, () => {
-      if (manifest && this.options.persistRefusedDisables === true) {
+      if (manifest && this.options.persistRefusedDisables !== false) {
         if (held !== payload.generation) store.recordRefusedDisables(manifest);
-      } else store.clearRefusedDisables();
+      } else if (!manifest || held === undefined || payload.generation > held) store.clearRefusedDisables();
     });
   }
 

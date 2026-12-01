@@ -232,6 +232,11 @@ accepts its own format and the one before, migrates an older file
 forward on its first write (never on open, so a rolled-back writer still
 finds the file it can read), and refuses a newer one with
 `AgentStartError("store_newer")` naming the package that wrote it.
+One exception: while `store.json` keeps a Freeze from a release this host
+has not activated (format 3, `persistRefusedDisables`, on by default),
+an SDK or CLI of 1.0.0-rc.6 or older refuses it with `store_newer`, and
+rolling the writer back does not help; see `protocol/store-format.md` ›
+Format 3 to recover.
 
 Sync modes: `resident` (timer + jitter, edge pointer first so idle
 instances never wake a Lambda), `on_invoke` (serverless: `ap.invoke(fn)`

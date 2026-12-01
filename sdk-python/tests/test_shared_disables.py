@@ -174,7 +174,7 @@ def test_require_at_boot_refuses_on_an_unreadable_record_and_persisted_disables_
     lenient.stop()
 
     def boot(store):
-        return AirPrompterAgent.start(**KW, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, datastore={"store": store}, persist_refused_disables=True)
+        return AirPrompterAgent.start(**KW, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, datastore={"store": store})
 
     first = boot(datastore)
     assert is_disabled(first, "support.reply")

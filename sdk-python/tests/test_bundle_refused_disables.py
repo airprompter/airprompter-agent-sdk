@@ -103,13 +103,13 @@ def test_a_held_back_bundles_verified_disable_stands_as_on_a_sync_pass(state_dir
         ap.stop()
 
 
-@pytest.mark.parametrize("persist", [False, True])
+@pytest.mark.parametrize("persist", [False, None])
 def test_a_stage_that_fails_after_clearing_the_staged_slot_keeps_the_staged_freeze_at_restart(state_dir, monkeypatch, persist):
     plane = FakeControlPlane(SCOPE)
     fleet = generate_x25519_key_pair()
     key = DistributionKey(fleet.private_key, fleet.public_raw)
     first = bundle_of(plane, plane.promote(release(plane, 1)), fleet.public_raw)
-    ap = boot(plane, state_dir, key, first, persist_refused_disables=persist)
+    ap = boot(plane, state_dir, key, first, **({} if persist is None else {"persist_refused_disables": persist}))
     try:
         staged = bundle_of(plane, plane.promote(release(plane, 2), directives=[disable("support.reply")], apply_policy="unlock_required"), fleet.public_raw)
         assert ap.apply_bundle(staged)["outcome"] == "staged"
@@ -128,7 +128,7 @@ def test_a_stage_that_fails_after_clearing_the_staged_slot_keeps_the_staged_free
     finally:
         ap.stop()
     events: list = []
-    again = boot(plane, state_dir, key, first, persist_refused_disables=persist, logger=events.append)
+    again = boot(plane, state_dir, key, first, **({} if persist is None else {"persist_refused_disables": persist}), logger=events.append)
     try:
         assert again.generation == 1
         assert again.status().disabled["slots"] == ["support.reply"], events
@@ -136,8 +136,8 @@ def test_a_stage_that_fails_after_clearing_the_staged_slot_keeps_the_staged_free
     finally:
         again.stop()
     # The slot is discarded at that start; a second restart keeps the Freeze only through the store.json record.
-    later = boot(plane, state_dir, key, first, persist_refused_disables=persist)
+    later = boot(plane, state_dir, key, first, **({} if persist is None else {"persist_refused_disables": persist}))
     try:
-        assert later.status().disabled["slots"] == (["support.reply"] if persist else [])
+        assert later.status().disabled["slots"] == (["support.reply"] if persist is not False else [])
     finally:
         later.stop()

@@ -450,3 +450,32 @@ def test_framework_middleware_resume_from_a_forced_reference_opens_a_fresh_run(s
     asyncio.run(capability.wrap_run(SimpleNamespace(messages=[held]), handler=handler))
     assert seen["run_id"] != forced_id, "pydantic-ai: a history holding a forced reference resumes nothing"
     ap.stop()
+
+
+def test_a_forced_runs_render_observed_outside_the_run_is_never_counted(state_dir):
+    from concurrent.futures import ThreadPoolExecutor
+
+    plane = FakeControlPlane(SCOPE)
+    checks = [{"kind": "must_not_match", "name": "no-guarantee", "pattern": "guaranteed", "flags": "i"}]
+    plane.promote([{**plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1"), "outputChecks": checks}, plane.slot(tag="docs.flow", text="flow", version_id="wf_1", steps=[{"text": "Step for {{doc}}", "versionId": "step_v1"}], variables=[{"name": "doc", "required": True, "trust": "operator"}])])
+    ap = start(plane, state_dir, golden=GoldenOptions(invoke=lambda call: "nope"), telemetry={"sink": "memory"})
+    plane.promote([{**candidate(plane), "outputChecks": checks}, plane.slot(tag="docs.flow", text="flow", version_id="wf_1", steps=[{"text": "Step for {{doc}}", "versionId": "step_v1"}], variables=[{"name": "doc", "required": True, "trust": "operator"}])])
+    ap.sync_now()
+    response = lambda: {"choices": [{"message": {"content": "refund guaranteed"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 6}}
+
+    def inside() -> tuple:
+        rendered = ap.prompt("support.reply").render(team="Ops")
+        with ThreadPoolExecutor(1) as pool:  # a pool thread does not carry the run's context
+            pool.submit(lambda: ap.observe(rendered, response)).result()
+        return rendered, ap.workflow("docs.flow")
+
+    for version in ("ver_2", "ver_1"):  # a staged candidate, and the active version
+        rendered, flow = testing(ap).run({"support.reply": version}, inside, variables={"team": "Ops"})
+        assert is_forced_run_ref(parse_run_ref(rendered.run_ref, ap._run_ref_keys))
+        ap.observe(rendered, response)  # after the forced run ended
+        assert ap.checks(rendered, "refund guaranteed")["failed"] == 1, "the checks still run for the caller"
+        with pytest.raises(Exception):
+            flow.render_step(flow.steps[0].step_id, {})  # a missing variable after the run ended
+    ap.stop()
+    rows = [r for r in ap.drain_memory_sink() if r.get("type") == "window"]
+    assert [(r["versionId"], r.get("count"), r.get("checks")) for r in rows if r.get("count") or r.get("checks") or r.get("errorClass")] == [], "no run, check or error row from a forced run's render"

@@ -2261,13 +2261,15 @@ export class AirPrompterAgent implements AgentRuntime {
       const { resolved, run } = this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags), { entry: true });
       const text = resolver.textOf(resolved.slot);
       const plan = planFill({ tag, variables: resolved.slot.variables, text, values, registry: this.variables });
-      return { resolver, resolved, text, plan, run };
+      // AIR-2227: rendered inside a forced run, which writes nothing, even once it has ended.
+      return { resolver, resolved, text, plan, run, forced: this.runs.currentForced() !== undefined };
     };
     const finish = (prepared: ReturnType<typeof prepare>, filled: FilledRender): Rendered => {
-      const rendered = this.renderObserved(() => prepared.resolver.render(prepared.resolved, filled.values, { fenced: filled.fenced, text: prepared.text }), { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) });
+      const rendered = this.renderObserved(() => prepared.resolver.render(prepared.resolved, filled.values, { fenced: filled.fenced, text: prepared.text }), { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) }, prepared.forced);
       this.sayStricter(tag, prepared.resolved.slot, filled);
       // The run's reference, which names every slot the run used, replaces the one-slot ref.
-      return prepared.run && !prepared.run.isEnded ? { ...rendered, runRef: prepared.run.runRef } : rendered;
+      // A forced run's render keeps the run's (marked) reference even when it finishes after the run ended.
+      return prepared.run && (!prepared.run.isEnded || prepared.forced) ? { ...rendered, runRef: prepared.run.runRef } : rendered;
     };
     /** Synchronous: the call site's values and literal sources. A callable source in the way is `VariableSourceRequiredError`. */
     const render = (values: RenderValues = {}): Rendered => {
@@ -2277,7 +2279,7 @@ export class AirPrompterAgent implements AgentRuntime {
     /** The same render, with callable sources awaited (each under its own timeout), values fenced by the stricter trust. */
     const renderAsync = async (values: RenderValues = {}): Promise<Rendered> => {
       const prepared = prepare(values);
-      const filled = await this.fillObserved(prepared.plan, { tag, subject: options.subject, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm }, { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) });
+      const filled = await this.fillObserved(prepared.plan, { tag, subject: options.subject, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm }, { tag, artifactId: prepared.resolved.slot.artifactId, versionId: prepared.resolved.slot.versionId, arm: prepared.resolved.arm, model: prepared.resolved.slot.model, ...(prepared.resolved.audienceIds ? {audienceIds: prepared.resolved.audienceIds} : {}), ...(prepared.resolved.runMinute ? {runMinute: prepared.resolved.runMinute} : {}) }, prepared.forced);
       return finish(prepared, filled);
     };
     /** The required names a render would still lack after these values and the registered sources — check it at start-up. */
@@ -2289,23 +2291,23 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** Count a render failure against its selected artifact and audience. */
-  private renderObserved<T>(render: () => T, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }): T {
+  private renderObserved<T>(render: () => T, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }, forced = false): T {
     try {
       return render();
     } catch (error) {
-      if (errorNamed(error, "MissingVariableError") && !this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
+      if (errorNamed(error, "MissingVariableError") && !forced && !this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
       throw error;
     }
   }
 
   /** Count a variable-source failure against its selected artifact and audience. */
-  private async fillObserved(plan: FillPlan, context: { tag: string; subject: string | undefined; versionId: string; arm: string }, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }): Promise<FilledRender> {
+  private async fillObserved(plan: FillPlan, context: { tag: string; subject: string | undefined; versionId: string; arm: string }, row: { tag: string; artifactId: string; versionId: string; arm: string; model: string; audienceIds?: readonly string[]; runMinute?: string }, forced = false): Promise<FilledRender> {
     try {
       return await fillAsync(plan, context, this.variables);
     } catch (error) {
       if (isVariableSourceError(error)) {
         this.log({ event: "variable_source_failed", tag: context.tag, name: error.variable, reason: error.reason });
-        if (!this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
+        if (!forced && !this.runs.renderFailed(row.tag)) this.observeGuarded({ ...row, status: "error", errorClass: "render_missing_variable", latencyMs: 0, usageSource: "unavailable" }, this.nowMs());
       }
       throw error;
     }
@@ -2334,24 +2336,31 @@ export class AirPrompterAgent implements AgentRuntime {
     const served = resolver.workflow(resolved);
     // Inside any forced run each step's reference is the forced run's, marked: nothing files against it, on any instance.
     const forced = this.runs.currentForced();
-    const workflow = forced ? { ...served, steps: served.steps.map((step) => ({ ...step, runRef: this.forcedStepRef(step.runRef, forced.runId) })) } : served;
+    const workflow = forced ? { ...served, steps: served.steps.map((step) => ({ ...step, runRef: this.forcedStepRef(step.runRef, forced) })) } : served;
     /** Render one workflow step with the workflow's variable rules. */
     const row = { tag, artifactId: resolved.slot.artifactId, versionId: resolved.slot.versionId, arm: workflow.arm, model: workflow.model, ...(resolved.audienceIds ? { audienceIds: resolved.audienceIds } : {}), ...(resolved.runMinute ? { runMinute: resolved.runMinute } : {}) };
     const renderStepAsync = async (stepId: string, values: RenderValues = {}): Promise<string> => {
       const step = workflow.steps.find((entry) => entry.stepId === stepId);
       if (!step) throw new Error(`no step ${stepId} on ${tag}`);
       const plan = planFill({ tag: step.stepId, variables: resolved.slot.variables, text: step.text, values, registry: this.variables });
-      const filled = await this.fillObserved(plan, { tag: step.stepId, subject: options.subject, versionId: step.versionId, arm: workflow.arm }, row);
-      const text = this.renderObserved(() => resolver.renderText({ tag: step.stepId, text: step.text, variables: resolved.slot.variables, values: filled.values, fenced: filled.fenced }), row);
+      const filled = await this.fillObserved(plan, { tag: step.stepId, subject: options.subject, versionId: step.versionId, arm: workflow.arm }, row, forced !== undefined);
+      const text = this.renderObserved(() => resolver.renderText({ tag: step.stepId, text: step.text, variables: resolved.slot.variables, values: filled.values, fenced: filled.fenced }), row, forced !== undefined);
       this.sayStricter(step.stepId, resolved.slot, filled);
       return text;
     };
     return { ...workflow, renderStepAsync };
   }
 
-  /** AIR-2227: a workflow step's reference re-minted under a forced run's id, with the forced mark. */
-  private forcedStepRef(runRef: string, runId: string): string {
-    const facts = parseRunRef(runRef, this.runRefKey)!;
+  /** AIR-2227: a rendered prompt or step a forced run handed out (its reference carries the mark). */
+  private isForcedTarget(target: { runRef?: unknown }): boolean {
+    return typeof target.runRef === "string" && isForcedRunRef(parseRunRef(target.runRef, this.runRefKeys));
+  }
+
+  /** AIR-2227: a workflow step's reference re-minted under a forced run's id, with the forced mark (the run's own when it cannot be). */
+  private forcedStepRef(runRef: string, run: RunSession & { runId: string }): string {
+    const facts = parseRunRef(runRef, this.runRefKey);
+    if (!facts) return run.runRef;
+    const runId = run.runId;
     return mintRunRef({ ...facts, runId, extra: [...(facts.extra ?? []), FORCED_RUN_MARK] }, this.runRefKey);
   }
 
@@ -2398,7 +2407,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** Observe a provider call without changing its return or error. */
-  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { step?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
+  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { step?: string; runRef?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
     // T29: the slot's declared output checks run on the result here, on the host, and only their counts leave. A step's output is not the slot's.
     const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId) : [];
     const evaluate: ObserveOptions["evaluate"] | undefined =
@@ -2411,19 +2420,21 @@ export class AirPrompterAgent implements AgentRuntime {
           }
         : undefined;
     // Inside a run that pinned this slot, the call folds into the run's counters: one request counts once.
-    return observeCall(rendered, call, (observation) => void (this.runs.take(observation) || this.spool.observe(observation, this.nowMs())), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
+    // AIR-2227: a forced run's render observed outside the run (after it ended, or off its scope) is never counted.
+    const forced = this.isForcedTarget(rendered);
+    return observeCall(rendered, call, (observation) => void (this.runs.take(observation) || (forced ? this.log({ event: "observation_dropped", reason: "forced_run" }) : this.spool.observe(observation, this.nowMs()))), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
   }
 
   /**
    * T29: run the slot's declared output checks on an output you already have (an app that calls the model without
    * `observe()`, or one that wants the per-check results), and count them on the window. Never throws.
    */
-  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId">, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
+  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { runRef?: string }, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
     const declared = this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId);
     const text = typeof output === "string" ? output : outputTextOf(output);
     if (declared.length === 0 || text === null) return { passed: 0, failed: 0, results: [] };
     const outcome = evaluateChecks(declared, { text, outputTokens: options.outputTokens ?? null });
-    if (options.record !== false && (outcome.passed > 0 || outcome.failed > 0)) {
+    if (options.record !== false && (outcome.passed > 0 || outcome.failed > 0) && !this.isForcedTarget(rendered)) {
       this.spool.checks({ tag: rendered.tag, artifactId: rendered.artifactId, versionId: rendered.versionId, arm: rendered.arm, model: rendered.model, ...(rendered.audienceIds !== undefined ? {audienceIds:rendered.audienceIds} : {}), runMinute:rendered.runMinute! }, { passed: outcome.passed, failed: outcome.failed }, this.nowMs());
     }
     return outcome;

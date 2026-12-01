@@ -89,7 +89,7 @@ export class RunRegistry {
       if (runId === undefined) this.host.log({ event: "run_resume_refused" });
       // A forced run's reference never resumes outside it: no production run carries a forced run's id.
       else if (isForcedRunRef(facts) || this.forcedReleases.releaseOf(runId) || asForced(this.live.get(runId))) {
-        this.host.log({ event: "run_resume_refused", reason: "forced_run" });
+        if (this.hooks.firstTime("resume_refused", "forced_run")) this.host.log({ event: "run_resume_refused", reason: "forced_run" });
         runId = undefined;
       }
     }

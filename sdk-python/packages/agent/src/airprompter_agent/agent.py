@@ -2364,10 +2364,12 @@ class AirPrompterAgent:
         plan: FillPlan
         #: The run this render belongs to, when it happens inside one: its reference replaces the one-slot ref.
         run: Optional[Any] = None
+        #: AIR-2227: rendered inside a forced run, which writes nothing, even once it has ended.
+        forced: bool = False
 
         @property
         def row(self) -> dict[str, Any]:
-            return {"tag": self.resolved.slot["tag"], "artifact_id": self.resolved.slot["artifactId"], "version_id": self.resolved.slot["versionId"], "arm": self.resolved.arm, "model": self.resolved.slot["model"], "audience_ids": self.resolved.audience_ids, "run_minute": self.resolved.run_minute}
+            return {"tag": self.resolved.slot["tag"], "artifact_id": self.resolved.slot["artifactId"], "version_id": self.resolved.slot["versionId"], "arm": self.resolved.arm, "model": self.resolved.slot["model"], "audience_ids": self.resolved.audience_ids, "run_minute": self.resolved.run_minute, "forced": self.forced}
 
     def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None) -> "AirPrompterAgent._Prepared":
         with self._lock:
@@ -2380,14 +2382,15 @@ class AirPrompterAgent:
             slot = resolved.slot
             text = resolver.text_of(slot)
             plan = plan_fill(tag=tag, variables=slot.get("variables", []), text=text, values=values, registry=self.variables)
-            return AirPrompterAgent._Prepared(resolver, resolved, text, plan, run)
+            return AirPrompterAgent._Prepared(resolver, resolved, text, plan, run, self._runs._current_forced() is not None)
 
     def _finish(self, prepared: "AirPrompterAgent._Prepared", filled: FilledRender) -> Rendered:
         rendered = self._render_observed(lambda: prepared.resolver.render(prepared.resolved, filled.values, fenced=filled.fenced, text=prepared.text), prepared.row)
         self._say_stricter(rendered.tag, prepared.resolved.slot, filled)
         # The run's reference, which names every slot the run used, replaces the one-slot ref.
         run = prepared.run
-        return replace(rendered, run_ref=run.run_ref, _run_bound=True) if run is not None and not run.is_ended else rendered
+        # A forced run's render keeps the run's (marked) reference even when it finishes after the run ended.
+        return replace(rendered, run_ref=run.run_ref, _run_bound=True) if run is not None and (not run.is_ended or prepared.forced) else rendered
 
     def _context(self, prepared: "AirPrompterAgent._Prepared", tag: str, subject: Optional[str]) -> VariableSourceContext:
         return VariableSourceContext(tag=tag, name="", subject=subject, version_id=prepared.resolved.slot["versionId"], arm=prepared.resolved.arm)
@@ -2421,8 +2424,8 @@ class AirPrompterAgent:
             raise
 
     def _missing_row(self, row: Mapping[str, Any]) -> None:
-        # Inside a run that pinned this slot, its row becomes the error row instead of a one-call run.
-        if self._runs.render_failed(row["tag"]):
+        # Inside a run that pinned this slot, its row becomes the error row instead of a one-call run; a forced run's writes nothing.
+        if row.get("forced") or self._runs.render_failed(row["tag"]):
             return
         self._observe_guarded(Observation(tag=row["tag"], artifact_id=row.get("artifact_id"), version_id=row["version_id"], arm=row["arm"], model=row["model"], status="error", error_class="render_missing_variable", latency_ms=0, usage_source="unavailable", audience_ids=row.get("audience_ids"), run_minute=row.get("run_minute")))
 
@@ -2476,8 +2479,8 @@ class AirPrompterAgent:
             # Inside any forced run each step's reference is the forced run's, marked: nothing files against it, on any instance.
             forced = self._runs._current_forced()
             if forced is not None:
-                workflow = replace(workflow, steps=[replace(step, run_ref=self._forced_step_ref(step.run_ref, forced.run_id)) for step in workflow.steps])
-        row = {"tag": tag, "artifact_id": slot["artifactId"], "version_id": slot["versionId"], "arm": workflow.arm, "model": workflow.model, "audience_ids": resolved.audience_ids, "run_minute": resolved.run_minute}
+                workflow = replace(workflow, steps=[replace(step, run_ref=self._forced_step_ref(step.run_ref, forced)) for step in workflow.steps])
+        row = {"tag": tag, "artifact_id": slot["artifactId"], "version_id": slot["versionId"], "arm": workflow.arm, "model": workflow.model, "audience_ids": resolved.audience_ids, "run_minute": resolved.run_minute, "forced": forced is not None}
         declared = list(slot.get("variables", []))
 
         def step_of(step_id: str) -> WorkflowStep:
@@ -2548,7 +2551,12 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001 — telemetry never fails the caller
             self._log({"event": "observation_dropped", "reason": str(error)})
 
-    def _record_observation(self, tool_calls: Optional[Mapping[str, int]], settings_left_off: bool = False) -> Callable[[Observation], None]:
+    def _is_forced_target(self, rendered: Any) -> bool:
+        """Internal (AIR-2227): a rendered prompt or step a forced run handed out (its reference carries the mark)."""
+        run_ref = getattr(rendered, "run_ref", None)
+        return isinstance(run_ref, str) and is_forced_run_ref(parse_run_ref(run_ref, self._run_ref_keys))
+
+    def _record_observation(self, tool_calls: Optional[Mapping[str, int]], settings_left_off: bool = False, forced: bool = False) -> Callable[[Observation], None]:
         """What ``observe`` hands the writer: the observation, with the tool counts the caller gave and (protocol
         4.6.0) whether the call went out without a sealed setting. Inside a run that pinned this slot, the call folds into
         the run's counters instead: one request counts once."""
@@ -2557,7 +2565,11 @@ class AirPrompterAgent:
             built = replace(observation, tool_calls=tool_calls) if tool_calls else observation
             if settings_left_off:
                 built = replace(built, settings_left_off=True)
-            if not self._runs.take(built):
+            if self._runs.take(built):
+                return
+            if forced:  # AIR-2227: a forced run's render, observed outside the run (another thread, or after it ended): never counted
+                self._log({"event": "observation_dropped", "reason": "forced_run"})
+            else:
                 self.spool.observe(built, self._now_ms())
 
         return record
@@ -2568,12 +2580,12 @@ class AirPrompterAgent:
         closed error set, and (T29) the slot's declared output checks evaluated on the answer here on the host — only their
         counts leave. The result comes back unchanged; an error is re-raised after it is counted."""
         target = self._target_of(rendered, model)
-        return observe_call(target, call, self._record_observation(tool_calls, settings_left_off), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
+        return observe_call(target, call, self._record_observation(tool_calls, settings_left_off, self._is_forced_target(rendered)), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
 
     async def observe_async(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], call: Callable[[], Union[Awaitable[T], T]], *, checks: Optional[Mapping[str, int]] = None, model: Optional[str] = None, tool_calls: Optional[Mapping[str, int]] = None, settings_left_off: bool = False) -> T:
         """``observe`` for a coroutine-returning call (``AsyncOpenAI``, ``AsyncAnthropic``)."""
         target = self._target_of(rendered, model)
-        return await observe_call_async(target, call, self._record_observation(tool_calls, settings_left_off), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
+        return await observe_call_async(target, call, self._record_observation(tool_calls, settings_left_off, self._is_forced_target(rendered)), checks=checks, model=model, now=self._now_ms, evaluate=self._check_evaluator(target), log=self._log)
 
     def checks(self, rendered: Union[Rendered, WorkflowStep, ObserveTarget], output: Any, *, output_tokens: Optional[int] = None, record: bool = True) -> dict[str, Any]:
         """T29: run the slot's declared output checks on an output you already have (an app that calls the model without
@@ -2584,7 +2596,7 @@ class AirPrompterAgent:
         if not declared or text is None:
             return {"passed": 0, "failed": 0, "results": []}
         outcome = evaluate_checks(declared, text, output_tokens)
-        if record and (outcome["passed"] or outcome["failed"]):
+        if record and (outcome["passed"] or outcome["failed"]) and not self._is_forced_target(rendered):  # AIR-2227: a forced run's counts nothing
             self.spool.checks(tag=target.tag, artifact_id=getattr(rendered, "artifact_id", None), version_id=target.version_id, arm=target.arm, model=target.model, passed=outcome["passed"], failed=outcome["failed"], at_ms=self._now_ms(), audience_ids=target.audience_ids, run_minute=target.run_minute)
         return outcome
 
@@ -2729,10 +2741,13 @@ class AirPrompterAgent:
         ``testing(ap).run``'s), else None: what a judge grades it against."""
         return self._runs._forced_release_of(run_ref)
 
-    def _forced_step_ref(self, run_ref: str, run_id: str) -> str:
-        """Internal (AIR-2227): a workflow step's reference re-minted under a forced run's id, with the forced mark."""
+    def _forced_step_ref(self, run_ref: str, forced: Any) -> str:
+        """Internal (AIR-2227): a workflow step's reference re-minted under a forced run's id, with the forced mark (the
+        run's own when it cannot be)."""
         facts = parse_run_ref(run_ref, self._run_ref_keys)
-        return mint_run_ref(replace(facts, run_id=run_id, extra=(*facts.extra, dict(FORCED_RUN_MARK))), self._run_ref_key)
+        if facts is None:
+            return forced.run_ref
+        return mint_run_ref(replace(facts, run_id=forced.run_id, extra=(*facts.extra, dict(FORCED_RUN_MARK))), self._run_ref_key)
 
     def _is_forced_run(self, run_ref: str) -> bool:
         """Internal (AIR-2227): a forced run's reference, by its mark (every reference a forced run hands out carries it): nothing files against it."""

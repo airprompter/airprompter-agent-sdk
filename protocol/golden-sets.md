@@ -126,6 +126,15 @@ golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.inv
   `ap.reportRun()` on any 4.7.0 instance of the agent refuse it and write
   nothing. An instance on 4.6.0 or older does not know the mark: keep a
   forced run's reference away from one.
+- A rendered prompt or step from a forced run is never counted, even when
+  it is observed outside the run (another thread, or after the run ended):
+  no run, check or error row.
+- Inside a forced run, a framework that resumes a run (a LangChain or
+  LangGraph checkpoint, a pydantic-ai history) gets the forced run, so a
+  golden case never writes into a production conversation's run. Outside
+  one, a forced reference never resumes: the framework gets a fresh run.
+  A checkpointer shared by golden cases and production threads is still
+  best kept apart.
 - `invoke` as a single model call keeps working: `run` is optional.
 - A forced run's reference maps back to the release under test, so a
   customer-side judge inside it grades against that release (and returns

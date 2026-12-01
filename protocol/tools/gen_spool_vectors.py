@@ -835,7 +835,7 @@ def feedback_vectors():
     ]
     return {
         "protocol": PROTOCOL,
-        "description": "ap.feedback(runRef, signals) normalisation against feedback-signals.schema.json: what becomes a window outcome, what is rejected and why. `accepted` is the call's return value. `runRef` pins the one token form (spool-format.md › Run reference): a token minted in either SDK parses in the other.",
+        "description": "ap.feedback(runRef, signals) normalisation against feedback-signals.schema.json: what becomes a window outcome, what is rejected and why. `accepted` is the call's return value. `runRef` pins the one token form (spool-format.md › Run reference): a token minted in either SDK parses in the other. A token case's `forced` (4.7.0, absent is false) says whether the reference carries the forced-run mark, so nothing files against it.",
         "cases": cases,
         "runRef": run_ref_vectors(),
     }

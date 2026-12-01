@@ -169,7 +169,8 @@ class RunRegistry:
                     live_forced = _as_forced(self._live.get(run_id)) is not None
                 # A forced run's reference never resumes outside it: no production run carries a forced run's id.
                 if is_forced_run_ref(facts) or live_forced or self._forced_releases.release_of(run_id) is not None:
-                    self._host.log({"event": "run_resume_refused", "reason": "forced_run"})
+                    if self._hooks.first_time("resume_refused", "forced_run"):
+                        self._host.log({"event": "run_resume_refused", "reason": "forced_run"})
                     run_id = None
         while True:
             with self._lock:

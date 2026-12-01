@@ -351,3 +351,29 @@ test("LangChain middleware: a checkpoint holding a forced reference resumes noth
   await ap.stop();
   rmSync(stateDir, { recursive: true, force: true });
 });
+
+test("a forced run's render observed after the run ended is never counted: no run, check or error row", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-golden-agent-"));
+  const plane = new FakeControlPlane(scope);
+  const outputChecks = [{ kind: "must_not_match" as const, name: "no-guarantee", pattern: "guaranteed", flags: "i" }];
+  const flow = () => plane.slot({ tag: "docs.flow", text: "flow", versionId: "wf_1", steps: [{ text: "Step for {{doc}}", versionId: "step_v1" }], variables: [{ name: "doc", required: true, trust: "operator" as const }] });
+  plane.promote([{ ...plane.slot({ tag: "support.reply", text: "ACTIVE for {{team}}", variables: VARIABLES, versionId: "ver_1" }), outputChecks } as ManifestSlot, flow()]);
+  const ap = await start(plane, stateDir, { golden: { invoke: async () => "nope" } });
+  plane.promote([{ ...candidate(plane, SET), outputChecks } as ManifestSlot, flow()]);
+  await ap.syncNow();
+  const keys = (ap as unknown as { runRefKeys: Uint8Array[] }).runRefKeys;
+  const response = async () => ({ choices: [{ message: { content: "refund guaranteed" }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 6 } });
+  for (const version of ["ver_2", "ver_1"]) {
+    const [rendered, workflow] = await testing(ap).run({ force: { "support.reply": version }, variables: { team: "Ops" } }, async () => {
+      return [ap.prompt("support.reply").render({ team: "Ops" }), ap.workflow("docs.flow")] as const;
+    });
+    assert.ok(isForcedRunRef(parseRunRef(rendered.runRef, keys)));
+    await ap.observe(rendered, response); // after the forced run ended
+    assert.equal(ap.checks(rendered, "refund guaranteed").failed, 1, "the checks still run for the caller");
+    await assert.rejects(workflow.renderStepAsync(workflow.steps[0]!.stepId, {}), "a missing variable after the run ended");
+  }
+  await ap.stop();
+  const rows = ap.drainMemorySink() as unknown as Array<{ type: string; versionId: string; count?: number; checks?: unknown; errorClass?: string | null }>;
+  assert.deepEqual(rows.filter((row) => row.type === "window" && (row.count || row.checks || row.errorClass)).map((row) => [row.versionId, row.count]), [], "no run, check or error row from a forced run's render");
+  rmSync(stateDir, { recursive: true, force: true });
+});

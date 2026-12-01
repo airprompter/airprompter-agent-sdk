@@ -157,7 +157,7 @@ class Aggregator:
         row["agentRun"] += r["agentRun"]
         # A measure, never a dimension (4.1.0): the run counts when every model call it made was measured.
         row["callsReportedRuns"] += 1 if r["callsReported"] else 0
-        # Proposed 4.6.0 (AIR-2576): a measure, never a dimension, written only once a run left a sealed setting off.
+        # 4.6.0 (AIR-2576): a measure, never a dimension, written only once a run left a sealed setting off.
         if r.get("settingsLeftOff"):
             row["settingsLeftOffRuns"] = row.get("settingsLeftOffRuns", 0) + 1
         row["modelCalls"] += count_of(r["modelCalls"])
@@ -637,7 +637,7 @@ def spool_vectors():
             {"kind": "feedback", "at": T0 + 60003, "feedback": {**triage, "outcomeRunMinute": minute_of(T0), "outcomes": {"thumbs": True}}},
             {"kind": "close", "at": T0 + 60004},
         ]),
-        windows("settings left off: a measure, written only once a run left a sealed setting off", "settingsLeftOffRuns (proposed 4.6.0) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field", [
+        windows("settings left off: a measure, written only once a run left a sealed setting off", "settingsLeftOffRuns (4.6.0) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field", [
             {"kind": "recordRun", "at": T0, "run": run(usage="reported", model_calls=2, latency=400, tokens=(200, 0, 40), settings_left_off=True)},
             {"kind": "recordRun", "at": T0 + 1, "run": run(usage="reported", model_calls=1, latency=300, tokens=(100, 0, 20))},
             {"kind": "recordRun", "at": T0 + 2, "run": run({**reply}, usage="reported", model_calls=1, latency=200, tokens=(100, 0, 20))},
@@ -712,7 +712,7 @@ def tolerance_cases():
         case("a later status is skipped and counted: a closed list per row type", [text({**run, "status": "paused"}), text(run)], [run, dropped(text({**run, "status": "paused"}))], skipped=[{"line": 1, "reason": "status"}]),
         case("a window row from a writer before 4.1.0 passes without callsReportedRuns", [text(earlier)], [earlier]),
         case("callsReportedRuns above count is corruption", [text({**run, "callsReportedRuns": 2})], [], invalid=[{"line": 1, "reason": "callsReportedRuns"}]),
-        case("a window row with settingsLeftOffRuns (proposed 4.6.0) passes", [text({**run, "settingsLeftOffRuns": 1})], [{**run, "settingsLeftOffRuns": 1}]),
+        case("a window row with settingsLeftOffRuns (4.6.0) passes", [text({**run, "settingsLeftOffRuns": 1})], [{**run, "settingsLeftOffRuns": 1}]),
         case("settingsLeftOffRuns 0 passes and reads as absent: a writer should omit it", [text({**run, "settingsLeftOffRuns": 0})], [{**run, "settingsLeftOffRuns": 0}]),
         case("settingsLeftOffRuns above count is corruption", [text({**run, "settingsLeftOffRuns": 2})], [], invalid=[{"line": 1, "reason": "settingsLeftOffRuns"}]),
         case("settingsLeftOffRuns that is not a whole count is corruption", [text({**run, "settingsLeftOffRuns": -1})], [], invalid=[{"line": 1, "reason": "settingsLeftOffRuns"}]),

@@ -1141,7 +1141,7 @@ def test_take_reports_tools_when_the_observation_carries_tool_calls(fx):
 
 #: Session vectors both SDKs run, in AIR-2233's run-session step format, so the two sessions answer the same cases.
 CALLS_REPORTED = json.loads((pathlib.Path(__file__).resolve().parents[2] / "conformance" / "frameworks" / "vectors" / "calls-reported.json").read_text(encoding="utf-8"))
-#: AIR-2576 (proposed protocol 4.6.0): ``settingsLeftOffRuns`` in the same step format; ``None`` expects the field absent.
+#: AIR-2576 (protocol 4.6.0): ``settingsLeftOffRuns`` in the same step format; ``None`` expects the field absent.
 SETTINGS_LEFT_OFF = json.loads((pathlib.Path(__file__).resolve().parents[2] / "conformance" / "frameworks" / "vectors" / "settings-left-off.json").read_text(encoding="utf-8"))
 SESSION_VECTORS = CALLS_REPORTED["vectors"] + SETTINGS_LEFT_OFF["vectors"]
 

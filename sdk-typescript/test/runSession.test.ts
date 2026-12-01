@@ -329,7 +329,7 @@ type SessionVectors = {
   }>;
 };
 const sessionVectors = (file: string) => JSON.parse(readFileSync(new URL(`../../conformance/frameworks/vectors/${file}`, import.meta.url), "utf8")) as SessionVectors;
-// AIR-2576 (proposed 4.6.0): `settingsLeftOffRuns` in the same step format; `null` expects the field absent.
+// AIR-2576 (4.6.0): `settingsLeftOffRuns` in the same step format; `null` expects the field absent.
 const sessionCases = [...sessionVectors("calls-reported.json").vectors.map((vector) => ["callsReported", vector] as const), ...sessionVectors("settings-left-off.json").vectors.map((vector) => ["settingsLeftOff", vector] as const)];
 
 for (const [kind, vector] of sessionCases) {

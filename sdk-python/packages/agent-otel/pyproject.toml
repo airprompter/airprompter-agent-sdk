@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "airprompter-agent-otel"
-version = "1.0.0rc6"
+version = "1.0.0rc7"
 description = "The AirPrompter agent SDK's telemetry spool as an OpenTelemetry exporter: minute windows become OTLP metrics (gen_ai.client.operation.duration, tokens, checks, feedback, refusals) shipped to the collector you already run, with no AirPrompter grant at all. An UploadSink for the uploader in airprompter_agent.telemetry."
 readme = "README.md"
 license = "BSD-3-Clause"
@@ -22,7 +22,7 @@ classifiers = [
   "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-  "airprompter-agent==1.0.0rc6",
+  "airprompter-agent==1.0.0rc7",
 ]
 
 [project.urls]

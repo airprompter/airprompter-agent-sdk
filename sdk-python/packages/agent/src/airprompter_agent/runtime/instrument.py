@@ -198,8 +198,8 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
         return chosen if isinstance(chosen, str) else None
 
     def placed_kwargs(run: RunSession, placement: Any, method: ClientMethod, original: Callable[..., Any], kwargs: dict, name: str) -> Optional[tuple[dict, str, bool]]:
-        """The keyword arguments to send, the release's model id and whether a sealed setting was left off (proposed
-        protocol 4.6.0), or None to send the caller's untouched."""
+        """The keyword arguments to send, the release's model id and whether a sealed setting was left off
+        (protocol 4.6.0), or None to send the caller's untouched."""
         if placement.kind != "approved":
             return None
         try:

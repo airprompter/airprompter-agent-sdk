@@ -11,7 +11,7 @@
   "root": {
     "signed": {
       "type": "root",
-      "protocol": "4.5.0",
+      "protocol": "4.6.0",
       "purpose": "platform",
       "environment": "prod",
       "version": 3,
@@ -88,7 +88,7 @@
   "refusedDisables": {
     "manifest": {
       "payload": {
-        "protocol": "4.5.0",
+        "protocol": "4.6.0",
         "organizationId": "org_7d3f9a2b",
         "agentId": "agt_4e8c1b6d",
         "target": "prod",

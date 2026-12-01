@@ -103,7 +103,7 @@ export interface ObserveOptions {
   log?: (event: Record<string, unknown>) => void;
   /** Tool calls this call made, and how many failed. Counts only. */
   toolCalls?: { calls: number; errors: number };
-  /** Proposed protocol 4.6.0 (AIR-2576): the call went out without a sealed setting its release carries (`settingsLeftOffRuns`). */
+  /** Protocol 4.6.0 (AIR-2576): the call went out without a sealed setting its release carries (`settingsLeftOffRuns`). */
   settingsLeftOff?: boolean;
   /**
    * T29: the slot's declared checks, evaluated on the result before the observation is recorded. Given the raw

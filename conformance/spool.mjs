@@ -157,7 +157,7 @@ export class WindowAggregator {
     row.agentRun += totals.agentRun;
     // 4.1.0: a measure, never in the key.
     if (totals.callsReported) row.callsReportedRuns += 1;
-    // Proposed 4.6.0 (AIR-2576): a measure, never in the key, written only once a run left a sealed setting off.
+    // 4.6.0 (AIR-2576): a measure, never in the key, written only once a run left a sealed setting off.
     if (totals.settingsLeftOff) row.settingsLeftOffRuns = (row.settingsLeftOffRuns ?? 0) + 1;
     row.modelCalls += countOf(totals.modelCalls);
     row.tools.calls += countOf(totals.tools.calls);
@@ -306,7 +306,7 @@ export function inspectLines({ instanceId, lines, nowMs, windowFields = WINDOW_F
       invalid.push({ line: index + 1, reason: "callsReportedRuns" });
       return;
     }
-    // Proposed 4.6.0: present, a count of this row's runs. A reader that does not know the field strips it, unchecked.
+    // 4.6.0: present, a count of this row's runs. A reader that does not know the field strips it, unchecked.
     if (value.type === "window" && windowFields.includes("settingsLeftOffRuns") && value.settingsLeftOffRuns !== undefined && !(Number.isSafeInteger(value.settingsLeftOffRuns) && value.settingsLeftOffRuns >= 0 && value.settingsLeftOffRuns <= value.count)) {
       invalid.push({ line: index + 1, reason: "settingsLeftOffRuns" });
       return;

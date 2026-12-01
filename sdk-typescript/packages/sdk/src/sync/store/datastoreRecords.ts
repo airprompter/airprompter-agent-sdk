@@ -52,7 +52,7 @@ export interface DatastoreKeys {
   latest: string;
   edge: string;
   control: string;
-  /** 4.6.0 (proposed, AIR-2632): the disables of a release the puller verified and could not carry. */
+  /** 4.6.0 (AIR-2632): the disables of a release the puller verified and could not carry. */
   disables: string;
 }
 
@@ -124,7 +124,7 @@ export function decodeDatastoreRecord<K extends DatastoreRecord["kind"]>(text: s
     if (typeof record.bundle !== "object" || record.bundle === null || typeof record.rollout !== "object" || record.rollout === null) throw new DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout");
     if (keyGeneration !== undefined && record.generation !== keyGeneration) throw new DatastoreRecordError("datastore_record_invalid", `a generation ${String(record.generation)} release under the key of generation ${keyGeneration}`);
   }
-  // 4.6.0 (proposed): a signed manifest of the record's own generation. Its signature is the reader's to check.
+  // 4.6.0: a signed manifest of the record's own generation. Its signature is the reader's to check.
   if (kind === "disables") {
     const manifest = record.manifest as Record<string, unknown> | null;
     const payload = manifest && typeof manifest === "object" && !Array.isArray(manifest) ? (manifest.payload as Record<string, unknown> | null) : null;

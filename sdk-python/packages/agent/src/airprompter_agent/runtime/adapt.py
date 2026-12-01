@@ -213,7 +213,7 @@ class Measure:
 
     def _left_off(self) -> None:
         """Internal: a sealed setting turned out not to go on this call after the clock started (LangGraph's structured
-        output finds it while building the runnable). The record says so (proposed protocol 4.6.0)."""
+        output finds it while building the runnable). The record says so (protocol 4.6.0)."""
         self._settings_left_off = True
 
     def settle(self, result: Any) -> None:
@@ -234,7 +234,7 @@ class Measure:
                 # Only when set: a session written to the RunSession Protocol need not take it.
                 base["tools_observed"] = True
             if self._settings_left_off:
-                # Proposed protocol 4.6.0 (AIR-2576), only when set, for the same reason.
+                # Protocol 4.6.0 (AIR-2576), only when set, for the same reason.
                 base["settings_left_off"] = True
             if error is not None:
                 self._record(**base, error_class=classify_error(error))

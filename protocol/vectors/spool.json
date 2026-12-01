@@ -1,5 +1,5 @@
 {
-  "protocol": "4.5.0",
+  "protocol": "4.6.0",
   "description": "Spool writer conformance (spool-format.md): latency bucket index, minute formatting, segment naming, rotation, and minute-window aggregation. `count` means runs. Rows compare as sets (order of emission is not significant).",
   "segmentMaxBytes": 1048576,
   "stepBounds": {
@@ -10928,7 +10928,7 @@
     },
     {
       "name": "settings left off: a measure, written only once a run left a sealed setting off",
-      "note": "settingsLeftOffRuns (proposed 4.6.0) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field",
+      "note": "settingsLeftOffRuns (4.6.0) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "instanceClass": "resident",
       "sdk": "agent-sdk-ts/0.1.0",
@@ -12195,7 +12195,7 @@
       }
     },
     {
-      "name": "a window row with settingsLeftOffRuns (proposed 4.6.0) passes",
+      "name": "a window row with settingsLeftOffRuns (4.6.0) passes",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "nowMs": 1789221790000,
       "lines": [

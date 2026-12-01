@@ -8,7 +8,7 @@ sealed releases through it; every runtime hydrates from it
 ## Install
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.6 @airprompter/datastore-redis@1.0.0-rc.6 redis
+npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.7 @airprompter/datastore-redis@1.0.0-rc.7 redis
 ```
 
 The SDK is a peer (exactly this version on a release candidate, this version or later within the major

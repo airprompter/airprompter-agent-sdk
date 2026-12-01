@@ -48,7 +48,7 @@ class DatastoreKeys:
     latest: str
     edge: str
     control: str
-    # 4.6.0 (proposed, AIR-2632): the disables of a release the puller verified and could not carry.
+    # 4.6.0 (AIR-2632): the disables of a release the puller verified and could not carry.
     disables: str
 
     def release(self, generation: int) -> str:
@@ -127,7 +127,7 @@ def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] 
             raise DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout")
         if key_generation is not None and record["generation"] != key_generation:
             raise DatastoreRecordError("datastore_record_invalid", f"a generation {record['generation']} release under the key of generation {key_generation}")
-    # 4.6.0 (proposed): a signed manifest of the record's own generation. Its signature is the reader's to check.
+    # 4.6.0: a signed manifest of the record's own generation. Its signature is the reader's to check.
     if kind == "disables":
         manifest = record["manifest"]
         payload = manifest.get("payload") if isinstance(manifest, dict) else None

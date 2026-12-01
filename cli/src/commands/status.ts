@@ -96,8 +96,9 @@ export async function status(argv: string[], ctx: Context): Promise<number> {
     out.field("stagedSlot", state.staged, "staged slot");
     out.field("forcedDowngrade", state.forcedDowngrade === true, "forced downgrade");
     // AIR-2631: a Freeze kept from a release this host has not activated (store.json format 3); re-verified at the runtime's start.
-    const kept = state.refusedDisables;
-    out.field("keptFreeze", kept ? { generation: kept.manifest.payload.generation, recordedAt: kept.recordedAt } : null, "kept freeze");
+    // A half-edited record reports nulls rather than throwing: the runtime re-verifies (and drops) it at start.
+    const kept = state.refusedDisables as { manifest?: { payload?: { generation?: unknown } }; recordedAt?: unknown } | undefined;
+    out.field("keptFreeze", kept ? { generation: kept.manifest?.payload?.generation ?? null, recordedAt: kept.recordedAt ?? null } : null, "kept freeze");
     out.field("rootVersion", state.root?.signed.version ?? null, "root version");
     out.field("rootExpires", state.root?.signed.expires ?? null, "root expires");
     // S4: the apply policy is the host's; this is what store.json holds, whatever the console says.

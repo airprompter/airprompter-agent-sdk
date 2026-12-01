@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -49,6 +49,13 @@ test("the CLI reads a format-3 store a runtime wrote, and its own write keeps th
     assert.equal(after.version, 3, "the record is kept, so the format is too");
     assert.equal(after.writer.name, "airprompter-cli");
     assert.equal(after.refusedDisables?.manifest.payload.generation, 2);
+
+    // A half-edited record (an operator mid hand edit) is reported as nulls, never a crash.
+    writeFileSync(storePath, JSON.stringify({ ...after, refusedDisables: {} }, null, 2));
+    stdout.length = 0;
+    assert.equal(await run(["status", ...store, "--json"], ctx), EXIT.ok, stdout.join("\n"));
+    const malformed = JSON.parse(stdout[stdout.length - 1]!) as { keptFreeze: { generation: unknown; recordedAt: unknown } | null };
+    assert.deepEqual(malformed.keptFreeze, { generation: null, recordedAt: null });
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

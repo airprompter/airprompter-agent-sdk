@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
+import os
 import sys
 from typing import Any, Callable
 
@@ -34,6 +35,18 @@ from airprompter_agent_otel.exporter import spool_rows_to_otlp
 from airprompter_agent.telemetry.spool.writer import MemorySink, Observation, SegmentPlanner, SpoolWriter, WriterIdentity, segment_name
 from airprompter_agent.telemetry.uploader import inspect_segment
 from run_ops import RUN_OPS
+
+# AIR-2002: ``serveAfter`` runs a real agent against the Python SDK's fake control plane, which lives beside the SDK's
+# tests (``sdk-python/tests/no_stranding.py``). In this repository it is importable; an adapter copied elsewhere answers
+# without the operation, and the harness reports the no-stranding section as skipped.
+_SDK_PYTHON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "sdk-python")
+try:
+    sys.path.insert(0, _SDK_PYTHON)
+    from tests.no_stranding import serve_after as _serve_after
+except ImportError:
+    _serve_after = None
+finally:
+    sys.path.remove(_SDK_PYTHON)
 
 
 class _Refused(Exception):
@@ -275,6 +288,8 @@ OPS: dict[str, Callable[[dict], dict]] = {
     "spoolRowsToOtlp": op_spool_rows_to_otlp,
     # AIR-2233: the run-session and framework sections (run_ops.py).
     **RUN_OPS,
+    # AIR-2002: the no-stranding section.
+    **({"serveAfter": _serve_after} if _serve_after is not None else {}),
 }
 
 

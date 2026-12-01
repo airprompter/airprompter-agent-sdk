@@ -66,6 +66,8 @@ jobs:
           diff -u protocol/vectors/datastore.json /tmp/datastore.json
           node protocol/tools/gen_check_vectors.mjs /tmp/checks.json >/dev/null
           diff -u protocol/vectors/checks.json /tmp/checks.json
+          node protocol/tools/gen_no_stranding_vectors.mjs /tmp/no-stranding.json >/dev/null
+          diff -u protocol/vectors/no-stranding.json /tmp/no-stranding.json
       - name: Trust-chain vectors verify with fresh signatures too
         # ECDSA signatures are randomised; generate fresh ones and verify them.
         run: |

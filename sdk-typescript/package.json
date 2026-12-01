@@ -31,6 +31,7 @@
     "@openai/agents": "0.22.0",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
+    "agent-sdk-protocol-4-5": "npm:@airprompter/agent-sdk@1.0.0-rc.6",
     "ai": "7.0.183",
     "ai-v5": "npm:ai@5.0.294",
     "ai-v6": "npm:ai@6.0.339",

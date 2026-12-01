@@ -3,7 +3,8 @@
 // SDK's internals: the protocol operations the vectors exercise are not all
 // on the curated `/core` and `/telemetry` subpaths, docs/stability.md),
 // `@airprompter/agent-otel/exporter` for the OTLP mapping, and the agent itself
-// for the run-session and framework sections (agent-sdk-run.mjs) — from the built
+// for the run-session and framework sections (agent-sdk-run.mjs) and the no-stranding
+// section (no-stranding.mjs) — from the built
 // dist, so this adapter runs on plain Node after `node
 // sdk-typescript/scripts/build.mjs`. What `run.mjs` proves for the reference,
 // this proves for the code a customer installs.
@@ -14,6 +15,7 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
+import { noStrandingOps } from "./no-stranding.mjs";
 import { runOps } from "./agent-sdk-run.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +25,9 @@ const dist = (pkg, subpath) => pathToFileURL(join(here, "..", "..", "sdk-typescr
 const core = await import(dist("sdk", "core"));
 const telemetry = await import(dist("sdk", "telemetry"));
 const exporter = await import(dist("agent-otel", "exporter"));
+// AIR-2002: the agent itself and the CI kit's fake control plane, for `serveAfter`.
+const agentRoot = await import(pathToFileURL(join(here, "..", "..", "sdk-typescript", "packages", "sdk", "dist", "esm", "index.js")).href);
+const kit = await import(dist("sdk", "core/testing"));
 
 /** A refusal the protocol names travels as `{ reason }`. */
 const refusing = (fn) => (args) => {
@@ -44,6 +49,8 @@ export const language = "ts";
 export const ops = {
   // AIR-2233: `sessionScenario`, `unavailableReasons`, `driveRun` (agent-sdk-run.mjs).
   ...runOps,
+  // AIR-2002: `serveAfter`, the no-stranding section (no-stranding.mjs).
+  ...noStrandingOps({ agent: agentRoot, plane: kit, core }),
   audiencePredicate: ({selector,tags}) => ({valid:core.validAudienceSelector(selector), matches:core.matchesAudience(selector,tags)}),
   audienceValidator: ({kind,value}) => ({valid:kind === "key" ? core.validAudienceKey(value) : kind === "label" ? core.validAudienceLabel(value) : core.validAudienceInstant(value)}),
   canonicalJson: refusing(({ json }) => {

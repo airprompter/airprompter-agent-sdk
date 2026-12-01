@@ -349,6 +349,8 @@ export async function runSection(name, ctx) {
       FRAMEWORK_PACKAGES,
       FRAMEWORK_HOMES,
       VECTORS_DIR: options.vectorsDir ?? VECTORS_DIR,
+      /** The protocol's own folder (`vectors/`, `schemas/`), for a section that runs a protocol vector on an SDK (no-stranding). */
+      PROTOCOL_DIR: options.protocolDir ?? join(repo, "protocol"),
     },
   });
 }

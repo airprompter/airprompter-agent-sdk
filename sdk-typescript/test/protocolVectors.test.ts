@@ -11,8 +11,27 @@ import { referencedPayloads, trustedRootFromPinnedKey, verifyManifest, verifyRoo
 import { disabledFrom, frozenExperiment, servableExperiments, servableSlots } from "../packages/sdk/src/core/protocol/assignment.js";
 import { mintRunRef, parseRunRef, runRefKeyFrom, RUN_REF_MAX_ENTRIES, RUN_REF_MAX_TOKEN_LENGTH, RUN_REF_READ_MAX_ENTRIES, RUN_REF_READ_MAX_TOKEN_LENGTH } from "../packages/sdk/src/core/render/runRef.js";
 import { checksRefusals, evaluateChecks, patternRefusal, projectChecks, type DeclaredCheck } from "../packages/sdk/src/core/checks/index.js";
+import { SUPPORTED_CAPABILITIES } from "../packages/sdk/src/core/protocol/capabilities.js";
 
 const vector = (name: string) => JSON.parse(readFileSync(new URL(`../../protocol/vectors/${name}`, import.meta.url), "utf8"));
+
+/**
+ * 4.7.0: a manifest case with `reader` holds for a reader with (`has`) or without (`lacks`) those capabilities. This SDK
+ * runs a `has` case when it implements them all, and a `lacks` case as that reader: the capability is taken out of
+ * `SUPPORTED_CAPABILITIES` for the call and put back after, in its order. Undefined: the case is not for this SDK.
+ */
+function asReader<T>(c: { reader?: { has?: string[]; lacks?: string[] } }, fn: () => T): T | undefined {
+  const set = SUPPORTED_CAPABILITIES as Set<string>;
+  if ((c.reader?.has ?? []).some((name) => !set.has(name))) return undefined;
+  const before = [...set];
+  for (const name of c.reader?.lacks ?? []) set.delete(name);
+  try {
+    return fn();
+  } finally {
+    set.clear();
+    for (const name of before) set.add(name);
+  }
+}
 
 test("canonical-json.json", () => {
   const file = vector("canonical-json.json") as { vectors: Array<{ name: string; input: unknown; canonical: string; sha256: string }>; refused: Array<{ name: string; input?: unknown; reason: string }> };
@@ -69,7 +88,8 @@ test("manifest-verify.json", () => {
   }
   for (const c of file.manifests) {
     const payloads = c.payloads ? new Map<string, Uint8Array>(c.payloads.map((p: { contentHash: string; bytes: string }) => [p.contentHash, Buffer.from(p.bytes, "base64url")])) : null;
-    const result = verifyManifest({ manifest: c.manifest, root: c.root, now: c.now, scope: c.scope, storedGeneration: c.storedGeneration, payloads, carrying: c.carrying === true, absentRequires: c.absentRequires === true, countersignRoot: c.countersignRoot ?? null, requireCountersign: c.requireCountersign ?? false });
+    const result = asReader(c, () => verifyManifest({ manifest: c.manifest, root: c.root, now: c.now, scope: c.scope, storedGeneration: c.storedGeneration, payloads, carrying: c.carrying === true, absentRequires: c.absentRequires === true, countersignRoot: c.countersignRoot ?? null, requireCountersign: c.requireCountersign ?? false }));
+    if (result === undefined) continue;
     assert.equal(result.ok, c.expected.ok, `${c.name}: ${JSON.stringify(result)}`);
     if (result.ok) {
       assert.equal(result.signingKeyId, c.expected.signingKeyId, c.name);
@@ -88,6 +108,7 @@ test("manifest-verify.json", () => {
       for (const arm of Array.isArray(experiment.arms) ? experiment.arms : []) {
         if (!arm.overrides?.length) continue;
         const byTag = new Map(payload.slots.map((slot: { tag: string }) => [slot.tag, slot]));
+        // 4.7.0: an override replaces its tag's slot, or (a rubric the control lacks) is added.
         for (const override of arm.overrides) byTag.set(override.tag, override);
         assert.equal(arm.releaseDigest, digestOf([...byTag.values()] as never), `${c.name}: arm ${arm.arm}`);
         armsChecked += 1;
@@ -119,8 +140,8 @@ test("manifest-verify.json: an override with an unmet requires goes alone", () =
   const cases = file.manifests.filter((c) => c.servableOverrides);
   assert.ok(cases.length >= 2, "the vector carries the cases");
   for (const c of cases) {
-    const overrides = Object.fromEntries(servableExperiments(c.manifest.payload).map((experiment) => [experiment.experimentId, Object.fromEntries(experiment.arms.map((arm) => [arm.arm, arm.overrides.map((override) => override.tag)]))]));
-    assert.deepEqual(overrides, c.servableOverrides, c.name);
+    const overrides = asReader(c, () => Object.fromEntries(servableExperiments(c.manifest.payload).map((experiment) => [experiment.experimentId, Object.fromEntries(experiment.arms.map((arm) => [arm.arm, arm.overrides.map((override) => override.tag)]))])));
+    if (overrides !== undefined) assert.deepEqual(overrides, c.servableOverrides, c.name);
   }
 });
 
@@ -130,10 +151,12 @@ test("manifest-verify.json: a slot with an unmet requires is absent and everythi
   assert.ok(cases.length >= 1, "the vector carries the case");
   for (const c of cases) {
     const payload = c.manifest.payload;
-    assert.deepEqual((servableSlots(payload) as Array<{ tag: string }>).map((slot) => slot.tag), c.servableTags, c.name);
-    assert.equal(servableExperiments(payload).some((experiment) => c.skippedTags.includes(experiment.tag)), false, `${c.name}: its experiment is ignored`);
-    assert.equal([...referencedPayloads(payload).keys()].some((hash) => payload.slots.filter((slot: { tag: string }) => c.skippedTags.includes(slot.tag)).some((slot: { contentHash: string }) => slot.contentHash === hash)), false, `${c.name}: its payload is not required`);
-    assert.deepEqual(disabledFrom(payload.directives).slots, c.disabledSlots, `${c.name}: a disable still applies`);
+    asReader(c, () => {
+      assert.deepEqual((servableSlots(payload) as Array<{ tag: string }>).map((slot) => slot.tag), c.servableTags, c.name);
+      assert.equal(servableExperiments(payload).some((experiment) => c.skippedTags.includes(experiment.tag)), false, `${c.name}: its experiment is ignored`);
+      assert.equal([...referencedPayloads(payload).keys()].some((hash) => payload.slots.filter((slot: { tag: string }) => c.skippedTags.includes(slot.tag)).some((slot: { contentHash: string }) => slot.contentHash === hash)), false, `${c.name}: its payload is not required`);
+      assert.deepEqual(disabledFrom(payload.directives).slots, c.disabledSlots, `${c.name}: a disable still applies`);
+    });
   }
 });
 
@@ -185,7 +208,7 @@ test("a variable's default and source are in the release digest only when presen
 
 test("a slot's requires is in the release digest when present", () => {
   const slot = { tag: "a", kind: "prompt" as const, artifactId: "prm_1", versionId: "v1", versionOrdinal: 1, contentHash: `sha256:${"a".repeat(64)}` as const, byteLength: 1, model: "gpt-5", variables: [] };
-  assert.notEqual(digestOf([{ ...slot, requires: ["rubric_slots"] }]), digestOf([slot]));
+  assert.notEqual(digestOf([{ ...slot, requires: ["later_slots"] }]), digestOf([slot]));
 });
 
 // One shared input corpus proves exact matching and refusal parity across languages.

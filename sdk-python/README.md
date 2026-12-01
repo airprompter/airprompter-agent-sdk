@@ -371,10 +371,14 @@ returns your model's answer; the expectations run on it; ``goldenPass``
 lands per case on the arm's window; a release below its floor stays staged
 (``status().golden``, ``golden_set_failed`` in the log) until an operator
 unlocks it. ``ap.golden()`` runs the active release's sets on demand.
-``ap.judge(run_ref, output, "prompt", invoke)`` runs the prompt's own
-``## Success criteria`` (or ``"protection"``, ``"helpfulness"``, a
-``JudgeRubric``) on your model and files only ``judgeScore`` / ``flagged``
-— ``protocol/golden-sets.md``.
+After a run ends, ``ap.judge(session.run_ref, final_text, "sealed", invoke)``
+grades the whole run once against the success criteria sealed into the
+release as the slot's rubric (protocol 4.7.0; during an experiment the
+candidate's criteria grade both arms; a run that used several such slots
+passes ``slot=``; no rubric returns a null score without calling your model).
+``"protection"``, ``"helpfulness"`` or a ``JudgeRubric`` work too, and
+``"prompt"`` (the prompt's ``## Success criteria``) is deprecated. Only
+``judgeScore`` / ``flagged`` are filed — ``protocol/golden-sets.md``.
 
 Judging comes from your side. Keep `run_ref` beside your own record and later
 call `ap.feedback(run_ref, thumbs="up")` (or `"down"`) from any process

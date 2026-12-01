@@ -24,6 +24,7 @@ from typing import Any, Callable
 from airprompter_agent.core.checks import checks_refusals, evaluate_checks, pattern_refusal, project_checks
 from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
+from airprompter_agent.core.protocol.capabilities import SUPPORTED_CAPABILITIES
 from airprompter_agent.core.protocol.live_ramp_step import held_ramp_step, live_ramp_step, parse_rollout_holds
 from airprompter_agent.core.protocol.types import HoldObservation
 from airprompter_agent.core.protocol.trust import carried_payloads, experiment_conflict, optional_payloads, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
@@ -297,7 +298,8 @@ def answer(message: dict) -> dict:
     fn = message.get("fn")
     if fn == "capabilities":
         # ``language``: the framework sections run this adapter's Python fixtures.
-        return {"id": message.get("id"), "result": {"ops": sorted(OPS), "language": "py"}}
+        # ``protocolCapabilities``: a vector case with ``reader`` runs only when it describes this SDK (4.7.0).
+        return {"id": message.get("id"), "result": {"ops": sorted(OPS), "language": "py", "protocolCapabilities": sorted(SUPPORTED_CAPABILITIES)}}
     op = OPS.get(fn or "")
     if op is None:
         return {"id": message.get("id"), "error": {"reason": "unsupported", "message": f"{fn} is not implemented"}}

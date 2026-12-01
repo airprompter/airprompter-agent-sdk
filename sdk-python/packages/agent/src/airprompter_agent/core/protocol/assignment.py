@@ -282,11 +282,51 @@ def _capabilities_met(entry: Mapping[str, Any]) -> bool:
     names = entry["requires"]
     return isinstance(names, list) and all(isinstance(name, str) and name in SUPPORTED_CAPABILITIES for name in names)
 
+#: The one placement rule: a run places (renders, serves text for, assigns an arm over) every slot this SDK can read
+#: except one of a kind it reads and never places. ``prompt()``, ``place()``, the resolver, the rollout views and the
+#: golden walk ask this rule rather than testing kinds one by one. A writer places only ``prompt`` and ``workflow``
+#: slots; 4.7.0 (AIR-2177) adds the first read-only kind, ``rubric``, read by the judge only.
+READ_ONLY_KINDS: frozenset[str] = frozenset({"rubric"})
+#: 4.7.0 (``rubric_slots``): the judge-rubric kind; its tag is ``<graded slot's tag>.rubric``, one per graded slot.
+RUBRIC_KIND = "rubric"
+RUBRIC_CAPABILITY = "rubric_slots"
+
+
+def rubric_tag_of(tag: str) -> str:
+    return f"{tag}.rubric"
+
+
+def _placeable(entry: Mapping[str, Any]) -> bool:
+    return not (isinstance(entry.get("kind"), str) and entry["kind"] in READ_ONLY_KINDS)
+
+
+def _readable_rubric(entry: Any) -> bool:
+    """A rubric entry this SDK reads: kind ``rubric``, every ``requires`` met. Never placed."""
+    return isinstance(entry, Mapping) and entry.get("kind") == RUBRIC_KIND and _capabilities_met(entry)
+
+
 def servable_slots(payload: Mapping[str, Any]) -> list[Any]:
     """A slot whose ``requires`` this SDK does not fully implement is absent: skipped, not validated, its payload not
-    fetched (``protocol/trust-chain.md`` › Slots a reader cannot serve). Every read of ``slots`` for serving goes through this."""
+    fetched (``protocol/trust-chain.md`` › Slots a reader cannot serve). A slot of a kind that is never placed (a
+    rubric) is not servable either: nothing renders it. Every read of ``slots`` for serving goes through this."""
     slots = payload.get("slots")
-    return [slot for slot in slots if isinstance(slot, Mapping) and _capabilities_met(slot)] if isinstance(slots, list) else []
+    return [slot for slot in slots if isinstance(slot, Mapping) and _capabilities_met(slot) and _placeable(slot)] if isinstance(slots, list) else []
+
+
+def servable_rubrics(payload: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """4.7.0: the rubric slots this SDK reads, each as ``(appliesTo, slot)``: kind ``rubric``, ``requires`` met, and a
+    tag that is ``<tag>.rubric`` of a servable prompt or workflow slot. Any other rubric slot is ignored (no rubric for
+    anyone), never refused: a malformed rubric must not stop a release from serving."""
+    graded = {slot.get("tag") for slot in servable_slots(payload)}
+    slots = payload.get("slots")
+    out: list[tuple[str, Mapping[str, Any]]] = []
+    for slot in slots if isinstance(slots, list) else []:
+        if not _readable_rubric(slot) or not isinstance(slot.get("tag"), str) or not slot["tag"].endswith(".rubric"):
+            continue
+        applies_to = slot["tag"][: -len(".rubric")]
+        if applies_to in graded:
+            out.append((applies_to, slot))
+    return out
 
 def servable_overrides(arm: Any) -> list[Any]:
     """An arm's overrides this SDK can serve. An unmet override of another tag goes alone; one of the experiment's own tag takes the experiment with it (``servable_experiments``)."""
@@ -377,8 +417,41 @@ def servable_pins(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], s
     for experiment in servable_experiments(payload):
         for arm in experiment["arms"] if isinstance(experiment.get("arms"), list) else []:
             if isinstance(arm, Mapping):
-                pins.extend((override, str(arm.get("arm"))) for override in arm.get("overrides", []))
+                # An arm's rubric override (4.7.0) is read by the judge, never placed: ``servable_rubric_overrides``.
+                pins.extend((override, str(arm.get("arm"))) for override in arm.get("overrides", []) if _placeable(override))
     return pins
+
+
+def servable_rubric_overrides(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], str, Mapping[str, Any]]]:
+    """4.7.0: every rubric override this SDK reads, as ``(experiment, arm, override)``, in manifest order."""
+    out: list[tuple[Mapping[str, Any], str, Mapping[str, Any]]] = []
+    for experiment in servable_experiments(payload):
+        for arm in experiment["arms"] if isinstance(experiment.get("arms"), list) else []:
+            if not isinstance(arm, Mapping) or not isinstance(arm.get("overrides"), list):
+                continue
+            for override in arm["overrides"]:
+                if _readable_rubric(override) and override.get("tag") == rubric_tag_of(experiment["tag"]):
+                    out.append((experiment, str(arm.get("arm")), override))
+    return out
+
+
+def overrides_conflict(experiment: Mapping[str, Any], overrides: Sequence[Mapping[str, Any]]) -> bool:
+    """M15 for one experiment's overrides, as this SDK reads them (unmet ones already dropped): each names the
+    experiment's tag, or (4.7.0) is a rubric named ``<tag>.rubric``; one of each at most per arm. A reader without
+    ``rubric_slots`` never sees a rubric override here, so it never refuses one."""
+    seen: set[Any] = set()
+    for override in overrides:
+        wanted = rubric_tag_of(experiment["tag"]) if override.get("kind") == RUBRIC_KIND else experiment["tag"]
+        if override.get("tag") != wanted or override.get("tag") in seen:
+            return True
+        seen.add(override.get("tag"))
+    return False
+
+
+def names_unplaceable_slot(payload: Mapping[str, Any], tag: str) -> bool:
+    """4.7.0: the experiment names a rubric slot this SDK reads (a rubric does not vary in experiments)."""
+    slots = payload.get("slots")
+    return any(_readable_rubric(slot) and slot.get("tag") == tag for slot in (slots if isinstance(slots, list) else []))
 
 
 def _valid_variants(slot: Mapping[str, Any]) -> bool:
@@ -414,11 +487,12 @@ def _selector_fingerprint(selector: Any) -> str:
     return json.dumps(selector, separators=(",", ":"), ensure_ascii=False)
 
 def _valid_arms(e: Mapping[str, Any], p: Mapping[str, Any]) -> bool:
-    """The arms as this SDK will assign over them: well-formed weights, one control first, one override at most."""
+    """The arms as this SDK will assign over them: well-formed weights, one control first, one override of the tag at most
+    (and, 4.7.0, one rubric)."""
     arms = e.get("arms")
     if not isinstance(arms, list) or any(not isinstance(arm, Mapping) or type(arm.get("weightBps")) is not int or not 0 <= arm["weightBps"] <= 10000 or not isinstance(arm.get("arm"), str) or not _ARM_NAME.fullmatch(arm["arm"]) or len(arm["arm"]) > 32 or not isinstance(arm.get("overrides"), list) for arm in arms): return False
     if not 2 <= len(arms) <= 8 or sum(arm["weightBps"] for arm in arms) != 10000 or len({arm["arm"] for arm in arms}) != len(arms): return False
-    return arms[0].get("releaseDigest") == p.get("releaseDigest") and len(arms[0]["overrides"]) == 0 and all(len(arm["overrides"]) <= 1 for arm in arms)
+    return arms[0].get("releaseDigest") == p.get("releaseDigest") and len(arms[0]["overrides"]) == 0 and all(sum(1 for o in arm["overrides"] if not _readable_rubric(o)) <= 1 and sum(1 for o in arm["overrides"] if _readable_rubric(o)) <= 1 for arm in arms)
 
 def _valid_audience(e: Mapping[str, Any], observations: list[Any]) -> bool:
     a = e["audience"]

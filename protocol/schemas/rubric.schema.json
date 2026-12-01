@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://airprompter.com/protocol/4/rubric.schema.json",
+  "title": "Judge rubric payload (4.7.0)",
+  "description": "The payload a `rubric` slot's `contentHash` names (capabilities.md › rubric_slots, golden-sets.md › The customer-side judge): the success criteria the customer-side judge grades the slot `appliesTo` against. Canonical JSON (canonical-json.md), so the same criteria always hash the same. `appliesTo` equals the rubric slot's tag without `.rubric`. A reader that finds the payload unreadable or inconsistent treats the slot as having no rubric (`judge_rubric_invalid`); it never refuses the release. The same document is the body of a `kind: \"rubric\"` proposal (AIR-2229).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "appliesTo",
+    "rubricId",
+    "criteria"
+  ],
+  "properties": {
+    "appliesTo": {
+      "description": "The tag of the prompt or workflow slot these criteria grade.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+    },
+    "rubricId": {
+      "description": "The rubric document version. A reader reads only the ids it knows; any other is no rubric.",
+      "const": "agent-judge-criteria@2"
+    },
+    "criteria": {
+      "description": "1–7 criteria, in the order the judge asks them; the score is the share of resolved ones that passed.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "description": "Unique within the rubric (`c1`…`c99`); a reader refuses a repeated id as an inconsistent rubric.",
+            "type": "string",
+            "pattern": "^c[1-9][0-9]?$"
+          },
+          "text": {
+            "description": "One criterion: 1–280 characters, not only white space, no control character.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 280,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*[^\\s\\u0000-\\u001f\\u007f-\\u009f][^\\u0000-\\u001f\\u007f-\\u009f]*$"
+          }
+        }
+      }
+    }
+  }
+}

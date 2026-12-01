@@ -100,6 +100,6 @@ __all__ = [
 from .assignment import matches_audience, captured_audience_ids, valid_audience_selector, valid_audience_manifest, copy_audience_tags
 __all__ += ["matches_audience", "captured_audience_ids", "valid_audience_selector", "valid_audience_manifest", "copy_audience_tags"]
 # 4.4.0: variant rules (audiences.md › Variant rules).
-from .assignment import DEFAULT_VARIANT, VARIANT_ID, VARIANT_LIMITS, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
+from .assignment import DEFAULT_VARIANT, READ_ONLY_KINDS, RUBRIC_CAPABILITY, RUBRIC_KIND, VARIANT_ID, VARIANT_LIMITS, ResolvedVariant, resolve_variant, rubric_tag_of, servable_pins, servable_rubric_overrides, servable_rubrics, servable_variant_pins
 from .trust import slot_digest_input
-__all__ += ["DEFAULT_VARIANT", "VARIANT_ID", "VARIANT_LIMITS", "ResolvedVariant", "resolve_variant", "servable_pins", "servable_variant_pins", "slot_digest_input"]
+__all__ += ["DEFAULT_VARIANT", "READ_ONLY_KINDS", "RUBRIC_CAPABILITY", "RUBRIC_KIND", "VARIANT_ID", "VARIANT_LIMITS", "ResolvedVariant", "resolve_variant", "rubric_tag_of", "servable_pins", "servable_rubric_overrides", "servable_rubrics", "servable_variant_pins", "slot_digest_input"]

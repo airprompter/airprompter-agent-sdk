@@ -527,7 +527,7 @@ test("broadcast targeting: one device, mutable local tags, names-only heartbeat 
     assert.deepEqual(rendered.audienceIds,[audience.audienceId]);
     const heartbeatBody=ap.heartbeatBody();
     assert.equal(heartbeatBody.protocol,PROTOCOL_VERSION);
-    assert.deepEqual(heartbeatBody.capabilities, ["rollout_hold", "variable_details", "variant_rules"]);
+    assert.deepEqual(heartbeatBody.capabilities, ["rollout_hold", "rubric_slots", "variable_details", "variant_rules"]);
     const heartbeat=JSON.stringify(heartbeatBody);
     assert.equal(heartbeat.includes("private-device-042"),false);
     assert.equal(heartbeat.includes("secret-west"),false);
@@ -575,7 +575,7 @@ test("audience registration stays bounded without limiting prompt serving", asyn
     }
     const firstHeartbeat = plane.heartbeats[0] as any;
     assert.equal(firstHeartbeat.protocol, PROTOCOL_VERSION);
-    assert.deepEqual(firstHeartbeat.capabilities, ["rollout_hold", "variable_details", "variant_rules"]);
+    assert.deepEqual(firstHeartbeat.capabilities, ["rollout_hold", "rubric_slots", "variable_details", "variant_rules"]);
     assert.deepEqual(firstHeartbeat.runCounters, { passthrough: {} });
     assert.ok(firstHeartbeat.registration, "registration rides every heartbeat");
     const registration = ap.heartbeatBody().registration as any;
@@ -658,23 +658,23 @@ test("feedback on a ref with no entries answers false", async () => {
 test("a slot with an unmet requires is absent from prompt, the status, golden runs and the payload list; the rest loads and a disable applies", async () => {
   const plane = new FakeControlPlane(scope);
   const [triage, reply] = triageSlots(plane);
-  const rubric = { ...plane.slot({ tag: "support.rubric", text: "never fetched", model: "not-here", variables: [{ name: "needed", required: true, trust: "operator" }] }), kind: "rubric", requires: ["rubric_slots"], contentHash: `sha256:${"e".repeat(64)}`, goldenSet: { setId: "gs", cases: 1, contentHash: `sha256:${"f".repeat(64)}`, byteLength: 1, minPassBps: 10000 }, modelRequired: true } as ManifestSlot;
-  const experiment = { experimentId: "exp_rubric", tag: "support.rubric", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request" as const, arms: [{ arm: "control", weightBps: 9000, releaseDigest: `sha256:${"0".repeat(64)}` as const, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: `sha256:${"1".repeat(64)}` as const, overrides: [rubric] }] };
-  const manifest = plane.promote([triage!, reply!, rubric], { experiments: [experiment], directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: "2026-09-12T10:00:00Z" }, { kind: "disable", scope: "arm", arm: "candidate", experimentId: "exp_rubric", issuedAt: "2026-09-12T10:00:00Z" }] });
-  assert.equal([...referencedPayloads(manifest.payload).keys()].includes(rubric.contentHash), false, "its payload is not fetched");
+  const scorer = { ...plane.slot({ tag: "support.scorer", text: "never fetched", model: "not-here", variables: [{ name: "needed", required: true, trust: "operator" }] }), kind: "later_kind", requires: ["later_slots"], contentHash: `sha256:${"e".repeat(64)}`, goldenSet: { setId: "gs", cases: 1, contentHash: `sha256:${"f".repeat(64)}`, byteLength: 1, minPassBps: 10000 }, modelRequired: true } as ManifestSlot;
+  const experiment = { experimentId: "exp_scorer", tag: "support.scorer", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request" as const, arms: [{ arm: "control", weightBps: 9000, releaseDigest: `sha256:${"0".repeat(64)}` as const, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: `sha256:${"1".repeat(64)}` as const, overrides: [scorer] }] };
+  const manifest = plane.promote([triage!, reply!, scorer], { experiments: [experiment], directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: "2026-09-12T10:00:00Z" }, { kind: "disable", scope: "arm", arm: "candidate", experimentId: "exp_scorer", issuedAt: "2026-09-12T10:00:00Z" }] });
+  assert.equal([...referencedPayloads(manifest.payload).keys()].includes(scorer.contentHash), false, "its payload is not fetched");
   assert.deepEqual(requiredModelsMissing(manifest.payload, ["gpt-5"]).includes("not-here"), false, "a skipped slot's required model refuses nothing");
   const dir = tempDir();
   const ap = await start(plane, dir, { models: [triage!.model, reply!.model] });
   try {
     assert.equal(ap.generation, 1, "the release loads");
     assert.equal(ap.prompt("support.triage").render({ team: "a", ticket: "b" }).text.length > 0, true, "other slots serve");
-    assert.throws(() => ap.prompt("support.rubric").render({}), /no slot support\.rubric/, "as a slot the release does not have");
+    assert.throws(() => ap.prompt("support.scorer").render({}), /no slot support\.scorer/, "as a slot the release does not have");
     assert.throws(() => ap.prompt("support.reply").render({}), RenderRefusedError, "a disable still applies");
     const status = ap.status();
     assert.deepEqual(status.ramps, [], "its experiment is ignored");
-    assert.equal(status.variables.unsourced.some((entry) => entry.tag === "support.rubric"), false);
+    assert.equal(status.variables.unsourced.some((entry) => entry.tag === "support.scorer"), false);
     assert.deepEqual(await ap.golden({ invoke: async () => "never" }), [], "the golden run skips it");
-    assert.equal((await ap.openRun().place("support.rubric")).kind, "passthrough");
+    assert.equal((await ap.openRun().place("support.scorer")).kind, "passthrough");
   } finally {
     await ap.stop();
     rmSync(dir, { recursive: true, force: true });

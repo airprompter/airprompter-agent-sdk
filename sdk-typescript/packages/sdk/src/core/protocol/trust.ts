@@ -15,7 +15,7 @@
 
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, type JsonWebKeyInput } from "node:crypto";
 
-import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, validateRamp, validAudienceManifest } from "./assignment.js";
+import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, servableRubricOverrides, servableRubrics, validateRamp, validAudienceManifest } from "./assignment.js";
 import { canonicalBytes, canonicalJson, sha256Prefixed } from "./canonicalJson.js";
 import { PROTOCOL_VERSION } from "./version.js";
 import { DIRECTIVE_KINDS, experimentConflict, type HostedEnvironment, type Manifest, type ManifestPayload, type ManifestSlot, type P256PrivateJwk, type P256PublicJwk, type RefusalCode, type RootMetadata, type RootMetadataSigned, type Signature, type SlotInference, type Target } from "./types.js";
@@ -125,10 +125,16 @@ export function slotHashes(entry: ManifestSlot): Map<string, number> {
   return hashes;
 }
 
-/** Every content hash a manifest references, with the declared length: servable slots, their variant pins (4.4.0), their steps, arm overrides. */
+/**
+ * Every content hash a manifest references, with the declared length: servable slots, their variant pins (4.4.0), their
+ * steps, arm overrides, and (4.7.0) the rubric slots and rubric overrides this SDK reads. A rubric is never placed, but
+ * its payload is fetched, verified and staged like any `requires` slot's (it may be absent only where M9 allows).
+ */
 export function referencedPayloads(payload: ManifestPayload): Map<string, number> {
   const hashes = new Map<string, number>();
   for (const { pin } of servablePins(payload)) for (const [hash, byteLength] of slotHashes(pin)) hashes.set(hash, byteLength);
+  for (const { slot } of servableRubrics(payload)) for (const [hash, byteLength] of slotHashes(slot)) hashes.set(hash, byteLength);
+  for (const { override } of servableRubricOverrides(payload)) for (const [hash, byteLength] of slotHashes(override)) hashes.set(hash, byteLength);
   return hashes;
 }
 

@@ -10,6 +10,11 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Added
+
+- **The sealed judge rubric** (AIR-2177, proposed protocol 4.7.0 `rubric_slots`), in both SDKs. `ap.judge(runRef, output, "sealed", invoke, { slot })` (Python `ap.judge(run_ref, output, "sealed", invoke, slot=...)`) grades one finished run against the success criteria sealed into the release as the slot's rubric (`<slot>.rubric`), read from the release the run was served from; during an experiment the candidate's rubric override grades both arms. No rubric returns a null score without calling `invoke` and files nothing (`judge_no_rubric`); a run that used several rubric-bearing slots must name one (`JudgeError` `judge_slot_required`). New in `core`: `rubricFor` / `rubric_for`, `parseRubric` / `parse_rubric`, `RUBRIC_ID`, `JudgeError`, and the types `RubricRelease`, `SealedRubric`. The fifth argument is optional: the four-argument `judge` is unchanged. `"prompt"` is deprecated and goes at the next major.
+- `SUPPORTED_CAPABILITIES` gains `rubric_slots`, so the heartbeat lists it. A rubric slot is never placed: `prompt()` and `place()` answer as for a slot the release does not have.
+
 ## 1.0.0-rc.8 — 2026-12-01 (protocol 4.6.0)
 
 The eighth release candidate. It ships one runtime fix, in both SDKs (AIR-2002, below).

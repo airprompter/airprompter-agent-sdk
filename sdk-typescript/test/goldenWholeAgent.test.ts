@@ -394,3 +394,28 @@ test("a forced run's render observed after the run ended is never counted: no ru
   assert.ok(rows.every((row) => !row.checks || row.count), "no check counts from a forced run's render");
   rmSync(stateDir, { recursive: true, force: true });
 });
+
+test("a forced render observed inside a production run is never folded into its row", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-golden-agent-"));
+  const plane = new FakeControlPlane(scope);
+  plane.promote([plane.slot({ tag: "support.reply", text: "ACTIVE for {{team}}", variables: VARIABLES, versionId: "ver_1" })]);
+  const ap = await start(plane, stateDir, { golden: { invoke: async () => "nope" } });
+  plane.promote([candidate(plane, SET)]);
+  await ap.syncNow();
+  const { instrument } = await import("../packages/sdk/src/frameworks/openai.js");
+  const big = async () => ({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "x" } }], usage: { prompt_tokens: 1000, completion_tokens: 7 } });
+  const small = async () => ({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "x" } }], usage: { prompt_tokens: 5, completion_tokens: 6 } });
+  const client = { chat: { completions: { create: async (_params: Record<string, unknown>) => big() } } };
+  const openai = instrument(client as never, ap) as unknown as typeof client;
+  const forced = await testing(ap).run({ force: { "support.reply": "ver_2" }, variables: { team: "Ops" } }, async () => ap.prompt("support.reply").render({ team: "Ops" }));
+  await ap.run({ subject: "user-1", variables: { team: "Ops" } }, async () => {
+    const production = ap.prompt("support.reply").render({ team: "Ops" });
+    await ap.observe(production, small);
+    await ap.observe(forced, big); // a forced render cached from a golden or testing run, used in a production request
+    await ap.attribute(forced, () => openai.chat.completions.create({ model: "claude-sonnet-5", messages: [] }));
+  });
+  await ap.stop();
+  const rows = ap.drainMemorySink() as unknown as Array<{ type: string; tag: string; versionId: string; count?: number; modelCalls?: number; tokens?: { input?: number } }>;
+  assert.deepEqual(rows.filter((row) => row.type === "window" && row.count).map((row) => [row.tag, row.versionId, row.count, row.modelCalls, row.tokens?.input]), [["support.reply", "ver_1", 1, 1, 5]], "the production run's row holds only its own call");
+  rmSync(stateDir, { recursive: true, force: true });
+});

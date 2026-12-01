@@ -169,7 +169,7 @@ class AirPrompterLiteLLMCallback(_Base):
         if run is not None and not self._serves(run, entry):
             # A run resumed under the same id, or re-pinned, now serves another version: this call is not its.
             run = None
-        if run is None and fields.get("run") is True and not fields.get("runRefIsRun", True):
+        if run is None and fields.get("run") is True and not fields.get("runRefIsRun", True) and not getattr(self._ap, "_is_forced_run", lambda _ref: False)(fields.get("runRef")):
             run = self._ap.current_run()
         return run
 

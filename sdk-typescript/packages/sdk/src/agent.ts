@@ -2420,9 +2420,9 @@ export class AirPrompterAgent implements AgentRuntime {
           }
         : undefined;
     // Inside a run that pinned this slot, the call folds into the run's counters: one request counts once.
-    // AIR-2227: a forced run's render observed outside the run (after it ended, or off its scope) is never counted.
+    // AIR-2227: a forced run's render observed outside the run (after it ended, off its scope, or inside a production run) is never counted.
     const forced = this.isForcedTarget(rendered);
-    return observeCall(rendered, call, (observation) => void (this.runs.take(observation) || (forced ? this.log({ event: "observation_dropped", reason: "forced_run" }) : this.spool.observe(observation, this.nowMs()))), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
+    return observeCall(rendered, call, (observation) => void (((!forced || this.runs.currentForced() !== undefined) && this.runs.take(observation)) || (forced ? this.log({ event: "observation_dropped", reason: "forced_run" }) : this.spool.observe(observation, this.nowMs()))), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
   }
 
   /**

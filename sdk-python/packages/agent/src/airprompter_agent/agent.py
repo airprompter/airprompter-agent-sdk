@@ -2567,7 +2567,8 @@ class AirPrompterAgent:
             built = replace(observation, tool_calls=tool_calls) if tool_calls else observation
             if settings_left_off:
                 built = replace(built, settings_left_off=True)
-            if self._runs.take(built):
+            # AIR-2227: a forced run's render is taken only by a forced run, never folded into a production run's row.
+            if (not forced or self._runs._current_forced() is not None) and self._runs.take(built):
                 return
             if forced:  # AIR-2227: a forced run's render, observed outside the run (another thread, or after it ended): never counted
                 self._log({"event": "observation_dropped", "reason": "forced_run"})

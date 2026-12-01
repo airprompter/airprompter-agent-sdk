@@ -500,3 +500,36 @@ def test_a_forced_runs_render_observed_outside_the_run_is_never_counted(state_di
     rows = [r for r in ap.drain_memory_sink() if r.get("type") == "window"]
     assert [(r["versionId"], r.get("count")) for r in rows if r.get("count") or r.get("errorClass")] == [("ver_1", 1)], "only the production call: no run or error row from a forced run's render"
     assert all(not r.get("checks") or r.get("count") for r in rows), "no check counts from a forced run's render"
+
+
+def test_a_forced_render_observed_inside_a_production_run_is_never_folded_into_its_row(state_dir):
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, litellm_metadata
+    from airprompter_agent.frameworks.openai import instrument
+
+    flow_slot = lambda: plane.slot(tag="docs.flow", text="flow", version_id="wf_1", steps=[{"text": "Step for {{doc}}", "versionId": "step_v1"}], variables=[{"name": "doc", "required": True, "trust": "operator"}])
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1"), flow_slot()])
+    ap = start(plane, state_dir, golden=GoldenOptions(invoke=lambda call: "nope"), telemetry={"sink": "memory"})
+    plane.promote([candidate(plane), flow_slot()])
+    ap.sync_now()
+    big = lambda **_: SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(role="assistant", content="x"))], usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=7))
+    small = {"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 6}}
+    openai = instrument(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=big))), ap)
+    forced, forced_flow = testing(ap).run({"support.reply": "ver_2"}, lambda: (ap.prompt("support.reply").render(team="Ops"), ap.workflow("docs.flow")), variables={"team": "Ops"})
+    callback = AirPrompterLiteLLMCallback(ap)
+    start_at = dt.datetime(2026, 9, 12, 14, 3, 10)
+    with ap.run(subject="user-1", variables={"team": "Ops"}):
+        production = ap.prompt("support.reply").render(team="Ops")
+        ap.observe(production, lambda: small)
+        ap.observe(forced, lambda: big())  # a forced render cached from a golden or testing run, used in a production request
+        with ap.attribute(forced):
+            openai.chat.completions.create(model="claude-sonnet-5", messages=[])
+        step = ap.workflow("docs.flow").steps[0]
+        callback.log_success_event({"model": step.model, "litellm_params": {"metadata": litellm_metadata(step)}}, {"usage": {"prompt_tokens": 5, "completion_tokens": 6}}, start_at, start_at + dt.timedelta(milliseconds=5))
+        callback.log_success_event({"model": forced_flow.steps[0].model, "litellm_params": {"metadata": litellm_metadata(forced_flow.steps[0])}}, {"usage": {"prompt_tokens": 1000, "completion_tokens": 7}}, start_at, start_at + dt.timedelta(milliseconds=5))
+    ap.stop()
+    rows = [r for r in ap.drain_memory_sink() if r.get("type") == "window" and r.get("count")]
+    assert sorted((r["tag"], r["versionId"], r["count"], r.get("modelCalls"), r["tokens"]["input"]) for r in rows) == [("docs.flow", "wf_1", 1, 1, 5), ("support.reply", "ver_1", 1, 1, 5)], "the production run's rows hold only its own calls"

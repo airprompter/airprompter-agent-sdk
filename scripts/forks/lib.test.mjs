@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { loadManifest, npmLockVersion, parseLsRemote, planCompatTags, planTagSync, sdkReleaseTag, tagGate } from "./lib.mjs";
+import { loadManifest, missingCompatTags, npmLockVersion, parseLsRemote, pinsVersion, planCompatTags, planTagSync, sdkReleaseTag, tagGate, TESTED_VERSION_SOURCES } from "./lib.mjs";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -41,6 +41,12 @@ test("ignoreTags: a floating pointer is never copied, compared or reported", () 
   assert.deepEqual(planTagSync(upstream, ours, ["nightly", "fresh-float"]), { add: [], moved: [], deletedUpstream: [] });
 });
 
+test("every package in the manifest is certified by a release: TypeScript from the lockfile, Python from the fixture pins", () => {
+  for (const fork of loadManifest().forks) {
+    for (const pkg of fork.packages) assert.equal(pkg.testedVersionFrom, TESTED_VERSION_SOURCES[pkg.registry], `${fork.repo} ${pkg.name}`);
+  }
+});
+
 test("the manifest lists the twelve forks and two private mirrors of AIR-2314", () => {
   const manifest = loadManifest();
   const forks = manifest.forks.filter((f) => f.kind === "fork").map((f) => f.repo.split("/")[1]).sort();
@@ -63,7 +69,9 @@ test("the manifest refuses a repository outside the org, a duplicate, and a tag 
   assert.throws(() => loadManifest(write([{ ...ok, packages: [{ registry: "cargo", name: "x", tag: "v{version}" }] }])), /npm or pypi/);
   assert.throws(() => loadManifest(write([{ ...ok, ignoreTags: ["compat/1.0.0"] }])), /never compat/);
   assert.throws(() => loadManifest(write([{ ...ok, acknowledgedTagChanges: ["v1"] }])), /acknowledgedTagChanges entries/);
-  assert.throws(() => loadManifest(write([{ ...ok, packages: [{ registry: "pypi", name: "x", tag: "v{version}", testedVersionFrom: "x.txt" }] }])), /no reader for a Python/);
+  assert.throws(() => loadManifest(write([{ ...ok, packages: [{ registry: "pypi", name: "x", tag: "v{version}", testedVersionFrom: "x.txt" }] }])), /testedVersionFrom for pypi must be conformance\/frameworks\/pins\.mjs/);
+  assert.throws(() => loadManifest(write([{ ...ok, packages: [{ registry: "npm", name: "x", tag: "v{version}", testedVersionFrom: TESTED_VERSION_SOURCES.pypi }] }])), /testedVersionFrom for npm must be sdk-typescript\/package-lock\.json/);
+  assert.doesNotThrow(() => loadManifest(write([{ ...ok, packages: [{ registry: "pypi", name: "x", tag: "v{version}", testedVersionFrom: TESTED_VERSION_SOURCES.pypi }] }])));
 });
 
 test("lockfile versions and release tags", () => {
@@ -73,6 +81,51 @@ test("lockfile versions and release tags", () => {
   assert.equal(npmLockVersion(lock, "ai"), null);
   assert.equal(sdkReleaseTag("npm", "1.0.0-rc.4"), "sdk-typescript/v1.0.0-rc.4");
   assert.equal(sdkReleaseTag("pypi", "1.0.0-rc.4"), "sdk-python/v1.0.0-rc.4");
+});
+
+test("the Python pins line: the version CI installed, names compared as PyPI does", () => {
+  const line = "anthropic==2.14.0 langchain==1.4.8 langchain-core==1.7.4 pydantic-ai-slim==2.65.0";
+  assert.equal(pinsVersion(line, "langchain"), "1.4.8", "langchain is not langchain-core");
+  assert.equal(pinsVersion(line, "langchain_core"), "1.7.4");
+  assert.equal(pinsVersion(line, "Pydantic.AI-Slim"), "2.65.0");
+  assert.equal(pinsVersion(line, "litellm"), null);
+  assert.equal(pinsVersion("", "openai"), null);
+});
+
+test("compat tags for Python: read from the pins line at sdk-python/v<version>; an unreadable fork is blocked, not skipped", () => {
+  const manifest = {
+    forks: [
+      { repo: "airprompter/py", packages: [{ registry: "pypi", name: "openai", tag: "v{version}", testedVersionFrom: TESTED_VERSION_SOURCES.pypi }, { registry: "npm", name: "openai", tag: "v{version}", testedVersionFrom: TESTED_VERSION_SOURCES.npm }] },
+      { repo: "airprompter/mirror", packages: [{ registry: "pypi", name: "litellm", tag: "v{version}", testedVersionFrom: TESTED_VERSION_SOURCES.pypi }] },
+      { repo: "airprompter/unpinned", packages: [{ registry: "pypi", name: "absent", tag: "v{version}", testedVersionFrom: TESTED_VERSION_SOURCES.pypi }] },
+    ],
+  };
+  const reads = [];
+  const plan = planCompatTags(manifest, "1.2.3", {
+    registry: "pypi",
+    readAtTag: (tag, path) => (reads.push(`${tag}:${path}`), "openai==3.60.0 litellm==1.111.0"),
+    forkTags: (repo) => (repo === "airprompter/mirror" ? null : new Map([["v3.60.0", A]])),
+  });
+  const by = Object.fromEntries(plan.map((entry) => [entry.repo.split("/")[1], entry]));
+  assert.ok(reads.every((read) => read === `sdk-python/v1.2.3:${TESTED_VERSION_SOURCES.pypi}`), "the npm package is not read in a pypi run");
+  assert.deepEqual(by.py.tags.map((t) => [t.tag, t.commit, t.state, t.covers[0].upstreamTag]), [["compat/1.2.3", A, "create", "v3.60.0"]]);
+  assert.equal(by.mirror.skipped[0].blocking, true);
+  assert.match(by.mirror.skipped[0].reason, /could not be read/);
+  assert.match(by.unpinned.skipped[0].reason, /did not test it/);
+});
+
+test("after --apply, every certified tag must be on the fork at the tested commit", () => {
+  const plan = [
+    { repo: "airprompter/a", tags: [{ tag: "compat/1.0.0", commit: A, state: "create" }], skipped: [] },
+    { repo: "airprompter/b", tags: [{ tag: "compat/1.0.0", commit: B, state: "present" }], skipped: [] },
+    { repo: "airprompter/c", tags: [{ tag: "compat/1.0.0", commit: C, state: "create" }], skipped: [] },
+    { repo: "airprompter/d", tags: [], skipped: [] },
+  ];
+  const now = { "airprompter/a": new Map([["compat/1.0.0", A]]), "airprompter/b": new Map([["compat/1.0.0", A]]), "airprompter/c": new Map() };
+  assert.deepEqual(missingCompatTags(plan, (repo) => now[repo] ?? null), [
+    { repo: "airprompter/b", tag: "compat/1.0.0", commit: B, found: A },
+    { repo: "airprompter/c", tag: "compat/1.0.0", commit: C, found: null },
+  ]);
 });
 
 test("compat tags: one per fork on the tested commit, per package when a monorepo split, never moved", () => {

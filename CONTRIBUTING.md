@@ -199,8 +199,10 @@ examples, the tools and the scripts — and CI runs it.
    and `n8n/vX.Y.Z` for `n8n-nodes-airprompter`, whose steps are in
    [its README](integrations/n8n/README.md#releasing)), pushed by hand
    or with the **Tag release** workflow (tags and a commit on `main`); the
-   workflow publishes with provenance. After an SDK publish, the same run tags
-   each agent SDK fork at the version it tested, as `compat/<version>`
+   workflow publishes with provenance. After an SDK publish (TypeScript or
+   Python), the same run tags each agent SDK fork at the version it tested, as
+   `compat/<version>`, and its `compat-tags` job fails if a tag the release
+   certifies is missing; re-run that job once the cause is fixed
    ([`forks/README.md`](forks/README.md)). You do not need to bump versions in a PR
    unless asked.
 

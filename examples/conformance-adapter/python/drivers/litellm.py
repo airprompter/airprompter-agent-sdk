@@ -6,7 +6,7 @@ Two programs, as the adapter's docs say to write them:
   ``completion`` calls, plain or streamed, with the application's own tool loop, and a bare ``litellm`` baseline when
   the fixture asks for one. ``agent.async: true`` runs the same program on ``acompletion`` inside ``async with ap.run``.
 - ``agent.callback: true``: the callback in ``litellm.callbacks``, for a stream marked with ``litellm_metadata``:
-  ``(run, slot)`` inside ``ap.run`` with ``litellm_params(placed)`` and the approved text first (LiteLLM logs it after
+  ``(run, placed)`` inside ``ap.run`` with ``litellm_params(placed)`` and the approved text first (LiteLLM logs it after
   the stream ends, on a worker thread without the caller's context), or a prompt rendered outside any run (a one-call
   row). Every step streams.
 
@@ -190,7 +190,7 @@ def _drive_callback(ap: Any, fixture: dict, clock: Any) -> dict:
             params = litellm_params(placed)
             if step.get("sendModel") == "caller":
                 params = {k: v for k, v in params.items() if k != "model"}  # the call site dropped the release's model
-            stream({"model": step["model"], **params, "messages": [{"role": "system", "content": placed.instructions}, {"role": "user", "content": step.get("user", "hi")}], "stream": True, "metadata": litellm_metadata((run, slot))})
+            stream({"model": step["model"], **params, "messages": [{"role": "system", "content": placed.instructions}, {"role": "user", "content": step.get("user", "hi")}], "stream": True, "metadata": litellm_metadata((run, placed))})
             refs.append(run.run_ref)
     return {"calls": provider.seen(), "runRefs": refs}
 

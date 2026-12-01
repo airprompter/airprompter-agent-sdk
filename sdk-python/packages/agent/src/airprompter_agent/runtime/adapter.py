@@ -8,7 +8,7 @@ Example::
     from airprompter_agent.runtime.adapter import acquire_run, begin_measure, choose_model, measure_call, settings_for
 """
 
-from .adapt import AcquiredRun, MappedSettings, Measure, _begin_call, acquire_run, apply_settings, begin_measure, choose_model, measure_call, measure_call_async, say_unsupported_once, settings_for
+from .adapt import AcquiredRun, MappedSettings, Measure, _approved_of, _begin_call, _elapsed_ms, _one_sampling_chat, acquire_run, apply_settings, begin_measure, choose_model, measure_call, measure_call_async, say_unsupported_once, settings_for
 from .chat import ChatAccumulator, place_chat
 from .events import ADAPTER_EVENTS
 from .inference import refused_at_api_version
@@ -16,8 +16,11 @@ from .instrument import ApplyPlacement, InstrumentRuntime, Refuses, instrument_c
 from .proxy import ClientMethod, Pending, StreamAccumulator, read_field
 
 __all__ = [
-    # Internal even here: for ``frameworks/contract._open_call`` alone (AIR-2547).
+    # Internal even here: for ``frameworks/contract._open_call`` alone (AIR-2547), and the LiteLLM adapter (AIR-2648).
+    "_approved_of",
     "_begin_call",
+    "_elapsed_ms",
+    "_one_sampling_chat",
     "ADAPTER_EVENTS",
     "AcquiredRun",
     "ApplyPlacement",

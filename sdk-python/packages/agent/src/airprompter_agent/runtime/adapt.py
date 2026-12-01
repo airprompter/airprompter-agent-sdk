@@ -15,6 +15,7 @@ Example::
 
 from __future__ import annotations
 
+import datetime as dt
 import inspect
 import threading
 from dataclasses import dataclass, field
@@ -26,7 +27,7 @@ from airprompter_agent.core._util import now_ms
 from .events import ADAPTER_EVENTS
 from .inference import INFERENCE_KEYS, AppliedInference, apply_inference, temperature_of, top_p_of
 from .observe import classify_error, classify_result, normalize_usage
-from .run import AgentRuntime, RunInput, RunSession
+from .run import AgentRuntime, Approved, RunInput, RunSession
 
 T = TypeVar("T")
 
@@ -99,11 +100,12 @@ def settings_for(settings: Mapping[str, Any], keys: Mapping[str, str], caller: O
     return mapped
 
 
-def apply_settings(kind: str, params: Mapping[str, Any], settings: Mapping[str, Any], accepted: Optional[Iterable[str]] = None) -> AppliedInference:
+def apply_settings(kind: str, params: Mapping[str, Any], settings: Mapping[str, Any], accepted: Optional[Iterable[str]] = None, *, one_sampling: bool = False) -> AppliedInference:
     """The sealed settings on a direct client's request: a copy, the release's values over the call site's. With
     ``accepted`` (the keywords the client's method takes), a setting the client would refuse is left off and reported
-    with reason ``client`` (``apply_inference``)."""
-    return apply_inference(kind, params, settings or {}, accepted)
+    with reason ``client`` (``apply_inference``). ``one_sampling=True``: the model takes one sampling parameter, so
+    top-p beside a temperature is left off with reason ``one_sampling_parameter`` (``apply_inference``)."""
+    return apply_inference(kind, params, settings or {}, accepted, one_sampling=one_sampling)
 
 
 #: ``(owner of the logger, adapter, slot, model, settings)`` already said by ``say_unsupported_once``. Past this many the
@@ -131,6 +133,36 @@ def say_unsupported_once(logger: Optional[Callable[[Mapping[str, Any]], Any]], *
         logger({"event": ADAPTER_EVENTS["inference_unsupported"], "adapter": adapter, "slot": slot, "method": method, "model": model, "settings": settings})
     except Exception:  # noqa: BLE001 — a customer logger that raises never reaches the call
         pass
+
+
+def _approved_of(target: Any) -> Optional[Approved]:
+    """Internal (the LiteLLM adapter): a placement as it is, or a rendered prompt or workflow step as the placement it
+    serves (its tag, text, model and sealed settings); None for anything else, a passthrough or a slot name."""
+    if isinstance(target, Approved):
+        return target
+    if not isinstance(getattr(target, "model", None), str) or not hasattr(target, "inference"):
+        return None
+    step = getattr(target, "step_id", None)
+    return Approved(slot=step.split("#")[0] if step else target.tag, instructions=target.text, model=target.model, settings=dict(target.inference or {}))
+
+
+def _one_sampling_chat(placed: Optional[Approved], one_sampling: Callable[[str], bool]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Internal (the LiteLLM adapter): a chat call's model and sealed settings, and the settings left off because the
+    model takes one sampling parameter (``one_sampling(model)``: top-p beside a temperature), by ``apply_inference``'s
+    rule, the one ``instrument_client`` follows. ``({}, [])`` for no placement."""
+    if placed is None:
+        return {}, []
+    applied = apply_settings("chat", {"model": placed.model}, placed.settings, one_sampling=one_sampling(placed.model))
+    return applied.params, [u for u in applied.unsupported if u["reason"] == "one_sampling_parameter"]
+
+
+def _elapsed_ms(start: Any, end: Any) -> float:
+    """Internal (logger callbacks): a call's duration from the start and end a logger hands over, datetimes or seconds."""
+    if isinstance(start, dt.datetime) and isinstance(end, dt.datetime):
+        return max(0.0, (end - start).total_seconds() * 1000)
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+        return max(0.0, (end - start) * 1000)
+    return 0.0
 
 
 def _begin_call(run: RunSession, slot: str) -> Callable[..., bool]:

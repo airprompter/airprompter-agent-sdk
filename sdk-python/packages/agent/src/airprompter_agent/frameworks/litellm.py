@@ -15,20 +15,19 @@ The callback, ``litellm.callbacks = [AirPrompterLiteLLMCallback(ap)]``, is for c
 ``metadata=litellm_metadata(rendered)``: a one-call row through ``ap.report``. It reads only ``metadata["airprompter"]``,
 the slot's ``tag`` and a signed ``runRef``, the authority (one that does not verify files nothing; a call under another
 model is not counted). LiteLLM 1.111 logs after the call returns (a sync call on a thread pool, an async one on a
-worker, a sync stream without the caller's context), so ``litellm_metadata((run, slot))`` in a run counts only if the
+worker, a sync stream without the caller's context), so ``litellm_metadata((run, placed))`` in a run counts only if the
 log beats the run's end; a later one is dropped (one ``adapter_late_record`` log) and, opened by the pre-call hook, the
 run writes ``callsReported`` false. A measured call drops ``metadata["airprompter"]``: never counted twice. The class
 derives from LiteLLM's ``CustomLogger`` when it is installed, else ``object``."""
 
 from __future__ import annotations
 
-import datetime as dt
 import sys
 import threading
 from collections import OrderedDict
 from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, Union
 
-from .contract import _find_run, _open_call, ADAPTER_EVENTS, AgentRuntime, Approved, ChatAccumulator, ClientMethod, InstrumentRuntime, Placement, RunSession, apply_settings, classify_error, classify_result, instrument_client, normalize_usage, output_text_of, place_chat, say_unsupported_once
+from .contract import _approved_of, _elapsed_ms, _find_run, _one_sampling_chat, _open_call, ADAPTER_EVENTS, AgentRuntime, ChatAccumulator, ClientMethod, InstrumentRuntime, Placement, RunSession, classify_error, classify_result, instrument_client, normalize_usage, output_text_of, place_chat, say_unsupported_once
 
 try:  # pragma: no cover - exercised only when litellm is installed
     from litellm.integrations.custom_logger import CustomLogger as _Base  # type: ignore[import-not-found]
@@ -45,17 +44,18 @@ class LiteLLMRuntime(AgentRuntime, Protocol):
     """What the callback needs from the agent: the run, a reference read back, and a one-call row."""
 
     def explain(self, run_ref: str) -> Optional[Sequence[Mapping[str, Any]]]: ...
+
     def report(self, observation: Any = None, /, **kwargs: Any) -> None: ...
 
 
 def litellm_metadata(target: Union[Any, tuple[RunSession, Union[str, Placement]]], *, model: Optional[str] = None) -> dict[str, Any]:
-    """The callback's ``metadata=``: ``(run, placed)`` (or ``(run, slot)``), a rendered prompt or a workflow step (one rendered
-    in ``ap.run`` is that run's). Content-free: the tag, the signed run reference, ``model`` (the id the release's model is
-    sent under, if not its own), ``settingsLeftOff`` when ``litellm_params`` leaves top-p off. ``run.run_ref`` grows."""
+    """The callback's ``metadata=``: ``(run, placed)`` (or ``(run, slot)``), a rendered prompt or a workflow step (one
+    rendered inside ``ap.run`` is that run's). Content-free: the tag, the signed run reference, ``model`` (the id the
+    release's model is sent under, if not its own) and the settings ``litellm_params`` leaves off. Its shape is internal."""
     if isinstance(target, tuple):
-        run, placed = target  # a slot name has no settings: no settingsLeftOff
-        left_off = isinstance(placed, Approved) and _drops_top_p(placed.model, placed.settings)
-        fields: dict[str, Any] = {"tag": getattr(placed, "slot", placed), "runRef": run.run_ref, "run": True}  # ``run``: a record logged after the run ended is dropped, not re-counted
+        run, placed = target
+        # ``run``: the call is this run's, so a record the logger delivers after the run ended is dropped, not re-counted.
+        fields: dict[str, Any] = {"tag": getattr(placed, "slot", placed), "runRef": run.run_ref, "run": True}
     else:
         step = getattr(target, "step_id", None)
         fields = {"tag": step.split("#")[0], "step": step, "runRef": target.run_ref} if step else {"tag": target.tag, "runRef": target.run_ref}
@@ -64,31 +64,25 @@ def litellm_metadata(target: Union[Any, tuple[RunSession, Union[str, Placement]]
             fields["run"] = True
             if step:
                 fields["runRefIsRun"] = False
-        left_off = isinstance(getattr(target, "model", None), str) and _drops_top_p(target.model, getattr(target, "inference", None) or {})
     if model:
         fields["model"] = model
-    return {METADATA_KEY: {**fields, "settingsLeftOff": True} if left_off else fields}
+    left_off = [u["setting"] for u in _one_sampling_chat(_approved_of(target[1] if isinstance(target, tuple) else target), _claude)[1]]
+    return {METADATA_KEY: {**fields, "settingsLeftOff": left_off} if left_off else fields}
 
 
-def litellm_params(placement: Placement, *, logger: Optional[Callable[[Mapping[str, Any]], Any]] = None) -> dict[str, Any]:
-    """The release's model and sealed settings as ``litellm.completion`` keywords, ``{}`` for a passthrough, for a call
-    you place yourself. A Claude model gets the temperature, never top-p beside it, logged once per slot and model
-    (``one_sampling_parameter``) through ``logger`` (``ap.log``), else the registered callback, else not at all."""
-    if not isinstance(placement, Approved):
-        return {}
-    params = apply_settings("chat", {"model": placement.model}, placement.settings).params
-    if _drops_top_p(placement.model, placement.settings):
-        del params["top_p"]
-        say_unsupported_once(logger or _callback_logger(), adapter="litellm", slot=placement.slot, model=placement.model, method="completion", settings=[{"setting": "topPBps", "reason": "one_sampling_parameter"}])
+def litellm_params(placement: Union[Placement, Any], *, logger: Optional[Callable[[Mapping[str, Any]], Any]] = None) -> dict[str, Any]:
+    """The release's model and sealed settings as ``litellm.completion`` keywords for a call you place yourself (a placement,
+    a rendered prompt or a workflow step; ``{}`` for a passthrough). A Claude model gets the temperature, never top-p beside
+    it, logged once per slot and model through ``logger`` (``ap.log``), else the registered callback, else not at all."""
+    placed = _approved_of(placement)
+    params, left_off = _one_sampling_chat(placed, _claude)
+    if placed is not None and left_off:
+        say_unsupported_once(logger or _callback_logger(), adapter="litellm", slot=placed.slot, model=placed.model, method="completion", settings=left_off)
     return params
 
 
 def _claude(model: str) -> bool:
     return "claude" in model.lower() or model.lower().startswith("anthropic/")
-
-
-def _drops_top_p(model: str, settings: Mapping[str, Any]) -> bool:  # a Claude model takes one sampling parameter
-    return _claude(model) and {"temperature", "top_p"} <= set(apply_settings("chat", {"model": model}, settings).params)
 
 
 def _same_id(release_model_id: str, caller_model: Optional[str]) -> Optional[str]:  # the caller's, bare or prefixed, or none
@@ -124,14 +118,6 @@ def _metadata(kwargs: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
     metadata = params.get("metadata") if isinstance(params.get("metadata"), Mapping) else kwargs.get("metadata")
     fields = metadata.get(METADATA_KEY) if isinstance(metadata, Mapping) else None
     return fields if isinstance(fields, Mapping) and isinstance(fields.get("tag"), str) and isinstance(fields.get("runRef"), str) else None
-
-
-def _latency_ms(start_time: Any, end_time: Any) -> float:
-    if isinstance(start_time, dt.datetime) and isinstance(end_time, dt.datetime):
-        return max(0.0, (end_time - start_time).total_seconds() * 1000)
-    if isinstance(start_time, (int, float)) and isinstance(end_time, (int, float)):
-        return max(0.0, (end_time - start_time) * 1000)
-    return 0.0
 
 
 class AirPrompterLiteLLMCallback(_Base):
@@ -220,11 +206,13 @@ class AirPrompterLiteLLMCallback(_Base):
             return
         fields, entry, slot, model = attributed
         step = fields.get("step") if isinstance(fields.get("step"), str) else None
-        latency = _latency_ms(start_time, end_time)
+        latency = _elapsed_ms(start_time, end_time)
         usage = normalize_usage(response_obj) if error is None else None
         error_class = classify_error(error) if error is not None else classify_result(response_obj)
-        left_off = fields.get("settingsLeftOff") is True and _claude(model)  # unsigned: on a Claude model the reference names only
-        call = {"model": model, "latency_ms": latency, "step": step, "usage": usage, "error_class": error_class, "output_text": output_text_of(response_obj) if error is None else None, **({"settings_left_off": True} if left_off else {})}
+        run = opened[0] if opened is not None else self._run_of(fields, entry)
+        # Passed only when set: a RunSession or runtime of the caller's own written before 4.6.0 keeps working.
+        left_off = {"settings_left_off": True} if self._left_off(kwargs, fields, run, slot, model) else {}
+        call = {"model": model, "latency_ms": latency, "step": step, "usage": usage, "error_class": error_class, "output_text": output_text_of(response_obj) if error is None else None, **left_off}
         if opened is not None:
             # The run the pre-call hook opened it on settles it, whatever context this log runs in. An ended run drops it
             # with one log (its row already said not measured); one ending just now drops it with the session's own.
@@ -234,7 +222,6 @@ class AirPrompterLiteLLMCallback(_Base):
             else:
                 record(**call)
             return
-        run = self._run_of(fields, entry)
         if run is not None:
             run.record_model_call(slot, **call)
             return
@@ -242,12 +229,24 @@ class AirPrompterLiteLLMCallback(_Base):
             # Its run ended before LiteLLM logged it: counted once there or not at all; its row already said not measured.
             self._log(ADAPTER_EVENTS["late_record"], slot=slot, method="completion")
             return
-        cohort = {"artifact_id": entry.get("artifactId"), "audience_ids": tuple(entry["audienceIds"]) if entry.get("audienceIds") is not None else None, "run_minute": entry.get("runMinute"), "step": step, **({"settings_left_off": True} if left_off else {})}
+        cohort = {"artifact_id": entry.get("artifactId"), "audience_ids": tuple(entry["audienceIds"]) if entry.get("audienceIds") is not None else None, "run_minute": entry.get("runMinute"), "step": step, **left_off}
         if usage is None:
             self._ap.report(tag=slot, version_id=str(entry["versionId"]), arm=str(entry.get("arm", "none")), model=model, status="error", error_class=error_class, latency_ms=latency, usage_source="unavailable", **cohort)
             return
         tokens = {"input": usage.input, "cachedInput": usage.cached_input, "output": usage.output}
         self._ap.report(tag=slot, version_id=str(entry["versionId"]), arm=str(entry.get("arm", "none")), model=model, status="error" if error_class else "ok", error_class=error_class, latency_ms=latency, tokens=tokens, usage_source=usage.source, **cohort)
+
+    @staticmethod
+    def _left_off(kwargs: Mapping[str, Any], fields: Mapping[str, Any], run: Optional[RunSession], slot: str, model: str) -> bool:
+        """Top-p left off a Claude call: by a live run's own placement of the slot (so ``(run, slot)`` counts), else by the
+        unsigned mark, on a Claude model the signed reference names. A call LiteLLM sent with top-p left nothing off."""
+        if isinstance(kwargs.get("optional_params"), Mapping) and kwargs["optional_params"].get("top_p") is not None:
+            return False
+        placement = getattr(run, "_placement", None)
+        if callable(placement):
+            return bool(_one_sampling_chat(_approved_of(placement(slot)), _claude)[1])
+        mark = fields.get("settingsLeftOff")
+        return isinstance(mark, list) and "topPBps" in mark and _claude(model)
 
     @staticmethod
     def _same_model(kwargs: Mapping[str, Any], fields: Mapping[str, Any], model: str) -> bool:

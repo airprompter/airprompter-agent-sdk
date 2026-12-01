@@ -32,7 +32,7 @@ and answer the Chat Completions shapes, and the instrument is the same proxy.
 The callback fixtures (`agent.callback`) keep the callback's own case, a
 stream marked with `litellm_metadata`, through `litellm.callbacks`:
 
-- `streaming-callback-in-run-py.json`: `litellm_metadata((run, slot))` with
+- `streaming-callback-in-run-py.json`: `litellm_metadata((run, placed))` with
   `litellm_params(placed)` inside `ap.run`. LiteLLM logs the stream after it
   ends, on a worker thread without the caller's context; the callback finds
   the run by its reference, so it is that run's one model call.

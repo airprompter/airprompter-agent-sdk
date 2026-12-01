@@ -66,7 +66,10 @@ from airprompter_agent.runtime.adapter import (
     StreamAccumulator,
     acquire_run,
     apply_settings,
+    _approved_of as _runtime_approved_of,
     _begin_call,
+    _elapsed_ms as _runtime_elapsed_ms,
+    _one_sampling_chat as _runtime_one_sampling_chat,
     begin_measure,
     choose_model,
     instrument_client,
@@ -78,6 +81,23 @@ from airprompter_agent.runtime.adapter import (
     say_unsupported_once,
     settings_for,
 )
+
+def _approved_of(target: Any) -> Optional[Approved]:
+    """Internal, for the LiteLLM adapter (AIR-2648): a placement, or a rendered prompt or workflow step as the placement
+    it serves; None for anything else."""
+    return _runtime_approved_of(target)
+
+
+def _one_sampling_chat(placed: Optional[Approved], one_sampling: Callable[[str], bool]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Internal, for the LiteLLM adapter: a chat call's keywords and the settings left off because the model takes one
+    sampling parameter, by the runtime's own rule."""
+    return _runtime_one_sampling_chat(placed, one_sampling)
+
+
+def _elapsed_ms(start: Any, end: Any) -> float:
+    """Internal, for logger callbacks: a call's duration from the start and end a logger hands over."""
+    return _runtime_elapsed_ms(start, end)
+
 
 def _find_run(ap: Any, run_ref: str) -> Optional[RunSession]:
     """Internal, for adapters whose hooks run without the caller's context (LiteLLM's sync stream logger): the live run a

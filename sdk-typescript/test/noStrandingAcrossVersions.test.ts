@@ -54,7 +54,11 @@ const olderService = noStrandingOps({ agent, plane: { ...kit, FakeControlPlane: 
 
 /** The vector's rule: an open case is passed while still missed; any other case answers exactly `expected`. */
 function judge(c: Case, got: Record<string, unknown>): void {
-  if (c.open) assert.notDeepEqual(got, c.expected, "this SDK now gives the expected answer: remove `open` from the case");
+  if (c.open) {
+    assert.equal(got.started, true);
+    assert.ok(got.healthz === "ok" || got.healthz === "degraded");
+    assert.notDeepEqual(got, c.expected, "this SDK now gives the expected answer: remove `open` from the case");
+  }
   else assert.deepEqual(got, c.expected);
 }
 

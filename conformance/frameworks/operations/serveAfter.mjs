@@ -26,7 +26,9 @@ export default {
       }
       // An open case is one the SDKs do not meet yet (its `open` says why): passed while still missed, failed once met.
       if (c.open) {
-        if (sameJson(answer.result, c.expected)) fail(label, "this SDK now gives the expected answer: remove `open` from the case in protocol/tools/gen_no_stranding_vectors.mjs");
+        // Still missed only in the recorded way: the host started and healthz answered, never a refused start or a 503.
+        if (answer.result.started !== true || !["ok", "degraded"].includes(answer.result.healthz)) fail(label, `an open case failed another way: ${short(answer.result)}`);
+        else if (sameJson(answer.result, c.expected)) fail(label, "this SDK now gives the expected answer: remove `open` from the case in protocol/tools/gen_no_stranding_vectors.mjs");
         else ok(`${label} (open, still missed: ${c.open.split(":")[0]})`);
         continue;
       }

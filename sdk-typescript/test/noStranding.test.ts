@@ -41,7 +41,9 @@ for (const c of vector.cases) {
   test(`no-stranding: ${c.name}`, async () => {
     const got = await serveAfter({ slot: vector.slot, verified: c.verified, events: c.events });
     if (c.open) {
-      // Still missed, as recorded; once met, the case's `open` goes.
+      // Still missed, as recorded, and only that way (the host started, healthz answered); once met, `open` goes.
+      assert.equal(got.started, true);
+      assert.ok(got.healthz === "ok" || got.healthz === "degraded");
       assert.notDeepEqual(got, c.expected, "this SDK now gives the expected answer: remove `open` from the case");
       return;
     }

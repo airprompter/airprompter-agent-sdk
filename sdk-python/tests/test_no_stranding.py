@@ -27,7 +27,9 @@ def test_the_vector_has_every_kind_of_event_the_cold_start_and_combined_sequence
 def test_no_stranding(case):
     got = serve_after({"slot": VECTOR["slot"], "verified": case["verified"], "events": case["events"]})
     if case.get("open"):
-        # Still missed, as recorded; once met, the case's ``open`` goes.
+        # Still missed, as recorded, and only that way (the host started, healthz answered); once met, ``open`` goes.
+        assert got["started"] is True
+        assert got["healthz"] in ("ok", "degraded")
         assert got != case["expected"], "this SDK now gives the expected answer: remove `open` from the case"
         return
     assert got == case["expected"]

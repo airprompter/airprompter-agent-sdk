@@ -2407,7 +2407,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** Observe a provider call without changing its return or error. */
-  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { step?: string; runRef?: string }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
+  async observe<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { step?: string; runRef?: string; forced?: true }, call: () => Promise<T> | T, options: ObserveOptions = {}): Promise<T> {
     // T29: the slot's declared output checks run on the result here, on the host, and only their counts leave. A step's output is not the slot's.
     const declared = rendered.step === undefined ? this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId) : [];
     const evaluate: ObserveOptions["evaluate"] | undefined =
@@ -2421,7 +2421,7 @@ export class AirPrompterAgent implements AgentRuntime {
         : undefined;
     // Inside a run that pinned this slot, the call folds into the run's counters: one request counts once.
     // AIR-2227: a forced run's render observed outside the run (after it ended, or off its scope) is never counted.
-    const forced = this.isForcedTarget(rendered);
+    const forced = rendered.forced === true || this.isForcedTarget(rendered);
     return observeCall(rendered, call, (observation) => void (this.runs.take(observation) || (forced ? this.log({ event: "observation_dropped", reason: "forced_run" }) : this.spool.observe(observation, this.nowMs()))), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
   }
 
@@ -2467,14 +2467,14 @@ export class AirPrompterAgent implements AgentRuntime {
   // ------------------------------------------------------------------ the direct path's scope
 
   /** Run `fn` with every instrumented call inside it (across awaits) attributed to `rendered`: the caller placed the text. */
-  attribute<T>(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "inference" | "audienceIds" | "runMinute"> | (Pick<Rendered, "artifactId" | "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string }), fn: () => T): T {
+  attribute<T>(rendered: (Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "inference" | "audienceIds" | "runMinute"> & { runRef?: string }) | (Pick<Rendered, "artifactId" | "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string }), fn: () => T): T {
     // A workflow step attributes under the slot tag with its step id in `step`; its arm is the one its run reference
     // carries (the workflow's), unless the caller names one.
     const entry = "runRef" in rendered && rendered.runRef ? parseRunRef(rendered.runRef, this.runRefKeys)?.entries[0] : undefined;
     const tag = "stepId" in rendered ? (entry?.tag ?? rendered.stepId.split("#")[0]!) : rendered.tag;
     const arm = rendered.arm ?? entry?.arm ?? "none";
     const cohort = "audienceIds" in rendered ? rendered : entry;
-    return withAttribution({ ...(cohort?.audienceIds ? {audienceIds: cohort.audienceIds} : {}), runMinute: cohort?.runMinute!, artifactId: entry?.artifactId ?? rendered.artifactId, tag, ...("stepId" in rendered ? { step: rendered.stepId } : {}), versionId: rendered.versionId, arm, model: rendered.model, ...(rendered.inference ? { inference: rendered.inference } : {}) }, fn);
+    return withAttribution({ ...(cohort?.audienceIds ? {audienceIds: cohort.audienceIds} : {}), runMinute: cohort?.runMinute!, artifactId: entry?.artifactId ?? rendered.artifactId, tag, ...("stepId" in rendered ? { step: rendered.stepId } : {}), versionId: rendered.versionId, arm, model: rendered.model, ...(rendered.inference ? { inference: rendered.inference } : {}), ...(this.isForcedTarget(rendered) ? { forced: true as const } : {}) }, fn);
   }
 
   /** The attribution an enclosing `attribute()` scope set, if any: how an instrumented client with no slot finds its render. */

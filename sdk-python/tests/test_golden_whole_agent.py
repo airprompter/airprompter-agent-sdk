@@ -476,6 +476,11 @@ def test_a_forced_runs_render_observed_outside_the_run_is_never_counted(state_di
         assert ap.checks(rendered, "refund guaranteed")["failed"] == 1, "the checks still run for the caller"
         with pytest.raises(Exception):
             flow.render_step(flow.steps[0].step_id, {})  # a missing variable after the run ended
+        with ap.attribute(rendered):  # an instrumented client's call, attributed to the forced render after the run
+            attribution = ap.current_attribution()
+            assert attribution.forced is True
+            ap._begin_observation(attribution, "claude-sonnet-5").settle(response())
+            ap.observe(attribution, response)
     ap.stop()
     rows = [r for r in ap.drain_memory_sink() if r.get("type") == "window"]
     assert [(r["versionId"], r.get("count"), r.get("checks")) for r in rows if r.get("count") or r.get("checks") or r.get("errorClass")] == [], "no run, check or error row from a forced run's render"

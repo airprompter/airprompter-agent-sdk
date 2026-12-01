@@ -2553,6 +2553,8 @@ class AirPrompterAgent:
 
     def _is_forced_target(self, rendered: Any) -> bool:
         """Internal (AIR-2227): a rendered prompt or step a forced run handed out (its reference carries the mark)."""
+        if getattr(rendered, "forced", False) is True:  # an attribution from a forced run's render
+            return True
         run_ref = getattr(rendered, "run_ref", None)
         return isinstance(run_ref, str) and is_forced_run_ref(parse_run_ref(run_ref, self._run_ref_keys))
 
@@ -2654,7 +2656,7 @@ class AirPrompterAgent:
         """``with ap.attribute(rendered):`` — every instrumented call inside the block is that render's: the caller placed the text."""
         target = self._target_of(rendered, None)
         # The observe target carries no settings; the rendered prompt (or the workflow step) does.
-        return attribution_scope(Attribution(target.tag, target.version_id, target.arm, target.model, copy_inference(getattr(rendered, "inference", None)), target.audience_ids, target.run_minute, target.artifact_id, target.step))
+        return attribution_scope(Attribution(target.tag, target.version_id, target.arm, target.model, copy_inference(getattr(rendered, "inference", None)), target.audience_ids, target.run_minute, target.artifact_id, target.step, self._is_forced_target(rendered)))
 
     def current_attribution(self) -> Optional[Attribution]:
         """The attribution an enclosing ``attribute()`` block set, if any: how an instrumented client with no slot finds its render."""
@@ -2664,7 +2666,7 @@ class AirPrompterAgent:
         """Internal: the adapters reach it through the contract (``runtime.instrument``), and it is in no promise. An observation whose clock starts now and that settles later (``.settle(result)`` / ``.fail(error)``), as a
         stream does. Inside a run that pinned this slot it folds into the run: one request counts once."""
         target = ObserveTarget(attribution.tag, attribution.version_id, attribution.arm, attribution.model, attribution.artifact_id, attribution.audience_ids, attribution.run_minute, attribution.step)
-        return PendingObservation(target, self._record_observation(None, settings_left_off), model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
+        return PendingObservation(target, self._record_observation(None, settings_left_off, getattr(attribution, "forced", False)), model=model, now=self._now_ms, evaluate=self._check_evaluator(target))
 
     def golden(self, *, invoke: Optional[GoldenInvoke] = None, tag: Optional[str] = None, staged: bool = False, concurrency: Optional[int] = None) -> list[GoldenReport]:
         """T34: run the golden sets the active (or, with ``staged=True``, the staged) release carries — every slot with one,

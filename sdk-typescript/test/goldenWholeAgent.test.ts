@@ -371,6 +371,12 @@ test("a forced run's render observed after the run ended is never counted: no ru
     await ap.observe(rendered, response); // after the forced run ended
     assert.equal(ap.checks(rendered, "refund guaranteed").failed, 1, "the checks still run for the caller");
     await assert.rejects(workflow.renderStepAsync(workflow.steps[0]!.stepId, {}), "a missing variable after the run ended");
+    // An instrumented client's call, attributed to the forced render after the run: the wrapper observes the attribution.
+    await ap.attribute(rendered, async () => {
+      const attribution = ap.currentAttribution()!;
+      assert.equal(attribution.forced, true);
+      await ap.observe(attribution, response);
+    });
   }
   await ap.stop();
   const rows = ap.drainMemorySink() as unknown as Array<{ type: string; versionId: string; count?: number; checks?: unknown; errorClass?: string | null }>;

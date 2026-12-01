@@ -195,8 +195,8 @@ test("a rubric document is read exactly: 1..7 criteria, ids c1..c99 unique, text
 });
 
 /** A run reference minted with the agent's own key (the fake plane's API key is the run-reference secret). */
-function runRefFor(plane: FakeControlPlane, slot: ManifestSlot): string {
-  return mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: [{ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, model: slot.model, arm: "none", bucket: null, runMinute: minuteOf(T0) }] }, Buffer.from(runRefKeyFrom(plane.apiKey, scope.agentId, scope.target)));
+function runRefFor(plane: FakeControlPlane, ...slots: ManifestSlot[]): string {
+  return mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: slots.map((slot) => ({ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, model: slot.model, arm: "none" as const, bucket: null, runMinute: minuteOf(T0) })) }, Buffer.from(runRefKeyFrom(plane.apiKey, scope.agentId, scope.target)));
 }
 
 test("the release that served the run: the staged one when only it pins the run's version; none when neither does", async () => {
@@ -223,6 +223,59 @@ test("the release that served the run: the staged one when only it pins the run'
   }
 });
 
+test("a run on two slots is graded only by a release that pinned both: an unchanged slot beside a changed one does not borrow the new release's rubric", async () => {
+  const { plane, events, start } = fixture();
+  const a = plane.slot({ tag: "support.a", text: "A.", versionId: "ver_a1", variables: [] });
+  const b1 = plane.slot({ tag: "support.b", text: "B one.", versionId: "ver_b1", variables: [] });
+  plane.promote([a, b1, rubricSlot(plane, "support.b", ["Old criterion."])]);
+  const ap = await start();
+  try {
+    const b2 = plane.slot({ tag: "support.b", text: "B two.", versionId: "ver_b2", variables: [] });
+    plane.promote([a, b2, rubricSlot(plane, "support.b", ["New criterion."])]);
+    await ap.syncNow();
+    assert.equal(ap.status().generation, 2, "release 2 is active, release 1 gone");
+    let called = 0;
+    const count = async () => { called += 1; return PASS_ALL; };
+    const twoSlot = await ap.judge(runRefFor(plane, a, b1), "An answer.", "sealed", count, { slot: "support.b" });
+    assert.equal(twoSlot.score, null, "release 2 pins A ver_a1 but not B ver_b1: it never served the run");
+    const oneSlot = await ap.judge(runRefFor(plane, b1), "An answer.", "sealed", count, { slot: "support.b" });
+    assert.equal(oneSlot.score, null);
+    assert.equal(called, 0, "no rubric, so the model is never asked");
+    assert.equal(events.filter((event) => event.event === "judge_no_rubric").length, 2);
+    assert.equal(events.filter((event) => event.event === "judged").length, 0, "nothing filed on B ver_b1");
+    const prompts: string[] = [];
+    await ap.judge(runRefFor(plane, a, b2), "An answer.", "sealed", async (prompt) => { prompts.push(prompt); return PASS_ALL; }, { slot: "support.b" });
+    assert.ok(prompts[0]!.includes("1. New criterion.\n2. "), "a run release 2 served reads its rubric");
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("a run on two slots with one staged version: the staged release when it pins both, the active one when it does, none when neither", async () => {
+  const { plane, events, start } = fixture();
+  const a = plane.slot({ tag: "support.a", text: "A.", versionId: "ver_a1", variables: [] });
+  const b1 = plane.slot({ tag: "support.b", text: "B one.", versionId: "ver_b1", variables: [] });
+  plane.promote([a, b1, rubricSlot(plane, "support.b", ["Old criterion."])]);
+  const ap = await start();
+  try {
+    const b2 = plane.slot({ tag: "support.b", text: "B two.", versionId: "ver_b2", variables: [] });
+    plane.promote([a, b2, rubricSlot(plane, "support.b", ["New criterion."])], { applyPolicy: "unlock_required" });
+    await ap.syncNow();
+    assert.equal(ap.status().stagedGeneration, 2);
+    const graded = async (...slots: ManifestSlot[]) => {
+      const prompts: string[] = [];
+      const result = await ap.judge(runRefFor(plane, ...slots), "An answer.", "sealed", async (prompt) => { prompts.push(prompt); return PASS_ALL; }, { slot: "support.b" });
+      return result.score === null ? null : prompts[0]!;
+    };
+    assert.ok((await graded(a, b2))?.includes("1. New criterion.\n2. "), "the active release pins A but not B ver_b2; the staged one pins both");
+    assert.ok((await graded(a, b1))?.includes("1. Old criterion.\n2. "), "the active release pins both");
+    assert.equal(await graded(a, { ...b1, versionId: "ver_gone" }), null);
+    assert.equal(events.filter((event) => event.event === "judge_no_rubric").length, 1);
+  } finally {
+    await ap.stop();
+  }
+});
+
 test("validateRubric says why a document is no rubric; U+FEFF is white space as String.prototype.trim reads it", () => {
   const doc = (criteria: unknown, extra: Record<string, unknown> = {}) => canonicalBytes({ appliesTo: "a", rubricId: "agent-judge-criteria@2", criteria, ...extra });
   const reasons = [
@@ -235,10 +288,20 @@ test("validateRubric says why a document is no rubric; U+FEFF is white space as 
     [doc([{ id: "c100", text: "x" }]), "criterion_id_invalid"],
     [doc([{ id: "c1", text: "x" }, { id: "c1", text: "y" }]), "criterion_id_repeated"],
     [doc([{ id: "c1", text: "\ufeff \ufeff" }]), "criterion_text_invalid"],
+    [Buffer.concat([Buffer.from('{"appliesTo":"a","criteria":[{"id":"c1","text":"x'), Buffer.from([0xff, 0xfe]), Buffer.from('"}],"rubricId":"agent-judge-criteria@2"}')]), "not_json"],
   ] as const;
   for (const [bytes, reason] of reasons) {
     const checked = validateRubric(bytes, "a");
     assert.equal(checked.ok ? "ok" : checked.reason, reason, reason);
   }
   assert.equal(parseRubric(doc([{ id: "c1", text: "\ufeffA criterion." }]), "a")?.criteria[0]?.text, "\ufeffA criterion.", "a BOM beside text is kept");
+});
+
+test("rubricFor names why an entry is no rubric: payload_missing when its bytes are not held", () => {
+  const plane = new FakeControlPlane(scope);
+  const triage = plane.slot({ tag: "support.triage", text: "Triage.", variables: [] });
+  const rubric = rubricSlot(plane, "support.triage", ["Names one category."]);
+  const heard: Array<[string, string]> = [];
+  assert.equal(rubricFor({ payload: { slots: [triage, rubric], experiments: [] }, payloads: new Map() }, "support.triage", (tag, reason) => heard.push([tag, reason])), null);
+  assert.deepEqual(heard, [["support.triage.rubric", "payload_missing"]]);
 });

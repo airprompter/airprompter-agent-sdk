@@ -2531,7 +2531,7 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /**
    * 4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one when
-   * only it pins a version the run used. (AIR-2227 adds a forced or golden run's own release under test.) Which slots
+   * only it pins every version the run used; none when neither does. (AIR-2227 adds a forced or golden run's own release under test.) Which slots
    * the run used are its reference's entries; a rubric-bearing one is a slot `rubricFor` finds a rubric for.
    */
   private sealedRubricFor(runRef: string, onlySlot: string | undefined): { tag: string; rubric: SealedRubric } | null {
@@ -2548,9 +2548,9 @@ export class AirPrompterAgent implements AgentRuntime {
     return bearing[0] ?? null;
   }
 
-  /** The release that served these entries: the active one, else the staged one, whichever pins one of their versions; null when neither does. */
+  /** The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name (one pinning only some never served the run); null when neither does. */
   private releaseServing(entries: readonly RunRefEntry[]): { manifest: Manifest; payloads: ReadonlyMap<string, Uint8Array> } | null {
-    const pins = (payload: ManifestPayload) => entries.some((entry) => servablePins(payload).some(({ pin }) => pin.tag === entry.tag && (pin.versionId === entry.versionId || (pin.steps ?? []).some((step) => step.promptVersionId === entry.versionId))));
+    const pins = (payload: ManifestPayload) => entries.length > 0 && entries.every((entry) => servablePins(payload).some(({ pin }) => pin.tag === entry.tag && (pin.versionId === entry.versionId || (pin.steps ?? []).some((step) => step.promptVersionId === entry.versionId))));
     if (this.active && pins(this.active.manifest.payload)) return this.active;
     const store = this.store;
     if (store?.state.staged && this.stagedManifest && pins(this.stagedManifest.payload)) {

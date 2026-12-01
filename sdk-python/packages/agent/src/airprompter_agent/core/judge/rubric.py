@@ -12,7 +12,7 @@ refusal: the judge then scores nothing (``judge_no_rubric``) and the release kee
 Example::
 
     rubric = rubric_for(RubricRelease(payload=manifest["payload"], payloads=payloads), "support.triage",
-                        on_invalid=lambda tag: log({"event": "judge_rubric_invalid", "tag": tag}))
+                        on_invalid=lambda tag, reason: log({"event": "judge_rubric_invalid", "tag": tag, "reason": reason}))
     if rubric:
         reply = my_model(judge_prompt(sealed_judge_rubric(rubric), final_text))  # criteria in order, then the protection lens
 """
@@ -67,7 +67,8 @@ def validate_rubric(data: bytes, applies_to: str) -> RubricCheck:
     """A rubric document checked for ``applies_to``, with the reason when it is not one: ``not_json``, ``shape_invalid``,
     ``applies_to_mismatch``, ``rubric_id_unknown``, ``criteria_count``, ``criterion_id_invalid``,
     ``criterion_id_repeated``, ``criterion_text_invalid``. The one reader of the format: the judge and a proposal writer
-    (AIR-2229) both use it."""
+    (AIR-2229) both use it. It checks the document, not its encoding: a writer emits the canonical JSON bytes, and checks
+    ``applies_to`` against the slot-tag pattern itself. Build a ``RubricCheck`` only through this function."""
     try:
         # As the TypeScript twin's JSON.parse reads it (NaN and the like refused).
         document = parse_json(bytes(data).decode("utf-8"))
@@ -117,14 +118,19 @@ def rubric_entry_for(payload: Mapping[str, Any], slot_tag: str) -> Optional[Mapp
 
 def rubric_for(release: RubricRelease, slot_tag: str, on_invalid: Optional[Callable[[str, str], None]] = None) -> Optional[SealedRubric]:
     """The rubric that grades ``slot_tag`` in this release, or None. ``on_invalid`` hears of a rubric entry whose payload
-    is missing, unreadable or inconsistent, with the reason (the caller logs ``judge_rubric_invalid``); that slot then
-    has no rubric."""
+    is missing, unreadable or inconsistent, with the reason (the caller logs ``judge_rubric_invalid``): a
+    ``validate_rubric`` reason, ``payload_missing`` when the bytes are not held, or ``entry_inconsistent`` when the entry
+    is not a rubric slot named for ``slot_tag``. That slot then has no rubric."""
     entry = rubric_entry_for(release.payload, slot_tag)
     if entry is None:
         return None
     content_hash = entry.get("contentHash")
     data = release.payloads.get(content_hash) if isinstance(content_hash, str) else None
-    if data is None or entry.get("kind") != RUBRIC_KIND or entry.get("tag") != rubric_tag_of(slot_tag):
+    if entry.get("kind") != RUBRIC_KIND or entry.get("tag") != rubric_tag_of(slot_tag):
+        if on_invalid is not None:
+            on_invalid(str(entry.get("tag")), "entry_inconsistent")
+        return None
+    if data is None:
         if on_invalid is not None:
             on_invalid(str(entry.get("tag")), "payload_missing")
         return None

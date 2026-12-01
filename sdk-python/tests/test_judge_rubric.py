@@ -198,10 +198,10 @@ def test_a_rubric_document_is_read_exactly() -> None:
     assert parse_rubric(b"not json", "a") is None
 
 
-def _run_ref_for(fx: Fixture, slot: dict[str, Any]) -> str:
+def _run_ref_for(fx: Fixture, *slots: dict[str, Any]) -> str:
     """A run reference minted with the agent's own key (the fake plane's API key is the run-reference secret)."""
-    entry = {"tag": slot["tag"], "artifactId": slot["artifactId"], "versionId": slot["versionId"], "model": slot["model"], "arm": "none", "bucket": None, "runMinute": minute_of(fx.clock[0])}
-    return mint_run_ref(RunRefFacts(agent_id=SCOPE["agentId"], target=SCOPE["target"], run_id=new_run_id(), entries=(entry,)), run_ref_key_from(fx.plane.api_key, SCOPE["agentId"], SCOPE["target"]))
+    entries = tuple({"tag": slot["tag"], "artifactId": slot["artifactId"], "versionId": slot["versionId"], "model": slot["model"], "arm": "none", "bucket": None, "runMinute": minute_of(fx.clock[0])} for slot in slots)
+    return mint_run_ref(RunRefFacts(agent_id=SCOPE["agentId"], target=SCOPE["target"], run_id=new_run_id(), entries=entries), run_ref_key_from(fx.plane.api_key, SCOPE["agentId"], SCOPE["target"]))
 
 
 def test_the_release_that_served_the_run_staged_when_only_it_pins_none_when_neither(fx: Fixture) -> None:
@@ -226,6 +226,60 @@ def test_the_release_that_served_the_run_staged_when_only_it_pins_none_when_neit
     assert len(fx.named("judge_no_rubric")) == 1
 
 
+def test_a_two_slot_run_is_graded_only_by_a_release_that_pinned_both(fx: Fixture) -> None:
+    a = fx.plane.slot(tag="support.a", text="A.", version_id="ver_a1", variables=[])
+    b1 = fx.plane.slot(tag="support.b", text="B one.", version_id="ver_b1", variables=[])
+    fx.plane.promote([a, b1, rubric_slot(fx.plane, "support.b", ["Old criterion."])])
+    ap = fx.start()
+    b2 = fx.plane.slot(tag="support.b", text="B two.", version_id="ver_b2", variables=[])
+    fx.plane.promote([a, b2, rubric_slot(fx.plane, "support.b", ["New criterion."])])
+    ap.sync_now()
+    assert ap.status().generation == 2
+    called = [0]
+
+    def count(_prompt: str) -> str:
+        called[0] += 1
+        return PASS_ALL
+
+    assert ap.judge(_run_ref_for(fx, a, b1), "An answer.", "sealed", count, slot="support.b").score is None, "release 2 pins A ver_a1 but not B ver_b1"
+    assert ap.judge(_run_ref_for(fx, b1), "An answer.", "sealed", count, slot="support.b").score is None
+    assert called[0] == 0
+    assert len(fx.named("judge_no_rubric")) == 2
+    assert fx.named("judged") == [], "nothing filed on B ver_b1"
+    prompts: list[str] = []
+    ap.judge(_run_ref_for(fx, a, b2), "An answer.", "sealed", lambda prompt: prompts.append(prompt) or PASS_ALL, slot="support.b")
+    assert "1. New criterion.\n2. " in prompts[0]
+
+
+def test_a_two_slot_run_with_one_staged_version_staged_active_or_none(fx: Fixture) -> None:
+    a = fx.plane.slot(tag="support.a", text="A.", version_id="ver_a1", variables=[])
+    b1 = fx.plane.slot(tag="support.b", text="B one.", version_id="ver_b1", variables=[])
+    fx.plane.promote([a, b1, rubric_slot(fx.plane, "support.b", ["Old criterion."])])
+    ap = fx.start()
+    b2 = fx.plane.slot(tag="support.b", text="B two.", version_id="ver_b2", variables=[])
+    fx.plane.promote([a, b2, rubric_slot(fx.plane, "support.b", ["New criterion."])], apply_policy="unlock_required")
+    ap.sync_now()
+    assert ap.status().staged_generation == 2
+
+    def graded(*slots: dict[str, Any]) -> Optional[str]:
+        prompts: list[str] = []
+        result = ap.judge(_run_ref_for(fx, *slots), "An answer.", "sealed", lambda prompt: prompts.append(prompt) or PASS_ALL, slot="support.b")
+        return None if result.score is None else prompts[0]
+
+    assert "1. New criterion.\n2. " in (graded(a, b2) or ""), "the active release pins A but not B ver_b2; the staged one pins both"
+    assert "1. Old criterion.\n2. " in (graded(a, b1) or ""), "the active release pins both"
+    assert graded(a, {**b1, "versionId": "ver_gone"}) is None
+    assert len(fx.named("judge_no_rubric")) == 1
+
+
+def test_rubric_for_says_payload_missing_when_the_bytes_are_not_held(fx: Fixture) -> None:
+    triage = fx.plane.slot(tag="support.triage", text="Triage.", variables=[])
+    rubric = rubric_slot(fx.plane, "support.triage", ["Names one category."])
+    heard: list[tuple[str, str]] = []
+    assert rubric_for(RubricRelease(payload={"slots": [triage, rubric], "experiments": []}, payloads={}), "support.triage", lambda tag, reason: heard.append((tag, reason))) is None
+    assert heard == [("support.triage.rubric", "payload_missing")]
+
+
 def test_validate_rubric_says_why_and_reads_a_bom_as_white_space() -> None:
     def doc(criteria: Any, **extra: Any) -> bytes:
         return canonical_bytes({"appliesTo": "a", "rubricId": "agent-judge-criteria@2", "criteria": criteria, **extra})
@@ -240,6 +294,7 @@ def test_validate_rubric_says_why_and_reads_a_bom_as_white_space() -> None:
         (doc([{"id": "c100", "text": "x"}]), "criterion_id_invalid"),
         (doc([{"id": "c1", "text": "x"}, {"id": "c1", "text": "y"}]), "criterion_id_repeated"),
         (doc([{"id": "c1", "text": "\ufeff \ufeff"}]), "criterion_text_invalid"),
+        (b'{"appliesTo":"a","criteria":[{"id":"c1","text":"x\xff\xfe"}],"rubricId":"agent-judge-criteria@2"}', "not_json"),
     ]
     for data, reason in cases:
         assert validate_rubric(data, "a").reason == reason, reason

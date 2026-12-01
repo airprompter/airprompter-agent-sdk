@@ -12,7 +12,7 @@
  *
  * @example
  * ```ts
- * const rubric = rubricFor({ payload: manifest.payload, payloads }, "support.triage", (tag) => log({ event: "judge_rubric_invalid", tag }));
+ * const rubric = rubricFor({ payload: manifest.payload, payloads }, "support.triage", (tag, reason) => log({ event: "judge_rubric_invalid", tag, reason }));
  * if (rubric) await askModel(judgePrompt(sealedJudgeRubric(rubric), finalText)); // the criteria texts, in order, then the protection lens
  * ```
  */
@@ -42,8 +42,11 @@ export interface RubricRelease {
   payloads: ReadonlyMap<string, Uint8Array>;
 }
 
-/** Why a rubric payload is no rubric (`validateRubric`; `payload_missing` from `rubricFor` when the bytes are not held). */
-export type RubricRefusal = "payload_missing" | "not_json" | "shape_invalid" | "applies_to_mismatch" | "rubric_id_unknown" | "criteria_count" | "criterion_id_invalid" | "criterion_id_repeated" | "criterion_text_invalid";
+/**
+ * Why a rubric payload is no rubric (`validateRubric`; from `rubricFor` also `payload_missing` when the bytes are not
+ * held, `entry_inconsistent` when the entry is not a rubric slot named for the graded slot).
+ */
+export type RubricRefusal = "payload_missing" | "entry_inconsistent" | "not_json" | "shape_invalid" | "applies_to_mismatch" | "rubric_id_unknown" | "criteria_count" | "criterion_id_invalid" | "criterion_id_repeated" | "criterion_text_invalid";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) => Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
@@ -52,12 +55,14 @@ const BLANK = /^[\s\ufeff]*$/u;
 
 /**
  * A rubric document checked for `appliesTo`, with the reason when it is not one. The one reader of the format: the
- * judge (`parseRubric`) and a proposal writer (AIR-2229) both use it.
+ * judge (`parseRubric`) and a proposal writer (AIR-2229) both use it. It checks the document, not its encoding: a
+ * writer emits the canonical JSON bytes (`canonicalBytes`), and checks `appliesTo` against the slot-tag pattern itself.
  */
 export function validateRubric(bytes: Uint8Array, appliesTo: string): { ok: true; rubric: SealedRubric } | { ok: false; reason: RubricRefusal } {
   let document: unknown;
   try {
-    document = JSON.parse(Buffer.from(bytes).toString("utf8"));
+    // Fatal: bytes that are not UTF-8 are `not_json`, as in the Python twin, never U+FFFD substituted.
+    document = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
   } catch {
     return { ok: false, reason: "not_json" };
   }
@@ -104,7 +109,11 @@ export function rubricFor(release: RubricRelease, slotTag: string, onInvalid?: (
   const entry = rubricEntryFor(release.payload, slotTag);
   if (!entry) return null;
   const bytes = typeof entry.contentHash === "string" ? release.payloads.get(entry.contentHash) : undefined;
-  if (!bytes || entry.kind !== RUBRIC_KIND || entry.tag !== rubricTagOf(slotTag)) {
+  if (entry.kind !== RUBRIC_KIND || entry.tag !== rubricTagOf(slotTag)) {
+    onInvalid?.(entry.tag, "entry_inconsistent");
+    return null;
+  }
+  if (!bytes) {
     onInvalid?.(entry.tag, "payload_missing");
     return null;
   }

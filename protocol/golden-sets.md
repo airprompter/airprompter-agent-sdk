@@ -132,8 +132,11 @@ grade a slot: while the slot is in an experiment and an arm carries a rubric
 override `<slotTag>.rubric` (the first in manifest order), that override's,
 so **one criteria set grades every arm** and the comparison is fair; else
 the top-level rubric slot; else none. `"sealed"` reads it from the release
-the run was served from (the active release, or the staged one when only it
-pins a version the run used):
+the run was served from: the active release when it pins **every** version
+the run's reference names, else the staged release when it pins every one,
+else none. A release that pins only some of them (an unchanged slot beside
+a changed one) never served the run, so its rubric never grades it: the run
+has no rubric.
 
 - The slots a run used are its reference's entries. A run that used more
   than one slot with a rubric names one with `{ slot }`; with none named the
@@ -144,8 +147,15 @@ pins a version the run used):
   service shows "quality: not measured").
 - A rubric payload that is missing, unreadable or inconsistent, or a rubric
   slot whose tag names no prompt or workflow slot of the release, is no
-  rubric (`judge_rubric_invalid` in the log), never a refusal: the release
-  keeps serving.
+  rubric, never a refusal: the release keeps serving. The log carries
+  `judge_rubric_invalid` with the rubric slot's `tag` and a `reason`:
+  `payload_missing` (the bytes are not held), `entry_inconsistent` (the
+  entry is not a rubric slot named for the graded slot), or why the
+  document is no rubric (`not_json`, invalid UTF-8 included; `shape_invalid`,
+  `applies_to_mismatch`, `rubric_id_unknown`, `criteria_count`,
+  `criterion_id_invalid`, `criterion_id_repeated`, `criterion_text_invalid`).
+- A graded run logs `judged` with the sealed rubric's `contentHash` (the
+  override's during an experiment); no criterion text, output or reply.
 - The judge prompt is the sealed criteria in order, then the protection
   lens, and the score files on the run's entry for that slot only.
 

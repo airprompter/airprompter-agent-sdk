@@ -2719,7 +2719,7 @@ class AirPrompterAgent:
 
     def _sealed_rubric_for(self, run_ref: str, only_slot: Optional[str]) -> Optional[tuple[str, SealedRubric]]:
         """4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one
-        when only it pins a version the run used. (AIR-2227 adds a forced or golden run's own release under test.) Which
+        when only it pins every version the run used; none when neither does. (AIR-2227 adds a forced or golden run's own release under test.) Which
         slots the run used are its reference's entries; a rubric-bearing one is a slot ``rubric_for`` finds a rubric for."""
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         entries = list(facts.entries) if facts else []
@@ -2737,10 +2737,10 @@ class AirPrompterAgent:
         return bearing[0] if bearing else None
 
     def _release_serving(self, entries: list[Mapping[str, Any]]) -> Optional[RubricRelease]:
-        """The release that served these entries: the active one, else the staged one, whichever pins one of their versions;
-        None when neither does."""
+        """The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name
+        (one pinning only some never served the run); None when neither does."""
         def pins(payload: Mapping[str, Any]) -> bool:
-            return any(pin.get("tag") == entry["tag"] and (pin.get("versionId") == entry.get("versionId") or any(step.get("promptVersionId") == entry.get("versionId") for step in pin.get("steps") or [])) for entry in entries for pin, _arm in servable_pins(payload))
+            return bool(entries) and all(any(pin.get("tag") == entry["tag"] and (pin.get("versionId") == entry.get("versionId") or any(step.get("promptVersionId") == entry.get("versionId") for step in pin.get("steps") or [])) for pin, _arm in servable_pins(payload)) for entry in entries)
         active = RubricRelease(payload=self._active.manifest["payload"], payloads=self._active.payloads) if self._active else None
         if active is not None and pins(active.payload):
             return active

@@ -2,8 +2,11 @@
  * `--golden` on `verify` and `apply` (T34): run every golden set a release
  * carries against the model, on this host, before anything activates. The
  * model call is the operator's own — either `--run <command>`, a program run
- * once per case (the case as one JSON object on stdin: `{tag, caseId, text,
- * model, arm, variables}`; the model's answer on stdout), or `--outputs
+ * once per case and repeat (the case as one JSON object on stdin: `{tag,
+ * caseId, text, model, arm, variables, versionId, repeat}`, and `input`, the
+ * user's message, when the case carries one; the model's answer on stdout;
+ * 4.7.0 runs each case `repeats` times and a case passes only when every
+ * repeat does), or `--outputs
  * <file>`, answers a harness already produced (`{"<tag>/<caseId>": "…"}` or
  * `{"<tag>": {"<caseId>": "…"}}`). Only counts are printed; an output never
  * is, and a failed expectation is named, not quoted.
@@ -56,7 +59,7 @@ export function goldenInvokeOf(input: { run: string | undefined; outputs: string
         child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
         child.on("error", reject);
         child.on("close", (code) => (code === 0 ? resolve(Buffer.concat(chunks).toString("utf8")) : reject(new Error(`exit_${code}`))));
-        child.stdin.end(`${JSON.stringify({ tag: invocation.tag, caseId: invocation.caseId, text: invocation.text, model: invocation.model, arm: invocation.arm, variables: invocation.variables })}\n`);
+        child.stdin.end(`${JSON.stringify({ tag: invocation.tag, caseId: invocation.caseId, text: invocation.text, model: invocation.model, arm: invocation.arm, variables: invocation.variables, ...(invocation.input !== undefined ? { input: invocation.input } : {}), versionId: invocation.versionId, repeat: invocation.repeat })}\n`);
       });
   }
   throw usage("--golden needs --run <command> or --outputs <file>");
@@ -77,12 +80,12 @@ export async function runGoldenSets(input: { manifest: Manifest; payloads: Reado
     }
     const set = parseGoldenSet(setBytes, slot.goldenSet!);
     const report = await runGoldenSet({ slot, arm, text: Buffer.from(text).toString("utf8"), set, invoke: input.invoke, concurrency: input.concurrency });
-    input.out.line(`golden ${slot.tag}${arm === "none" ? "" : ` (${arm})`}: ${report.passed}/${report.cases} passed, floor ${report.minPassBps / 100}% → ${report.meetsThreshold ? "met" : "NOT MET"}${report.failed ? ` — failed: ${report.results.filter((r) => !r.ok).map((r) => `${r.caseId}${r.error ? ` (${r.error})` : r.failed.length ? ` [${r.failed.join(", ")}]` : ""}`).join(", ")}` : ""}`);
+    input.out.line(`golden ${slot.tag}${arm === "none" ? "" : ` (${arm})`}: ${report.passed}/${report.cases} passed${report.repeats > 1 ? ` every one of ${report.repeats} repeats` : ""}, floor ${report.minPassBps / 100}% → ${report.meetsThreshold ? "met" : "NOT MET"}${report.failed ? ` — failed: ${report.results.filter((r) => !r.ok).map((r) => `${r.caseId}${r.error ? ` (${r.error})` : r.failed.length ? ` [${r.failed.join(", ")}]` : ""}`).join(", ")}` : ""}`);
     reports.push(report);
   }
   for (const name of unavailable) input.out.line(`golden ${name}: payload unavailable`);
   const met = goldenReportsMeet(reports) && unavailable.length === 0;
-  input.out.set("golden", { met, sets: reports.length, unavailable, reports: reports.map((r) => ({ tag: r.tag, arm: r.arm, setId: r.setId, cases: r.cases, passed: r.passed, failed: r.failed, passBps: r.passBps, minPassBps: r.minPassBps, meetsThreshold: r.meetsThreshold, results: r.results })) });
+  input.out.set("golden", { met, sets: reports.length, unavailable, reports: reports.map((r) => ({ tag: r.tag, arm: r.arm, setId: r.setId, cases: r.cases, passed: r.passed, failed: r.failed, passBps: r.passBps, minPassBps: r.minPassBps, repeats: r.repeats, meetsThreshold: r.meetsThreshold, results: r.results })) });
   if (reports.length === 0 && unavailable.length === 0) input.out.line("golden: this release carries no golden set");
   return { reports, met, unavailable };
 }

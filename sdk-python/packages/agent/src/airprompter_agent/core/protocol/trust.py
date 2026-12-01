@@ -453,6 +453,8 @@ def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
     golden = slot.get("goldenSet")
     if golden:
         entry["goldenSet"] = {"setId": golden["setId"], "cases": golden["cases"], "contentHash": golden["contentHash"], "byteLength": golden["byteLength"], "minPassBps": golden["minPassBps"]}
+        if golden.get("repeats") is not None:  # 4.7.0: only when present, so a set run once keeps its digest
+            entry["goldenSet"]["repeats"] = golden["repeats"]
     inference = slot.get("inference")
     if inference is not None:
         entry["inference"] = inference_digest_input(inference)

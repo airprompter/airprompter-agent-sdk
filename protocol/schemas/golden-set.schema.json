@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://airprompter.com/protocol/4/golden-set.schema.json",
   "title": "Golden set payload (v1)",
-  "description": "The payload a manifest slot's `goldenSet.contentHash` names: 1–50 known inputs with the properties a right answer has (golden-sets.md). Canonical JSON (canonical-json.md), so the same cases always hash the same. Example inputs are content: the payload is encrypted at rest like a prompt and never leaves the host.",
+  "description": "The payload a manifest slot's `goldenSet.contentHash` names: 1–50 known inputs (each run `repeats` times, 4.7.0) with the properties a right answer has (golden-sets.md). Canonical JSON (canonical-json.md), so the same cases always hash the same. Example inputs are content: the payload is encrypted at rest like a prompt and never leaves the host.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -28,6 +28,12 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 10000
+    },
+    "repeats": {
+      "description": "4.7.0 (`scenario_repeats`): how many times each case runs; a case passes only when every repeat passes (pass^k, golden-sets.md). 2…5; a writer omits it for once, so \"once\" has one encoding. Equals the manifest reference's `repeats` (absent on both is 1), else `reference_mismatch`.",
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 5
     },
     "cases": {
       "type": "array",
@@ -57,6 +63,12 @@
             "propertyNames": {
               "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
             }
+          },
+          "input": {
+            "description": "4.7.0 (`scenario_input`): the user's message for an agent whose prompt is its system message, handed to the model call as `input`. Bounded like a variable value.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
           },
           "expect": {
             "description": "The output-check grammar (checks.md), evaluated on the model's answer to the rendered case; names unique within the case.",

@@ -326,7 +326,7 @@ export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
     model: slot.model,
     ...(slot.modelRequired === true ? { modelRequired: true } : {}),
     ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
-    ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps } } : {}),
+    ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps, ...(slot.goldenSet.repeats !== undefined && slot.goldenSet.repeats !== null ? { repeats: slot.goldenSet.repeats } : {}) } } : {}),
     ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
     // `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
     variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}), ...(v.type !== undefined && v.type !== null ? { type: v.type } : {}), ...(v.choices !== undefined && v.choices !== null ? { choices: [...v.choices] } : {}) })),

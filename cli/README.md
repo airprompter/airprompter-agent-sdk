@@ -197,8 +197,10 @@ signature → payload hashes → generation counter), stages into the
 inactive slot, and activates under `auto`; under `unlock_required` it
 stages and says so. With `--golden` (T34) both `verify` and `apply` run the
 release's golden sets first — `--run "<command>"` runs a program once per
-case (the case as JSON on stdin: `tag`, `caseId`, `text`, `model`, `arm`,
-`variables`; the answer on stdout) or `--outputs answers.json` takes what a
+case and repeat (the case as JSON on stdin: `tag`, `caseId`, `text`, `model`, `arm`,
+`variables`, `versionId`, `repeat`, and `input` when the case carries the
+user's message; the answer on stdout; a set with `repeats` runs each case
+that many times and passes it only when every repeat passes) or `--outputs answers.json` takes what a
 harness already produced (`{"<tag>/<caseId>": "…"}`); `verify` refuses and
 `apply` stages without activating when a set falls below its floor, and
 only counts are printed (`protocol/golden-sets.md`). A generation below the stored one is refused unless

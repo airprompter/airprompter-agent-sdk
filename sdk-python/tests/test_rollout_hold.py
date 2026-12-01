@@ -167,7 +167,7 @@ def test_with_no_clear_at_all_no_host_on_a_hold_gated_plan_ever_leaves_step_0(fx
         ap.sync_now()
         assert fx.step(ap) == 0, f"hour {hour}"
     assert 0.04 < fx.share(ap) < 0.17
-    assert ap.heartbeat_body()["capabilities"] == ["rollout_hold", "rubric_slots", "variable_details", "variant_rules"]
+    assert ap.heartbeat_body()["capabilities"] == ["rollout_hold", "rubric_slots", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"]
 
 
 def test_a_host_steps_only_on_a_read_after_the_boundary_and_never_past_the_signed_plan(fx):

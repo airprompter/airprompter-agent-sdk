@@ -72,6 +72,7 @@ from airprompter_agent.runtime import PendingObservation, ObserveTarget, classif
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
 from airprompter_agent.runtime import DEFAULT_RUN_IDLE_TIMEOUT_MS, Run, RunInput, RunRegistry, RunScope, RunSession, new_subject
+from airprompter_agent.runtime import ForcedRunInput, ForceVersionUnknownError, ReleaseUnderTest, forced_pin, forced_resolved, open_forced_run, open_forced_run_async
 from airprompter_agent.runtime import FilledRender, FillPlan, VariableSourceContext, VariableSourceInput, VariableSourceRegistry, fill_async, fill_sync, is_variable_source_error, plan_fill, unsourced
 
 from airprompter_agent.core import SDK_VERSION  # one source: the distribution's metadata (tests/test_package_shape.py)
@@ -1529,7 +1530,7 @@ class AirPrompterAgent:
                 self._staged_manifest = manifest
                 for report in reports:
                     if not report.meets_threshold:
-                        self._log({"event": "golden_set_failed", "generation": payload["generation"], "tag": report.tag, "arm": report.arm, "passed": report.passed, "cases": report.cases, "minPassBps": report.min_pass_bps})
+                        self._log({"event": "golden_set_failed", "generation": payload["generation"], "tag": report.tag, "arm": report.arm, "passed": report.passed, "cases": report.cases, "minPassBps": report.min_pass_bps, "repeats": report.repeats})
                 return "staged"
         if policy == "auto":
             return "activated"
@@ -2370,7 +2371,8 @@ class AirPrompterAgent:
 
     def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None) -> "AirPrompterAgent._Prepared":
         with self._lock:
-            resolver = self._resolver()
+            # AIR-2227: inside a forced run that forces this slot, the release under test renders it (it may be staged).
+            resolver = self._runs._forced_resolver_for(tag) or self._resolver()
             local_tags = copy_audience_tags({**self._audience_tags, **tags}) if tags is not None else self._audience_tags
             self._remember_audience_tag_keys(local_tags.keys())
             # Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
@@ -2671,6 +2673,9 @@ class AirPrompterAgent:
         # Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
         targets: list[tuple[Mapping[str, Any], str]] = [(pin, arm) for pin, arm in servable_pins(payload) if pin.get("goldenSet") and (not only_tag or pin["tag"] == only_tag)]
         reports: list[GoldenReport] = []
+        # AIR-2227: ``invocation.run`` forces this release's pin (staged or active), never re-read from the active release.
+        release = ReleaseUnderTest(manifest, payload["generation"], payloads)
+        resolver = self._resolver_over(release)
         for slot, arm in targets:
             set_bytes = payloads.get(slot["goldenSet"]["contentHash"])
             text = payloads.get(slot["contentHash"])
@@ -2678,15 +2683,50 @@ class AirPrompterAgent:
                 self._log({"event": "golden_set_unavailable", "tag": slot["tag"], "arm": arm, "generation": payload["generation"]})
                 continue
             golden_set = parse_golden_set(set_bytes, slot["goldenSet"])
-            report = run_golden_set(slot=slot, arm=arm, text=text.decode("utf-8"), golden_set=golden_set, invoke=invoke, concurrency=concurrency, delimiters=self._o.get("delimiters"))
+
+            def open_run(_case_id: str, variables: Mapping[str, str], _repeat: int, fn: Callable[[], Any], slot: Mapping[str, Any] = slot, arm: str = arm) -> Any:
+                return open_forced_run(self._runs, ForcedRunInput(release, resolver, {slot["tag"]: forced_pin(slot, arm, self._now_ms())}, variables), fn)
+
+            report = run_golden_set(slot=slot, arm=arm, text=text.decode("utf-8"), golden_set=golden_set, invoke=invoke, concurrency=concurrency, delimiters=self._o.get("delimiters"), open_run=open_run)
             # One goldenPass per case on the arm's window: the rollout reads pass counts per arm; nothing else leaves the host.
             outcome_run_minute = iso_ms((self._now_ms() // 60_000) * 60_000)
             for result in report.results:
                 self.spool.outcomes(tag=slot["tag"], artifact_id=slot["artifactId"], version_id=slot["versionId"], arm=arm, model=slot["model"], outcomes={"goldenPass": result.ok}, at_ms=self._now_ms(), outcome_run_minute=outcome_run_minute)
-            self._log({"event": "golden_set_run", "generation": payload["generation"], "tag": slot["tag"], "arm": arm, "setId": golden_set["setId"], "cases": report.cases, "passed": report.passed, "minPassBps": report.min_pass_bps, "met": report.meets_threshold})
+            self._log({"event": "golden_set_run", "generation": payload["generation"], "tag": slot["tag"], "arm": arm, "setId": golden_set["setId"], "cases": report.cases, "passed": report.passed, "minPassBps": report.min_pass_bps, "repeats": report.repeats, "met": report.meets_threshold})
             reports.append(report)
         self._last_golden = {"generation": payload["generation"], "met": golden_reports_meet(reports), "reports": [r.summary() for r in reports]}
         return reports
+
+    def _forced_input(self, force: Mapping[str, str], variables: Optional[Mapping[str, Any]]) -> ForcedRunInput:
+        """Internal (AIR-2227, ``testing(ap).run`` only): a forced run's input, each version pinned for its slot by the staged
+        release, else the active one (the slot, a variant pin or an arm override); else ``ForceVersionUnknownError``."""
+        staged = None
+        if self._store is not None and self._store.state.get("staged") and self._staged_manifest is not None:
+            staged = self._store.load(self._store.state["staged"], **self._verify_options(self._now_iso()))
+        releases = [release for release in (staged, self._active) if release is not None]
+        for release in releases:
+            forced = {tag: forced_resolved(release.manifest["payload"], tag, version_id, self._now_ms()) for tag, version_id in force.items()}
+            if all(resolved is not None for resolved in forced.values()):
+                return ForcedRunInput(release, self._resolver_over(release), forced, variables)  # type: ignore[arg-type]
+        missing = next(((tag, version_id) for tag, version_id in force.items() if not any(forced_resolved(r.manifest["payload"], tag, version_id, 0) for r in releases)), next(iter(force.items()), ("", "")))
+        raise ForceVersionUnknownError(*missing)
+
+    def _forced_run(self, force: Mapping[str, str], variables: Optional[Mapping[str, Any]], fn: Callable[[], Any]) -> Any:
+        """Internal (AIR-2227): ``testing(ap).run``'s door. No production entry point calls it."""
+        return open_forced_run(self._runs, self._forced_input(force, variables), fn)
+
+    async def _forced_run_async(self, force: Mapping[str, str], variables: Optional[Mapping[str, Any]], fn: Callable[[], Any]) -> Any:
+        """Internal (AIR-2227): ``testing(ap).arun``'s door."""
+        return await open_forced_run_async(self._runs, self._forced_input(force, variables), fn)
+
+    def _forced_release_of(self, run_ref: str) -> Any:
+        """Internal (AIR-2227): the release a forced run's reference was served from (a golden case's, or
+        ``testing(ap).run``'s), else None: what a judge grades it against."""
+        return self._runs._forced_release_of(run_ref)
+
+    def _resolver_over(self, release: Any) -> ReleaseResolver:
+        """A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags."""
+        return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"))
 
     def judge(self, run_ref: str, output: str, rubric: Union[JudgeRubric, str], invoke: Callable[[str], str], *, slot: Optional[str] = None) -> JudgeResult:
         """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is a ``JudgeRubric``, one of the
@@ -2719,11 +2759,13 @@ class AirPrompterAgent:
 
     def _sealed_rubric_for(self, run_ref: str, only_slot: Optional[str]) -> Optional[tuple[str, SealedRubric]]:
         """4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one
-        when only it pins every version the run used; none when neither does. (AIR-2227 adds a forced or golden run's own release under test.) Which
-        slots the run used are its reference's entries; a rubric-bearing one is a slot ``rubric_for`` finds a rubric for."""
+        when only it pins every version the run used; none when neither does. A forced or golden run (AIR-2227) reads its
+        own release under test first. Which slots the run used are its reference's entries; a rubric-bearing one is a slot
+        ``rubric_for`` finds a rubric for."""
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         entries = list(facts.entries) if facts else []
-        release = self._release_serving(entries)
+        forced = self._forced_release_of(run_ref)
+        release = RubricRelease(payload=forced.manifest["payload"], payloads=forced.payloads) if forced is not None else self._release_serving(entries)
         if release is None:
             return None
         tags = [tag for tag in dict.fromkeys(entry["tag"] for entry in entries) if only_slot is None or tag == only_slot]

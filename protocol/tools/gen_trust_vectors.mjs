@@ -92,6 +92,11 @@ const goldenSlots = [slots[0], { ...slots[1], goldenSet: { setId: goldenSet.setI
 const goldenDigest = releaseDigest(goldenSlots);
 if (goldenDigest === digest) throw new Error("a golden set must change the release digest");
 const payloadsWithGolden = [...payloadsOk, { contentHash: sha256Prefixed(goldenBytes), bytes: goldenBytes.toString("base64url") }];
+// 4.7.0 (AIR-2227): a set's repeats are in the digest input only when present, so a set run once keeps its digest.
+const repeatsSlots = [goldenSlots[0], { ...goldenSlots[1], goldenSet: { ...goldenSlots[1].goldenSet, repeats: 3 } }];
+const repeatsDigest = releaseDigest(repeatsSlots);
+if (repeatsDigest === goldenDigest) throw new Error("repeats must change the release digest");
+if (releaseDigest([goldenSlots[0], { ...goldenSlots[1], goldenSet: { ...goldenSlots[1].goldenSet, repeats: undefined } }]) !== goldenDigest) throw new Error("a set without repeats keeps its digest");
 // A slot's inference settings are in the digest input when present — and only the settings, in one order,
 // so every SDK reproduces the digest whatever order the manifest's author wrote the keys in.
 // The block suits the slot's model (Claude takes one sampling parameter and no reasoning effort): a release the control plane seals.
@@ -355,6 +360,8 @@ const doc = {
     { name: "an open slot projects the listed members it has", slots: [laterSlot], releaseDigest: releaseDigest([laterSlot]) },
     { name: "an open slot with nothing but tag, kind and requires", slots: [{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }], releaseDigest: releaseDigest([{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }]) },
     { name: "a release beside an open slot", slots: [slots[0], laterSlot, slots[1]], releaseDigest: releaseDigest([slots[0], laterSlot, slots[1]]) },
+    { name: "a golden set without repeats: the digest it had before 4.7.0 (each case runs once)", slots: goldenSlots, releaseDigest: goldenDigest },
+    { name: "a golden set with repeats: repeats enter its digest input (4.7.0, scenario_repeats)", slots: repeatsSlots, releaseDigest: repeatsDigest },
   ],
 };
 const out = process.argv[2];

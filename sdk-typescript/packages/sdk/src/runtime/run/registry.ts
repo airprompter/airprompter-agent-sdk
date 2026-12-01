@@ -20,7 +20,9 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { newRunId, type ErrorClass, type UsageSource } from "../../core/index.js";
+import { newRunId, type ErrorClass, type LoadedRelease, type UsageSource } from "../../core/index.js";
+import type { ReleaseResolver } from "../release/resolver.js";
+import { asForced, ForcedReleases, ForcedSession, forcedHost, NO_ROWS, type ForcedRunInput } from "./forced.js";
 import type { Resolved } from "./placement.js";
 import type { RunHost, RunRecorder } from "./ports.js";
 import { Session, type RegistryHooks } from "./session.js";
@@ -52,6 +54,7 @@ export class RunRegistry {
   private readonly scope = new AsyncLocalStorage<Session>();
   private readonly said = new Map<string, Set<string>>();
   private readonly hooks: RegistryHooks;
+  private readonly forcedReleases = new ForcedReleases();
 
   constructor(private readonly host: RunHost, recorder: RunRecorder) {
     this.hooks = {
@@ -81,10 +84,38 @@ export class RunRegistry {
       existing.resumed(input);
       return existing;
     }
+    // AIR-2227: inside a forced run, a framework that opens a run of its own gets the forced one.
+    const forced = asForced(this.current());
+    if (forced && input.resume === undefined) return forced;
     if (this.live.size >= MAX_OPEN_RUNS) this.endOldest();
     const session = new Session(runId ?? newRunId(), input, this.host, this.hooks);
     this.live.set(session.runId, session);
     return session;
+  }
+
+  /**
+   * @internal AIR-2227 (`forced.ts`): a run pinned to versions of a release under test, which writes nothing. Its id is
+   * remembered with that release, so a judge given its reference grades it against the release under test.
+   */
+  openForced(input: ForcedRunInput): ForcedSession {
+    this.sweep();
+    if (this.live.size >= MAX_OPEN_RUNS) this.endOldest();
+    const session = new ForcedSession(newRunId(), input.variables ? { variables: input.variables } : {}, forcedHost(this.host, input.resolver), { ...this.hooks, recorder: NO_ROWS }, input.release, input.resolver, input.forced);
+    this.live.set(session.runId, session);
+    this.forcedReleases.remember(session.runId, input.release);
+    return session;
+  }
+
+  /** @internal AIR-2227: the release under test of the forced run a verified reference names, else undefined (an ordinary run, or one long forgotten). */
+  forcedReleaseOf(runRef: unknown): LoadedRelease | undefined {
+    const runId = typeof runRef === "string" ? this.host.parseRunRef(runRef)?.runId : undefined;
+    return runId === undefined ? undefined : this.forcedReleases.releaseOf(runId);
+  }
+
+  /** @internal AIR-2227: the resolver the direct path renders a slot with inside a forced run that forces it, else undefined. */
+  forcedResolverFor(slot: string): ReleaseResolver | undefined {
+    const forced = asForced(this.current());
+    return forced?.forces(slot) ? forced.resolver : undefined;
   }
 
   /**

@@ -17,6 +17,7 @@ import { publicJwkOf } from "../../sdk-typescript/packages/sdk/src/core/protocol
 import type { ManifestSlot } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane } from "../../sdk-typescript/test/helpers/controlPlane.js";
 import { run } from "../src/cli.js";
+import { goldenInvokeOf } from "../src/golden.js";
 import { EXIT, type Context } from "../src/io.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
@@ -113,5 +114,16 @@ test("verify --golden and apply --golden run the cases offline from the bundle; 
     delete process.env.GOLDEN_PASS;
   }
   assert.equal(readFileSync(bundle, "utf8").includes("charged twice"), false, "the cases are ciphertext in the bundle");
+  rmSync(work, { recursive: true, force: true });
+});
+
+test("AIR-2227: --run hands the program the case's input, the version under test and the repeat on stdin", async () => {
+  const work = mkdtempSync(join(tmpdir(), "ap-cli-golden-"));
+  const script = join(work, "echo.mjs");
+  writeFileSync(script, ["let raw = '';", "process.stdin.on('data', (c) => (raw += c));", "process.stdin.on('end', () => process.stdout.write(raw.trim()));"].join("\n"));
+  const invoke = goldenInvokeOf({ run: `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`, outputs: undefined });
+  const base = { tag: "support.reply", caseId: "refund", text: "Be kind.", model: "gpt-5", arm: "none", variables: { team: "Billing" }, versionId: "ver_2", repeat: 2, run: async <T,>(fn: () => T | Promise<T>) => fn() };
+  assert.deepEqual(JSON.parse((await invoke({ ...base, input: "I was charged twice" })) as string), { tag: "support.reply", caseId: "refund", text: "Be kind.", model: "gpt-5", arm: "none", variables: { team: "Billing" }, input: "I was charged twice", versionId: "ver_2", repeat: 2 });
+  assert.equal("input" in JSON.parse((await invoke(base)) as string), false, "a case without input sends none");
   rmSync(work, { recursive: true, force: true });
 });

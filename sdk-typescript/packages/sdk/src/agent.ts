@@ -48,10 +48,11 @@ import { SlotStore, StoreError, isStoreError, type LoadedSlot } from "./sync/ind
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
 import { ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
+import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
 import { currentAttribution, withAttribution, type Attribution } from "./runtime/index.js";
 import { evaluateChecks, outputTextOf, type CheckOutcome } from "./core/index.js";
-import { goldenReportsMeet, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport } from "./core/index.js";
+import { goldenReportsMeet, minuteOf, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport, type LoadedRelease } from "./core/index.js";
 import { JUDGE_RUBRICS, JudgeError, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFor, rubricFromPrompt, sealedJudgeRubric, type JudgeResult, type JudgeRubric, type SealedRubric } from "./core/index.js";
 import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "./telemetry/index.js";
 import { parseWindow, windowState, type UpdateWindow } from "./sync/index.js";
@@ -357,7 +358,7 @@ export interface AgentStatus {
   /** The last sync pass this process ran (resident / on_invoke). */
   lastSyncAt: string | null;
   /** T34: the last golden-set run before activation — counts only; null until one ran. */
-  golden: { generation: number; met: boolean; reports: Array<{ tag: string; arm: string; cases: number; passed: number; minPassBps: number }> } | null;
+  golden: { generation: number; met: boolean; reports: Array<{ tag: string; arm: string; cases: number; passed: number; minPassBps: number; repeats: number }> } | null;
   /** T40: the customer's datastore this runtime hydrates from — absent when none was given. */
   datastore?: DatastoreStatus;
   /**
@@ -1456,7 +1457,7 @@ export class AirPrompterAgent implements AgentRuntime {
       const reports = await this.runGoldenFor(manifest, this.store!.state.staged ? this.store!.load(this.store!.state.staged, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null }).payloads : new Map(), this.options.golden.invoke, this.options.golden.concurrency);
       if (!goldenReportsMeet(reports)) {
         this.stagedManifest = manifest;
-        for (const report of reports.filter((r) => !r.meetsThreshold)) this.log({ event: "golden_set_failed", generation: manifest.payload.generation, tag: report.tag, arm: report.arm, passed: report.passed, cases: report.cases, minPassBps: report.minPassBps });
+        for (const report of reports.filter((r) => !r.meetsThreshold)) this.log({ event: "golden_set_failed", generation: manifest.payload.generation, tag: report.tag, arm: report.arm, passed: report.passed, cases: report.cases, minPassBps: report.minPassBps, repeats: report.repeats });
         return "staged";
       }
     }
@@ -2252,7 +2253,8 @@ export class AirPrompterAgent implements AgentRuntime {
     // awaited must not mix generation N+1's text with generation N's run reference. The payload is decoded once here
     // and handed to the resolver's render.
     const prepare = (values: RenderValues) => {
-      const resolver = this.resolver();
+      // AIR-2227: inside a forced run that forces this slot, the release under test renders it (it may be staged).
+      const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
       const localTags = tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
       this.rememberAudienceTagKeys(Object.keys(localTags));
       // Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
@@ -2478,6 +2480,9 @@ export class AirPrompterAgent implements AgentRuntime {
     // Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
     const targets = servablePins(payload).filter(({ pin }) => pin.goldenSet && (!onlyTag || pin.tag === onlyTag)).map(({ pin, arm }) => ({ slot: pin, arm }));
     const reports: GoldenReport[] = [];
+    // AIR-2227: `invocation.run` forces this release's pin (staged or active), never re-read from the active release.
+    const release = { manifest, generation: payload.generation, payloads };
+    const resolver = this.resolverOver(release);
     for (const { slot, arm } of targets) {
       const setBytes = payloads.get(slot.goldenSet!.contentHash);
       const text = payloads.get(slot.contentHash);
@@ -2486,15 +2491,41 @@ export class AirPrompterAgent implements AgentRuntime {
         continue;
       }
       const set = parseGoldenSet(setBytes, slot.goldenSet!);
-      const report = await runGoldenSet({ slot, arm, text: Buffer.from(text).toString("utf8"), set, invoke, ...(concurrency !== undefined ? { concurrency } : {}), ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
+      const openRun = <T>(context: { variables: Readonly<Record<string, string>> }, fn: () => T | Promise<T>) => openForcedRun(this.runs, { release, resolver, forced: new Map([[slot.tag, { slot, arm, bucket: null, runMinute: minuteOf(this.nowMs()) }]]), variables: context.variables }, fn);
+      const report = await runGoldenSet({ slot, arm, text: Buffer.from(text).toString("utf8"), set, invoke, openRun, ...(concurrency !== undefined ? { concurrency } : {}), ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
       // One `goldenPass` per case on the arm's window: the rollout reads pass counts per arm; nothing else leaves the host.
       const outcomeRunMinute = new Date(Math.floor(this.nowMs()/60_000)*60_000).toISOString();
       for (const result of report.results) this.spool.outcomes({ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, arm, model: slot.model, outcomeRunMinute }, { goldenPass: result.ok }, this.nowMs());
-      this.log({ event: "golden_set_run", generation: payload.generation, tag: slot.tag, arm, setId: set.setId, cases: report.cases, passed: report.passed, minPassBps: report.minPassBps, met: report.meetsThreshold });
+      this.log({ event: "golden_set_run", generation: payload.generation, tag: slot.tag, arm, setId: set.setId, cases: report.cases, passed: report.passed, minPassBps: report.minPassBps, repeats: report.repeats, met: report.meetsThreshold });
       reports.push(report);
     }
-    this.lastGolden = { generation: payload.generation, met: goldenReportsMeet(reports), reports: reports.map((r) => ({ tag: r.tag, arm: r.arm, cases: r.cases, passed: r.passed, minPassBps: r.minPassBps })) };
+    this.lastGolden = { generation: payload.generation, met: goldenReportsMeet(reports), reports: reports.map((r) => ({ tag: r.tag, arm: r.arm, cases: r.cases, passed: r.passed, minPassBps: r.minPassBps, repeats: r.repeats })) };
     return reports;
+  }
+
+  /**
+   * @internal AIR-2227, `testing(ap).run` only (`@airprompter/agent-sdk/testing`): a run forced to these versions, each
+   * pinned for its slot by the staged release, else the active one (the slot, a variant pin or an arm override).
+   */
+  [FORCED_RUN]: ForcedRunDoor = async (options, fn) => {
+    const staged = this.store?.state.staged && this.stagedManifest ? this.store.load(this.store.state.staged, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null }) : null;
+    const entries = Object.entries(options.force);
+    for (const release of [staged, this.active]) {
+      const forced = release ? entries.map(([tag, versionId]) => [tag, forcedResolved(release.manifest.payload, tag, versionId, this.nowMs())] as const) : [];
+      if (release && forced.every(([, resolved]) => resolved)) return openForcedRun(this.runs, { release, resolver: this.resolverOver(release), forced: new Map(forced.map(([tag, resolved]) => [tag, resolved!])), ...(options.variables ? { variables: options.variables } : {}) }, fn);
+    }
+    const [tag, versionId] = entries.find(([slot, version]) => ![staged, this.active].some((release) => release && forcedResolved(release.manifest.payload, slot, version, 0))) ?? entries[0] ?? ["", ""];
+    throw new ForceVersionUnknownError(tag, versionId);
+  };
+
+  /** @internal AIR-2227: the release a forced run's reference was served from (a golden case's, or `testing(ap).run`'s), else null: what a judge grades it against. */
+  private forcedReleaseOf(runRef: string): LoadedRelease | null {
+    return this.runs.forcedReleaseOf(runRef) ?? null;
+  }
+
+  /** A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags. */
+  private resolverOver(release: LoadedRelease): ReleaseResolver {
+    return new ReleaseResolver({ release, runRefKey: this.runRefKey, agentId: this.options.agentId, target: this.options.target, instanceId: this.ownInstanceId, nowMs: () => this.nowMs(), tags: () => this.audienceTags, ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
   }
 
   /**
@@ -2531,12 +2562,13 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /**
    * 4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one when
-   * only it pins every version the run used; none when neither does. (AIR-2227 adds a forced or golden run's own release under test.) Which slots
-   * the run used are its reference's entries; a rubric-bearing one is a slot `rubricFor` finds a rubric for.
+   * only it pins every version the run used; none when neither does. A forced or golden run (AIR-2227) reads its own
+   * release under test first. Which slots the run used are its reference's entries; a rubric-bearing one is a slot
+   * `rubricFor` finds a rubric for.
    */
   private sealedRubricFor(runRef: string, onlySlot: string | undefined): { tag: string; rubric: SealedRubric } | null {
     const entries = parseRunRef(runRef, this.runRefKeys)?.entries ?? [];
-    const release = this.releaseServing(entries);
+    const release = this.forcedReleaseOf(runRef) ?? this.releaseServing(entries);
     if (!release) return null;
     const invalid = (tag: string, reason: string) => this.log({ event: "judge_rubric_invalid", tag, reason });
     const tags = [...new Set(entries.map((entry) => entry.tag))].filter((tag) => onlySlot === undefined || tag === onlySlot);

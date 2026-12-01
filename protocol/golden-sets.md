@@ -15,6 +15,14 @@ A manifest slot (or an arm override) that carries a golden set names it:
 "goldenSet": { "setId": "gs_20260912", "cases": 24, "contentHash": "sha256:…", "byteLength": 5120, "minPassBps": 10000 }
 ```
 
+4.7.0: `"repeats": 3` (2–5) asks for each case to run that many times
+(below). A writer omits it for once, so "once" has one encoding, and it is
+in the digest input only when present, so every release sealed before it
+keeps its digest. A manifest whose any servable pin's set carries `repeats`
+lists `scenario_repeats` in `requiredCapabilities` (`capabilities.md`): a
+reader that would run each case once refuses the release rather than test a
+weaker question.
+
 The reference is part of the release digest input only when present
 (`canonical-json.md`), like `outputChecks`, so a release sealed before the
 set keeps its digest. `contentHash` names a **payload**: the runtime fetches
@@ -51,6 +59,16 @@ treated as such end to end.
   unique per case. A case passes when every expectation passes.
 - `minPassBps`: the pass-rate floor in basis points; 10000 (every case)
   unless the author lowers it.
+- `repeats` (4.7.0, optional, 2–5): how many times each case runs. It
+  equals the pin's `repeats` (absent on both is once), else the payload is
+  `reference_mismatch`.
+- `input` (4.7.0, optional, per case, 1–4096 characters, like a variable
+  value): the user's message, for an agent whose prompt is its system
+  message. The runtime hands it to the model call as `input`. A manifest
+  whose any set has a case with `input` lists `scenario_input` in
+  `requiredCapabilities`; only the writer can see that, so a reader that
+  reads a payload with `input` honours it whether or not the manifest lists
+  it. The case limit stays 50; the version stays 1.
 
 ## The run
 
@@ -72,18 +90,65 @@ override on its arm — the runtime:
 `passBps = floor(passed / cases × 10000)`; the set is met when
 `passBps ≥ minPassBps`. A release is met when every set it carries is.
 
+### Repeats: pass^k (4.7.0)
+
+With `repeats: k`, steps 1–4 run k times per case, and the case passes
+only when every repeat passes, so a lucky pass does not count. `passed` is
+the cases that passed all k repeats, and `passBps` and the floor are as
+above: no second threshold. A runner may stop a case's remaining repeats
+after its first failure (both SDKs do); the case has failed either way.
+Repeats of one case run one after another; cases still run side by side.
+
+### The whole agent (4.7.0)
+
+The model call receives, besides the rendered `text`, the case's `input`,
+the `versionId` under test, the `repeat` (1-based) and `run(fn)`. `run`
+opens a run forced to the version under test for this slot (the pin of the
+release under test, staged or active, never re-read from the active
+release), with the case's variables, runs `fn` inside it, and ends it.
+Inside `fn`, framework middleware calling `session.place(tag)` gets that
+version, so the application's own agent runs on the candidate:
+
+```ts
+golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.invoke({ messages: [{ role: "user", content: input }] })).output) }
+```
+
+- `testAgent` is the same agent built with tool stand-ins the developer
+  supplies. The SDK cannot intercept a framework's tools: **an `invoke`
+  that runs real tools runs them for real.**
+- The case's `expect` reads the final output text. A case does not assert
+  which tools ran.
+- A forced run writes no run row, step row or passthrough count: a golden
+  run is not a run. Only `goldenPass` is written, once per case.
+- `invoke` as a single model call keeps working: `run` is optional.
+- A forced run's reference maps back to the release under test, so a
+  customer-side judge inside it grades against that release.
+
+Outside the host gate, `testing(ap).run({ force: { [slot]: versionId } }, fn)`
+from the SDK's testing entry (`@airprompter/agent-sdk/testing`, Python
+`airprompter_agent.testing`) does the same in the customer's CI. The
+version must be pinned for that slot by the active or the staged release
+(the slot, a variant pin or an arm override), else `force_version_unknown`.
+No production entry point can force a version.
+
+The CLI's `--run <command>` gets `input` (when the case has one),
+`versionId` and `repeat` in the case's JSON on stdin; it runs once per case
+and repeat.
+
 ## What leaves the host
 
 - **`goldenPass`** on the arm's window: one boolean per case, the same
   dimension set the prompt's runs use (`tag`, `versionId`, `arm`, `model`),
   with no `count` (a golden run is not a run). The rollout reads pass counts
-  per arm from it. `goldenPass` is reserved in the feedback catalogue: the
+  per arm from it. With repeats, the boolean is whether the case passed
+  every repeat; the signal carries no `repeats` (a reader takes it from the
+  pin). `goldenPass` is reserved in the feedback catalogue: the
   runtime writes it, `ap.feedback()` refuses it (`reserved_name`), `custom`
   cannot shadow it.
 - **The apply decision.** On stage, before the apply policy is consulted: a
   release below the floor stays staged — under `auto` as under
   `unlock_required` — with `golden_set_failed` in the log (tag, arm, counts,
-  floor) and `status().golden` carrying the counts. An operator's `unlock`
+  floor, repeats) and `status().golden` carrying the counts and `repeats`. An operator's `unlock`
   still activates it deliberately. Without a model call configured the sets
   ride the release unrun and `ap.golden()` runs them on demand.
 - Nothing else. Rendered prompts, answers, failed values and the judge's
@@ -166,5 +231,7 @@ release identity yet).
 
 `vectors/manifest-verify.json` carries a slot with a golden set: the
 reference changes the release digest, the payload verifies like any other,
-and a set whose payload was not fetched is `payload_missing`.
+and a set whose payload was not fetched is `payload_missing`. Its `digests`
+section (4.7.0) pins that `repeats` changes the digest and that a set
+without it keeps the digest it had.
 `vectors/feedback.json` pins `goldenPass` as reserved.

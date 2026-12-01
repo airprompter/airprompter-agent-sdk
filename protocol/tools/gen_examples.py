@@ -331,6 +331,8 @@ refused = {
     "manifest.audience-empty-conditions.json": {"schema": "manifest", "reason": "an empty condition list cannot mean fleet-wide", "document": {**manifest, "payload": {**manifest_payload, "observations": [{**manifest_payload["observations"][0], "selector": {"mode": "when", "when": {"all": []}}}]}}},
     # 4.4.0: variant rules. A rule on the reply slot serves `reply_other` to enterprise plans.
     "manifest.variants-without-capability.json": {"schema": "manifest", "reason": "a manifest whose slot carries variants lists variant_rules in requiredCapabilities (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**s, "variants": [variant_rule]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    # 4.7.0 (AIR-2227): a golden set that repeats each case asks for scenario_repeats, so a reader that would run it once refuses.
+    "manifest.golden-repeats-without-capability.json": {"schema": "manifest", "reason": "a manifest whose slot's golden set carries repeats lists scenario_repeats in requiredCapabilities (4.7.0)", "document": {**manifest, "payload": {**manifest_payload, "slots": [{**s, "goldenSet": {"setId": "gs_20260912", "cases": 2, "contentHash": "sha256:" + "3" * 64, "byteLength": 300, "minPassBps": 10000, "repeats": 3}} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.variant-id-default.json": {"schema": "manifest", "reason": "default names the slot's own pin and is never a variantId (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "variantId": "default"}]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.variant-pin-with-variants.json": {"schema": "manifest", "reason": "a variant's pin carries no variants of its own (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "pin": {**reply_other, "variants": [variant_rule]}}]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.override-with-variants.json": {"schema": "manifest", "reason": "an arm override carries no variants (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "experiments": [manifest_payload["experiments"][0], {**manifest_payload["experiments"][1], "arms": [manifest_payload["experiments"][1]["arms"][0], {**manifest_payload["experiments"][1]["arms"][1], "overrides": [{**reply_other, "variants": [variant_rule]}]}]}]}}},
@@ -448,6 +450,7 @@ REFUSED_AT = {
     "manifest.rubric-slot-without-capability.json": ("/payload/slots/3", "schema_invalid"),
     "manifest.rubric-slot-with-model.json": ("/payload/slots/3", "schema_invalid"),
     "manifest.variants-without-capability.json": ("/payload", "schema_invalid"),
+    "manifest.golden-repeats-without-capability.json": ("/payload", "schema_invalid"),
     "manifest.variant-id-default.json": ("/payload/slots/1", "protocol_unsupported"),
     "manifest.variant-pin-with-variants.json": ("/payload/slots/1", "protocol_unsupported"),
     "manifest.override-with-variants.json": ("/payload/experiments/1/arms/1/overrides/0", "protocol_unsupported"),

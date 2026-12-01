@@ -371,6 +371,22 @@ returns a null score without calling your model). `"protection"`,
 `## Success criteria`) is deprecated. Only `judgeScore` / `flagged` are
 filed — `protocol/golden-sets.md`.
 
+A set may repeat each case up to five times (`repeats`): a case passes
+only when every repeat passes, so a lucky pass does not count. A case may
+carry the user's message (`input`), and `invoke` may run your whole agent
+on the version under test through `run`: inside it, your framework's
+middleware places the candidate (staged or active), and the run writes no
+run row. Build the agent with tool stand-ins: a tool `invoke` runs, runs
+for real.
+
+```ts
+golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.invoke({ messages: [{ role: "user", content: input }] })).output) }
+```
+
+In CI, `testing(ap).run({ force: { "support.reply": versionId } }, fn)` from
+`@airprompter/agent-sdk/testing` does the same; production entry points
+cannot force a version.
+
 Judging comes from your side. Keep `runRef` beside your own record and later
 call `ap.feedback(runRef, { thumbs: "up" })` (or `"down"`) from any process
 holding the same `runRefSecret` or Agent key: the signals join the

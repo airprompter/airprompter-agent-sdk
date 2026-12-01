@@ -250,8 +250,10 @@ export interface StartOptions {
   /**
    * AIR-2610: keep the disables of a verified release this host has not activated in store.json (format 3), so a
    * restart during an outage keeps them; at start they are re-verified against the trusted root, and one that fails is
-   * dropped and logged (`refused_disables_rejected`). On by default (AIR-2631; readers shipped first). `false` writes no
-   * new record and clears a kept one when a newer release replaces it; a kept record is honoured at start either way.
+   * dropped and logged (`refused_disables_rejected`). On by default (AIR-2631); readers ship in the same release, so an
+   * SDK or CLI of rc.6 or older refuses a store holding the record (`store_newer`, `protocol/store-format.md` › Format 3).
+   * `false` writes no new record and clears a kept one only when a newer release replaces it; a kept record is honoured
+   * at start either way.
    */
   persistRefusedDisables?: boolean;
 }
@@ -1754,7 +1756,7 @@ export class AirPrompterAgent implements AgentRuntime {
     this.storeWrite(payload.generation, () => {
       if (manifest && this.options.persistRefusedDisables !== false) {
         if (held !== payload.generation) store.recordRefusedDisables(manifest);
-      } else store.clearRefusedDisables();
+      } else if (!manifest || held === undefined || payload.generation > held) store.clearRefusedDisables();
     });
   }
 

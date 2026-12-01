@@ -765,9 +765,11 @@ class AirPrompterAgent:
         generation moves it on. ``ap.set_auto_advance()`` flips it while running; a retreat (``disable``) still lands.
         ``persist_refused_disables`` (AIR-2610) keeps the disables of a verified release this host has not activated in
         store.json (format 3), so a restart during an outage keeps them; at start they are re-verified against the trusted
-        root, and one that fails is dropped and logged (``refused_disables_rejected``). On by default (AIR-2631): format-3
-        readers shipped first (readers before writers, ``protocol/store-format.md``). ``False`` writes no new record and
-        clears a kept one when a newer release replaces it; a kept record is honoured at start either way.
+        root, and one that fails is dropped and logged (``refused_disables_rejected``). On by default (AIR-2631). The
+        format-3 readers ship in the same release (1.0.0-rc.7), so an SDK or ``airprompter`` CLI of 1.0.0-rc.6 or older
+        refuses a store holding the record with ``store_newer``; ``protocol/store-format.md`` › Format 3 says how to
+        recover. ``False`` writes no new record and clears a kept one only when a newer release replaces it (the same
+        refused release seen again leaves it); a kept record is honoured at start either way.
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -1848,7 +1850,8 @@ class AirPrompterAgent:
             if manifest is not None and self._o.get("persist_refused_disables") is not False:
                 if held != payload["generation"]:
                     store.record_refused_disables(manifest)
-            else:
+            # ``False`` keeps a record of this same generation (a setting never lifts a Freeze); a newer one replaces it.
+            elif manifest is None or held is None or payload["generation"] > held:
                 store.clear_refused_disables()
 
         self._store_write(payload["generation"], write)

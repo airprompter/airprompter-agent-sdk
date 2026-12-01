@@ -92,14 +92,14 @@ test("(a) a held-back bundle's verified disable stands, as on a sync pass", asyn
   }
 });
 
-for (const persist of [false, true]) {
-  test(`(b) a stage that fails after clearing the staged slot does not lose the staged release's Freeze at restart (persistRefusedDisables ${persist})`, async () => {
+for (const persist of [false, undefined]) {
+  test(`(b) a stage that fails after clearing the staged slot does not lose the staged release's Freeze at restart (persistRefusedDisables ${persist ?? "default, on"})`, async () => {
     const plane = new FakeControlPlane(scope);
     const keys = fleet();
     const first = bundleOf(plane, plane.promote(release(plane, 1)), keys.publicRaw);
     const dir = tempDir();
     const boot = (logger?: (event: Record<string, unknown>) => void) =>
-      AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: offline, distributionKey: keys.distributionKey, vendoredBundle: { bundle: JSON.parse(first) }, persistRefusedDisables: persist, ...(logger ? { logger } : {}) });
+      AirPrompterAgent.start({ ...scope, stateDir: dir, root: { pinned: publicJwkOf(plane.rootKey) }, fetch: offline, distributionKey: keys.distributionKey, vendoredBundle: { bundle: JSON.parse(first) }, ...(persist === false ? { persistRefusedDisables: false } : {}), ...(logger ? { logger } : {}) });
     const ap = await boot();
     try {
       // Generation 2 freezes support.reply and waits for an unlock: staged, not active.
@@ -128,7 +128,7 @@ for (const persist of [false, true]) {
       await again.stop();
       // The slot is discarded at that start; a second restart keeps the Freeze only through the store.json record.
       const third = await boot();
-      assert.deepEqual(third.status().disabled.slots, persist ? ["support.reply"] : [], persist ? "kept in store.json across the second restart" : "without the record, one restart only");
+      assert.deepEqual(third.status().disabled.slots, persist !== false ? ["support.reply"] : [], persist !== false ? "kept in store.json across the second restart" : "without the record, one restart only");
       await third.stop();
     } finally {
       rmSync(dir, { recursive: true, force: true });

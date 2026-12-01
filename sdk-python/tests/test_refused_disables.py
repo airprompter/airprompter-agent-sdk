@@ -142,7 +142,7 @@ def test_sync_a_release_staged_under_unlock_required_lifts_once_staged(state_dir
 def test_persisted_a_restart_during_the_outage_keeps_the_disable_until_a_release_supersedes_it(state_dir):
     plane = FakeControlPlane(SCOPE)
     plane.promote(release(plane, 1))
-    first = start(plane, state_dir, persist_refused_disables=True)
+    first = start(plane, state_dir)
     assert read_store(state_dir)["version"] == 2, "a store with nothing only format 3 can say is format 2"
     restore = promote_without_payloads(plane, 2, [disable("support.reply")])
     first.sync_now()
@@ -152,7 +152,7 @@ def test_persisted_a_restart_during_the_outage_keeps_the_disable_until_a_release
     first.stop()
 
     events: list[dict] = []
-    offline = start(plane, state_dir, persist_refused_disables=True, transport=transport_of(_no_network), logger=events.append)
+    offline = start(plane, state_dir, transport=transport_of(_no_network), logger=events.append)
     try:
         assert offline.generation == 1, "serving the last verified release"
         assert offline.status().disabled["slots"] == ["support.reply"], "the restart keeps the disable"
@@ -163,7 +163,7 @@ def test_persisted_a_restart_during_the_outage_keeps_the_disable_until_a_release
         offline.stop()
 
     restore()
-    online = start(plane, state_dir, persist_refused_disables=True)
+    online = start(plane, state_dir)
     try:
         online.sync_now()
         assert online.generation == 2
@@ -176,7 +176,7 @@ def test_persisted_a_restart_during_the_outage_keeps_the_disable_until_a_release
 def test_persisted_a_tampered_record_is_rejected_at_start_and_logged_while_the_release_serves(state_dir):
     plane = FakeControlPlane(SCOPE)
     plane.promote(release(plane, 1))
-    first = start(plane, state_dir, persist_refused_disables=True)
+    first = start(plane, state_dir)
     promote_without_payloads(plane, 2, [disable("support.reply")])
     first.sync_now()
     first.stop()
@@ -186,7 +186,7 @@ def test_persisted_a_tampered_record_is_rejected_at_start_and_logged_while_the_r
     with open(store_path(state_dir), "w", encoding="utf-8") as f:
         json.dump(tampered, f, indent=2)
     events: list[dict] = []
-    ap = start(plane, state_dir, persist_refused_disables=True, transport=transport_of(_no_network), logger=events.append)
+    ap = start(plane, state_dir, transport=transport_of(_no_network), logger=events.append)
     try:
         assert ap.generation == 1
         assert ap.status().disabled["slots"] == [], "nothing from a record that does not verify"
@@ -253,6 +253,29 @@ def test_persisted_with_the_option_false_nothing_is_written_and_a_record_left_by
         assert reader.status().disabled["slots"] == ["support.reply"], "a reader honours the record whatever its own option"
         reader.stop()
         assert read_store(with_record)["version"] == 3, "turning the option off does not drop a kept record"
+
+        # Online with False: a sync pass that sees the same refused generation 2 again leaves the record alone.
+        online = start(plane, with_record, persist_refused_disables=False)
+        online.sync_now()
+        assert online.generation != 2, "generation 2 is still refused"
+        online.stop()
+        kept = read_store(with_record)
+        assert kept["version"] == 3, "the same refused release seen again keeps the record"
+        assert kept["refusedDisables"]["manifest"]["payload"]["generation"] == 2
+        offline_again = start(plane, with_record, transport=transport_of(_no_network), persist_refused_disables=False)
+        assert offline_again.status().disabled["slots"] == ["support.reply"], "an offline restart after that sync keeps the Freeze"
+        offline_again.stop()
+
+        # A newer refused release with a disable replaces the record under False (documented): cleared, not rewritten.
+        promote_without_payloads(plane, 3, [disable("support.triage")])
+        newer = start(plane, with_record, persist_refused_disables=False)
+        newer.sync_now()
+        assert newer.status().disabled["slots"] == ["support.triage"], "generation 3's disable stands in memory"
+        newer.stop()
+        assert read_store(with_record)["version"] == 2 and "refusedDisables" not in read_store(with_record)
+        after_newer = start(plane, with_record, transport=transport_of(_no_network), persist_refused_disables=False)
+        assert after_newer.status().disabled["slots"] == [], "with False, nothing of generation 3 is kept across an offline restart"
+        after_newer.stop()
     finally:
         shutil.rmtree(with_record, ignore_errors=True)
 

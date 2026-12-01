@@ -141,7 +141,7 @@ test("persisted: a restart during the outage keeps a refused release's disable, 
   const plane = new FakeControlPlane(scope);
   plane.promote(release(plane, 1));
   const dir = tempDir();
-  const first = await start(plane, dir, { persistRefusedDisables: true });
+  const first = await start(plane, dir);
   assert.equal(readStore(dir).version, 2, "a store with nothing only format 3 can say is format 2");
   const restore = promoteWithoutPayloads(plane, 2, [disable("support.reply")]);
   await first.syncNow();
@@ -153,7 +153,7 @@ test("persisted: a restart during the outage keeps a refused release's disable, 
 
   // The control plane is unreachable at the restart: the disable stands from the store alone.
   const events: Record<string, unknown>[] = [];
-  const offline = await start(plane, dir, { persistRefusedDisables: true, fetch: noNetwork, logger: (event) => void events.push(event) });
+  const offline = await start(plane, dir, { fetch: noNetwork, logger: (event) => void events.push(event) });
   try {
     assert.equal(offline.generation, 1, "serving the last verified release");
     assert.deepEqual(offline.status().disabled.slots, ["support.reply"], "the restart keeps the disable");
@@ -166,7 +166,7 @@ test("persisted: a restart during the outage keeps a refused release's disable, 
 
   // Back online with the payloads: generation 2 activates, its own directives govern, the record goes, format 2 again.
   restore();
-  const online = await start(plane, dir, { persistRefusedDisables: true });
+  const online = await start(plane, dir);
   try {
     await online.syncNow();
     assert.equal(online.generation, 2);
@@ -183,7 +183,7 @@ test("persisted: a tampered record is rejected at start with the reason logged; 
   const plane = new FakeControlPlane(scope);
   plane.promote(release(plane, 1));
   const dir = tempDir();
-  const first = await start(plane, dir, { persistRefusedDisables: true });
+  const first = await start(plane, dir);
   promoteWithoutPayloads(plane, 2, [disable("support.reply")]);
   await first.syncNow();
   await first.stop();
@@ -193,7 +193,7 @@ test("persisted: a tampered record is rejected at start with the reason logged; 
   file.refusedDisables!.manifest.payload.directives = [disable("support.triage")];
   writeFileSync(storeFile(dir), JSON.stringify(file, null, 2));
   const events: Record<string, unknown>[] = [];
-  const ap = await start(plane, dir, { persistRefusedDisables: true, fetch: noNetwork, logger: (event) => void events.push(event) });
+  const ap = await start(plane, dir, { fetch: noNetwork, logger: (event) => void events.push(event) });
   try {
     assert.equal(ap.generation, 1);
     assert.deepEqual(ap.status().disabled.slots, [], "nothing from a record that does not verify");
@@ -275,6 +275,29 @@ test("persisted: with persistRefusedDisables false nothing is written (format 2)
     assert.deepEqual(reader.status().disabled.slots, ["support.reply"], "a reader honours the record whatever its own option: a setting never lifts a Freeze");
     await reader.stop();
     assert.equal(readStore(withRecord).version, 3, "turning the option off does not drop a kept record");
+
+    // Online with `false`: a sync pass that sees the same refused generation 2 again leaves the record alone.
+    const online = await start(plane, withRecord, { persistRefusedDisables: false });
+    await online.syncNow();
+    assert.notEqual(online.generation, 2, "generation 2 is still refused");
+    await online.stop();
+    assert.equal(readStore(withRecord).version, 3, "the same refused release seen again keeps the record");
+    assert.equal(readStore(withRecord).refusedDisables?.manifest.payload.generation, 2);
+    const offlineAgain = await start(plane, withRecord, { fetch: noNetwork, persistRefusedDisables: false });
+    assert.deepEqual(offlineAgain.status().disabled.slots, ["support.reply"], "an offline restart after that sync keeps the Freeze");
+    await offlineAgain.stop();
+
+    // A newer refused release with a disable replaces the record under `false` (documented): it is cleared, not rewritten.
+    promoteWithoutPayloads(plane, 3, [disable("support.triage")]);
+    const newer = await start(plane, withRecord, { persistRefusedDisables: false });
+    await newer.syncNow();
+    assert.deepEqual(newer.status().disabled.slots, ["support.triage"], "generation 3's disable stands in memory");
+    await newer.stop();
+    assert.equal(readStore(withRecord).version, 2, "a newer release clears the kept record under false");
+    assert.equal(readStore(withRecord).refusedDisables, undefined);
+    const afterNewer = await start(plane, withRecord, { fetch: noNetwork, persistRefusedDisables: false });
+    assert.deepEqual(afterNewer.status().disabled.slots, [], "with false, nothing of generation 3 is kept across an offline restart");
+    await afterNewer.stop();
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(withRecord, { recursive: true, force: true });

@@ -532,3 +532,152 @@ def test_a_positional_call_the_method_does_not_name_passes_through_with_one_log(
     assert _as_keywords(completion, ("gpt-5", []), {"stream": True}) == ((), {"model": "gpt-5", "messages": [], "stream": True})
     assert _as_keywords(keyword_only, ("gpt-5",), {}) == (("gpt-5",), {}), "the provider SDKs take keywords only: unchanged"
     assert _as_keywords(completion, ("gpt-5",), {"model": "x"}) == (("gpt-5",), {"model": "x"}), "named twice: left for the method to refuse"
+
+
+@pytest.fixture
+def sealed():
+    """Three slots: Claude sealing temperature and top-p, gpt-5 sealing both, Claude sealing the temperature only."""
+    state_dir = tempfile.mkdtemp(prefix="ap-integrations-")
+    plane = FakeControlPlane({"organizationId": "org_1", "agentId": "agt_1", "target": "prod"})
+    both = {"temperatureMilli": 200, "topPBps": 9000}
+    plane.promote([
+        {**plane.slot(tag="support.reply", text="Reply.", model="claude-sonnet-5"), "inference": both},
+        {**plane.slot(tag="support.triage", text="Triage.", model="gpt-5"), "inference": both},
+        {**plane.slot(tag="support.short", text="Short.", model="claude-sonnet-5"), "inference": {"temperatureMilli": 200}},
+        plane.slot(tag="docs.flow", text="flow", model="claude-sonnet-5", steps=[{"text": "Step one", "inference": both}]),
+    ])
+    ap = AirPrompterAgent.start(organization_id="org_1", agent_id="agt_1", target="prod", api_key=plane.api_key, base_url="https://api.test", state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="on_invoke", root_url="https://edge.test/roots/prod/root.json"), transport=plane.transport(), telemetry={"sink": "memory"})
+    yield ap
+    ap.stop()
+    shutil.rmtree(state_dir, ignore_errors=True)
+
+
+MODELS = {"support.reply": "claude-sonnet-5", "support.triage": "gpt-5", "support.short": "claude-sonnet-5"}
+
+
+def _left_off_by_tag(ap):
+    totals: dict = {}
+    for r in _windows(ap):
+        count, left_off = totals.get(r["tag"], (0, 0))
+        totals[r["tag"]] = (count + r["count"], left_off + r.get("settingsLeftOffRuns", 0))
+    return totals
+
+
+def _logged(callback, metadata, model, **extra):
+    start = dt.datetime(2026, 9, 12, 14, 3, 10)
+    callback.log_success_event({"model": model, "litellm_params": {"metadata": metadata}, **extra}, {"usage": {"prompt_tokens": 3, "completion_tokens": 2}}, start, start + dt.timedelta(milliseconds=5))
+
+
+def test_in_a_run_the_callback_counts_a_claude_run_that_left_top_p_off_from_the_runs_own_placement(sealed):
+    # AIR-2648: (run, placed) and (run, slot) count alike: the live run answers from its own placement of the slot.
+    callback = AirPrompterLiteLLMCallback(sealed)
+    for slot, model in MODELS.items():
+        for target in ("placed", "slot"):
+            with sealed.run(subject=f"{slot}-{target}") as run:
+                placed = run.place(slot)
+                assert ("top_p" in litellm_params(placed)) == (slot == "support.triage")
+                metadata = litellm_metadata((run, placed if target == "placed" else slot))
+                assert metadata["airprompter"]["tag"] == slot
+                _logged(callback, metadata, model)
+    assert _left_off_by_tag(sealed) == {"support.reply": (2, 2), "support.triage": (2, 0), "support.short": (2, 0)}
+
+
+def test_outside_a_run_litellm_params_takes_the_rendered_prompt_and_its_metadata_carries_what_was_left_off(sealed):
+    callback = AirPrompterLiteLLMCallback(sealed)
+    rendered = sealed.prompt("support.reply").render()
+    assert litellm_params(rendered) == {"model": "claude-sonnet-5", "temperature": 0.2}
+    assert litellm_params(sealed.prompt("support.triage").render()) == {"model": "gpt-5", "temperature": 0.2, "top_p": 0.9}
+    assert litellm_metadata(rendered)["airprompter"]["settingsLeftOff"] == ["topPBps"]
+    for tag in ("support.triage", "support.short"):
+        assert "settingsLeftOff" not in litellm_metadata(sealed.prompt(tag).render())["airprompter"], tag
+    _logged(callback, litellm_metadata(rendered), "claude-sonnet-5")
+    _logged(callback, litellm_metadata(sealed.prompt("support.triage").render()), "gpt-5")
+    assert _left_off_by_tag(sealed) == {"support.reply": (1, 1), "support.triage": (1, 0)}
+
+
+def test_a_call_litellm_sent_with_top_p_left_nothing_off_in_a_run_or_outside_one(sealed):
+    # What LiteLLM hands its logger (optional_params) vetoes the count: the caller built kwargs of their own.
+    callback = AirPrompterLiteLLMCallback(sealed)
+    sent = {"optional_params": {"temperature": 0.2, "top_p": 0.9}}
+    with sealed.run(subject="own-kwargs") as run:
+        _logged(callback, litellm_metadata((run, run.place("support.reply"))), "claude-sonnet-5", **sent)
+    _logged(callback, litellm_metadata(sealed.prompt("support.reply").render()), "claude-sonnet-5", **sent)
+    _logged(callback, litellm_metadata(sealed.prompt("support.reply").render()), "claude-sonnet-5", optional_params={"temperature": 0.2})
+    _logged(callback, litellm_metadata(sealed.prompt("support.reply").render()), "claude-sonnet-5", optional_params={"top_p": 0.9})  # the temperature left off
+    assert _left_off_by_tag(sealed) == {"support.reply": (4, 2)}, "only a call that sent both sampling parameters left nothing off"
+
+
+def test_a_prompt_or_workflow_step_rendered_inside_a_run_counts_from_what_it_carries(sealed):
+    # A render inside ap.run pins the slot as a passthrough (a direct pin), and a workflow step's settings are the
+    # step's own: both fall to the mark litellm_metadata carries, and the run counts once per slot.
+    callback = AirPrompterLiteLLMCallback(sealed)
+    with sealed.run(subject="rendered") as run:
+        rendered = sealed.prompt("support.reply").render()
+        assert run._placement("support.reply").kind == "passthrough", "the direct pin"
+        assert litellm_params(rendered) == {"model": "claude-sonnet-5", "temperature": 0.2}
+        _logged(callback, litellm_metadata(rendered), "claude-sonnet-5")
+        step = sealed.workflow("docs.flow").steps[0]
+        assert litellm_params(step) == {"model": "claude-sonnet-5", "temperature": 0.2}
+        _logged(callback, litellm_metadata(step), "claude-sonnet-5")
+    assert _left_off_by_tag(sealed) == {"support.reply": (1, 1), "docs.flow": (1, 1)}
+
+
+def test_the_pre_call_path_counts_the_run_from_its_placement(sealed):
+    # The pre-call hook opens the call on the run; the logger settles it there (the real LiteLLM path, without WRAP_LIVE).
+    callback = AirPrompterLiteLLMCallback(sealed)
+    with sealed.run(subject="pre-call") as run:
+        metadata = litellm_metadata((run, run.place("support.reply")))
+        callback.log_pre_api_call(None, None, {"litellm_call_id": "c1", "litellm_params": {"metadata": metadata}, "model": "claude-sonnet-5"})
+        _logged(callback, metadata, "claude-sonnet-5", litellm_call_id="c1")
+    assert _left_off_by_tag(sealed) == {"support.reply": (1, 1)}
+
+
+def test_a_forged_mark_counts_only_outside_a_run_and_only_on_a_claude_model_the_reference_names(sealed):
+    # The mark is unsigned. In a run the run's own placement decides, so a forged mark on a temperature-only slot is
+    # ignored; outside a run it is honoured on a Claude model the signed reference names (accepted: the caller's own
+    # rows only), and never on another model.
+    callback = AirPrompterLiteLLMCallback(sealed)
+    with sealed.run(subject="forged") as run:
+        forged = litellm_metadata((run, run.place("support.short")))
+        forged["airprompter"]["settingsLeftOff"] = ["topPBps"]
+        _logged(callback, forged, "claude-sonnet-5")
+    outside = litellm_metadata(sealed.prompt("support.short").render())
+    outside["airprompter"]["settingsLeftOff"] = ["topPBps"]
+    _logged(callback, outside, "claude-sonnet-5")
+    triage = litellm_metadata(sealed.prompt("support.triage").render())
+    triage["airprompter"]["settingsLeftOff"] = ["topPBps"]
+    _logged(callback, triage, "gpt-5")
+    assert _left_off_by_tag(sealed) == {"support.short": (2, 1), "support.triage": (1, 0)}
+
+
+def test_a_passthrough_in_the_tuple_names_its_slot_and_a_half_shaped_target_is_no_placement():
+    assert litellm_params(obj(model="claude-haiku-4-5", inference={})) == {}, "no tag, step or text: not a rendered prompt"
+    assert litellm_params(obj(model="claude-haiku-4-5", inference="x", tag="t", text="x")) == {}
+    run = obj(run_ref="ref")
+    assert litellm_metadata((run, Passthrough(slot="support.reply", reason="no_slot"))) == {"airprompter": {"tag": "support.reply", "runRef": "ref", "run": True}}
+    assert litellm_params(Passthrough(slot="s", reason="no_slot")) == {} and litellm_params("support.reply") == {}
+
+
+def test_a_workflow_step_on_a_claude_model_sealing_both_carries_the_mark():
+    from airprompter_agent.runtime.release.resolver import WorkflowStep
+
+    step = WorkflowStep(step_id="docs.flow#1", ordinal=1, version_id="v", artifact_id="a", text="x", run_ref="ref", inference={"temperatureMilli": 200, "topPBps": 9000}, model="claude-haiku-4-5")
+    assert litellm_metadata(step)["airprompter"]["settingsLeftOff"] == ["topPBps"]
+    assert litellm_params(step) == {"model": "claude-haiku-4-5", "temperature": 0.2}
+    assert "settingsLeftOff" not in litellm_metadata(replace(step, model=None))["airprompter"], "no model, no mark"
+    assert litellm_params(replace(step, model=None)) == {}
+    assert "settingsLeftOff" not in litellm_metadata(replace(step, model="gpt-5"))["airprompter"]
+
+
+def test_a_run_that_no_longer_serves_the_reference_falls_to_the_mark_the_call_carried(sealed, monkeypatch):
+    # The pre-call path settles on the run it opened the call on, which may have re-pinned the slot since: then the
+    # run's current placement is not the one the call went out on, and only the mark from call time counts.
+    callbacks = {name: AirPrompterLiteLLMCallback(sealed) for name in ("placed", "slot")}
+    for name in ("placed", "slot"):
+        with sealed.run(subject=f"re-pinned-{name}") as run:
+            placed = run.place("support.reply")
+            callback, metadata = callbacks[name], litellm_metadata((run, placed if name == "placed" else "support.reply"))
+            callback.log_pre_api_call(None, None, {"litellm_call_id": name, "litellm_params": {"metadata": metadata}, "model": "claude-sonnet-5"})
+            monkeypatch.setattr(callback, "_serves", lambda run, entry: False)  # re-pinned after the call was opened
+            _logged(callback, metadata, "claude-sonnet-5", litellm_call_id=name)
+    assert _left_off_by_tag(sealed) == {"support.reply": (2, 1)}, "the placement's mark counts; the slot name carries none"

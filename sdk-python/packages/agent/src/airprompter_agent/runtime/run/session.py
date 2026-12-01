@@ -297,6 +297,14 @@ class Session:
         sealed setting its release carries, so the slot's run row counts the run in ``settingsLeftOffRuns``."""
         self._add_model_call(slot, None, model=model, latency_ms=latency_ms, step=step, usage=usage, error_class=error_class, output_text=output_text, tools_observed=tools_observed, settings_left_off=settings_left_off)
 
+    def _placement(self, slot: str) -> Optional[Placement]:
+        """Internal (the LiteLLM callback, AIR-2648): the slot's placement in this run, read only. It never pins, touches
+        the run or logs, so a logger thread can ask after the call. None when the slot was never pinned; a slot pinned by
+        a render (``ap.prompt``/``ap.workflow`` inside the run) answers ``Passthrough(slot, "no_slot")``."""
+        with self._lock:
+            state = self._states.get(slot)
+            return self._answers.get(slot, state.pin.placement if state is not None else None)
+
     def _call_begun(self, slot: str) -> Callable[..., bool]:
         """Internal, AIR-2547, for ``begin_measure`` and the LiteLLM pre-call hook only: a model call on this slot has
         begun and settles later. The answer takes ``record_model_call``'s keywords and records the call, once, closing it

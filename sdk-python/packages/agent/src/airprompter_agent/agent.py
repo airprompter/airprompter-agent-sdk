@@ -2738,7 +2738,7 @@ class AirPrompterAgent:
 
     def _release_serving(self, entries: list[Mapping[str, Any]]) -> Optional[RubricRelease]:
         """The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name
-        (one pinning only some never served the run); None when neither does."""
+        (one pinning only some is not the run's release); None when neither does."""
         def pins(payload: Mapping[str, Any]) -> bool:
             return bool(entries) and all(any(pin.get("tag") == entry["tag"] and (pin.get("versionId") == entry.get("versionId") or any(step.get("promptVersionId") == entry.get("versionId") for step in pin.get("steps") or [])) for pin, _arm in servable_pins(payload)) for entry in entries)
         active = RubricRelease(payload=self._active.manifest["payload"], payloads=self._active.payloads) if self._active else None

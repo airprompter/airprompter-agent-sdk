@@ -135,8 +135,10 @@ the top-level rubric slot; else none. `"sealed"` reads it from the release
 the run was served from: the active release when it pins **every** version
 the run's reference names, else the staged release when it pins every one,
 else none. A release that pins only some of them (an unchanged slot beside
-a changed one) never served the run, so its rubric never grades it: the run
-has no rubric.
+a changed one) is not taken as the run's release, so its rubric never grades
+it: the run has no rubric. A run left open across a release swap, whose
+entries span two releases, has no rubric either (a run reference carries no
+release identity yet).
 
 - The slots a run used are its reference's entries. A run that used more
   than one slot with a rubric names one with `{ slot }`; with none named the
@@ -150,7 +152,8 @@ has no rubric.
   rubric, never a refusal: the release keeps serving. The log carries
   `judge_rubric_invalid` with the rubric slot's `tag` and a `reason`:
   `payload_missing` (the bytes are not held), `entry_inconsistent` (the
-  entry is not a rubric slot named for the graded slot), or why the
+  entry is not a rubric slot named for the graded slot; defensive, the
+  lookup never yields one today), or why the
   document is no rubric (`not_json`, invalid UTF-8 included; `shape_invalid`,
   `applies_to_mismatch`, `rubric_id_unknown`, `criteria_count`,
   `criterion_id_invalid`, `criterion_id_repeated`, `criterion_text_invalid`).

@@ -2548,7 +2548,7 @@ export class AirPrompterAgent implements AgentRuntime {
     return bearing[0] ?? null;
   }
 
-  /** The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name (one pinning only some never served the run); null when neither does. */
+  /** The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name (one pinning only some is not the run's release); null when neither does. */
   private releaseServing(entries: readonly RunRefEntry[]): { manifest: Manifest; payloads: ReadonlyMap<string, Uint8Array> } | null {
     const pins = (payload: ManifestPayload) => entries.length > 0 && entries.every((entry) => servablePins(payload).some(({ pin }) => pin.tag === entry.tag && (pin.versionId === entry.versionId || (pin.steps ?? []).some((step) => step.promptVersionId === entry.versionId))));
     if (this.active && pins(this.active.manifest.payload)) return this.active;

@@ -239,10 +239,10 @@
   },
   "airprompter": {
     "sizeBudgetBytes": {
-      ".": 344000,
-      "./core": 368000,
+      ".": 346000,
+      "./core": 370000,
       "./sync": 228000,
-      "./runtime": 273000,
+      "./runtime": 274000,
       "./telemetry": 194000,
       "./testing": 85000,
       "./frameworks/contract": 10000,

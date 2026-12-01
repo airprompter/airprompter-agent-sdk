@@ -24,7 +24,7 @@
  * ```
  */
 
-import { minuteOf, servablePins, type LoadedRelease, type ManifestPayload } from "../../core/index.js";
+import { FORCED_RUN_MARK, minuteOf, servablePins, type LoadedRelease, type ManifestPayload } from "../../core/index.js";
 import type { ReleaseResolver } from "../release/resolver.js";
 import type { Resolved } from "./placement.js";
 import type { RunHost, RunRecorder } from "./ports.js";
@@ -54,9 +54,9 @@ export function forcedResolved(payload: Pick<ManifestPayload, "slots" | "experim
   return found ? { slot: found.pin, arm: found.arm, bucket: null, runMinute: minuteOf(nowMs) } : null;
 }
 
-/** The run host a forced run sees: the release under test, and every write a run makes turned off. */
+/** The run host a forced run sees: the release under test, every write a run makes turned off, and references marked forced. */
 export function forcedHost(base: RunHost, resolver: ReleaseResolver): RunHost {
-  return { ...base, release: () => ({ resolver }), registerLabel: () => {}, stampLease: () => {}, stampDisabled: () => {}, checksFor: () => [] };
+  return { ...base, release: () => ({ resolver }), mintRunRef: (runId, entries) => base.mintRunRef(runId, entries, [FORCED_RUN_MARK]), registerLabel: () => {}, stampLease: () => {}, stampDisabled: () => {}, checksFor: () => [] };
 }
 
 export class ForcedSession extends Session {

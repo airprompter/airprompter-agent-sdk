@@ -221,3 +221,25 @@ test("a forced testing(ap).run reference files nothing: judge, feedback and repo
   assert.deepEqual([...new Set(outcomes)], ["thumbs"], "only the ordinary run's thumbs: no judgeScore, flagged or forced thumbs");
   rmSync(stateDir, { recursive: true, force: true });
 });
+
+test("a forced run's reference is marked: another instance of the agent, with its own registry, refuses it too", async () => {
+  const [dirA, dirB] = [mkdtempSync(join(tmpdir(), "ap-golden-agent-")), mkdtempSync(join(tmpdir(), "ap-golden-agent-"))];
+  const plane = new FakeControlPlane(scope);
+  plane.promote([plane.slot({ tag: "support.reply", text: "Reply for {{team}}", variables: VARIABLES, versionId: "ver_1" })]);
+  const opener = await start(plane, dirA);
+  const forced = await testing(opener).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => opener.currentRun()!.runRef);
+  const ordinary = await opener.run({ subject: "user-1", variables: { team: "Ops" } }, async (session) => (await session.place("support.reply"), session.runRef));
+  await opener.stop();
+  // A second process: same agent and keys, and a registry that never saw the forced run.
+  const other = await start(plane, dirB);
+  assert.equal(other.feedback(forced, { thumbs: "up" }), false, "the mark, not the opener's memory, refuses it");
+  assert.equal(other.reportRun(forced, { outputTokens: 4 }), false);
+  const verdict = async () => '{"verdicts":[{"criterion":1,"verdict":"fail"}]}';
+  assert.equal((await other.judge(forced, "an answer", "helpfulness", verdict)).score, 0, "the judge still returns its result");
+  assert.equal(other.feedback(ordinary, { thumbs: "up" }), true, "the keys are shared: an ordinary reference from the opener files here");
+  await other.stop();
+  const rows = other.drainMemorySink() as unknown as Array<Omit<WindowRow, "type"> & { type: string }>;
+  const outcomes = rows.flatMap((row) => (row.type === "window" && row.outcomes ? Object.keys(row.outcomes) : []));
+  assert.deepEqual([...new Set(outcomes)], ["thumbs"], "only the ordinary reference's thumbs");
+  for (const dir of [dirA, dirB]) rmSync(dir, { recursive: true, force: true });
+});

@@ -120,8 +120,11 @@ golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.inv
   which tools ran.
 - A forced run writes no run row, step row or passthrough count: a golden
   run is not a run. Only `goldenPass` is written, once per case. Nothing
-  files against its reference either: `ap.feedback()` and `ap.reportRun()`
-  refuse it and write nothing.
+  files against its reference either: it carries a `{"forced": true}` body
+  element (spool-format.md, Run reference), so `ap.feedback()` and
+  `ap.reportRun()` on any 4.7.0 instance of the agent refuse it and write
+  nothing. An instance on 4.6.0 or older does not know the mark: keep a
+  forced run's reference away from one.
 - `invoke` as a single model call keeps working: `run` is optional.
 - A forced run's reference maps back to the release under test, so a
   customer-side judge inside it grades against that release (and returns

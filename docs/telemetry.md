@@ -189,7 +189,7 @@ ap.feedback(run_ref, thumbs="up")      # or "down"; {"thumbs": "up"} works too
 `RunRating` (both languages) types it, so `{ thumbs: "sideways" }` or a star
 `{ rating: 4 }` does not compile in TypeScript. At run time both are refused,
 logged by name (`feedback_rejected`: `invalid_value` for the thumb,
-`unknown_signal` for the rating) and write nothing. Any other catalogue signal
+`unknown_signal` for the rating) and write nothing. A forced run's reference (a golden case's or `testing(ap).run`'s) is refused as `runRef: forced_run`. Any other catalogue signal
 can ride in the same call. A comment or other text is refused as
 `unknown_signal`, and its value reaches no spool file and no log line: only the
 thumbs leaves your process.

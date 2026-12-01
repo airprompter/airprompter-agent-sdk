@@ -149,7 +149,7 @@ test("AIR-2227: --outputs takes one answer per repeat (<tag>/<caseId>#<repeat> w
   const perRepeat = await runWith({ "support.triage/billing": '{"category":"billing"}', "support.triage/shipping": "Order 1234 is on its way", "support.triage/shipping#3": "no idea" });
   assert.equal(perRepeat.ran.met, false);
   assert.deepEqual(perRepeat.ran.reports[0]!.results.map((r) => [r.caseId, r.ok, r.failedRepeat ?? null]), [["billing", true, null], ["shipping", false, 3]]);
-  assert.ok(perRepeat.stderr.some((l) => l.includes("one answer for all 3 repeats") && l.includes("billing")), "billing reused its one answer: warned");
+  assert.ok(perRepeat.stderr.some((l) => l.includes("reused one answer for a repeat past the first") && l.includes("billing")), "billing reused its one answer: warned");
   // Every repeat answered on its own: k independent passes, said as such, no warning.
   const own: Record<string, string> = {};
   for (const repeat of [1, 2, 3]) Object.assign(own, { [`support.triage/billing#${repeat}`]: '{"category":"billing"}', [`support.triage/shipping#${repeat}`]: "Order 1234 is on its way" });
@@ -161,6 +161,6 @@ test("AIR-2227: --outputs takes one answer per repeat (<tag>/<caseId>#<repeat> w
   const once = await runWith({ "support.triage/billing": '{"category":"billing"}', "support.triage/shipping": "Order 1234 is on its way" });
   assert.equal(once.ran.met, true);
   assert.equal(once.stdout.some((l) => l.includes("every one of 3 repeats")), false);
-  assert.ok(once.stdout.some((l) => l.includes("2 case(s) had one answer for all 3 repeats: not independent runs")), once.stdout.join("\n"));
+  assert.ok(once.stdout.some((l) => l.includes("2 case(s) reused one answer for a repeat past the first: not independent runs")), once.stdout.join("\n"));
   rmSync(work, { recursive: true, force: true });
 });

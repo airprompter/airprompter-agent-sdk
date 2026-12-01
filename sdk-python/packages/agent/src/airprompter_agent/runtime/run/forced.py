@@ -28,7 +28,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Sequence, TypeVar
 
-from airprompter_agent.core import ReleaseSlot, minute_of, servable_pins
+from airprompter_agent.core import FORCED_RUN_MARK, ReleaseSlot, minute_of, servable_pins
 
 from ..release.resolver import AudienceReleaseSlot, ReleaseResolver
 from .ports import RunHost
@@ -100,7 +100,7 @@ def forced_resolved(payload: Mapping[str, Any], slot: str, version_id: str, now_
 
 
 class ForcedHost:
-    """The run host a forced run sees: the release under test, and every write a run makes turned off."""
+    """The run host a forced run sees: the release under test, every write a run makes turned off, and references marked forced."""
 
     def __init__(self, base: RunHost, resolver: ReleaseResolver):
         self._base = base
@@ -126,8 +126,8 @@ class ForcedHost:
     def checks_for(self, tag: str, arm: str, variant_id: Optional[str] = None) -> Sequence[Mapping[str, Any]]:
         return []
 
-    def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]]) -> str:
-        return self._base.mint_run_ref(run_id, entries)
+    def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]], extra: Sequence[Any] = ()) -> str:
+        return self._base.mint_run_ref(run_id, entries, (dict(FORCED_RUN_MARK),))
 
     def parse_run_ref(self, run_ref: str) -> Any:
         return self._base.parse_run_ref(run_ref)
@@ -193,10 +193,12 @@ def open_forced_run(runs: Any, input: ForcedRunInput, fn: Callable[[], T]) -> T:
         with runs.with_run(session):
             result = fn()
             if inspect.isawaitable(result):
-                close = getattr(result, "close", None)
-                if callable(close):
-                    close()  # a coroutine never started: closing it spares the "never awaited" warning
-                raise TypeError("a forced run's fn returned an awaitable: use testing(ap).arun(...) for async code, or await inside fn")
+                # A coroutine never started: closing it spares the "never awaited" warning. A Task or Future is already
+                # scheduled, outside this run once it ends: cancelling it keeps it from placing the active release.
+                stop = getattr(result, "close", None) or getattr(result, "cancel", None)
+                if callable(stop):
+                    stop()
+                raise TypeError("a forced run's fn returned an awaitable: fn must finish before it returns (in tests use testing(ap).arun(...); in a golden invoke run the coroutine to completion inside fn, e.g. with asyncio.run)")
             return result
     finally:
         session.close()

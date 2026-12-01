@@ -258,3 +258,57 @@ def test_a_golden_invoke_whose_run_body_is_async_fails_its_case_and_never_reache
     assert placed == [], "the async body never ran, so it never placed the active release"
     assert ap.generation == 1 and ap.status().golden["met"] is False, "both cases failed with TypeError: the candidate stays staged"
     ap.stop()
+
+
+def test_a_forced_run_reference_is_marked_so_another_instance_refuses_it_too(state_dir):
+    other_dir = tempfile.mkdtemp(prefix="ap-golden-agent-")
+    try:
+        plane = FakeControlPlane(SCOPE)
+        plane.promote([plane.slot(tag="support.reply", text="Reply for {{team}}", variables=VARIABLES, version_id="ver_1")])
+        opener = start(plane, state_dir, telemetry={"sink": "memory"})
+        forced = testing(opener).run({"support.reply": "ver_1"}, lambda: opener.current_run().run_ref, variables={"team": "Ops"})
+        with opener.run(subject="user-1", variables={"team": "Ops"}) as session:
+            session.place("support.reply")
+            ordinary = session.run_ref
+        opener.stop()
+        # A second process: same agent and keys, and a registry that never saw the forced run.
+        other = start(plane, other_dir, telemetry={"sink": "memory"})
+        assert other.feedback(forced, {"thumbs": "up"}) is False, "the mark, not the opener's memory, refuses it"
+        assert other.report_run(forced, output_tokens=4) is False
+        verdict = lambda prompt: '{"verdicts":[{"criterion":1,"verdict":"fail"}]}'
+        assert other.judge(forced, "an answer", "helpfulness", verdict).score == 0.0, "the judge still returns its result"
+        assert other.feedback(ordinary, {"thumbs": "up"}) is True, "the keys are shared: an ordinary reference from the opener files here"
+        other.stop()
+        rows = other.drain_memory_sink()
+        outcomes = {name for row in rows if row.get("type") == "window" for name in (row.get("outcomes") or {})}
+        assert outcomes == {"thumbs"}, "only the ordinary reference's thumbs"
+    finally:
+        shutil.rmtree(other_dir, ignore_errors=True)
+
+
+def test_a_sync_forced_run_cancels_a_task_its_fn_returns(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1")])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    placed: list[str] = []
+
+    async def async_agent() -> str:
+        with ap.run(subject="user-1") as session:
+            placed.append(session.place("support.reply").kind)
+        return "escaped"
+
+    async def main() -> None:
+        holder: dict = {}
+
+        def fn():
+            holder["task"] = asyncio.ensure_future(async_agent())
+            return holder["task"]
+
+        with pytest.raises(TypeError, match="arun"):
+            testing(ap).run({"support.reply": "ver_1"}, fn, variables={"team": "Ops"})
+        await asyncio.sleep(0)
+        assert holder["task"].cancelled(), "the scheduled task was cancelled, not left to run on the active release"
+
+    asyncio.run(main())
+    assert placed == [], "the task never placed a slot"
+    ap.stop()

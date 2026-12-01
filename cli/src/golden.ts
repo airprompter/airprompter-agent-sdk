@@ -38,7 +38,7 @@ export const GOLDEN_OPTIONS: OptionSpec = {
   concurrency: { type: "string", default: "4", help: "With --golden --run: cases in flight at once" },
 };
 
-/** `--outputs`' cases that answered a repeat past the first with the case's one answer: `<tag>/<caseId>`. */
+/** `--outputs`' cases that answered a repeat past the first with the case's one answer: `<arm> <tag>/<caseId>`. */
 const REUSED = Symbol("reusedAnswers");
 type OutputsInvoke = GoldenInvoke & { [REUSED]?: Set<string> };
 
@@ -51,12 +51,12 @@ export function goldenInvokeOf(input: { run: string | undefined; outputs: string
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw usage(`${input.outputs}: not an object of answers`);
     const reused = new Set<string>();
     const lookup = (tag: string, key: string): unknown => raw[`${tag}/${key}`] ?? (raw[tag] as Record<string, unknown> | undefined)?.[key];
-    const invoke: OutputsInvoke = async ({ tag, caseId, repeat }) => {
+    const invoke: OutputsInvoke = async ({ tag, caseId, repeat, arm }) => {
       // A repeat's own answer wins; else the case's one answer, which for a repeat past the first is not an independent run.
       const own = lookup(tag, `${caseId}#${repeat}`);
       const answer = own ?? lookup(tag, caseId);
       if (typeof answer !== "string") throw new Error("no_output");
-      if (own === undefined && repeat > 1) reused.add(`${tag}/${caseId}`);
+      if (own === undefined && repeat > 1) reused.add(`${arm} ${tag}/${caseId}`);
       return answer;
     };
     invoke[REUSED] = reused;
@@ -93,9 +93,9 @@ export async function runGoldenSets(input: { manifest: Manifest; payloads: Reado
     }
     const set = parseGoldenSet(setBytes, slot.goldenSet!);
     const report = await runGoldenSet({ slot, arm, text: Buffer.from(text).toString("utf8"), set, invoke: input.invoke, concurrency: input.concurrency });
-    const reused = report.results.filter((r) => (input.invoke as OutputsInvoke)[REUSED]?.has(`${slot.tag}/${r.caseId}`)).map((r) => r.caseId);
-    const repeatsSaid = report.repeats > 1 ? (reused.length > 0 ? ` (${reused.length} case(s) had one answer for all ${report.repeats} repeats: not independent runs)` : ` every one of ${report.repeats} repeats`) : "";
-    if (reused.length > 0) input.out.warn(`golden ${slot.tag}: --outputs gave ${reused.join(", ")} one answer for all ${report.repeats} repeats; add "${slot.tag}/<caseId>#<repeat>" answers for independent runs`);
+    const reused = report.results.filter((r) => (input.invoke as OutputsInvoke)[REUSED]?.has(`${arm} ${slot.tag}/${r.caseId}`)).map((r) => r.caseId);
+    const repeatsSaid = report.repeats > 1 ? (reused.length > 0 ? ` (${reused.length} case(s) reused one answer for a repeat past the first: not independent runs)` : ` every one of ${report.repeats} repeats`) : "";
+    if (reused.length > 0) input.out.warn(`golden ${slot.tag}: --outputs reused one answer for a repeat past the first of ${reused.join(", ")} (${report.repeats} repeats); add "${slot.tag}/<caseId>#<repeat>" answers for independent runs`);
     reusedBySet.push(reused);
     input.out.line(`golden ${slot.tag}${arm === "none" ? "" : ` (${arm})`}: ${report.passed}/${report.cases} passed${repeatsSaid}, floor ${report.minPassBps / 100}% → ${report.meetsThreshold ? "met" : "NOT MET"}${report.failed ? ` — failed: ${report.results.filter((r) => !r.ok).map((r) => `${r.caseId}${r.error ? ` (${r.error})` : r.failed.length ? ` [${r.failed.join(", ")}]` : ""}`).join(", ")}` : ""}`);
     reports.push(report);

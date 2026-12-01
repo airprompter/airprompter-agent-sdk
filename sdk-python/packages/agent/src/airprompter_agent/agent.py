@@ -52,7 +52,7 @@ from airprompter_agent.core import SUPPORTED_CAPABILITIES
 from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
-from airprompter_agent.core import RunRefFacts, mint_run_ref, parse_run_ref, run_ref_key_from
+from airprompter_agent.core import RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
 from airprompter_agent.core import Delimiters
 from airprompter_agent.core import RunRating, normalize_feedback
 from airprompter_agent.telemetry import read_daemon_discovery
@@ -532,8 +532,8 @@ class _RunHost:
             return []
         return list((self._agent._slot_on(active.manifest["payload"], tag, arm, variant_id=variant_id) or {}).get("outputChecks") or [])
 
-    def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]]) -> str:
-        return mint_run_ref(RunRefFacts(self._agent._o["agent_id"], self._agent._o["target"], run_id, tuple(entries)), self._agent._run_ref_key)
+    def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]], extra: Sequence[Any] = ()) -> str:
+        return mint_run_ref(RunRefFacts(self._agent._o["agent_id"], self._agent._o["target"], run_id, tuple(entries), tuple(extra)), self._agent._run_ref_key)
 
     def parse_run_ref(self, run_ref: str) -> Optional[RunRefFacts]:
         return parse_run_ref(run_ref, self._agent._run_ref_keys)
@@ -2724,6 +2724,10 @@ class AirPrompterAgent:
         ``testing(ap).run``'s), else None: what a judge grades it against."""
         return self._runs._forced_release_of(run_ref)
 
+    def _is_forced_run(self, run_ref: str) -> bool:
+        """Internal (AIR-2227): a forced run's reference, by its mark (any instance) or this process's registry: nothing files against it."""
+        return self._forced_release_of(run_ref) is not None or is_forced_run_ref(parse_run_ref(run_ref, self._run_ref_keys))
+
     def _resolver_over(self, release: Any) -> ReleaseResolver:
         """A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags."""
         return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"))
@@ -2734,7 +2738,8 @@ class AirPrompterAgent:
         the release as the slot's rubric, ``rubric_for``), or ``"prompt"`` (deprecated, removed at the next major: the
         ``## Success criteria`` section of the prompt the run rendered). ``invoke`` receives the judge prompt and returns
         the reply. Grade one finished run: its ``run_ref`` and its final answer, once. The score lands as ``judgeScore`` on
-        the run's arm window, a failed protection criterion as ``flagged``; the output, the rubric text and the reply
+        the run's arm window, a failed protection criterion as ``flagged`` (a forced or golden run's reference files
+        nothing: the result is still returned); the output, the rubric text and the reply
         never reach the spool. ``"sealed"`` reads the release the run was served from; a run that used several
         rubric-bearing slots names one with ``slot=`` (else ``JudgeError`` ``judge_slot_required``); with no rubric it
         returns a null score without calling ``invoke`` and files nothing (``judge_no_rubric``)."""
@@ -2753,8 +2758,9 @@ class AirPrompterAgent:
             resolved = JUDGE_RUBRICS[rubric]
         reply = invoke(judge_prompt(resolved, output))
         result = parse_judge_reply(reply, resolved)
-        filed = self.feedback(run_ref, judge_signals_of(result), slot=slot)
-        self._log({"event": "judged", "rubric": resolved.name, **({"contentHash": rubric_hash} if rubric_hash else {}), "criteria": len(resolved.criteria), "score": result.score, "flagged": result.flagged, "filed": filed})
+        forced = self._is_forced_run(run_ref)
+        filed = not forced and self.feedback(run_ref, judge_signals_of(result), slot=slot)
+        self._log({"event": "judged", "rubric": resolved.name, **({"contentHash": rubric_hash} if rubric_hash else {}), "criteria": len(resolved.criteria), "score": result.score, "flagged": result.flagged, "filed": filed, **({"notFiled": "forced_run"} if forced else {})})
         return result
 
     def _sealed_rubric_for(self, run_ref: str, only_slot: Optional[str]) -> Optional[tuple[str, SealedRubric]]:
@@ -2821,7 +2827,7 @@ class AirPrompterAgent:
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         if facts is None or not facts.entries:
             return False
-        if self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced (golden or testing) run is not a run: nothing files against it
+        if is_forced_run_ref(facts) or self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced (golden or testing) run is not a run: nothing files against it, on any instance
             self._log({"event": "feedback_rejected", "rejected": {"runRef": "forced_run"}})
             return False
         entries = list(facts.entries) if slot is None else [entry for entry in facts.entries if entry["tag"] == slot]
@@ -2861,7 +2867,7 @@ class AirPrompterAgent:
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         if facts is None or not facts.entries:
             return refuse("run_ref_invalid")
-        if self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced run is never counted
+        if is_forced_run_ref(facts) or self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced run is never counted
             return refuse("forced_run")
         entries = list(facts.entries) if fields.get("slot") is None else [e for e in facts.entries if e["tag"] == fields["slot"]]
         if not entries:

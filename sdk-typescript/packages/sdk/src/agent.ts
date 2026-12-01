@@ -36,7 +36,7 @@ import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/ind
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
 import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
-import { copyAudienceTags, validAudienceKey, validAudienceLabel, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
+import { copyAudienceTags, validAudienceKey, validAudienceLabel, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
@@ -712,7 +712,7 @@ export class AirPrompterAgent implements AgentRuntime {
       stampLease: () => this.guardLease(),
       stampDisabled: (generation, tag) => this.stampRefusal("disabled", generation, tag),
       checksFor: (tag, arm, variantId) => this.declaredChecksFor(tag, arm, variantId),
-      mintRunRef: (runId, entries) => mintRunRef({ agentId: this.options.agentId, target: this.options.target, runId, entries }, this.runRefKey),
+      mintRunRef: (runId, entries, extra) => mintRunRef({ agentId: this.options.agentId, target: this.options.target, runId, entries, ...(extra ? { extra } : {}) }, this.runRefKey),
       parseRunRef: (runRef) => parseRunRef(runRef, this.runRefKeys),
       log: (event) => this.log(event),
       now: () => this.nowMs(),
@@ -2523,6 +2523,11 @@ export class AirPrompterAgent implements AgentRuntime {
     return this.runs.forcedReleaseOf(runRef) ?? null;
   }
 
+  /** AIR-2227: a forced run's reference, by its mark (any instance) or this process's registry: nothing files against it. */
+  private isForcedRun(runRef: string): boolean {
+    return this.forcedReleaseOf(runRef) !== null || isForcedRunRef(parseRunRef(runRef, this.runRefKeys));
+  }
+
   /** A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags. */
   private resolverOver(release: LoadedRelease): ReleaseResolver {
     return new ReleaseResolver({ release, runRefKey: this.runRefKey, agentId: this.options.agentId, target: this.options.target, instanceId: this.ownInstanceId, nowMs: () => this.nowMs(), tags: () => this.audienceTags, ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
@@ -2534,7 +2539,8 @@ export class AirPrompterAgent implements AgentRuntime {
    * release as the slot's rubric, `rubricFor`), or `"prompt"` (deprecated, removed at the next major: the `## Success
    * criteria` section of the prompt the run rendered). `invoke` receives the judge prompt and returns the reply. Grade
    * one finished run: its `runRef` and its final answer, once. The score (share of resolved task criteria that passed)
-   * lands as `judgeScore` on the run's arm window, a failed protection criterion as `flagged`; the output, the rubric
+   * lands as `judgeScore` on the run's arm window, a failed protection criterion as `flagged` (a forced or golden run's
+   * reference files nothing: the result is still returned); the output, the rubric
    * text and the reply never reach the spool. `"sealed"` reads the release the run was served from; a run that used
    * several rubric-bearing slots names one with `options.slot` (else `JudgeError` `judge_slot_required`); with no rubric
    * it returns a null score without calling `invoke` and files nothing (`judge_no_rubric`).
@@ -2555,8 +2561,9 @@ export class AirPrompterAgent implements AgentRuntime {
     } else resolved = typeof rubric !== "string" ? rubric : rubric === "prompt" ? this.promptRubricFor(runRef) : JUDGE_RUBRICS[rubric];
     const reply = await invoke(judgePrompt(resolved, output));
     const result = parseJudgeReply(reply, resolved);
-    const filed = this.feedback(runRef, judgeSignalsOf(result), slot !== undefined ? { slot } : {});
-    this.log({ event: "judged", rubric: resolved.name, ...(rubricHash ? { contentHash: rubricHash } : {}), criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed });
+    const forced = this.isForcedRun(runRef);
+    const filed = !forced && this.feedback(runRef, judgeSignalsOf(result), slot !== undefined ? { slot } : {});
+    this.log({ event: "judged", rubric: resolved.name, ...(rubricHash ? { contentHash: rubricHash } : {}), criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed, ...(forced ? { notFiled: "forced_run" } : {}) });
     return result;
   }
 
@@ -2616,10 +2623,11 @@ export class AirPrompterAgent implements AgentRuntime {
    */
   feedback(runRef: string, signals: RunRating & { rating?: never } & Record<string, unknown>, options: { model?: string; slot?: string } = {}): boolean {
     if (typeof runRef !== "string") return false;
-    const all = parseRunRef(runRef, this.runRefKeys)?.entries;
+    const facts = parseRunRef(runRef, this.runRefKeys);
+    const all = facts?.entries;
     if (!all || all.length === 0) return false;
-    // AIR-2227: a forced (golden or `testing(ap).run`) run is not a run: nothing files against it.
-    if (this.forcedReleaseOf(runRef)) return void this.log({ event: "feedback_rejected", rejected: { runRef: "forced_run" } }), false;
+    // AIR-2227: a forced (golden or `testing(ap).run`) run is not a run: nothing files against it, on any instance.
+    if (isForcedRunRef(facts) || this.forcedReleaseOf(runRef)) return void this.log({ event: "feedback_rejected", rejected: { runRef: "forced_run" } }), false;
     const entries = options.slot === undefined ? all : all.filter((entry) => entry.tag === options.slot);
     if (entries.length === 0) return false;
     if (options.model !== undefined && (typeof options.model !== "string" || options.model.length < 1 || options.model.length > 128 || /[\u0000-\u001f\u007f]/u.test(options.model))) {
@@ -2652,9 +2660,10 @@ export class AirPrompterAgent implements AgentRuntime {
       return false;
     };
     if (typeof runRef !== "string" || report === null || typeof report !== "object") return refuse("invalid_input");
-    const all = parseRunRef(runRef, this.runRefKeys)?.entries;
+    const facts = parseRunRef(runRef, this.runRefKeys);
+    const all = facts?.entries;
     if (!all || all.length === 0) return refuse("run_ref_invalid");
-    if (this.forcedReleaseOf(runRef)) return refuse("forced_run"); // AIR-2227: a forced run is never counted
+    if (isForcedRunRef(facts) || this.forcedReleaseOf(runRef)) return refuse("forced_run"); // AIR-2227: a forced run is never counted
     const entries = report.slot === undefined ? all : all.filter((entry) => entry.tag === report.slot);
     if (entries.length === 0) return refuse("slot_not_in_run");
     // Usage belongs to one model step, and one step ran one slot: it is never split across a reference's entries.

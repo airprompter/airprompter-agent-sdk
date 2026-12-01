@@ -26,6 +26,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Mapping, Optional, Sequence, Union
 
 from .._util import b64url_decode, b64url_encode, parse_json
@@ -42,6 +43,16 @@ _ARTIFACT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 _MAC = re.compile(r"[A-Za-z0-9_-]{22}")
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+#: 4.7.0 (AIR-2227): the body element a forced run's reference carries past the fourth (a golden case's, or
+#: ``testing(ap).run``'s), so every instance of the agent, not only the one that opened the run, refuses to file against it.
+FORCED_RUN_MARK: Mapping[str, Any] = MappingProxyType({"forced": True})
+
+
+def is_forced_run_ref(facts: Optional["RunRefFacts"]) -> bool:
+    """True when a reference's facts carry ``FORCED_RUN_MARK``: a forced run, which nothing files against."""
+    return facts is not None and any(isinstance(element, Mapping) and element.get("forced") is True for element in facts.extra)
 
 
 @dataclass(frozen=True)

@@ -26,6 +26,12 @@ import { fileURLToPath } from "node:url";
 export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const COMPAT_PREFIX = "compat/";
 
+/**
+ * Where a release's tested versions are read, per registry: the TypeScript SDK's lockfile, and for Python the
+ * conformance fixtures' pins, the one line CI installs the Python frameworks from (`pins.mjs py`, ci.yml).
+ */
+export const TESTED_VERSION_SOURCES = { npm: "sdk-typescript/package-lock.json", pypi: "conformance/frameworks/pins.mjs" };
+
 /** `forks/forks.json`, checked enough that a typo fails loudly instead of syncing the wrong repository. */
 export function loadManifest(path = process.env.FORK_SYNC_MANIFEST || join(REPO_ROOT, "forks", "forks.json")) {
   const manifest = JSON.parse(readFileSync(path, "utf8"));
@@ -45,8 +51,8 @@ export function loadManifest(path = process.env.FORK_SYNC_MANIFEST || join(REPO_
     for (const pkg of fork.packages ?? []) {
       if (pkg.registry !== "npm" && pkg.registry !== "pypi") throw new Error(`${path}: ${fork.repo} ${pkg.name} registry must be npm or pypi`);
       if (!pkg.tag?.includes("{version}")) throw new Error(`${path}: ${fork.repo} ${pkg.name} has a tag without {version}`);
-      // Only npm lockfiles have a reader. A Python one would read as "not tested", which is false (forks/README.md).
-      if (pkg.registry === "pypi" && pkg.testedVersionFrom) throw new Error(`${path}: ${fork.repo} ${pkg.name}: no reader for a Python testedVersionFrom yet (forks/README.md › How a Python version gets certified)`);
+      // Each registry has one reader; a source without one would read as "not tested", which is false (forks/README.md).
+      if (pkg.testedVersionFrom !== undefined && pkg.testedVersionFrom !== TESTED_VERSION_SOURCES[pkg.registry]) throw new Error(`${path}: ${fork.repo} ${pkg.name}: testedVersionFrom for ${pkg.registry} must be ${TESTED_VERSION_SOURCES[pkg.registry]} (the one source with a reader; forks/README.md › A tagged copy of each tested version)`);
     }
   }
   return manifest;
@@ -112,6 +118,19 @@ export function npmLockVersion(lockText, name) {
   return lock.packages?.[`node_modules/${name}`]?.version ?? lock.dependencies?.[name]?.version ?? null;
 }
 
+/**
+ * The version of `name` in the install line `conformance/frameworks/pins.mjs py` printed at a release tag
+ * (`anthropic==2.14.0 langchain==1.4.8 …`), or null. PyPI names compare normalized (PEP 503: `-`, `_`, `.` alike).
+ */
+export function pinsVersion(pinsLine, name) {
+  const normal = (value) => value.toLowerCase().replace(/[-_.]+/g, "-");
+  for (const token of pinsLine.split(/\s+/)) {
+    const at = token.indexOf("==");
+    if (at > 0 && normal(token.slice(0, at)) === normal(name)) return token.slice(at + 2) || null;
+  }
+  return null;
+}
+
 /** The release tag that certifies a package of this registry: TypeScript and Python SDKs are tagged separately. */
 export function sdkReleaseTag(registry, sdkVersion) {
   return registry === "npm" ? `sdk-typescript/v${sdkVersion}` : `sdk-python/v${sdkVersion}`;
@@ -120,7 +139,7 @@ export function sdkReleaseTag(registry, sdkVersion) {
 /**
  * The `compat/<sdk version>` tags one SDK release adds, from what it tested:
  * - `readAtTag(tag, path)` returns a file at a release tag of this repository, or null;
- * - `forkTags(repo)` returns Map(tag → commit) for our fork.
+ * - `forkTags(repo)` returns Map(tag → commit) for our fork, or null when its tags could not be read.
  * `registry` (`npm` or `pypi`) limits the plan to one SDK's packages, so the two release runs never race on a tag.
  * One tag per fork when every tested package of it resolves to one commit; `compat/<sdk>/<package>` per package
  * when a monorepo released them from different commits. Each entry says why it is or is not tagged.
@@ -142,13 +161,17 @@ export function planCompatTags(manifest, sdkVersion, { readAtTag, forkTags, regi
         skipped.push({ package: pkg.name, blocking: true, reason: `${pkg.testedVersionFrom} not found at ${releaseTag}` });
         continue;
       }
-      const version = pkg.registry === "npm" ? npmLockVersion(file, pkg.name) : null;
+      const version = pkg.registry === "npm" ? npmLockVersion(file, pkg.name) : pinsVersion(file, pkg.name);
       if (!version) {
         skipped.push({ package: pkg.name, reason: `not installed at ${releaseTag} (${pkg.testedVersionFrom}), so the release did not test it` });
         continue;
       }
       const upstreamTag = pkg.tag.replaceAll("{version}", version);
       ours ??= forkTags(fork.repo);
+      if (ours === null) {
+        skipped.push({ package: pkg.name, version, blocking: true, reason: `${fork.repo}: its tags could not be read (a private mirror needs FORK_SYNC_TOKEN)` });
+        continue;
+      }
       const commit = ours.get(upstreamTag);
       if (!commit) {
         skipped.push({ package: pkg.name, version, missingOnFork: true, blocking: true, reason: `${fork.repo} has no tag ${upstreamTag}: sync the fork first` });
@@ -173,6 +196,21 @@ export function planCompatTags(manifest, sdkVersion, { readAtTag, forkTags, regi
     entries.push({ repo: fork.repo, tags, skipped });
   }
   return entries;
+}
+
+/**
+ * After an `--apply`: every tag the plan wants (`create` or `present`) must now be on the fork at the planned commit.
+ * `forkTags(repo)` is a fresh read. Returns what is not, `[{ repo, tag, commit, found }]` (`found` null when absent).
+ */
+export function missingCompatTags(plan, forkTags) {
+  const missing = [];
+  for (const entry of plan) {
+    const wanted = entry.tags.filter((tag) => tag.state === "create" || tag.state === "present");
+    if (wanted.length === 0) continue;
+    const now = forkTags(entry.repo) ?? new Map();
+    for (const tag of wanted) if (now.get(tag.tag) !== tag.commit) missing.push({ repo: entry.repo, tag: tag.tag, commit: tag.commit, found: now.get(tag.tag) ?? null });
+  }
+  return missing;
 }
 
 /** `git ls-remote --tags <url>`, parsed. The URL may carry a token; it is never printed. */

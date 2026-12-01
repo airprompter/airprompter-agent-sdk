@@ -147,7 +147,7 @@ test("without FORK_SYNC_TOKEN: the scheduled sync is a notice and exit 0; a run 
   assert.match(byHand.stderr, /FORK_SYNC_TOKEN is not set/);
 });
 
-test("without FORK_SYNC_TOKEN: the release's compat-tags step is a notice naming the planned tags and how to create them", () => {
+test("without FORK_SYNC_TOKEN: the release's compat-tags step is a warning naming every tag still owed and how to create them", () => {
   const w = world();
   // A repository of our own with a release tag whose lockfile installed one package, and a fork that holds its tag.
   const repo = join(w.root, "sdk");
@@ -164,7 +164,7 @@ test("without FORK_SYNC_TOKEN: the release's compat-tags step is a notice naming
   const env = { ...process.env, FORK_SYNC_GIT_BASE: join(w.root, "remotes"), FORK_SYNC_MANIFEST: join(w.root, "forks.json"), FORK_SYNC_REPO_ROOT: repo, FORK_SYNC_TOKEN: "", GITHUB_STEP_SUMMARY: "" };
   const skipped = spawnSync("node", [COMPAT, "9.9.9", "--registry", "npm", "--apply", "--skip-without-token"], { encoding: "utf8", env });
   assert.equal(skipped.status, 0, skipped.stderr);
-  assert.match(skipped.stdout, /^::notice title=No compat tags for 9\.9\.9::.*planned: compat\/9\.9\.9 on 1 fork.*compat-tags\.mjs 9\.9\.9 --registry npm --apply/m);
+  assert.match(skipped.stdout, /^::warning title=No compat tags for 9\.9\.9::0 of 1 compat tag\(s\) for 9\.9\.9 \(npm\) created: FORK_SYNC_TOKEN is not set\. Still owed: airprompter\/lib compat\/9\.9\.9\..*compat-tags\.mjs 9\.9\.9 --registry npm --apply/m);
   assert.equal(w.refs(w.ours)["refs/tags/compat/9.9.9"], undefined, "nothing is created");
   const strict = spawnSync("node", [COMPAT, "9.9.9", "--registry", "npm", "--apply"], { encoding: "utf8", env });
   assert.equal(strict.status, 2, "without the flag, a missing token with tags to create is an error");
@@ -174,4 +174,82 @@ test("--only accepts airprompter/<repo> only, so a flag typed into the workflow 
   const result = spawnSync("node", [SYNC, "--only", "--skip-without-token"], { encoding: "utf8", env: { ...process.env, FORK_SYNC_TOKEN: "" } });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /--only must be airprompter\/<repo>/);
+});
+
+// A Python release: its tested versions are the fixture pins at sdk-python/v<version>. The GitHub API is stubbed by a
+// module that creates the ref in the local bare fork (or, with STUB_CREATES=0, answers 201 and creates nothing).
+function pythonRelease() {
+  const w = world();
+  const repo = join(w.root, "sdk");
+  const fixtures = join(repo, "conformance", "frameworks", "fixtures", "openai");
+  mkdirSync(fixtures, { recursive: true });
+  git(w.root, "init", "--quiet", repo);
+  writeFileSync(join(fixtures, "streaming-py.json"), JSON.stringify({ framework: "openai", language: "py", frameworkVersion: "1.0.0" }));
+  writeFileSync(join(fixtures, "streaming-ts.json"), JSON.stringify({ framework: "openai", language: "ts", frameworkVersion: "7.0.0" }));
+  git(repo, "add", ".");
+  git(repo, "commit", "--quiet", "-m", "release");
+  git(repo, "tag", "sdk-python/v9.9.9");
+  writeFileSync(join(w.root, "forks.json"), JSON.stringify({ forks: [{ repo: "airprompter/lib", upstream: "up/lib", kind: "fork", branch: "main", packages: [{ registry: "pypi", name: "openai", tag: "v{version}", testedVersionFrom: "conformance/frameworks/pins.mjs" }] }] }));
+  git(w.clone, "tag", "v1.0.0", w.first);
+  git(w.clone, "tag", "v7.0.0", w.first);
+  git(w.clone, "push", "--quiet", "origin", "v1.0.0", "v7.0.0");
+  git(w.root, "--git-dir", w.ours, "fetch", "--quiet", w.upstream, "refs/tags/v1.0.0:refs/tags/v1.0.0");
+  const stub = join(w.root, "github-refs.mjs");
+  writeFileSync(stub, `import { execFileSync } from "node:child_process";
+globalThis.fetch = async (url, init) => {
+  const { ref, sha } = JSON.parse(init.body);
+  if (process.env.STUB_CREATES !== "0") execFileSync("git", ["--git-dir", process.env.STUB_FORK, "update-ref", ref, sha]);
+  return new Response(JSON.stringify({ ref }), { status: 201, headers: { "content-type": "application/json" } });
+};
+`);
+  const run = (args, extra = {}) => {
+    const result = spawnSync("node", ["--import", stub, COMPAT, "9.9.9", "--registry", "pypi", ...args], { encoding: "utf8", env: { ...process.env, FORK_SYNC_GIT_BASE: join(w.root, "remotes"), FORK_SYNC_MANIFEST: join(w.root, "forks.json"), FORK_SYNC_REPO_ROOT: repo, FORK_SYNC_TOKEN: "test-token", GITHUB_STEP_SUMMARY: "", STUB_FORK: w.ours, ...extra } });
+    return { ...result, json: JSON.parse(result.stdout.trim().split("\n").filter((line) => line.startsWith("{")).pop()) };
+  };
+  return { ...w, repo, run };
+}
+
+test("a Python release tags its fork at the pinned version, and a re-run finds it present and passes", () => {
+  const w = pythonRelease();
+  const plan = w.run([]);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.deepEqual(plan.json.plan[0].tags.map((t) => [t.tag, t.state, t.covers[0].upstreamTag]), [["compat/9.9.9", "create", "v1.0.0"]], "the py pin (1.0.0), not the ts one (7.0.0)");
+  const applied = w.run(["--apply"]);
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.deepEqual(applied.json.created, ["airprompter/lib compat/9.9.9"]);
+  assert.equal(w.refs(w.ours)["refs/tags/compat/9.9.9"], w.first);
+  const again = w.run(["--apply"]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(again.json.created, []);
+  assert.equal(again.json.plan[0].tags[0].state, "present");
+});
+
+test("--apply fails when a tag it should have created is not on the fork afterwards", () => {
+  const w = pythonRelease();
+  const result = w.run(["--apply"], { STUB_CREATES: "0" });
+  assert.equal(result.status, 1, "a 201 that created nothing must not pass");
+  assert.deepEqual(result.json.missing.map((m) => [m.tag, m.found]), [["compat/9.9.9", null]]);
+  assert.match(result.stdout, /^::error title=compat tags for 9\.9\.9::airprompter\/lib compat\/9\.9\.9 is missing after the run/m);
+});
+
+test("--apply fails when the tested version has not reached the fork, and when the release certified nothing", () => {
+  const w = pythonRelease();
+  git(w.root, "--git-dir", w.ours, "tag", "-d", "v1.0.0");
+  const unsynced = w.run(["--apply"]);
+  assert.equal(unsynced.status, 1);
+  assert.match(unsynced.stderr, /has no tag v1\.0\.0: sync the fork first/);
+  // The same release with no Python fixture left: a reader that finds nothing must not pass as "nothing to do".
+  git(w.repo, "rm", "--quiet", "conformance/frameworks/fixtures/openai/streaming-py.json");
+  git(w.repo, "commit", "--quiet", "-m", "no python fixtures");
+  git(w.repo, "tag", "-f", "sdk-python/v9.9.9");
+  const empty = w.run(["--apply"]);
+  assert.equal(empty.status, 1);
+  assert.match(empty.stdout, /certifies 1 package\(s\) but none resolved to a tag/);
+  // And with the fixtures folder gone altogether, it says the source was not found at the tag.
+  git(w.repo, "rm", "--quiet", "-r", "conformance");
+  git(w.repo, "commit", "--quiet", "-m", "no fixtures");
+  git(w.repo, "tag", "-f", "sdk-python/v9.9.9");
+  const gone = w.run(["--apply"]);
+  assert.equal(gone.status, 1);
+  assert.match(gone.stderr, /conformance\/frameworks\/pins\.mjs not found at sdk-python\/v9\.9\.9/);
 });

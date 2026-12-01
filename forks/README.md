@@ -35,7 +35,8 @@ Try it without a token: `node scripts/forks/sync.mjs --dry-run` plans the public
 
 **Owner setup, once.** Until this is done, nothing is synced or tagged, and nothing goes red:
 - the daily run posts a notice, "Fork sync is waiting on FORK_SYNC_TOKEN", and stays green;
-- an SDK release's `compat-tags` job posts a notice with the command to create its tags later.
+- an SDK release's `compat-tags` job stays green but posts a **warning**: "0 of N compat tag(s) … created", every
+  tag still owed, every tested package it could not plan, and the command to create them later.
 
 A sync started by hand fails and says why.
 
@@ -84,6 +85,11 @@ Open the run summary, or the `fork-sync-report` artifact, which lists both commi
 - **compat-tags: "has no tag … sync the fork first".** The release tested a version newer than the last sync. Run
   the sync for that repository, then re-run the release's `compat-tags` job. Tags it already created show as
   `present`.
+- **compat-tags: "… is missing after the run".** GitHub accepted the request but the fork does not hold the tag on
+  the tested commit. Check the token's Contents access on that fork and any tag rule there, then re-run the job.
+- **compat-tags: "… certifies N package(s) but none resolved to a tag".** The tested-version source at the release
+  tag listed none of the certified packages: the lockfile or the fixture pins changed shape. Fix the reader in
+  `scripts/forks/lib.mjs` before re-running.
 
 ## A tagged copy of each tested version
 
@@ -91,13 +97,16 @@ When an SDK release publishes, the `compat-tags` job in [`release.yml`](../.gith
 [`scripts/forks/compat-tags.mjs`](../scripts/forks/compat-tags.mjs) `--apply`. It tags each fork at the version
 that release tested, as `compat/<sdk version>`:
 
-- **The tested version** is read from the release tag itself: `testedVersionFrom` in `forks.json`, today
-  `sdk-typescript/package-lock.json` at `sdk-typescript/v<version>`.
-  - A package that the release did not install gets no tag.
-  - A package with no pinned tested version gets no tag either. That is every Python one today, because Python CI
-    reads no pinned framework version. CI's `frameworks` lane installs the conformance fixtures' pins
-    (`conformance/frameworks/pins.mjs py`), which `forks.json` does not read yet; the weekly `wrap-latest` run installs
-    each framework's newest release.
+- **The tested version** is read from the release tag itself, from the source `testedVersionFrom` names in
+  `forks.json` (one per registry; the manifest refuses any other):
+  - **TypeScript:** `sdk-typescript/package-lock.json` at `sdk-typescript/v<version>`.
+  - **Python:** `conformance/frameworks/pins.mjs`, that is, the install line `pins.mjs py` prints from the
+    conformance fixtures at `sdk-python/v<version>`. CI installs exactly that line before the Python framework
+    conformance and the live wrapper tests (`ci.yml`), so it is the version those tests ran against. The fixtures
+    are the tag's; the pin rule is the checkout's. Pydantic AI is certified as `pydantic-ai-slim`, the distribution
+    CI installs, which upstream releases at the same `v<version>` tag as `pydantic-ai`.
+  - A package that the release did not install, or did not pin, gets no tag. The weekly `wrap-latest` run installs
+    each framework's newest release and certifies nothing.
 - **The commit** is the one that the upstream's own tag for that version names on our fork, such as
   `langchain@1.6.1` or `v7.50.0`. If a monorepo released its tested packages from different commits, each package
   gets `compat/<sdk version>/<package>` instead. That is the one departure from the ticket's single name. Git
@@ -105,11 +114,20 @@ that release tested, as `compat/<sdk version>`:
 - **Tags are lightweight and never move.** If a compat tag already exists on another commit, the run fails and
   creates nothing. It also fails when a tested version's upstream tag has not reached our fork yet, rather than
   skipping it quietly.
+- **The run checks its own work.** After creating tags it reads every fork back and fails unless each tag the release
+  certifies is there on the tested commit. It also fails when a release certifies packages but none resolves to a
+  tag, so a reader that finds nothing never passes as "nothing to do".
+- **Re-runs are safe.** A tag already on the tested commit shows as `present`. One that another run created in the
+  meantime is accepted after the read-back. Re-run the release's `compat-tags` job after fixing a cause; it creates
+  only what is still owed.
+- **Without `FORK_SYNC_TOKEN`** the release job stays green with a warning listing every tag owed (see Owner setup).
+  A conflict still fails: a token would not fix it.
 
 To see the plan for a release, with no token needed:
 
 ```bash
-node scripts/forks/compat-tags.mjs 1.0.0-rc.4
+node scripts/forks/compat-tags.mjs 1.0.0-rc.7 --registry npm
+node scripts/forks/compat-tags.mjs 1.0.0-rc.7 --registry pypi
 ```
 
 ### Tags for 1.0.0-rc.4 (planned 2026-11-27, not pushed)
@@ -132,23 +150,33 @@ The other ten repositories get no `compat/1.0.0-rc.4` tag:
 
 - **`vercel-ai`, `openai-agents-js` and `mastra`:** the release did not install `ai`, `@openai/agents` or
   `@mastra/core`.
-- **The seven Python repositories:** no tested version is pinned for them.
+- **The seven Python repositories:** rc.4's fixtures pinned no Python version, so no release certified them.
 
-When a Python package gets `testedVersionFrom`, check its `tag` pattern against prerelease versions too. PyPI
-writes `0.24.0a7`, but upstreams tag `v0.24.0-alpha.7`, and litellm tags `v1.112.0-rc.1`, `-stable` and
-`-nightly`. The pattern may need a version form of its own.
+### Tags for 1.0.0-rc.7 (planned 2026-12-01, not pushed)
 
-### How a Python version gets certified
+Neither rc.7 release run created a tag: `FORK_SYNC_TOKEN` was not set, and the Python run had no reader yet. With the
+token, re-running each run's `compat-tags` job would now plan (`node scripts/forks/compat-tags.mjs 1.0.0-rc.7
+--registry <npm|pypi>`):
 
-This needs a follow-up ticket, and these steps happen in order:
+| Fork | Tag | Tested | Commit |
+|---|---|---|---|
+| `airprompter/langchain` | `compat/1.0.0-rc.7/langchain` | `langchain` 1.4.8 | `5dcec1858191a6b54cd843dd8e54d856e2e007cc` |
+| `airprompter/langchain` | `compat/1.0.0-rc.7/langchain-core` | `langchain-core` 1.7.4 (released from another commit) | `e936943647fe9bd9c4c24122ee3e1812ead82130` |
+| `airprompter/langgraph` | `compat/1.0.0-rc.7` | `langgraph` 1.2.19 | `5bd231cbfd913e05ebc662f519eb9a655bc766df` |
+| `airprompter/openai-agents-python` | `compat/1.0.0-rc.7` | `openai-agents` 0.24.0 | `17d994bd3045dae71acda676a4ef4762ed8ecd94` |
+| `airprompter/pydantic-ai` | `compat/1.0.0-rc.7` | `pydantic-ai-slim` 2.65.0 | `a56a6d6f138d1e3a9c45a9697ea513bef47a6cea` |
 
-1. Commit the pinned integration versions, for example `sdk-python/tested-integrations.txt` with `openai==…`.
-2. Have Python CI install those versions and run the wrapper and adapter tests against them.
-3. Add a reader for that file in `scripts/forks/lib.mjs`.
-4. Set `testedVersionFrom` on the Python packages.
+The other eleven tested packages are blocked until their forks are synced ("sync the fork first"):
 
-Until the reader exists, `forks.json` refuses a Python `testedVersionFrom`, because a missing reader would wrongly
-read as "not tested".
+- **TypeScript (all eight):** `langchain` 1.6.8 and `@langchain/core` 1.5.1, `@langchain/langgraph` 1.7.5,
+  `openai` 7.65.0, `@anthropic-ai/sdk` 1.14.0, `ai` 7.0.183, `@openai/agents` 0.22.0 and `@mastra/core` 1.86.0.
+- **Python:** `openai` 3.60.0, `anthropic` 2.14.0 and `litellm` 1.111.0.
+
+So the order is: add the token, run the sync, then re-run both rc.7 `compat-tags` jobs.
+
+A Python pin that is a prerelease needs care: PyPI writes `0.24.0a7`, but upstreams tag `v0.24.0-alpha.7`, and
+litellm tags `v1.112.0-rc.1`, `-stable` and `-nightly`. Such a pin finds no tag on the fork, so the run fails with
+"sync the fork first" rather than tagging the wrong commit; the `tag` pattern then needs a version form of its own.
 
 ## Adding a framework
 
@@ -156,10 +184,12 @@ When a new framework joins the epic, take these steps in one PR:
 
 1. Fork it into `airprompter`, or mirror it privately if its licence forbids redistribution. Turn off Actions,
    issues, the wiki and projects, and point the description at upstream.
-2. Add the repository to `forks.json`, with `packages`, the upstream's tag pattern and `testedVersionFrom`.
+2. Add the repository to `forks.json`, with `packages`, the upstream's tag pattern and `testedVersionFrom`
+   (`sdk-typescript/package-lock.json` or `conformance/frameworks/pins.mjs`). A Python package is certified only
+   once a `-py` fixture pins it.
 3. Add the repository to `FORK_SYNC_TOKEN`'s repository list.
 4. Add the name to the manifest test in `scripts/forks/lib.test.mjs`.
 5. Run `node scripts/forks/sync.mjs --dry-run --only airprompter/<new>`, and put any floating tags it reports as
    moved under `ignoreTags` in the same PR.
 
-A Python package gets no `testedVersionFrom` yet (see above).
+The manifest test checks that every package names its registry's tested-version source.

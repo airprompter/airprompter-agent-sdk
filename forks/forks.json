@@ -1,5 +1,5 @@
 {
-  "$comment": "The agent SDK forks and mirrors in the airprompter org (AIR-2314). scripts/forks/sync.mjs keeps them tracked; scripts/forks/compat-tags.mjs tags the version each SDK release tested. `tag` is the upstream's own tag for one package version, `{version}` filled in. `testedVersionFrom` names the file that pins the tested version at an SDK release tag; a package without one is not certified by any release yet. Never make a mirror public.",
+  "$comment": "The agent SDK forks and mirrors in the airprompter org (AIR-2314). scripts/forks/sync.mjs keeps them tracked; scripts/forks/compat-tags.mjs tags the version each SDK release tested. `tag` is the upstream's own tag for one package version, `{version}` filled in. `testedVersionFrom` names where an SDK release tag pins the tested version: sdk-typescript/package-lock.json for npm, conformance/frameworks/pins.mjs (its `py` install line, what Python CI installs) for PyPI; a package without one is not certified by any release yet. Never make a mirror public.",
   "forks": [
     {
       "repo": "airprompter/langchainjs",
@@ -52,8 +52,8 @@
       "kind": "fork",
       "branch": "master",
       "packages": [
-        { "registry": "pypi", "name": "langchain", "tag": "langchain=={version}" },
-        { "registry": "pypi", "name": "langchain-core", "tag": "langchain-core=={version}" }
+        { "registry": "pypi", "name": "langchain", "tag": "langchain=={version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" },
+        { "registry": "pypi", "name": "langchain-core", "tag": "langchain-core=={version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" }
       ]
     },
     {
@@ -61,14 +61,14 @@
       "upstream": "langchain-ai/langgraph",
       "kind": "fork",
       "branch": "main",
-      "packages": [{ "registry": "pypi", "name": "langgraph", "tag": "{version}" }]
+      "packages": [{ "registry": "pypi", "name": "langgraph", "tag": "{version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" }]
     },
     {
       "repo": "airprompter/openai-agents-python",
       "upstream": "openai/openai-agents-python",
       "kind": "fork",
       "branch": "main",
-      "packages": [{ "registry": "pypi", "name": "openai-agents", "tag": "v{version}" }]
+      "packages": [{ "registry": "pypi", "name": "openai-agents", "tag": "v{version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" }]
     },
     {
       "repo": "airprompter/pydantic-ai",
@@ -77,21 +77,22 @@
       "branch": "main",
       "ignoreTags": ["clai2-bleeding"],
       "$ignoreTags": "clai2-bleeding is upstream's floating pre-release pointer, moved on every build (first seen moved 2026-11-27). Ours stays at the 2026-11-05 copy and is not compared.",
-      "packages": [{ "registry": "pypi", "name": "pydantic-ai", "tag": "v{version}" }]
+      "$packages": "CI installs pydantic-ai-slim (conformance/frameworks/run.mjs FRAMEWORK_PACKAGES), released from this repository at the same v{version} tag as pydantic-ai.",
+      "packages": [{ "registry": "pypi", "name": "pydantic-ai-slim", "tag": "v{version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" }]
     },
     {
       "repo": "airprompter/openai-python",
       "upstream": "openai/openai-python",
       "kind": "fork",
       "branch": "main",
-      "packages": [{ "registry": "pypi", "name": "openai", "tag": "v{version}" }]
+      "packages": [{ "registry": "pypi", "name": "openai", "tag": "v{version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" }]
     },
     {
       "repo": "airprompter/anthropic-sdk-python",
       "upstream": "anthropics/anthropic-sdk-python",
       "kind": "fork",
       "branch": "main",
-      "packages": [{ "registry": "pypi", "name": "anthropic", "tag": "v{version}" }]
+      "packages": [{ "registry": "pypi", "name": "anthropic", "tag": "v{version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" }]
     },
     {
       "repo": "airprompter/mastra",
@@ -105,7 +106,7 @@
       "upstream": "BerriAI/litellm",
       "kind": "private-mirror",
       "branch": "main",
-      "packages": [{ "registry": "pypi", "name": "litellm", "tag": "v{version}" }]
+      "packages": [{ "registry": "pypi", "name": "litellm", "tag": "v{version}", "testedVersionFrom": "conformance/frameworks/pins.mjs" }]
     }
   ]
 }

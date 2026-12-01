@@ -18,6 +18,7 @@ const { canonicalJson, releaseDigest, sha256Prefixed } = await import(join(here,
 const { jwkThumbprint, publicJwkOf, signBytes } = await import(join(here, "..", "..", "conformance", "trust.mjs"));
 
 const PROTOCOL = readFileSync(join(here, "..", "VERSION"), "utf8").trim();
+const LATER_MINOR = PROTOCOL.replace(/^(\d+)\.(\d+)\.\d+$/, (_, major, minor) => `${major}.${Number(minor) + 1}.0`); // a later minor than this tag: a reader must take it
 const KEYS = {
   root: { kty: "EC", crv: "P-256", x: "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4", y: "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU", d: "hUxny0ocprVEGy2YVbwSFp3-SDNGSaZ2CEtyPISSNx8" },
   root2: { kty: "EC", crv: "P-256", x: "hOULaRqrgyc2St_4ql3hM3izY_z_LQttTS86ttFtrog", y: "DMcYKS3vcb6f87MfX9LMswbwb1GHmP4nGdRAn2l_9II", d: "hdViynm0uZGus5CvdSmMOZhmasQlv79Hh8zCLiTafbM" },
@@ -257,7 +258,7 @@ const manifestCases = [
   { name: "an arm-scoped disable without its experiment on an experiments[] manifest is refused (S16, M15)", ...base, root: rootV1, manifest: manifest(payload({ experiments: [experimentFor("support.triage", "exp_a")], directives: [{ kind: "disable", scope: "arm", arm: "candidate", issuedAt: "2026-09-12T11:30:00Z" }] })), expected: { ok: false, reason: "experiment_conflict" } },
   { name: "experiment on a countersign target: both arms must be countersigned (D58)", ...base, root: rootV1, countersignRoot: customerRoot, manifest: manifest(payload({ requireCountersign: true, experiments: [{ experimentId: "exp_1", tag: "support.triage", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 9000, releaseDigest: digest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage] }] }] }), ["targets"], [countersign(digest)]), expected: { ok: false, reason: "countersign_missing" } },
   // One wire: any 4.x loads with no capability to ask for; other majors, and a capability this reader lacks, are refused.
-  { name: "a 4.7.0 manifest with no requiredCapabilities loads", ...base, root: rootV1, manifest: manifest(payload({ protocol: "4.7.0" })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: `a ${LATER_MINOR} manifest with no requiredCapabilities loads`, ...base, root: rootV1, manifest: manifest(payload({ protocol: LATER_MINOR })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a major-3 manifest is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "3.1.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
   { name: "a major-2 manifest is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "2.0.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
   { name: "a major-0 manifest is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "0.9.0" })), expected: { ok: false, reason: "protocol_unsupported" } },

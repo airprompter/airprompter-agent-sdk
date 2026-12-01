@@ -9,6 +9,7 @@ import { canonicalJson, releaseDigest, sha256Prefixed } from "../../conformance/
 import { jwkThumbprint, publicJwkOf, signBytes } from "../../conformance/trust.mjs";
 
 const PROTOCOL = readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim();
+const LATER_MINOR = PROTOCOL.replace(/^(\d+)\.(\d+)\.\d+$/, (_, major, minor) => `${major}.${Number(minor) + 1}.0`); // a later minor than this tag: a reader must take it
 // This published test key is deliberately public test material, reused from
 // the trust-vector generator so refusal cases can carry a valid signature.
 const signer = { kty: "EC", crv: "P-256", x: "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo", y: "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho", d: "suiXAnwPf-Gk1JvX1m2PHRVKuL0iSXfIakwiFef6b5g" };
@@ -160,7 +161,7 @@ const withSelector = (audienceSelector) => ({ experiments: [experiment({ audienc
 
 const manifests = [
   manifestCase("signed protocol 4 audience accepted", payload(), accepted, true),
-  manifestCase("a later minor is accepted", payload({ protocol: "4.7.0" }), accepted, true),
+  manifestCase("a later minor is accepted", payload({ protocol: LATER_MINOR }), accepted, true),
   manifestCase("a manifest with no observations accepted", payload({ experiments: undefined, observations: undefined }), accepted, true),
   manifestCase("an experiment with no audience accepted", payload({ experiments: [defined({ ...experiment(), audience: undefined })], observations: undefined }), accepted, true),
   manifestCase("unknown capability refused", payload({ requiredCapabilities: ["future_feature"] }), refused, true),

@@ -1,11 +1,13 @@
 # Protocol changelog
 
+## Unreleased
+
 ## 4.6.0 · disables.json in the customer's datastore, and a run row says how many of its runs left a sealed setting off (AIR-2632, AIR-2576)
 
-Released 2026-12-01. Minor, additive: a new datastore record kind, a new window-row measure, and schema and vector hygiene. The datastore stays on format 1, window rows stay v5, and no capability is added. `VERSION` and `openapi.yaml`'s `info.version` are 4.6.0. The protocol hygiene first proposed as a 4.5.1 patch (AIR-2607) was never tagged and ships here (below).
+Released 2026-12-01. Minor, additive: a new datastore record kind, a new window-row measure, and schema and vector hygiene. The datastore stays on format 1, window rows stay v5, and no capability is added. `VERSION` and `openapi.yaml`'s `info.version` are 4.6.0. The protocol hygiene first proposed as a 4.5.1 patch (AIR-2607) was never tagged and ships here (below). store.json gains format 3 (a local file, not wire): a reader of formats 1 and 2 refuses a store holding the record, so readers ship with the writer in SDK 1.0.0-rc.7 (`store-format.md` › Format 3).
 
 - `datastore-format.md`, `schemas/datastore-record.schema.json`: **`disables.json`** `{ format: 1, kind: "disables", generation, manifest, recordedAt, reason? }`, the signed manifest of the newest generation whose envelope the puller verified and could not carry, written only when it has a `disable`. Only the puller writes it, forward only (`ifAbsent` / `ifVersion`; the same or a higher generation, or a newer format, stops the writer); it is never deleted to lift. Every reader re-verifies the manifest against its own pinned root and scope, applies its disables only, and ignores it once it has staged a release at or above `generation`.
-- A reader before 4.6.0 never reads the key, so nothing it serves changes. Postgres, Redis and S3 carry it through their `KvStore`; a DynamoDB adapter is a separate ticket.
+- A reader before 4.6.0 never reads the key, so nothing it serves changes, and a host on an older SDK does not get a shared disable: upgrade every host that hydrates from the datastore. Postgres, Redis and S3 carry it through their `KvStore`; a DynamoDB adapter is a separate ticket.
 - `vectors/datastore.json`: every key case gains `disables`; two new records (with and without `reason`) and six new refusals (one a newer format, `datastore_record_newer`). `recordedAt` is RFC 3339 with a time and an offset. `conformance/datastore.mjs` and both SDKs encode and decode them.
 
 Also in 4.6.0, a run row says how many of its runs left a sealed setting off (AIR-2576):

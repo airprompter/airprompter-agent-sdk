@@ -2541,7 +2541,7 @@ class AirPrompterAgent:
             self._log({"event": "observation_dropped", "reason": str(error)})
 
     def _record_observation(self, tool_calls: Optional[Mapping[str, int]], settings_left_off: bool = False) -> Callable[[Observation], None]:
-        """What ``observe`` hands the writer: the observation, with the tool counts the caller gave and (proposed protocol
+        """What ``observe`` hands the writer: the observation, with the tool counts the caller gave and (protocol
         4.6.0) whether the call went out without a sealed setting. Inside a run that pinned this slot, the call folds into
         the run's counters instead: one request counts once."""
 

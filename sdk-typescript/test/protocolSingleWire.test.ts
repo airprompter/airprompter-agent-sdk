@@ -28,6 +28,8 @@ import { FakeControlPlane } from "./helpers/controlPlane.js";
 const scope = { organizationId: "org_1", agentId: "agt_wire", target: "prod" };
 const protocolPath = (path: string) => new URL(`../../protocol/${path}`, import.meta.url);
 const OLDER_FIELD = ["onLease", "Expiry"].join("");
+/** A later minor than this tag, which a reader must take (derived, so it stays later after the next tag). */
+const LATER_MINOR = PROTOCOL_VERSION.replace(/^(\d+)\.(\d+)\.\d+$/, (_, major: string, minor: string) => `${major}.${Number(minor) + 1}.0`);
 
 function promoted(patch: Partial<ManifestPayload> & Record<string, unknown>): { plane: FakeControlPlane; manifest: Manifest } {
   const plane = new FakeControlPlane(scope);
@@ -47,7 +49,7 @@ test("other majors get the unsupported-major refusal", () => {
 });
 
 test("any 4.x loads: a reader checks the major and the capabilities, never the minor", () => {
-  assert.equal(verdict(promoted({ protocol: "4.7.0" })).ok, true);
+  assert.equal(verdict(promoted({ protocol: LATER_MINOR })).ok, true);
   assert.equal(verdict(promoted({ protocol: "4.0.0" })).ok, true);
 });
 
@@ -97,7 +99,7 @@ test("the older shapes fail the manifest schema, and a heartbeat with capabiliti
   const { observations: _observations, ...noObservations } = good.payload;
   const withoutAudience = { ...noObservations, experiments: noObservations.experiments.map(({ audience: _audience, ...experiment }: Record<string, unknown>) => experiment) };
   assert.equal(manifest({ ...good, payload: withoutAudience }), true, "observations are optional");
-  assert.equal(manifest({ ...good, payload: { ...good.payload, protocol: "4.7.0" } }), true, "any 4.x");
+  assert.equal(manifest({ ...good, payload: { ...good.payload, protocol: LATER_MINOR } }), true, "any 4.x");
   const heartbeat = schema("heartbeat#/$defs/request");
   const request = example("heartbeat.request.json");
   assert.deepEqual(request.capabilities, []);

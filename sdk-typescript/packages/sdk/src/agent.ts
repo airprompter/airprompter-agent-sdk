@@ -2351,9 +2351,9 @@ export class AirPrompterAgent implements AgentRuntime {
     return { ...workflow, renderStepAsync };
   }
 
-  /** AIR-2227: a rendered prompt or step a forced run handed out (its reference carries the mark). */
-  private isForcedTarget(target: { runRef?: unknown }): boolean {
-    return typeof target.runRef === "string" && isForcedRunRef(parseRunRef(target.runRef, this.runRefKeys));
+  /** AIR-2227: a rendered prompt or step a forced run handed out (its reference carries the mark), or an attribution from one (`forced`). */
+  private isForcedTarget(target: { runRef?: unknown; forced?: unknown }): boolean {
+    return target.forced === true || (typeof target.runRef === "string" && isForcedRunRef(parseRunRef(target.runRef, this.runRefKeys)));
   }
 
   /** AIR-2227: a workflow step's reference re-minted under a forced run's id, with the forced mark (the run's own when it cannot be). */
@@ -2421,7 +2421,7 @@ export class AirPrompterAgent implements AgentRuntime {
         : undefined;
     // Inside a run that pinned this slot, the call folds into the run's counters: one request counts once.
     // AIR-2227: a forced run's render observed outside the run (after it ended, or off its scope) is never counted.
-    const forced = rendered.forced === true || this.isForcedTarget(rendered);
+    const forced = this.isForcedTarget(rendered);
     return observeCall(rendered, call, (observation) => void (this.runs.take(observation) || (forced ? this.log({ event: "observation_dropped", reason: "forced_run" }) : this.spool.observe(observation, this.nowMs()))), { ...options, ...(evaluate ? { evaluate } : {}), now: () => this.nowMs(), log: (event) => this.log(event) });
   }
 
@@ -2429,7 +2429,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * T29: run the slot's declared output checks on an output you already have (an app that calls the model without
    * `observe()`, or one that wants the per-check results), and count them on the window. Never throws.
    */
-  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { runRef?: string }, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
+  checks(rendered: Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "audienceIds" | "runMinute" | "variantId"> & { runRef?: string; forced?: true }, output: unknown, options: { outputTokens?: number | null; record?: boolean } = {}): CheckOutcome {
     const declared = this.declaredChecksFor(rendered.tag, rendered.arm, rendered.variantId);
     const text = typeof output === "string" ? output : outputTextOf(output);
     if (declared.length === 0 || text === null) return { passed: 0, failed: 0, results: [] };
@@ -2467,7 +2467,7 @@ export class AirPrompterAgent implements AgentRuntime {
   // ------------------------------------------------------------------ the direct path's scope
 
   /** Run `fn` with every instrumented call inside it (across awaits) attributed to `rendered`: the caller placed the text. */
-  attribute<T>(rendered: (Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "inference" | "audienceIds" | "runMinute"> & { runRef?: string }) | (Pick<Rendered, "artifactId" | "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string }), fn: () => T): T {
+  attribute<T>(rendered: (Pick<Rendered, "tag" | "artifactId" | "versionId" | "arm" | "model" | "inference" | "audienceIds" | "runMinute"> & { runRef?: string; forced?: true }) | (Pick<Rendered, "artifactId" | "versionId" | "model" | "inference"> & { stepId: string; arm?: string; runRef?: string; forced?: true }), fn: () => T): T {
     // A workflow step attributes under the slot tag with its step id in `step`; its arm is the one its run reference
     // carries (the workflow's), unless the caller names one.
     const entry = "runRef" in rendered && rendered.runRef ? parseRunRef(rendered.runRef, this.runRefKeys)?.entries[0] : undefined;

@@ -363,6 +363,9 @@ test("a forced run's render observed after the run ended is never counted: no ru
   await ap.syncNow();
   const keys = (ap as unknown as { runRefKeys: Uint8Array[] }).runRefKeys;
   const response = async () => ({ choices: [{ message: { content: "refund guaranteed" }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 6 } });
+  const { instrument } = await import("../packages/sdk/src/frameworks/openai.js");
+  const client = { chat: { completions: { create: async (_params: Record<string, unknown>) => ({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "refund guaranteed" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } } };
+  const openai = instrument(client as never, ap) as unknown as typeof client;
   for (const version of ["ver_2", "ver_1"]) {
     const [rendered, workflow] = await testing(ap).run({ force: { "support.reply": version }, variables: { team: "Ops" } }, async () => {
       return [ap.prompt("support.reply").render({ team: "Ops" }), ap.workflow("docs.flow")] as const;
@@ -371,15 +374,23 @@ test("a forced run's render observed after the run ended is never counted: no ru
     await ap.observe(rendered, response); // after the forced run ended
     assert.equal(ap.checks(rendered, "refund guaranteed").failed, 1, "the checks still run for the caller");
     await assert.rejects(workflow.renderStepAsync(workflow.steps[0]!.stepId, {}), "a missing variable after the run ended");
-    // An instrumented client's call, attributed to the forced render after the run: the wrapper observes the attribution.
+    // A real instrumented client's call, attributed to the forced render after the run; checks and a nested attribute from the attribution.
     await ap.attribute(rendered, async () => {
       const attribution = ap.currentAttribution()!;
       assert.equal(attribution.forced, true);
+      await openai.chat.completions.create({ model: "claude-sonnet-5", messages: [] });
       await ap.observe(attribution, response);
+      assert.equal(ap.checks(attribution, "refund guaranteed").failed, 1);
+      await ap.attribute(attribution, () => openai.chat.completions.create({ model: "claude-sonnet-5", messages: [] }));
     });
+    await ap.attribute(workflow.steps[0]!, () => openai.chat.completions.create({ model: "claude-sonnet-5", messages: [] }));
   }
+  // Control: a production render on the same agent still writes its run row, once.
+  const production = ap.prompt("support.reply").render({ team: "Ops" });
+  await ap.attribute(production, () => openai.chat.completions.create({ model: "claude-sonnet-5", messages: [] }));
   await ap.stop();
   const rows = ap.drainMemorySink() as unknown as Array<{ type: string; versionId: string; count?: number; checks?: unknown; errorClass?: string | null }>;
-  assert.deepEqual(rows.filter((row) => row.type === "window" && (row.count || row.checks || row.errorClass)).map((row) => [row.versionId, row.count]), [], "no run, check or error row from a forced run's render");
+  assert.deepEqual(rows.filter((row) => row.type === "window" && (row.count || row.errorClass)).map((row) => [row.versionId, row.count]), [["ver_1", 1]], "only the production call: no run or error row from a forced run's render");
+  assert.ok(rows.every((row) => !row.checks || row.count), "no check counts from a forced run's render");
   rmSync(stateDir, { recursive: true, force: true });
 });

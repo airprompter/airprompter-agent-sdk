@@ -462,6 +462,12 @@ def test_a_forced_runs_render_observed_outside_the_run_is_never_counted(state_di
     plane.promote([{**candidate(plane), "outputChecks": checks}, plane.slot(tag="docs.flow", text="flow", version_id="wf_1", steps=[{"text": "Step for {{doc}}", "versionId": "step_v1"}], variables=[{"name": "doc", "required": True, "trust": "operator"}])])
     ap.sync_now()
     response = lambda: {"choices": [{"message": {"content": "refund guaranteed"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 6}}
+    from types import SimpleNamespace
+
+    from airprompter_agent.frameworks.openai import instrument
+
+    reply = lambda **params: SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(role="assistant", content="refund guaranteed"))], usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+    openai = instrument(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=reply))), ap)
 
     def inside() -> tuple:
         rendered = ap.prompt("support.reply").render(team="Ops")
@@ -476,11 +482,21 @@ def test_a_forced_runs_render_observed_outside_the_run_is_never_counted(state_di
         assert ap.checks(rendered, "refund guaranteed")["failed"] == 1, "the checks still run for the caller"
         with pytest.raises(Exception):
             flow.render_step(flow.steps[0].step_id, {})  # a missing variable after the run ended
-        with ap.attribute(rendered):  # an instrumented client's call, attributed to the forced render after the run
+        with ap.attribute(rendered):  # a real instrumented client's call, attributed to the forced render after the run
             attribution = ap.current_attribution()
             assert attribution.forced is True
-            ap._begin_observation(attribution, "claude-sonnet-5").settle(response())
+            openai.chat.completions.create(model="claude-sonnet-5", messages=[])
             ap.observe(attribution, response)
+            ap.checks(attribution, "refund guaranteed")
+            with ap.attribute(attribution):  # nested, from the attribution itself
+                openai.chat.completions.create(model="claude-sonnet-5", messages=[])
+        with ap.attribute(flow.steps[0]):
+            openai.chat.completions.create(model="claude-sonnet-5", messages=[])
+    # Control: a production render on the same agent still writes its run row, once.
+    production = ap.prompt("support.reply").render(team="Ops")
+    with ap.attribute(production):
+        openai.chat.completions.create(model="claude-sonnet-5", messages=[])
     ap.stop()
     rows = [r for r in ap.drain_memory_sink() if r.get("type") == "window"]
-    assert [(r["versionId"], r.get("count"), r.get("checks")) for r in rows if r.get("count") or r.get("checks") or r.get("errorClass")] == [], "no run, check or error row from a forced run's render"
+    assert [(r["versionId"], r.get("count")) for r in rows if r.get("count") or r.get("errorClass")] == [("ver_1", 1)], "only the production call: no run or error row from a forced run's render"
+    assert all(not r.get("checks") or r.get("count") for r in rows), "no check counts from a forced run's render"

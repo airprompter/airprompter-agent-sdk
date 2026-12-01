@@ -12,9 +12,11 @@ may change a public shape and says so here.
 
 ## 1.0.0-rc.8 — 2026-12-01 (protocol 4.6.0)
 
-The eighth release candidate. It ships one runtime fix: an offline host restarted after its root document expired serves the release it verified again, in both SDKs (AIR-2002, below). Protocol unchanged (4.6.0): no wire, schema, capability or store-format change, so rc.8 and rc.7 read and write the same `store.json`, and a rollback to rc.7 needs no step. Python moves in lockstep (`1.0.0rc8`).
+The eighth release candidate. It ships one runtime fix, in both SDKs (AIR-2002, below).
 
-**The CLI's version moves with it (lockstep):** `cli/src` uses nothing changed here (it takes only `PROTOCOL_VERSION` from the SDK's entry module, not the start path the fix is in), so tagging `cli/v1.0.0-rc.8` is the release's call.
+**Who should upgrade, and by when:** upgrade every host that may be offline when it restarts (air-gapped, fed only by update files, or unable to reach AirPrompter) before **2027-02-25**, when AirPrompter's production root expires. `airprompter status` shows the date as `root expires`. On 1.0.0-rc.7 or earlier, such a host restarted after that date comes up with no verified release and passes your own prompt and model through, unchanged. On rc.8 it keeps serving the release it last verified, and takes new releases once it receives the newer root. A host that stays connected and accepts the newer root before the date is not affected. Protocol unchanged (4.6.0): no wire, schema, capability or store-format change, so rc.8 and rc.7 read and write the same `store.json`, and a rollback to rc.7 needs no step. Python moves in lockstep (`1.0.0rc8`).
+
+**The CLI's version moves with it (lockstep):** `cli/src` uses nothing changed here (it takes only `PROTOCOL_VERSION` from the SDK's entry module, not the start path the fix is in), and `cli/v1.0.0-rc.8` is tagged with the SDKs so the versions stay in step.
 
 **Zapier and n8n** still pin `1.0.0-rc.6` (the rc.7 entry below); they move in a later release.
 
@@ -26,7 +28,7 @@ The eighth release candidate. It ships one runtime fix: an offline host restarte
 
 ### Fixed
 
-- **An offline host restarted after its root document expired serves the release it verified** (AIR-2002), in both SDKs. At start, the stored root was kept only if it passed R1 to R5 against the pinned key; an expired one failed R5 and was swapped for the pinned root, which names no signing key, so the store loaded nothing and the host came up at generation 0 passing through. The stored root is now kept when it fails only on expiry: its signatures still chain to the pinned key (R1 to R4), the store loads the release under D39, and new manifests are refused `root_expired` until a newer root is accepted, as `protocol/trust-chain.md` › "Expiry degrades, it never bricks" says. 1.0.0-rc.7 and earlier strand such a host; the no-stranding vector's case pins it (`sdkSince: 1.0.0-rc.8`).
+- **An offline host restarted after its root document expired keeps serving the release it verified** (AIR-2002), in both SDKs. Before, the SDK threw the expired stored root away at start and fell back to the root it ships with, which names no signing key, so it loaded no release and passed the customer's own prompt and model through. Now it keeps an expired root whose signatures still check out, serves the release that root verified, and refuses new releases (`root_expired`) until a newer root arrives, as `protocol/trust-chain.md` › "Expiry degrades, it never bricks" says. The no-stranding vector pins it (`sdkSince: 1.0.0-rc.8`).
 
 ## 1.0.0-rc.7 — 2026-12-01 (protocol 4.6.0)
 

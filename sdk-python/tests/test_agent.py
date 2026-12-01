@@ -602,7 +602,7 @@ def test_targeted_broadcast_names_only_and_late_feedback(state_dir):
         with ap.attribute(step):
             assert current_attribution().artifact_id == rendered.artifact_id and current_attribution().audience_ids == rendered.audience_ids and current_attribution().run_minute == rendered.run_minute
         heartbeat = ap.heartbeat_body()
-        assert heartbeat["protocol"] == PROTOCOL_VERSION and heartbeat["capabilities"] == ["rollout_hold", "variable_details", "variant_rules"]
+        assert heartbeat["protocol"] == PROTOCOL_VERSION and heartbeat["capabilities"] == ["rollout_hold", "rubric_slots", "variable_details", "variant_rules"]
         assert heartbeat["registration"]["tagKeys"] == ["device_id","region"]
         assert "private-device-042" not in json.dumps(heartbeat) and "secret-west" not in json.dumps(heartbeat)
         ap.set_tags({"device_id":"private-device-043"})
@@ -641,7 +641,7 @@ def test_audience_registration_stays_bounded_without_limiting_prompt_serving(sta
             tag = "support.reply" if index == 0 else f"prompt.slot{index:02d}"
             assert ap.prompt(tag, display_name=f"Prompt {index}").render().text == f"Text {index}"
         first_heartbeat = plane.heartbeats[0]
-        assert first_heartbeat["protocol"] == PROTOCOL_VERSION and first_heartbeat["capabilities"] == ["rollout_hold", "variable_details", "variant_rules"]
+        assert first_heartbeat["protocol"] == PROTOCOL_VERSION and first_heartbeat["capabilities"] == ["rollout_hold", "rubric_slots", "variable_details", "variant_rules"]
         assert first_heartbeat["runCounters"] == {"passthrough": {}}
         assert "registration" in first_heartbeat, "registration rides every heartbeat"
         registration = ap.heartbeat_body()["registration"]
@@ -776,22 +776,22 @@ def test_feedback_on_a_ref_with_no_entries_answers_false(state_dir):
 def test_a_slot_with_an_unmet_requires_is_absent_and_the_rest_loads_and_a_disable_applies(state_dir):
     plane = FakeControlPlane(SCOPE)
     triage, reply = triage_slots(plane)
-    rubric = {**plane.slot(tag="support.rubric", text="never fetched", model="not-here", variables=[{"name": "needed", "required": True, "trust": "operator"}]), "kind": "rubric", "requires": ["rubric_slots"], "contentHash": "sha256:" + "e" * 64, "goldenSet": {"setId": "gs", "cases": 1, "contentHash": "sha256:" + "f" * 64, "byteLength": 1, "minPassBps": 10000}, "modelRequired": True}
-    experiment = {"experimentId": "exp_rubric", "tag": "support.rubric", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 9000, "releaseDigest": "sha256:" + "0" * 64, "overrides": []}, {"arm": "candidate", "weightBps": 1000, "releaseDigest": "sha256:" + "1" * 64, "overrides": [rubric]}]}
-    manifest = plane.promote([triage, reply, rubric], experiments=[experiment], observations=[{"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "tag": "support.rubric", "selector": "not validated", "observeFrom": "not validated"}], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T10:00:00Z"}, {"kind": "disable", "scope": "arm", "arm": "candidate", "experimentId": "exp_rubric", "issuedAt": "2026-09-12T10:00:00Z"}])
-    assert rubric["contentHash"] not in referenced_payloads(manifest["payload"]), "its payload is not fetched"
+    scorer = {**plane.slot(tag="support.scorer", text="never fetched", model="not-here", variables=[{"name": "needed", "required": True, "trust": "operator"}]), "kind": "later_kind", "requires": ["later_slots"], "contentHash": "sha256:" + "e" * 64, "goldenSet": {"setId": "gs", "cases": 1, "contentHash": "sha256:" + "f" * 64, "byteLength": 1, "minPassBps": 10000}, "modelRequired": True}
+    experiment = {"experimentId": "exp_scorer", "tag": "support.scorer", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 9000, "releaseDigest": "sha256:" + "0" * 64, "overrides": []}, {"arm": "candidate", "weightBps": 1000, "releaseDigest": "sha256:" + "1" * 64, "overrides": [scorer]}]}
+    manifest = plane.promote([triage, reply, scorer], experiments=[experiment], observations=[{"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "tag": "support.scorer", "selector": "not validated", "observeFrom": "not validated"}], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": "2026-09-12T10:00:00Z"}, {"kind": "disable", "scope": "arm", "arm": "candidate", "experimentId": "exp_scorer", "issuedAt": "2026-09-12T10:00:00Z"}])
+    assert scorer["contentHash"] not in referenced_payloads(manifest["payload"]), "its payload is not fetched"
     assert "not-here" not in required_models_missing(manifest["payload"], ["gpt-5"]), "a skipped slot's required model refuses nothing"
     ap = start(plane, state_dir, models=[triage["model"], reply["model"]])
     try:
         assert ap.generation == 1, "the release loads"
         assert ap.prompt("support.triage").render(team="a", ticket="b").text, "other slots serve"
-        with pytest.raises(KeyError, match="no slot support.rubric"):
-            ap.prompt("support.rubric").render()
+        with pytest.raises(KeyError, match="no slot support.scorer"):
+            ap.prompt("support.scorer").render()
         with pytest.raises(RenderRefusedError):
             ap.prompt("support.reply").render()
         status = ap.status()
         assert status.ramps == [], "its experiment is ignored"
-        assert not any(entry["tag"] == "support.rubric" for entry in status.variables["unsourced"])
+        assert not any(entry["tag"] == "support.scorer" for entry in status.variables["unsourced"])
         assert ap.golden(invoke=lambda *_: "never") == [], "the golden run skips it"
     finally:
         ap.stop()

@@ -52,7 +52,7 @@ import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, pla
 import { currentAttribution, withAttribution, type Attribution } from "./runtime/index.js";
 import { evaluateChecks, outputTextOf, type CheckOutcome } from "./core/index.js";
 import { goldenReportsMeet, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport } from "./core/index.js";
-import { JUDGE_RUBRICS, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFromPrompt, type JudgeResult, type JudgeRubric } from "./core/index.js";
+import { JUDGE_RUBRICS, JudgeError, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFor, rubricFromPrompt, sealedJudgeRubric, type JudgeResult, type JudgeRubric, type SealedRubric } from "./core/index.js";
 import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "./telemetry/index.js";
 import { parseWindow, windowState, type UpdateWindow } from "./sync/index.js";
 import { SyncClient, type FetchLike } from "./core/index.js";
@@ -2499,18 +2499,70 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /**
    * T34: a rubric on the customer's own model, reporting only the score. `rubric` is a criteria list, one of the
-   * templates (`"protection"`, `"helpfulness"`), or `"prompt"` — the `## Success criteria` section of the prompt the
-   * run rendered, read the way the hosted judge reads it. `invoke` receives the judge prompt and returns the reply. The
-   * score (share of resolved task criteria that passed) lands as `judgeScore` on the run's arm window, a failed
-   * protection criterion as `flagged`; the output, the rubric text and the reply never reach the spool.
+   * templates (`"protection"`, `"helpfulness"`), `"sealed"` (4.7.0, AIR-2177: the success criteria sealed into the
+   * release as the slot's rubric, `rubricFor`), or `"prompt"` (deprecated, removed at the next major: the `## Success
+   * criteria` section of the prompt the run rendered). `invoke` receives the judge prompt and returns the reply. Grade
+   * one finished run: its `runRef` and its final answer, once. The score (share of resolved task criteria that passed)
+   * lands as `judgeScore` on the run's arm window, a failed protection criterion as `flagged`; the output, the rubric
+   * text and the reply never reach the spool. `"sealed"` reads the release the run was served from; a run that used
+   * several rubric-bearing slots names one with `options.slot` (else `JudgeError` `judge_slot_required`); with no rubric
+   * it returns a null score without calling `invoke` and files nothing (`judge_no_rubric`).
    */
-  async judge(runRef: string, output: string, rubric: JudgeRubric | "protection" | "helpfulness" | "prompt", invoke: (prompt: string) => Promise<string>): Promise<JudgeResult> {
-    const resolved: JudgeRubric = typeof rubric !== "string" ? rubric : rubric === "prompt" ? this.promptRubricFor(runRef) : JUDGE_RUBRICS[rubric];
+  async judge(runRef: string, output: string, rubric: JudgeRubric | "protection" | "helpfulness" | "prompt" | "sealed", invoke: (prompt: string) => Promise<string>, options: { slot?: string } = {}): Promise<JudgeResult> {
+    let slot = options.slot;
+    let rubricHash: string | undefined;
+    let resolved: JudgeRubric;
+    if (rubric === "sealed") {
+      const sealed = this.sealedRubricFor(runRef, options.slot);
+      if (!sealed) {
+        this.log({ event: "judge_no_rubric", ...(options.slot !== undefined ? { slot: options.slot } : {}) });
+        return { score: null, taskPass: 0, taskFail: 0, taskUnclear: 0, protectionFail: 0, flagged: false };
+      }
+      slot = sealed.tag;
+      rubricHash = sealed.rubric.contentHash;
+      resolved = sealedJudgeRubric(sealed.rubric);
+    } else resolved = typeof rubric !== "string" ? rubric : rubric === "prompt" ? this.promptRubricFor(runRef) : JUDGE_RUBRICS[rubric];
     const reply = await invoke(judgePrompt(resolved, output));
     const result = parseJudgeReply(reply, resolved);
-    const filed = this.feedback(runRef, judgeSignalsOf(result));
-    this.log({ event: "judged", rubric: resolved.name, criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed });
+    const filed = this.feedback(runRef, judgeSignalsOf(result), slot !== undefined ? { slot } : {});
+    this.log({ event: "judged", rubric: resolved.name, ...(rubricHash ? { contentHash: rubricHash } : {}), criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed });
     return result;
+  }
+
+  /**
+   * 4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one when
+   * only it pins every version the run used; none when neither does. (AIR-2227 adds a forced or golden run's own release under test.) Which slots
+   * the run used are its reference's entries; a rubric-bearing one is a slot `rubricFor` finds a rubric for.
+   */
+  private sealedRubricFor(runRef: string, onlySlot: string | undefined): { tag: string; rubric: SealedRubric } | null {
+    const entries = parseRunRef(runRef, this.runRefKeys)?.entries ?? [];
+    const release = this.releaseServing(entries);
+    if (!release) return null;
+    const invalid = (tag: string, reason: string) => this.log({ event: "judge_rubric_invalid", tag, reason });
+    const tags = [...new Set(entries.map((entry) => entry.tag))].filter((tag) => onlySlot === undefined || tag === onlySlot);
+    const bearing = tags.flatMap((tag) => {
+      const rubric = rubricFor({ payload: release.manifest.payload, payloads: release.payloads }, tag, invalid);
+      return rubric ? [{ tag, rubric }] : [];
+    });
+    if (bearing.length > 1) throw new JudgeError("judge_slot_required", `the run used ${bearing.length} slots with a sealed rubric (${bearing.map((entry) => entry.tag).join(", ")}): name one with { slot }`);
+    return bearing[0] ?? null;
+  }
+
+  /** The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name (one pinning only some is not the run's release); null when neither does. */
+  private releaseServing(entries: readonly RunRefEntry[]): { manifest: Manifest; payloads: ReadonlyMap<string, Uint8Array> } | null {
+    const pins = (payload: ManifestPayload) => entries.length > 0 && entries.every((entry) => servablePins(payload).some(({ pin }) => pin.tag === entry.tag && (pin.versionId === entry.versionId || (pin.steps ?? []).some((step) => step.promptVersionId === entry.versionId))));
+    if (this.active && pins(this.active.manifest.payload)) return this.active;
+    const store = this.store;
+    if (store?.state.staged && this.stagedManifest && pins(this.stagedManifest.payload)) {
+      try {
+        const loaded = store.load(store.state.staged, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null });
+        return { manifest: loaded.manifest, payloads: loaded.payloads };
+      } catch {
+        return null;
+      }
+    }
+    // Neither release served the run (an older release's reference): no rubric, rather than another release's.
+    return null;
   }
 
   private promptRubricFor(runRef: string): JudgeRubric {

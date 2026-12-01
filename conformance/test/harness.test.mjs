@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -29,6 +29,10 @@ test("every section names only known operations; the reference adapter implement
   const report = await runHarness({ adapter, vectors: vectorsDir(), only: protocolOnly, log: quiet });
   assert.equal(report.failed, 0, JSON.stringify(report.sections.flatMap((s) => s.checks.filter((c) => !c.ok))));
   assert.equal(report.skipped.length, 0);
+  // 4.7.0: the reference implements no capability, so every `reader.has` case is not for it, counted apart.
+  const hasCases = JSON.parse(readFileSync(join(vectorsDir(), "vectors", "manifest-verify.json"), "utf8")).manifests.filter((c) => c.reader?.has?.length);
+  assert.ok(hasCases.length >= 4);
+  assert.equal(report.notForReader, new Set(hasCases.map((c) => c.name)).size);
   assert.ok(report.passed > 200, `${report.passed} checks`);
   assert.equal(report.ok, true);
   assert.deepEqual(report.sections.map((s) => s.name), Object.keys(PROTOCOL_SECTIONS));

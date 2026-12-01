@@ -119,6 +119,51 @@ for (const file of readdirSync(refusedDir).filter((f) => f.endsWith(".json")).so
   else ok(`${file} — ${entry.reason}`);
 }
 
+section("rubric slots and their payloads (4.7.0, rubric_slots)");
+{
+  // Every rubric slot and rubric override the trust vectors seal is the five-member shape, and every rubric payload they
+  // carry is a rubric document; the hand-written refusals are the shapes a reader treats as no rubric.
+  const slotValidate = validatorFor("manifest#/$defs/slot");
+  const rubricValidate = validatorFor("rubric");
+  const vectors = readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests;
+  let entries = 0;
+  let documents = 0;
+  for (const c of vectors) {
+    const carried = new Map((c.payloads ?? []).map((entry) => [entry.contentHash, Buffer.from(entry.bytes, "base64url")]));
+    const payload = c.manifest.payload;
+    const rubrics = [...(payload.slots ?? []), ...(payload.experiments ?? []).flatMap((experiment) => (Array.isArray(experiment.arms) ? experiment.arms : []).flatMap((arm) => arm.overrides ?? []))].filter((entry) => entry?.kind === "rubric" && entry.contentHash);
+    for (const entry of rubrics) {
+      entries += 1;
+      if (!slotValidate(entry)) fail(`${c.name}: rubric entry ${entry.tag}`, ajv.errorsText(slotValidate.errors));
+      const bytes = carried.get(entry.contentHash);
+      if (!bytes) continue;
+      documents += 1;
+      const document = JSON.parse(bytes.toString("utf8"));
+      if (!rubricValidate(document)) fail(`${c.name}: rubric payload of ${entry.tag}`, ajv.errorsText(rubricValidate.errors));
+      else if (canonicalJson(document) !== bytes.toString("utf8")) fail(`${c.name}: rubric payload of ${entry.tag} is canonical JSON`);
+    }
+  }
+  if (entries >= 4 && documents >= 2) ok(`${entries} rubric entries and ${documents} rubric payloads in manifest-verify.json validate`);
+  else fail("the trust vectors carry rubric entries and payloads", `${entries} entries, ${documents} payloads`);
+  const good = { appliesTo: "support.triage", rubricId: "agent-judge-criteria@2", criteria: [{ id: "c1", text: "Names exactly one category." }] };
+  const refusedDocuments = [
+    ["no criteria", { ...good, criteria: [] }],
+    ["eight criteria", { ...good, criteria: Array.from({ length: 8 }, (_, i) => ({ id: `c${i + 1}`, text: "A criterion." })) }],
+    ["a criterion of 281 characters", { ...good, criteria: [{ id: "c1", text: "x".repeat(281) }] }],
+    ["a criterion of white space only", { ...good, criteria: [{ id: "c1", text: "   " }] }],
+    ["a control character in a criterion", { ...good, criteria: [{ id: "c1", text: "Line one\nline two" }] }],
+    ["an id outside c1..c99", { ...good, criteria: [{ id: "c0", text: "A criterion." }] }],
+    ["another rubricId", { ...good, rubricId: "agent-judge-criteria@3" }],
+    ["a member this version does not define", { ...good, weights: [1] }],
+  ];
+  if (rubricValidate(good) && rubricValidate({ ...good, criteria: [{ id: "c1", text: "x".repeat(280) }] })) ok("a rubric document with 1..7 criteria of up to 280 characters validates");
+  else fail("a rubric document validates", ajv.errorsText(rubricValidate.errors));
+  for (const [name, document] of refusedDocuments) {
+    if (rubricValidate(document)) fail(`rubric payload refused: ${name}`, "accepted");
+    else ok(`rubric payload refused: ${name}`);
+  }
+}
+
 section("audience selector schemas match negotiated semantics");
 const audienceVectors = readJson(join(protocolDir, "vectors", "audiences.json"));
 const validateManifest = validatorFor("manifest");
@@ -168,7 +213,8 @@ const manifestRules = (label, manifest) => {
     for (const arm of arms.slice(1)) {
       const byTag = new Map(payload.slots.map((s) => [s.tag, s]));
       for (const override of arm.overrides) {
-        if (!byTag.has(override.tag)) fail(`${label}: arm ${arm.arm} overrides unknown slot ${override.tag}`);
+        // 4.7.0: a rubric override the control lacks is an addition (assignment-hash.md); any other names a slot.
+        if (!byTag.has(override.tag) && override.kind !== "rubric") fail(`${label}: arm ${arm.arm} overrides unknown slot ${override.tag}`);
         byTag.set(override.tag, override);
       }
       const armDigest = releaseDigest([...byTag.values()]);
@@ -359,6 +405,9 @@ for (const r of rp.refused) {
 }
 
 section("vectors: trust chain (root metadata)");
+// A case with `reader` holds only for a reader with (`has`) or without (`lacks`) those capabilities. The reference
+// verifier (trust.mjs) implements none, so it is the reader without every capability; the SDKs run the `has` cases.
+const forThisReader = (c) => (c.reader?.has ?? []).length === 0;
 const trustPath = process.env.TRUST_VECTORS ?? join(protocolDir, "vectors", "manifest-verify.json");
 const tv = readJson(trustPath);
 const verdictMatches = (result, expected) => result.ok === expected.ok && (expected.ok ? (expected.signingKeyId === undefined || result.signingKeyId === expected.signingKeyId) && (expected.generation === undefined || result.generation === expected.generation) : result.reason === expected.reason);
@@ -396,12 +445,12 @@ for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).c
   if (JSON.stringify(carried) === JSON.stringify(c.carried) && JSON.stringify(optional) === JSON.stringify(c.optional)) ok(`carried: ${c.name}`);
   else fail(`carried: ${c.name}`, JSON.stringify({ carried, optional }));
 }
-for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests.filter((entry) => entry.servableTags)) {
+for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests.filter((entry) => entry.servableTags && forThisReader(entry))) {
   const tags = servableSlots(c.manifest.payload).map((slot) => slot.tag);
   if (sameList(tags, c.servableTags) && servableExperiments(c.manifest.payload).every((experiment) => !c.skippedTags.includes(experiment.tag))) ok(`servable slots: ${c.name}`);
   else fail(`servable slots: ${c.name}`, tags.join(", "));
 }
-for (const c of tv.manifests) {
+for (const c of tv.manifests.filter(forThisReader)) {
   const payloads = c.payloads ? new Map(c.payloads.map((p) => [p.contentHash, Buffer.from(p.bytes, "base64url")])) : null;
   const result = verifyManifest({
     manifest: c.manifest,

@@ -28,7 +28,7 @@ export type { FsPort, FsFailure, FsOpenFlags, ClockPort, FetchPort } from "./pro
 export { fsFailureCode } from "./protocol/ports.js";
 export { nodeFs, systemClock } from "./ports/node.js";
 export { canonicalJson, canonicalBytes, sha256Prefixed, CanonicalJsonError } from "./protocol/canonicalJson.js";
-export { assignArm, subjectHash, bucketFromHash, armForBucket, validateArms, validateRamp, rampWeightsAt, effectiveArms, isAssignmentError, orderedSteps, capabilitiesImplemented, servableExperiments, servableOverrides, frozenExperiment, servableSlots, servablePins, servableVariantPins, resolveVariant, AssignmentError, StepError, ASSIGNMENT_MODULUS, RAMP_MIN_STEP_MS, RAMP_MAX_STEPS, VARIANT_LIMITS, VARIANT_ID, DEFAULT_VARIANT } from "./protocol/assignment.js";
+export { assignArm, subjectHash, bucketFromHash, armForBucket, validateArms, validateRamp, rampWeightsAt, effectiveArms, isAssignmentError, orderedSteps, capabilitiesImplemented, servableExperiments, servableOverrides, frozenExperiment, servableSlots, servablePins, servableVariantPins, servableRubrics, servableRubricOverrides, READ_ONLY_KINDS, RUBRIC_KIND, RUBRIC_CAPABILITY, rubricTagOf, resolveVariant, AssignmentError, StepError, ASSIGNMENT_MODULUS, RAMP_MIN_STEP_MS, RAMP_MAX_STEPS, VARIANT_LIMITS, VARIANT_ID, DEFAULT_VARIANT } from "./protocol/assignment.js";
 export { liveRampStep, heldRampStep, parseRolloutHolds, newerHoldObservation, datastoreHoldObservation } from "./protocol/liveRampStep.js";
 export type { AutoAdvance, HeldRampStep } from "./protocol/liveRampStep.js";
 export { keyThumbprint, publicJwkOf, signBytes, verifyBytes, trustedRootFromPinnedKey, verifyRootMetadata, verifyManifest, referencedPayloads, slotHashes, optionalPayloads, carriedPayloads, releaseDigest, releaseDigestInput, slotDigestInput, instant } from "./protocol/trust.js";
@@ -45,6 +45,7 @@ export type { RunRefEntry, RunRefFacts } from "./render/runRef.js";
 export { CHECK_BOUNDS, checkRefusal, checksRefusals, patternRefusal, validateJsonSchema, valueAtPath, evaluateCheck, evaluateChecks, projectChecks, outputTextOf, estimateTokens, type DeclaredCheck, type CheckResult, type CheckOutcome } from "./checks/index.js";
 export { parseGoldenSet, runGoldenSet, goldenReportsMeet, passBpsOf, GoldenSetError, GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, type GoldenSet, type GoldenCase, type GoldenInvoke, type GoldenInvocation, type GoldenReport, type GoldenCaseResult } from "./golden/index.js";
 export { JUDGE_RUBRICS, PROTECTION_CRITERIA, judgePrompt, parseJudgeReply, rubricFromPrompt, judgeSignalsOf, type JudgeRubric, type JudgeResult } from "./judge/index.js";
+export { JudgeError, RUBRIC_ID, RUBRIC_LIMITS, parseRubric, rubricEntryFor, rubricFor, sealedJudgeRubric, validateRubric, type RubricRefusal, type RubricRelease, type SealedRubric } from "./judge/rubric.js";
 
 export { createPlaintextBundle, createEncryptedBundle, openBundle, bundlePayloadBytes, distributionKeyId, BundleError, APBUNDLE_INFO } from "./bundle/apbundle.js";
 export type { DistributionKey } from "./bundle/apbundle.js";

@@ -101,7 +101,7 @@ def test_a_manifest_without_observations_loads():
 
 
 def test_requires_must_be_a_list_of_implemented_capabilities_to_count_as_met():
-    payload = {"slots": [None, "not a slot", {"tag": "unset"}, {"tag": "empty", "requires": []}, {"tag": "null", "requires": None}, {"tag": "text", "requires": "rubric_slots"}, {"tag": "blank", "requires": ""}, {"tag": "unknown", "requires": ["rubric_slots"]}, {"tag": "nested", "requires": [["rubric_slots"]]}]}
+    payload = {"slots": [None, "not a slot", {"tag": "unset"}, {"tag": "empty", "requires": []}, {"tag": "null", "requires": None}, {"tag": "text", "requires": "later_slots"}, {"tag": "blank", "requires": ""}, {"tag": "unknown", "requires": ["later_slots"]}, {"tag": "nested", "requires": [["later_slots"]]}]}
     assert [slot["tag"] for slot in servable_slots(payload)] == ["unset", "empty"]
     assert servable_slots({}) == [] and servable_slots({"slots": "abc"}) == []
     experiments = [{"experimentId": "a", "tag": "empty", "subjectKey": "request"}, {"experimentId": "b", "tag": "unknown", "subjectKey": "request"}, {"experimentId": "c", "tag": ["empty"]}, "not an experiment"]
@@ -110,7 +110,7 @@ def test_requires_must_be_a_list_of_implemented_capabilities_to_count_as_met():
 
 def test_an_override_with_an_unmet_requires_goes_alone():
     kept = {"tag": "a.b"}
-    unmet = {"tag": "x.y", "requires": ["rubric_slots"]}
+    unmet = {"tag": "x.y", "requires": ["later_slots"]}
     payload = {"slots": [{"tag": "a.b"}], "experiments": [{"experimentId": "e", "tag": "a.b", "subjectKey": "request", "arms": [{"arm": "control", "overrides": []}, {"arm": "candidate", "overrides": [unmet, kept]}, "not an arm"]}]}
     [experiment] = servable_experiments(payload)
     assert experiment["arms"][1]["overrides"] == [kept], "only the unmet entry goes"
@@ -163,7 +163,7 @@ def test_a_ramp_of_null_is_refused_and_an_absent_one_is_not():
 
 def _manifest_payload(**patch):
     slot = {"tag": "a.b"}
-    return {"protocol": "4.0.0", "releaseDigest": "sha256:" + "a" * 64, "slots": [slot, {"tag": "c.d", "requires": ["rubric_slots"]}], **patch}
+    return {"protocol": "4.0.0", "releaseDigest": "sha256:" + "a" * 64, "slots": [slot, {"tag": "c.d", "requires": ["later_slots"]}], **patch}
 
 
 OBSERVATION = {"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "selector": {"mode": "all"}, "tag": "a.b", "observeFrom": "2026-09-12T14:00:00Z"}
@@ -183,7 +183,7 @@ def test_observations_are_optional_bounded_and_named_against_the_release():
     assert valid_audience_manifest(_manifest_payload(experiments=[{"tag": "a.b", "subjectKey": "request", "arms": arms}])) is True, "no audience: a fleet-wide experiment"
     for bad in ([{**arms[0], "weightBps": 6000}, arms[1]], [arms[0]], [{**arms[0], "releaseDigest": "sha256:" + "c" * 64}, arms[1]], [{**arms[0], "overrides": [{"tag": "a.b"}]}, arms[1]], [arms[0], {**arms[1], "overrides": [{"tag": "a.b"}, {"tag": "a.b"}]}], [arms[0], {**arms[1], "arm": "control"}], [arms[0], {**arms[1], "arm": "Not A Name"}]):
         assert valid_audience_manifest(_manifest_payload(experiments=[{"tag": "a.b", "subjectKey": "request", "arms": bad}])) is False, f"arm checks run with no audience too: {bad}"
-    assert valid_audience_manifest(_manifest_payload(experiments=[{"tag": "a.b", "subjectKey": "request", "arms": [arms[0], {**arms[1], "overrides": [{"tag": "a.b"}, {"tag": "x.y", "requires": ["rubric_slots"]}]}]}])) is True, "on the overrides it can serve"
+    assert valid_audience_manifest(_manifest_payload(experiments=[{"tag": "a.b", "subjectKey": "request", "arms": [arms[0], {**arms[1], "overrides": [{"tag": "a.b"}, {"tag": "x.y", "requires": ["later_slots"]}]}]}])) is True, "on the overrides it can serve"
     targeted = {"tag": "a.b", "subjectKey": "request", "arms": arms, "audience": {"audienceId": OBSERVATION["audienceId"], "selector": OBSERVATION["selector"]}}
     assert valid_audience_manifest(_manifest_payload(observations=[OBSERVATION], experiments=[targeted])) is True
     assert valid_audience_manifest(_manifest_payload(experiments=[targeted])) is False, "an audience must match an observation"
@@ -225,7 +225,7 @@ def test_the_capability_registry_has_one_source_capabilities_md_equals_supported
     rows = [line for line in table.split("\n") if line.startswith("|")][2:]
     names = [row.split("|")[1].strip().replace("`", "") for row in rows]
     assert sorted(names) == sorted(SUPPORTED_CAPABILITIES)
-    assert sorted(SUPPORTED_CAPABILITIES) == ["rollout_hold", "variable_details", "variant_rules"], "4.2.0 registers rollout_hold, 4.4.0 variant_rules, 4.5.0 variable_details"
+    assert sorted(SUPPORTED_CAPABILITIES) == ["rollout_hold", "rubric_slots", "variable_details", "variant_rules"], "4.2.0 registers rollout_hold, 4.4.0 variant_rules, 4.5.0 variable_details, 4.7.0 rubric_slots"
 
 
 def test_the_older_shapes_fail_the_manifest_schema_and_a_heartbeat_with_no_capabilities_validates():
@@ -261,7 +261,7 @@ def test_a_heartbeat_this_sdk_builds_validates(tmp_path):
         ap.prompt("support.reply", display_name="Support reply").render()
         body = ap.heartbeat_body()
         assert [error.message for error in schemas()("heartbeat#/$defs/request").iter_errors(body)] == []
-        assert (body["capabilities"], body["runCounters"]) == (["rollout_hold", "variable_details", "variant_rules"], {"passthrough": {}})
+        assert (body["capabilities"], body["runCounters"]) == (["rollout_hold", "rubric_slots", "variable_details", "variant_rules"], {"passthrough": {}})
         assert body["registration"]["tagKeys"] == ["plan"] and body["catalog"]["variables"] == []
         (tmp_path / "seg-i-writerAAAAAAAA-1-0.ndjson").write_bytes(b"{}\n")
         manifest_doc = write_segment_manifest(OS_FS, str(tmp_path), "seg-i-writerAAAAAAAA-1-0.ndjson", organization_id=SCOPE["organizationId"], agent_id=SCOPE["agentId"], target=SCOPE["target"], report=body, closed_at_ms=now_ms())

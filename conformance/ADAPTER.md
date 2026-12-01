@@ -40,7 +40,13 @@ answers one line per request on its stdout, in any order:
 ```
 
 `capabilities` is asked first and must answer; an operation not listed
-skips its sections. Lines the harness cannot parse as JSON are ignored (a
+skips its sections. Its answer may carry `protocolCapabilities`, the
+capability names the SDK under test implements (`protocol/capabilities.md`;
+a module adapter exports `protocolCapabilities`). A `manifest-verify.json`
+case with `reader: { has: [...] }` or `reader: { lacks: [...] }` holds only
+for a reader with or without those capabilities (4.7.0); the harness runs it
+only on an adapter it describes, and an adapter that names none is the
+reader without every capability. Lines the harness cannot parse as JSON are ignored (a
 process may log to stdout), so an adapter must write each answer as one
 complete document followed by `\n`. The harness escapes U+2028 and U+2029
 in what it writes (a line reader that treats them as newlines would cut a

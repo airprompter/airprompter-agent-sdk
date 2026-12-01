@@ -2,9 +2,13 @@
 
 ## Unreleased
 
-### Proposed 4.7.0 · The judge-rubric slot: an agent's success criteria sealed into the release (AIR-2177)
+## 4.7.0 · The judge-rubric slot, and scenario repeats and whole-agent scenarios (AIR-2177, AIR-2227)
 
-Minor, additive, behind a slot-scoped capability. `VERSION`, `openapi.yaml`'s `info.version` and the vectors' `protocol` stay 4.6.0 until the release-prep PR; protocol 4.7.0 also carries AIR-2227 (owner ruling 2026-12-01).
+Released 2026-12-01. Minor, additive (owner ruling 2026-12-01: one minor carries AIR-2177 and AIR-2227). Three capabilities: `rubric_slots` (slot-scoped) and `scenario_repeats` and `scenario_input` (manifest-level); a new payload schema, `schemas/rubric.schema.json`; a golden set's `repeats` and a case's `input`; and the forced-run mark on a run reference. Every release sealed before 4.7.0 keeps its digest, and the datastore, store.json and window-row formats do not move. It also carries the AIR-2002 no-stranding vector (below). `VERSION`, `openapi.yaml`'s `info.version`, the `protocol` of every vector and example and both SDKs' `PROTOCOL_VERSION` are 4.7.0; the signed vectors (`manifest-verify.json`, `audiences.json`) are re-signed, and their later-minor cases now name 4.8.0. SDK 1.0.0-rc.8 speaks 4.6.0: the SDK release after it is the first to speak 4.7.0. Until then, a forced run's reference reaches only SDKs built from this repository, and a 4.6.0 reader would file it (AIR-2227, below).
+
+### The judge-rubric slot: an agent's success criteria sealed into the release (AIR-2177)
+
+Additive, behind a slot-scoped capability.
 
 - `capabilities.md`: **`rubric_slots`** (slot and arm-override `requires` only, never `requiredCapabilities`; unmet: skip).
 - A **rubric slot** `{ tag, kind: "rubric", requires: ["rubric_slots"], contentHash, byteLength }`, tag `<graded slot>.rubric`, one per prompt or workflow slot. `schemas/manifest.schema.json` (the open-slot branch): exactly those five members, `requires` containing `rubric_slots`, `byteLength` 1–65536. Every member is a listed digest member, so a 4.6 reader's open-slot projection and a 4.7 reader's agree (`canonical-json.md`).
@@ -14,20 +18,10 @@ Minor, additive, behind a slot-scoped capability. `VERSION`, `openapi.yaml`'s `i
 - **The judge** (`golden-sets.md` › The sealed rubric): `ap.judge(runRef, output, "sealed", invoke, { slot? })` grades one finished run against the sealed criteria from the release it was served from (the active release, else the staged one, whichever pins every version the run used; none when neither does); `rubricFor(release, slotTag)` picks the candidate's rubric override while the slot is in an experiment, else the slot's rubric. No rubric: a null score without calling the model (`judge_no_rubric`); several rubric-bearing slots and none named: `judge_slot_required`. `"prompt"` is deprecated (removed at the next major).
 - `vectors/manifest-verify.json`: manifest cases may carry **`reader: { has | lacks: [capability…] }`**, holding only for a reader with or without them; the harness runs one only on an adapter it describes (`protocolCapabilities` in the adapter's `capabilities` answer, `conformance/ADAPTER.md`), and the reference verifier is the reader without every capability. New cases: a rubric slot beside two prompt slots (served; a 4.7 reader refuses a stage without its payload, a store goes without it), a candidate arm with a rubric override (accepted, its digest reproduces with the addition rule), a reader without `rubric_slots` skipping both, a rubric the control lacks, an unrelated override beside a rubric (conflict), a misnamed rubric override and an experiment on a rubric slot (conflict for a 4.7 reader), a rubric that grades no slot (ignored). A digest case and a carrier case. The cases that borrowed `rubric_slots` as a capability no reader implements now use `later_slots`.
 - Examples: `refused/manifest.rubric-slot-without-capability.json`, `refused/manifest.rubric-slot-with-model.json`.
-- 4.7.0 also carries the AIR-2002 no-stranding vector, which stays listed under Unreleased below.
 
-### A host keeps serving what it verified: the no-stranding vector (AIR-2002)
+### Scenario repeats and whole-agent scenarios (AIR-2227)
 
-Vectors only: no schema, wire, capability or rule changes. `VERSION` stays 4.6.0 until the next protocol release carries this.
-
-- NEW `vectors/no-stranding.json` (34 cases, `tools/gen_no_stranding_vectors.mjs`, every answer written by hand): a host that verified a release keeps serving it through a revoked key, a refusing or unreachable service, a payload no longer stored, a release at another major or requiring an unimplemented capability, a root rotation, a lapsed lease and a restart, alone and in sequence; a later and an earlier minor activate (M2: minors are never compared); a new host with nothing verified starts and passes through with healthz `degraded`. It pins today's rules: three failed passes are `sync_failing`, a lapsed lease is `lease_expired`, a refused release is reported in `refusal` and a refused root document in `rootRefusal`.
-- The harness runs it on a real agent through a new adapter operation, `serveAfter`, in the repository-only `no-stranding` section (`conformance/ADAPTER.md`); both SDKs pass it.
-- Four cases are `open`: a restart after a rotation retired the release's signing key (the service up, and down), after that key passed its `notAfter`, and after two root-key rotations. Their `expected` is the right answer; a runner passes an open case while it is still missed and fails it once met. Closing them changes `store-format.md` and this file (an owner question on AIR-2002).
-- `trust-chain.md` › "Expiry degrades, it never bricks" now has a case: an offline host restarted past its root's `expires` serves the release it verified (`sdkSince: 1.0.0-rc.8`; both SDKs kept the expired stored root out at start before, the root `CHANGELOG.md` entry).
-
-### Proposed 4.7.0 · Scenario repeats and whole-agent scenarios (AIR-2227)
-
-Additive, gated by two capabilities. `VERSION` stays 4.6.0 until the release-prep change cuts 4.7.0. The 4.7.0 tag also carries the AIR-2002 no-stranding vector above (and AIR-2177's rubric slot).
+Additive, gated by two capabilities.
 
 - `golden-sets.md`, `schemas/golden-set.schema.json` (still `version: 1`), `schemas/manifest.schema.json`: a golden set may run each case **`repeats`** times (2–5; a writer omits it for once). A case passes only when every repeat passes (pass^k); `passBps = floor(passedAllRepeats / cases × 10000)` against the same `minPassBps`, so a release below the floor stays staged and an operator's unlock still activates it. A runner may stop a case's remaining repeats after its first failure. The pin's `goldenSet.repeats` and the payload's must agree (`reference_mismatch`; absent on both is once). `goldenPass` stays one boolean per case on the arm's window; the report, `status().golden` and the `golden_set_run` / `golden_set_failed` log lines gain `repeats`.
 - A case may carry **`input`** (1–4096 characters): the user's message, for an agent whose prompt is its system message. The model call receives it with `versionId` (the version under test), `repeat` (1-based) and `run(fn)`, which opens a run forced to the version under test (staged or active) with the case's variables: framework middleware calling `place` inside gets the candidate. A forced run writes no run row, and a sealed judge (AIR-2177) given its reference grades it against the release under test's rubric. The SDKs' testing entries gain `testing(ap).run({ force }, fn)` for the same in CI (`force_version_unknown` for a version neither the active nor the staged release pins); no production entry point exports a way to force a version. The CLI's `--run` stdin JSON gains `input`, `versionId` and `repeat`.
@@ -35,6 +29,15 @@ Additive, gated by two capabilities. `VERSION` stays 4.6.0 until the release-pre
 - `canonical-json.md`: the digest input's `goldenSet` gains `repeats`, only when present, so every release sealed before it keeps its digest.
 - `capabilities.md`: **`scenario_repeats`** (a manifest lists it in `requiredCapabilities` when any servable pin's golden set carries `repeats`; the manifest schema says so) and **`scenario_input`** (listed when any case of any set carries `input`; a reader that reads a payload with `input` honours it whether or not the manifest lists it). Both SDKs implement both.
 - Vectors: `vectors/manifest-verify.json` › `digests` gains a golden set without repeats (its pre-4.7.0 digest) and one with repeats (a new digest). `vectors/feedback.json` › `runRef.tokens` gains three cases with a `forced` flag: a forced run's reference, the mark after another element, and look-alikes that are not the mark (`{"forced": "true"}`, `{"forced": 1}`, an array, an entry key). Examples: refused `manifest.golden-repeats-without-capability.json`.
+
+### A host keeps serving what it verified: the no-stranding vector (AIR-2002)
+
+Vectors only: no schema, wire, capability or rule changes.
+
+- NEW `vectors/no-stranding.json` (34 cases, `tools/gen_no_stranding_vectors.mjs`, every answer written by hand): a host that verified a release keeps serving it through a revoked key, a refusing or unreachable service, a payload no longer stored, a release at another major or requiring an unimplemented capability, a root rotation, a lapsed lease and a restart, alone and in sequence; a later and an earlier minor activate (M2: minors are never compared); a new host with nothing verified starts and passes through with healthz `degraded`. It pins today's rules: three failed passes are `sync_failing`, a lapsed lease is `lease_expired`, a refused release is reported in `refusal` and a refused root document in `rootRefusal`.
+- The harness runs it on a real agent through a new adapter operation, `serveAfter`, in the repository-only `no-stranding` section (`conformance/ADAPTER.md`); both SDKs pass it.
+- Four cases are `open`: a restart after a rotation retired the release's signing key (the service up, and down), after that key passed its `notAfter`, and after two root-key rotations. Their `expected` is the right answer; a runner passes an open case while it is still missed and fails it once met. Closing them changes `store-format.md` and this file (an owner question on AIR-2002).
+- `trust-chain.md` › "Expiry degrades, it never bricks" now has a case: an offline host restarted past its root's `expires` serves the release it verified (`sdkSince: 1.0.0-rc.8`; both SDKs kept the expired stored root out at start before, the root `CHANGELOG.md` entry).
 
 ## 4.6.0 · disables.json in the customer's datastore, and a run row says how many of its runs left a sealed setting off (AIR-2632, AIR-2576)
 

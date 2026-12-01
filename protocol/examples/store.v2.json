@@ -11,7 +11,7 @@
   "root": {
     "signed": {
       "type": "root",
-      "protocol": "4.6.0",
+      "protocol": "4.7.0",
       "purpose": "platform",
       "environment": "prod",
       "version": 3,

@@ -14,7 +14,7 @@
     "target": "prod",
     "closedAt": "2026-09-12T10:04:10Z",
     "report": {
-      "protocol": "4.6.0",
+      "protocol": "4.7.0",
       "capabilities": [],
       "registration": {
         "tagKeys": [

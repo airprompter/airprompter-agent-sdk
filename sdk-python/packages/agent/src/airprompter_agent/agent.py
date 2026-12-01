@@ -2698,6 +2698,7 @@ class AirPrompterAgent:
         never reach the spool. ``"sealed"`` reads the release the run was served from; a run that used several
         rubric-bearing slots names one with ``slot=`` (else ``JudgeError`` ``judge_slot_required``); with no rubric it
         returns a null score without calling ``invoke`` and files nothing (``judge_no_rubric``)."""
+        rubric_hash: Optional[str] = None
         if isinstance(rubric, JudgeRubric):
             resolved = rubric
         elif rubric == "sealed":
@@ -2705,7 +2706,7 @@ class AirPrompterAgent:
             if sealed is None:
                 self._log({"event": "judge_no_rubric", **({"slot": slot} if slot is not None else {})})
                 return JudgeResult(score=None, task_pass=0, task_fail=0, task_unclear=0, protection_fail=0, flagged=False)
-            slot, resolved = sealed[0], sealed_judge_rubric(sealed[1])
+            slot, resolved, rubric_hash = sealed[0], sealed_judge_rubric(sealed[1]), sealed[1].content_hash
         elif rubric == "prompt":
             resolved = self._prompt_rubric_for(run_ref)
         else:
@@ -2713,7 +2714,7 @@ class AirPrompterAgent:
         reply = invoke(judge_prompt(resolved, output))
         result = parse_judge_reply(reply, resolved)
         filed = self.feedback(run_ref, judge_signals_of(result), slot=slot)
-        self._log({"event": "judged", "rubric": resolved.name, "criteria": len(resolved.criteria), "score": result.score, "flagged": result.flagged, "filed": filed})
+        self._log({"event": "judged", "rubric": resolved.name, **({"contentHash": rubric_hash} if rubric_hash else {}), "criteria": len(resolved.criteria), "score": result.score, "flagged": result.flagged, "filed": filed})
         return result
 
     def _sealed_rubric_for(self, run_ref: str, only_slot: Optional[str]) -> Optional[tuple[str, SealedRubric]]:
@@ -2728,7 +2729,7 @@ class AirPrompterAgent:
         tags = [tag for tag in dict.fromkeys(entry["tag"] for entry in entries) if only_slot is None or tag == only_slot]
         bearing: list[tuple[str, SealedRubric]] = []
         for tag in tags:
-            found = rubric_for(release, tag, lambda rubric_tag: self._log({"event": "judge_rubric_invalid", "tag": rubric_tag}))
+            found = rubric_for(release, tag, lambda rubric_tag, reason: self._log({"event": "judge_rubric_invalid", "tag": rubric_tag, "reason": reason}))
             if found is not None:
                 bearing.append((tag, found))
         if len(bearing) > 1:
@@ -2736,7 +2737,8 @@ class AirPrompterAgent:
         return bearing[0] if bearing else None
 
     def _release_serving(self, entries: list[Mapping[str, Any]]) -> Optional[RubricRelease]:
-        """The release that served these entries: the active one, else the staged one when only it pins one of their versions."""
+        """The release that served these entries: the active one, else the staged one, whichever pins one of their versions;
+        None when neither does."""
         def pins(payload: Mapping[str, Any]) -> bool:
             return any(pin.get("tag") == entry["tag"] and (pin.get("versionId") == entry.get("versionId") or any(step.get("promptVersionId") == entry.get("versionId") for step in pin.get("steps") or [])) for entry in entries for pin, _arm in servable_pins(payload))
         active = RubricRelease(payload=self._active.manifest["payload"], payloads=self._active.payloads) if self._active else None
@@ -2749,7 +2751,8 @@ class AirPrompterAgent:
                 return RubricRelease(payload=loaded.manifest["payload"], payloads=loaded.payloads)
             except Exception:
                 return None
-        return active
+        # Neither release served the run (an older release's reference): no rubric, rather than another release's.
+        return None
 
     def _first_entry(self, run_ref: str) -> Optional[Mapping[str, Any]]:
         """The first slot a run reference names. None for a forged token, or one with no entries."""

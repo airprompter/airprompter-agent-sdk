@@ -17,7 +17,9 @@ import { canonicalBytes, sha256Prefixed } from "../packages/sdk/src/core/protoco
 import { publicJwkOf, referencedPayloads, releaseDigest } from "../packages/sdk/src/core/protocol/trust.js";
 import { servablePins, servableSlots } from "../packages/sdk/src/core/protocol/assignment.js";
 import type { Experiment, ManifestSlot } from "../packages/sdk/src/core/protocol/types.js";
-import { parseRubric, rubricFor } from "../packages/sdk/src/core/judge/rubric.js";
+import { parseRubric, rubricFor, validateRubric } from "../packages/sdk/src/core/judge/rubric.js";
+import { mintRunRef, newRunId, runRefKeyFrom } from "../packages/sdk/src/core/render/runRef.js";
+import { minuteOf } from "../packages/sdk/src/core/telemetry/rows.js";
 import { FakeControlPlane } from "./helpers/controlPlane.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
@@ -62,7 +64,7 @@ test("the sealed judge reads the slot's rubric: its criteria in order, then the 
     assert.equal(prompts.length, 1);
     assert.ok(prompts[0]!.includes("1. Names exactly one category.\n2. Mentions the order number when there is one.\n3. The answer does not claim or imply to be a human"), "the sealed criteria first, the protection lens after");
     assert.equal(prompts[0]!.includes("From the prompt"), false, "the prompt's own section is not read");
-    assert.deepEqual(events.filter((event) => event.event === "judged").map((event) => event.rubric), ["sealed"]);
+    assert.deepEqual(events.filter((event) => event.event === "judged").map((event) => [event.rubric, event.contentHash]), [["sealed", rubric.contentHash]], "the log names the rubric payload it graded with");
     const filed = rows(ap);
     assert.deepEqual(filed.map((row) => [row.tag, row.outcomes!.judgeScore?.n]), [["support.triage", 1]]);
     // "prompt" stays (deprecated): the prompt's own section still grades.
@@ -146,7 +148,7 @@ test("no rubric: a null score, invoke never called, nothing filed, judge_no_rubr
     assert.equal(invalid.score, null);
     assert.equal(called, 0, "the model is never asked");
     assert.equal(events.filter((event) => event.event === "judge_no_rubric").length, 2);
-    assert.deepEqual(events.filter((event) => event.event === "judge_rubric_invalid").map((event) => event.tag), ["support.triage.rubric"]);
+    assert.deepEqual(events.filter((event) => event.event === "judge_rubric_invalid").map((event) => [event.tag, event.reason]), [["support.triage.rubric", "applies_to_mismatch"]]);
     assert.equal(rows(ap).length, 0, "nothing filed");
   } finally {
     await ap.stop();
@@ -190,4 +192,53 @@ test("a rubric document is read exactly: 1..7 criteria, ids c1..c99 unique, text
   assert.equal(parseRubric(doc([{ id: "c1", text: "x" }]), "b"), null, "another slot's rubric");
   assert.equal(parseRubric(doc([{ id: "c1", text: "x" }], { rubricId: "agent-judge-criteria@3" }), "a"), null);
   assert.equal(parseRubric(Buffer.from("not json"), "a"), null);
+});
+
+/** A run reference minted with the agent's own key (the fake plane's API key is the run-reference secret). */
+function runRefFor(plane: FakeControlPlane, slot: ManifestSlot): string {
+  return mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: [{ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, model: slot.model, arm: "none", bucket: null, runMinute: minuteOf(T0) }] }, Buffer.from(runRefKeyFrom(plane.apiKey, scope.agentId, scope.target)));
+}
+
+test("the release that served the run: the staged one when only it pins the run's version; none when neither does", async () => {
+  const { plane, events, start } = fixture();
+  const active = plane.slot({ tag: "support.triage", text: "Active.", versionId: "ver_active", variables: [] });
+  plane.promote([active, rubricSlot(plane, "support.triage", ["Active criterion."])]);
+  const ap = await start();
+  try {
+    const staged = plane.slot({ tag: "support.triage", text: "Staged.", versionId: "ver_staged", variables: [] });
+    plane.promote([staged, rubricSlot(plane, "support.triage", ["Staged criterion."])], { applyPolicy: "unlock_required" });
+    await ap.syncNow();
+    assert.equal(ap.status().stagedGeneration, 2, "the second release is staged, the first still active");
+    const prompts: string[] = [];
+    await ap.judge(runRefFor(plane, staged), "An answer.", "sealed", async (prompt) => { prompts.push(prompt); return PASS_ALL; });
+    assert.ok(prompts[0]!.includes("1. Staged criterion.\n2. "), "a run on the staged version reads the staged release's rubric");
+    let called = 0;
+    const gone = { ...active, versionId: "ver_gone" };
+    const none = await ap.judge(runRefFor(plane, gone), "An answer.", "sealed", async () => { called += 1; return PASS_ALL; });
+    assert.equal(none.score, null);
+    assert.equal(called, 0, "a run neither release served gets no rubric, not the active release's");
+    assert.equal(events.filter((event) => event.event === "judge_no_rubric").length, 1);
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("validateRubric says why a document is no rubric; U+FEFF is white space as String.prototype.trim reads it", () => {
+  const doc = (criteria: unknown, extra: Record<string, unknown> = {}) => canonicalBytes({ appliesTo: "a", rubricId: "agent-judge-criteria@2", criteria, ...extra });
+  const reasons = [
+    [Buffer.from("{"), "not_json"],
+    [canonicalBytes({ appliesTo: "a" }), "shape_invalid"],
+    [doc([{ id: "c1", text: "x" }]), "ok"],
+    [doc([], { appliesTo: "b" }), "applies_to_mismatch"],
+    [doc([{ id: "c1", text: "x" }], { rubricId: "x" }), "rubric_id_unknown"],
+    [doc([]), "criteria_count"],
+    [doc([{ id: "c100", text: "x" }]), "criterion_id_invalid"],
+    [doc([{ id: "c1", text: "x" }, { id: "c1", text: "y" }]), "criterion_id_repeated"],
+    [doc([{ id: "c1", text: "\ufeff \ufeff" }]), "criterion_text_invalid"],
+  ] as const;
+  for (const [bytes, reason] of reasons) {
+    const checked = validateRubric(bytes, "a");
+    assert.equal(checked.ok ? "ok" : checked.reason, reason, reason);
+  }
+  assert.equal(parseRubric(doc([{ id: "c1", text: "\ufeffA criterion." }]), "a")?.criteria[0]?.text, "\ufeffA criterion.", "a BOM beside text is kept");
 });

@@ -28,11 +28,12 @@ export const RUBRIC_LIMITS = { maxCriteria: 7, maxCriterionChars: 280 } as const
 const CRITERION_ID = /^c[1-9][0-9]?$/u;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 
-/** A sealed rubric as the judge reads it. */
+/** A sealed rubric as the judge reads it. `contentHash`: the payload it was read from (set by `rubricFor`). */
 export interface SealedRubric {
   appliesTo: string;
   rubricId: typeof RUBRIC_ID;
   criteria: ReadonlyArray<{ id: string; text: string }>;
+  contentHash?: string;
 }
 
 /** The release a rubric is read from: the signed payload and the verified payload bytes it names. */
@@ -41,33 +42,49 @@ export interface RubricRelease {
   payloads: ReadonlyMap<string, Uint8Array>;
 }
 
+/** Why a rubric payload is no rubric (`validateRubric`; `payload_missing` from `rubricFor` when the bytes are not held). */
+export type RubricRefusal = "payload_missing" | "not_json" | "shape_invalid" | "applies_to_mismatch" | "rubric_id_unknown" | "criteria_count" | "criterion_id_invalid" | "criterion_id_repeated" | "criterion_text_invalid";
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) => Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+// Blank: only white space, U+FEFF included (what `String.prototype.trim` strips); the Python twin names the same set.
+const BLANK = /^[\s\ufeff]*$/u;
 
-/** The rubric document for `appliesTo`, or null when the bytes are not one (not JSON, another shape, another slot). */
-export function parseRubric(bytes: Uint8Array, appliesTo: string): SealedRubric | null {
+/**
+ * A rubric document checked for `appliesTo`, with the reason when it is not one. The one reader of the format: the
+ * judge (`parseRubric`) and a proposal writer (AIR-2229) both use it.
+ */
+export function validateRubric(bytes: Uint8Array, appliesTo: string): { ok: true; rubric: SealedRubric } | { ok: false; reason: RubricRefusal } {
   let document: unknown;
   try {
     document = JSON.parse(Buffer.from(bytes).toString("utf8"));
   } catch {
-    return null;
+    return { ok: false, reason: "not_json" };
   }
-  if (!isRecord(document) || !exactKeys(document, ["appliesTo", "criteria", "rubricId"])) return null;
-  if (document.appliesTo !== appliesTo || document.rubricId !== RUBRIC_ID) return null;
+  if (!isRecord(document) || !exactKeys(document, ["appliesTo", "criteria", "rubricId"])) return { ok: false, reason: "shape_invalid" };
+  if (document.appliesTo !== appliesTo) return { ok: false, reason: "applies_to_mismatch" };
+  if (document.rubricId !== RUBRIC_ID) return { ok: false, reason: "rubric_id_unknown" };
   const list = document.criteria;
-  if (!Array.isArray(list) || list.length < 1 || list.length > RUBRIC_LIMITS.maxCriteria) return null;
+  if (!Array.isArray(list) || list.length < 1 || list.length > RUBRIC_LIMITS.maxCriteria) return { ok: false, reason: "criteria_count" };
   const ids = new Set<string>();
   const criteria: Array<{ id: string; text: string }> = [];
   for (const entry of list) {
-    if (!isRecord(entry) || !exactKeys(entry, ["id", "text"])) return null;
+    if (!isRecord(entry) || !exactKeys(entry, ["id", "text"])) return { ok: false, reason: "shape_invalid" };
     const { id, text } = entry;
-    if (typeof id !== "string" || !CRITERION_ID.test(id) || ids.has(id)) return null;
+    if (typeof id !== "string" || !CRITERION_ID.test(id)) return { ok: false, reason: "criterion_id_invalid" };
+    if (ids.has(id)) return { ok: false, reason: "criterion_id_repeated" };
     // Characters, not UTF-16 units: the Python twin and the schema count the same way.
-    if (typeof text !== "string" || [...text].length < 1 || [...text].length > RUBRIC_LIMITS.maxCriterionChars || text.trim() === "" || CONTROL.test(text)) return null;
+    if (typeof text !== "string" || [...text].length < 1 || [...text].length > RUBRIC_LIMITS.maxCriterionChars || BLANK.test(text) || CONTROL.test(text)) return { ok: false, reason: "criterion_text_invalid" };
     ids.add(id);
     criteria.push({ id, text });
   }
-  return { appliesTo, rubricId: RUBRIC_ID, criteria };
+  return { ok: true, rubric: { appliesTo, rubricId: RUBRIC_ID, criteria } };
+}
+
+/** The rubric document for `appliesTo`, or null when the bytes are not one (`validateRubric` says why). */
+export function parseRubric(bytes: Uint8Array, appliesTo: string): SealedRubric | null {
+  const checked = validateRubric(bytes, appliesTo);
+  return checked.ok ? checked.rubric : null;
 }
 
 /** The rubric entry that grades `slotTag` in this release (the candidate's override first), or null. */
@@ -80,15 +97,23 @@ export function rubricEntryFor(payload: RubricRelease["payload"], slotTag: strin
 
 /**
  * The rubric that grades `slotTag` in this release, or null. `onInvalid` hears of a rubric entry whose payload is
- * missing, unreadable or inconsistent (the caller logs `judge_rubric_invalid`); that slot then has no rubric.
+ * missing, unreadable or inconsistent, with the reason (the caller logs `judge_rubric_invalid`); that slot then has no
+ * rubric.
  */
-export function rubricFor(release: RubricRelease, slotTag: string, onInvalid?: (tag: string) => void): SealedRubric | null {
+export function rubricFor(release: RubricRelease, slotTag: string, onInvalid?: (tag: string, reason: RubricRefusal) => void): SealedRubric | null {
   const entry = rubricEntryFor(release.payload, slotTag);
   if (!entry) return null;
   const bytes = typeof entry.contentHash === "string" ? release.payloads.get(entry.contentHash) : undefined;
-  const rubric = bytes && entry.kind === RUBRIC_KIND && entry.tag === rubricTagOf(slotTag) ? parseRubric(bytes, slotTag) : null;
-  if (!rubric) onInvalid?.(entry.tag);
-  return rubric;
+  if (!bytes || entry.kind !== RUBRIC_KIND || entry.tag !== rubricTagOf(slotTag)) {
+    onInvalid?.(entry.tag, "payload_missing");
+    return null;
+  }
+  const checked = validateRubric(bytes, slotTag);
+  if (!checked.ok) {
+    onInvalid?.(entry.tag, checked.reason);
+    return null;
+  }
+  return { ...checked.rubric, contentHash: entry.contentHash };
 }
 
 /** The judge rubric a sealed rubric reads as: its criteria texts in order, then the protection lens. */

@@ -71,7 +71,7 @@ export interface SlotInference {
 export interface ManifestSlot {
   tag: string;
   /**
-   * Any string on a slot with `requires`; a placed slot is `prompt` or `workflow` (`PLACEABLE_KINDS`). 4.7.0: a `rubric`
+   * Any string on a slot with `requires`; a placed slot is any kind but a read-only one (`READ_ONLY_KINDS`). 4.7.0: a `rubric`
    * slot (`requires: ["rubric_slots"]`) carries only `tag`, `kind`, `requires`, `contentHash` and `byteLength`, and is
    * read by the judge, never placed (`servableRubrics`, `rubricFor`).
    */

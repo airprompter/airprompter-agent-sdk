@@ -2510,6 +2510,7 @@ export class AirPrompterAgent implements AgentRuntime {
    */
   async judge(runRef: string, output: string, rubric: JudgeRubric | "protection" | "helpfulness" | "prompt" | "sealed", invoke: (prompt: string) => Promise<string>, options: { slot?: string } = {}): Promise<JudgeResult> {
     let slot = options.slot;
+    let rubricHash: string | undefined;
     let resolved: JudgeRubric;
     if (rubric === "sealed") {
       const sealed = this.sealedRubricFor(runRef, options.slot);
@@ -2518,12 +2519,13 @@ export class AirPrompterAgent implements AgentRuntime {
         return { score: null, taskPass: 0, taskFail: 0, taskUnclear: 0, protectionFail: 0, flagged: false };
       }
       slot = sealed.tag;
+      rubricHash = sealed.rubric.contentHash;
       resolved = sealedJudgeRubric(sealed.rubric);
     } else resolved = typeof rubric !== "string" ? rubric : rubric === "prompt" ? this.promptRubricFor(runRef) : JUDGE_RUBRICS[rubric];
     const reply = await invoke(judgePrompt(resolved, output));
     const result = parseJudgeReply(reply, resolved);
     const filed = this.feedback(runRef, judgeSignalsOf(result), slot !== undefined ? { slot } : {});
-    this.log({ event: "judged", rubric: resolved.name, criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed });
+    this.log({ event: "judged", rubric: resolved.name, ...(rubricHash ? { contentHash: rubricHash } : {}), criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed });
     return result;
   }
 
@@ -2536,7 +2538,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const entries = parseRunRef(runRef, this.runRefKeys)?.entries ?? [];
     const release = this.releaseServing(entries);
     if (!release) return null;
-    const invalid = (tag: string) => this.log({ event: "judge_rubric_invalid", tag });
+    const invalid = (tag: string, reason: string) => this.log({ event: "judge_rubric_invalid", tag, reason });
     const tags = [...new Set(entries.map((entry) => entry.tag))].filter((tag) => onlySlot === undefined || tag === onlySlot);
     const bearing = tags.flatMap((tag) => {
       const rubric = rubricFor({ payload: release.manifest.payload, payloads: release.payloads }, tag, invalid);
@@ -2546,7 +2548,7 @@ export class AirPrompterAgent implements AgentRuntime {
     return bearing[0] ?? null;
   }
 
-  /** The release that served these entries: the active one, else the staged one when only it pins one of their versions. */
+  /** The release that served these entries: the active one, else the staged one, whichever pins one of their versions; null when neither does. */
   private releaseServing(entries: readonly RunRefEntry[]): { manifest: Manifest; payloads: ReadonlyMap<string, Uint8Array> } | null {
     const pins = (payload: ManifestPayload) => entries.some((entry) => servablePins(payload).some(({ pin }) => pin.tag === entry.tag && (pin.versionId === entry.versionId || (pin.steps ?? []).some((step) => step.promptVersionId === entry.versionId))));
     if (this.active && pins(this.active.manifest.payload)) return this.active;
@@ -2559,7 +2561,8 @@ export class AirPrompterAgent implements AgentRuntime {
         return null;
       }
     }
-    return this.active ?? null;
+    // Neither release served the run (an older release's reference): no rubric, rather than another release's.
+    return null;
   }
 
   private promptRubricFor(runRef: string): JudgeRubric {

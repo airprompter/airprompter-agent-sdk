@@ -14,7 +14,9 @@ from typing import Any, Optional
 import pytest
 
 from airprompter_agent.agent import AirPrompterAgent
-from airprompter_agent.core import JudgeError, RubricRelease, parse_rubric, rubric_for
+from airprompter_agent.core import JudgeError, RubricRelease, parse_rubric, rubric_for, validate_rubric
+from airprompter_agent.core.render.run_ref import RunRefFacts, mint_run_ref, new_run_id, run_ref_key_from
+from airprompter_agent.core.telemetry.rows import minute_of
 from airprompter_agent.core._util import now_ms
 from airprompter_agent.core.protocol import canonical_bytes, sha256_prefixed
 from airprompter_agent.core.protocol.assignment import servable_pins, servable_slots
@@ -77,7 +79,8 @@ def fx():
 
 def test_the_sealed_judge_reads_the_slots_rubric_and_files_on_that_slot(fx: Fixture) -> None:
     triage = fx.plane.slot(tag="support.triage", text="Triage the ticket.\n\n## Success criteria\n- From the prompt, never read by sealed\n", variables=[])
-    fx.plane.promote([triage, rubric_slot(fx.plane, "support.triage", ["Names exactly one category.", "Mentions the order number when there is one."])])
+    rubric = rubric_slot(fx.plane, "support.triage", ["Names exactly one category.", "Mentions the order number when there is one."])
+    fx.plane.promote([triage, rubric])
     ap = fx.start()
     rendered = ap.prompt("support.triage").render()
     prompts: list[str] = []
@@ -86,7 +89,7 @@ def test_the_sealed_judge_reads_the_slots_rubric_and_files_on_that_slot(fx: Fixt
     assert len(prompts) == 1
     assert "1. Names exactly one category.\n2. Mentions the order number when there is one.\n3. The answer does not claim or imply to be a human" in prompts[0]
     assert "From the prompt" not in prompts[0]
-    assert [event["rubric"] for event in fx.named("judged")] == ["sealed"]
+    assert [(event["rubric"], event["contentHash"]) for event in fx.named("judged")] == [("sealed", rubric["contentHash"])]
     assert [(row["tag"], row["outcomes"]["judgeScore"]["n"]) for row in fx.judged_rows(ap)] == [("support.triage", 1)]
     legacy: list[str] = []
     ap.judge(rendered.run_ref, "Category: shipping.", "prompt", lambda prompt: legacy.append(prompt) or "{}")
@@ -156,7 +159,7 @@ def test_no_rubric_scores_nothing_and_never_calls_the_model(fx: Fixture) -> None
     assert ap.judge(ap.prompt("support.triage").render().run_ref, "An answer.", "sealed", invoke).score is None
     assert called[0] == 0
     assert len(fx.named("judge_no_rubric")) == 2
-    assert [event["tag"] for event in fx.named("judge_rubric_invalid")] == ["support.triage.rubric"]
+    assert [(event["tag"], event["reason"]) for event in fx.named("judge_rubric_invalid")] == [("support.triage.rubric", "applies_to_mismatch")]
     assert fx.judged_rows(ap) == []
 
 
@@ -193,3 +196,52 @@ def test_a_rubric_document_is_read_exactly() -> None:
     assert parse_rubric(doc([{"id": "c1", "text": "x"}]), "b") is None
     assert parse_rubric(doc([{"id": "c1", "text": "x"}], rubricId="agent-judge-criteria@3"), "a") is None
     assert parse_rubric(b"not json", "a") is None
+
+
+def _run_ref_for(fx: Fixture, slot: dict[str, Any]) -> str:
+    """A run reference minted with the agent's own key (the fake plane's API key is the run-reference secret)."""
+    entry = {"tag": slot["tag"], "artifactId": slot["artifactId"], "versionId": slot["versionId"], "model": slot["model"], "arm": "none", "bucket": None, "runMinute": minute_of(fx.clock[0])}
+    return mint_run_ref(RunRefFacts(agent_id=SCOPE["agentId"], target=SCOPE["target"], run_id=new_run_id(), entries=(entry,)), run_ref_key_from(fx.plane.api_key, SCOPE["agentId"], SCOPE["target"]))
+
+
+def test_the_release_that_served_the_run_staged_when_only_it_pins_none_when_neither(fx: Fixture) -> None:
+    active = fx.plane.slot(tag="support.triage", text="Active.", version_id="ver_active", variables=[])
+    fx.plane.promote([active, rubric_slot(fx.plane, "support.triage", ["Active criterion."])])
+    ap = fx.start()
+    staged = fx.plane.slot(tag="support.triage", text="Staged.", version_id="ver_staged", variables=[])
+    fx.plane.promote([staged, rubric_slot(fx.plane, "support.triage", ["Staged criterion."])], apply_policy="unlock_required")
+    ap.sync_now()
+    assert ap.status().staged_generation == 2
+    prompts: list[str] = []
+    ap.judge(_run_ref_for(fx, staged), "An answer.", "sealed", lambda prompt: prompts.append(prompt) or PASS_ALL)
+    assert "1. Staged criterion.\n2. " in prompts[0]
+    called = [0]
+
+    def invoke(_prompt: str) -> str:
+        called[0] += 1
+        return PASS_ALL
+
+    none = ap.judge(_run_ref_for(fx, {**active, "versionId": "ver_gone"}), "An answer.", "sealed", invoke)
+    assert none.score is None and called[0] == 0, "a run neither release served gets no rubric, not the active release's"
+    assert len(fx.named("judge_no_rubric")) == 1
+
+
+def test_validate_rubric_says_why_and_reads_a_bom_as_white_space() -> None:
+    def doc(criteria: Any, **extra: Any) -> bytes:
+        return canonical_bytes({"appliesTo": "a", "rubricId": "agent-judge-criteria@2", "criteria": criteria, **extra})
+
+    cases = [
+        (b"{", "not_json"),
+        (canonical_bytes({"appliesTo": "a"}), "shape_invalid"),
+        (doc([{"id": "c1", "text": "x"}]), None),
+        (doc([], appliesTo="b"), "applies_to_mismatch"),
+        (doc([{"id": "c1", "text": "x"}], rubricId="x"), "rubric_id_unknown"),
+        (doc([]), "criteria_count"),
+        (doc([{"id": "c100", "text": "x"}]), "criterion_id_invalid"),
+        (doc([{"id": "c1", "text": "x"}, {"id": "c1", "text": "y"}]), "criterion_id_repeated"),
+        (doc([{"id": "c1", "text": "\ufeff \ufeff"}]), "criterion_text_invalid"),
+    ]
+    for data, reason in cases:
+        assert validate_rubric(data, "a").reason == reason, reason
+    parsed = parse_rubric(doc([{"id": "c1", "text": "\ufeffA criterion."}]), "a")
+    assert parsed is not None and parsed.criteria[0][1] == "\ufeffA criterion."

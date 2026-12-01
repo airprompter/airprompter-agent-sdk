@@ -35,13 +35,18 @@ _CRITERION_ID = re.compile(r"^c[1-9][0-9]?$")
 _CONTROL = re.compile(r"[\u0000-\u001f\u007f-\u009f]")
 
 
+#: Blank: only white space, U+FEFF included, as the TypeScript twin's ``String.prototype.trim`` strips it.
+_BLANK = re.compile(r"[\s\ufeff]*")
+
+
 @dataclass(frozen=True)
 class SealedRubric:
-    """A sealed rubric as the judge reads it."""
+    """A sealed rubric as the judge reads it. ``content_hash``: the payload it was read from (set by ``rubric_for``)."""
     applies_to: str
     rubric_id: str
     #: ``(id, text)`` pairs, in order.
     criteria: tuple[tuple[str, str], ...]
+    content_hash: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -51,34 +56,53 @@ class RubricRelease:
     payloads: Mapping[str, bytes]
 
 
-def parse_rubric(data: bytes, applies_to: str) -> Optional[SealedRubric]:
-    """The rubric document for ``applies_to``, or None when the bytes are not one (not JSON, another shape, another slot)."""
+@dataclass(frozen=True)
+class RubricCheck:
+    """``validate_rubric``'s answer: the rubric, or why the bytes are not one (``reason``, the TypeScript ``RubricRefusal``)."""
+    rubric: Optional[SealedRubric] = None
+    reason: Optional[str] = None
+
+
+def validate_rubric(data: bytes, applies_to: str) -> RubricCheck:
+    """A rubric document checked for ``applies_to``, with the reason when it is not one: ``not_json``, ``shape_invalid``,
+    ``applies_to_mismatch``, ``rubric_id_unknown``, ``criteria_count``, ``criterion_id_invalid``,
+    ``criterion_id_repeated``, ``criterion_text_invalid``. The one reader of the format: the judge and a proposal writer
+    (AIR-2229) both use it."""
     try:
         # As the TypeScript twin's JSON.parse reads it (NaN and the like refused).
         document = parse_json(bytes(data).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        return None
+        return RubricCheck(reason="not_json")
     if not isinstance(document, dict) or set(document) != {"appliesTo", "criteria", "rubricId"}:
-        return None
-    if document["appliesTo"] != applies_to or document["rubricId"] != RUBRIC_ID:
-        return None
+        return RubricCheck(reason="shape_invalid")
+    if document["appliesTo"] != applies_to:
+        return RubricCheck(reason="applies_to_mismatch")
+    if document["rubricId"] != RUBRIC_ID:
+        return RubricCheck(reason="rubric_id_unknown")
     listed = document["criteria"]
     if not isinstance(listed, list) or not 1 <= len(listed) <= RUBRIC_LIMITS["maxCriteria"]:
-        return None
+        return RubricCheck(reason="criteria_count")
     ids: set[str] = set()
     criteria: list[tuple[str, str]] = []
     for entry in listed:
         if not isinstance(entry, dict) or set(entry) != {"id", "text"}:
-            return None
+            return RubricCheck(reason="shape_invalid")
         criterion_id, text = entry["id"], entry["text"]
-        if not isinstance(criterion_id, str) or not _CRITERION_ID.fullmatch(criterion_id) or criterion_id in ids:
-            return None
+        if not isinstance(criterion_id, str) or not _CRITERION_ID.fullmatch(criterion_id):
+            return RubricCheck(reason="criterion_id_invalid")
+        if criterion_id in ids:
+            return RubricCheck(reason="criterion_id_repeated")
         # Characters (code points), as the TypeScript twin and the schema count them.
-        if not isinstance(text, str) or not 1 <= len(text) <= RUBRIC_LIMITS["maxCriterionChars"] or not text.strip() or _CONTROL.search(text):
-            return None
+        if not isinstance(text, str) or not 1 <= len(text) <= RUBRIC_LIMITS["maxCriterionChars"] or _BLANK.fullmatch(text) or _CONTROL.search(text):
+            return RubricCheck(reason="criterion_text_invalid")
         ids.add(criterion_id)
         criteria.append((criterion_id, text))
-    return SealedRubric(applies_to=applies_to, rubric_id=RUBRIC_ID, criteria=tuple(criteria))
+    return RubricCheck(rubric=SealedRubric(applies_to=applies_to, rubric_id=RUBRIC_ID, criteria=tuple(criteria)))
+
+
+def parse_rubric(data: bytes, applies_to: str) -> Optional[SealedRubric]:
+    """The rubric document for ``applies_to``, or None when the bytes are not one (``validate_rubric`` says why)."""
+    return validate_rubric(data, applies_to).rubric
 
 
 def rubric_entry_for(payload: Mapping[str, Any], slot_tag: str) -> Optional[Mapping[str, Any]]:
@@ -91,18 +115,25 @@ def rubric_entry_for(payload: Mapping[str, Any], slot_tag: str) -> Optional[Mapp
     return next((slot for applies_to, slot in servable_rubrics(payload) if applies_to == slot_tag), None)
 
 
-def rubric_for(release: RubricRelease, slot_tag: str, on_invalid: Optional[Callable[[str], None]] = None) -> Optional[SealedRubric]:
+def rubric_for(release: RubricRelease, slot_tag: str, on_invalid: Optional[Callable[[str, str], None]] = None) -> Optional[SealedRubric]:
     """The rubric that grades ``slot_tag`` in this release, or None. ``on_invalid`` hears of a rubric entry whose payload
-    is missing, unreadable or inconsistent (the caller logs ``judge_rubric_invalid``); that slot then has no rubric."""
+    is missing, unreadable or inconsistent, with the reason (the caller logs ``judge_rubric_invalid``); that slot then
+    has no rubric."""
     entry = rubric_entry_for(release.payload, slot_tag)
     if entry is None:
         return None
     content_hash = entry.get("contentHash")
     data = release.payloads.get(content_hash) if isinstance(content_hash, str) else None
-    rubric = parse_rubric(data, slot_tag) if data is not None and entry.get("kind") == RUBRIC_KIND and entry.get("tag") == rubric_tag_of(slot_tag) else None
-    if rubric is None and on_invalid is not None:
-        on_invalid(str(entry.get("tag")))
-    return rubric
+    if data is None or entry.get("kind") != RUBRIC_KIND or entry.get("tag") != rubric_tag_of(slot_tag):
+        if on_invalid is not None:
+            on_invalid(str(entry.get("tag")), "payload_missing")
+        return None
+    checked = validate_rubric(data, slot_tag)
+    if checked.rubric is None:
+        if on_invalid is not None:
+            on_invalid(str(entry.get("tag")), str(checked.reason))
+        return None
+    return SealedRubric(applies_to=checked.rubric.applies_to, rubric_id=checked.rubric.rubric_id, criteria=checked.rubric.criteria, content_hash=content_hash)
 
 
 def sealed_judge_rubric(rubric: SealedRubric) -> JudgeRubric:

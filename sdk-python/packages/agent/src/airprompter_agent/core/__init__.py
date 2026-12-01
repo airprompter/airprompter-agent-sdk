@@ -40,7 +40,7 @@ from .judge import (
     parse_judge_reply,
     rubric_from_prompt,
 )
-from .judge.rubric import RUBRIC_ID, JudgeError, RubricRelease, SealedRubric, parse_rubric, rubric_for, sealed_judge_rubric
+from .judge.rubric import RUBRIC_ID, JudgeError, RubricCheck, RubricRelease, SealedRubric, parse_rubric, rubric_for, sealed_judge_rubric, validate_rubric
 from .ports import OS_FS, SYSTEM_CLOCK, ClockPort, FsPort, OsFs, SystemClock, fs_failure_code, fs_or_default
 from .protocol import (
     HOSTED_ROOTS,
@@ -161,6 +161,7 @@ __all__ = [
     "ReleaseSlot",
     "ResolvedVariant",
     "RolloutHold",
+    "RubricCheck",
     "RubricRelease",
     "RunDimensions",
     "RunRating",
@@ -221,6 +222,7 @@ __all__ = [
     "trusted_root_from_pinned_key",
     "validate_arms",
     "validate_ramp",
+    "validate_rubric",
     "verify_manifest",
     "verify_root_metadata",
     "x25519_private_key_from_raw",

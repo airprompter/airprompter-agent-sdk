@@ -177,9 +177,15 @@ const short = (value) => {
 
 export async function runHarness({ adapter, vectors, only = null, allowSkips = false, compare = null, writeGolden = false, framework = null, log = console.log }) {
   // 4.7.0: a manifest case with `reader` holds only for a reader with (`has`) or without (`lacks`) those capabilities.
-  // One this adapter's SDK is not is left out of the count, neither passed nor failed: another reader runs it.
+  // One this adapter's SDK is not is neither passed nor failed: another reader runs it. It is counted apart and printed
+  // (`report.notForReader`, once per case name), so a skip is never silent.
   const readerCapabilities = new Set(adapter.protocolCapabilities ?? []);
-  const forReader = (c) => (c.reader?.has ?? []).every((name) => readerCapabilities.has(name)) && !(c.reader?.lacks ?? []).some((name) => readerCapabilities.has(name));
+  const notForReader = new Set();
+  const forReader = (c) => {
+    const fits = (c.reader?.has ?? []).every((name) => readerCapabilities.has(name)) && !(c.reader?.lacks ?? []).some((name) => readerCapabilities.has(name));
+    if (!fits) notForReader.add(c.name);
+    return fits;
+  };
   const readJson = (name) => JSON.parse(readFileSync(join(vectors, "vectors", name), "utf8"));
   const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [] };
   let current = null;
@@ -417,7 +423,8 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     await sections[name]();
   }
   report.ok = report.failed === 0 && (allowSkips || report.skipped.length === 0);
-  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
+  report.notForReader = notForReader.size;
+  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped, ${notForReader.size} case${notForReader.size === 1 ? "" : "s"} skipped as not for this reader${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
   return report;
 }
 

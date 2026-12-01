@@ -185,7 +185,7 @@ field or a row it does not know is under Readers.
     without the field comes from a writer before 4.1.0: read its measured
     runs as `count` when `usageSource` is not `unavailable`, else 0. A reader
     on 4.0 strips the field.
-- `settingsLeftOffRuns` (proposed for 4.6.0, AIR-2576) counts this row's runs
+- `settingsLeftOffRuns` (4.6.0, AIR-2576) counts this row's runs
   that made at least one model call without a sealed setting their release
   carries: the adapter left it off because the installed client refuses the
   keyword or the API version it sends refuses it (`client`), or the request

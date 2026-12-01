@@ -32,7 +32,7 @@ or receives after its end, and a decline, with the run row each SDK must write.
 Both SDKs' session tests run them through `beginMeasure` / `begin_measure`; the
 `run-session` section has no begin/settle op yet.
 `frameworks/vectors/settings-left-off.json`, in the same format and read by the
-same tests, does the same for `settingsLeftOffRuns` (proposed protocol 4.6.0):
+same tests, does the same for `settingsLeftOffRuns` (protocol 4.6.0):
 a call begun with `settingsLeftOff` marks its run once, a late record and a
 declined slot do not, and a row where nothing was left off has no field. `run.mjs`
 also reads such a row with the 4.5.0 reader's field list (`WINDOW_FIELDS_4_5_0`):

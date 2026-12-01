@@ -85,7 +85,7 @@ UNSET: Any = object()
 
 @dataclass(frozen=True)
 class DisablesRecord:
-    """4.6.0 (proposed, AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
+    """4.6.0 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
     (a payload missing, a payload refused), whose disables stand fleet-wide. A carrier like every row: each reader
     re-verifies the manifest against its own pinned root and scope and takes its disables only; a reader that has
     staged a release at or above ``generation`` ignores it. Never deleted to lift."""

@@ -59,7 +59,7 @@ interface SlotState extends Counts {
   toolsReported: boolean;
   /** Model calls begun through `callBegun` and not yet recorded. One still open when the run ends means a call the row does not hold. */
   inFlight: number;
-  /** Proposed 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting. */
+  /** 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting. */
   settingsLeftOff: boolean;
 }
 

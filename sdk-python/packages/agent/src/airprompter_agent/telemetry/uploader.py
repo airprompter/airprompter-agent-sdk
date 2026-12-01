@@ -196,7 +196,7 @@ def _window_reason(value: Mapping[str, Any]) -> Optional[str]:
     # Protocol 4.1.0. Absent: an earlier writer, which says nothing about its calls.
     if "callsReportedRuns" in value and (not _is_int(value["callsReportedRuns"]) or value["callsReportedRuns"] > count):
         return "callsReportedRuns"
-    # Proposed 4.6.0 (AIR-2576): runs that made a call without a sealed setting. Absent: none, or an earlier writer.
+    # 4.6.0 (AIR-2576): runs that made a call without a sealed setting. Absent: none, or an earlier writer.
     if "settingsLeftOffRuns" in value and (not _is_int(value["settingsLeftOffRuns"]) or value["settingsLeftOffRuns"] > count):
         return "settingsLeftOffRuns"
     filing, original = value["minute"], value.get("outcomeRunMinute")

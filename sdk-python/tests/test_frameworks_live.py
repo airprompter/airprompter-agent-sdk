@@ -474,7 +474,7 @@ def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model
     ap.stop()
     rows = sorted((r for r in ap.drain_memory_sink() if r["type"] == "window"), key=lambda r: (r["tag"], r["status"]))
     assert [(r["tag"], r["status"], r.get("errorClass"), r["modelCalls"]) for r in rows] == [("support.reply", "ok", None, 2), ("support.triage", "error", "model_unresolved", 0), ("support.triage", "ok", None, 1)], rows
-    # AIR-2576 (proposed 4.6.0): the Claude run that went out without top_p is marked; the declined and the full runs are not.
+    # AIR-2576 (4.6.0): the Claude run that went out without top_p is marked; the declined and the full runs are not.
     assert [r.get("settingsLeftOffRuns") for r in rows] == [1, None, None]
 
 

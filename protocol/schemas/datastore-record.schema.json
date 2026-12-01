@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://airprompter.com/protocol/4/datastore-record.schema.json",
   "title": "AirPrompter datastore record (format 1)",
-  "description": "One value in the customer's datastore (datastore-format.md): a sealed release, the pointer to the newest one, the puller's edge state, the fleet's rollback, or (4.6.0, proposed) the disables of a release the puller could not carry. Canonical JSON in UTF-8; every record names its format and its kind. A reader refuses a format above its own and a record that does not match its kind.",
+  "description": "One value in the customer's datastore (datastore-format.md): a sealed release, the pointer to the newest one, the puller's edge state, the fleet's rollback, or (4.6.0) the disables of a release the puller could not carry. Canonical JSON in UTF-8; every record names its format and its kind. A reader refuses a format above its own and a record that does not match its kind.",
   "$defs": {
     "timestamp": { "type": "string", "format": "date-time" },
     "generation": { "type": "integer", "minimum": 1 },
@@ -124,7 +124,7 @@
       }
     },
     "disables": {
-      "description": "4.6.0 (proposed, AIR-2632): the signed manifest of the newest generation the puller verified and could not carry, whose disable directives stand fleet-wide. Written by the puller only, forward only; never deleted to lift. A reader re-verifies the manifest against its own pinned root and scope and applies its disables only, and ignores the record once it has staged a release at or above its generation.",
+      "description": "4.6.0 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry, whose disable directives stand fleet-wide. Written by the puller only, forward only; never deleted to lift. A reader re-verifies the manifest against its own pinned root and scope and applies its disables only, and ignores the record once it has staged a release at or above its generation.",
       "type": "object",
       "additionalProperties": false,
       "required": ["format", "kind", "generation", "manifest", "recordedAt"],

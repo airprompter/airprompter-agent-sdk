@@ -513,7 +513,7 @@ for (const c of sp.tolerance) {
   if (sameJson(sortStripped(got), sortStripped(c.expected))) ok(`tolerance: ${c.name}`);
   else fail(`tolerance: ${c.name}`, JSON.stringify(got));
 }
-// AIR-2576 (proposed 4.6.0): a reader on 4.5.0, the platform's included, takes a row carrying settingsLeftOffRuns as the
+// AIR-2576 (4.6.0): a reader on 4.5.0, the platform's included, takes a row carrying settingsLeftOffRuns as the
 // row it already knew: the field is stripped and counted, never a refusal, and every other field reads as before.
 {
   const leftOff = sp.windows.find((c) => c.name.startsWith("settings left off: a measure")).expectedWindows.find((row) => row.settingsLeftOffRuns !== undefined);

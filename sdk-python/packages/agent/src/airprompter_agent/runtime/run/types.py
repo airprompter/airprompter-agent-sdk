@@ -79,7 +79,7 @@ class RunSession(Protocol):
     def decline(self, slot: str, reason: str = "model_unresolved") -> Placement: ...
 
     def record_model_call(self, slot: str, *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, settings_left_off: bool = False) -> None:
-        """``settings_left_off`` (proposed protocol 4.6.0): the call went out without a sealed setting. The SDK's
+        """``settings_left_off`` (protocol 4.6.0): the call went out without a sealed setting. The SDK's
         adapters pass it only when True, so a session of your own written before it keeps working until one does."""
         ...
 

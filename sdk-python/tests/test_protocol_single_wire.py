@@ -29,6 +29,8 @@ from .control_plane import FakeControlPlane
 PROTOCOL = Path(__file__).resolve().parents[2] / "protocol"
 SCOPE = {"organizationId": "org_1", "agentId": "agt_wire", "target": "prod"}
 OLDER_FIELD = "".join(["onLease", "Expiry"])
+#: A later minor than this tag, which a reader must take (derived, so it stays later after the next tag).
+LATER_MINOR = "{}.{}.0".format(PROTOCOL_VERSION.split(".")[0], int(PROTOCOL_VERSION.split(".")[1]) + 1)
 VALIDATORS = {"manifest": "manifest", "key-set": "key-set", "bundle": "bundle", "heartbeat-request": "heartbeat#/$defs/request", "heartbeat-response": "heartbeat#/$defs/response", "edge-pointer": "edge-pointer", "store": "store", "daemon": "daemon", "spool-manifest": "spool-manifest"}
 
 
@@ -78,7 +80,7 @@ def test_other_majors_get_the_unsupported_major_refusal():
 
 
 def test_any_4x_loads_a_reader_checks_the_major_and_the_capabilities_never_the_minor():
-    assert verdict(promoted(protocol="4.7.0")).ok is True
+    assert verdict(promoted(protocol=LATER_MINOR)).ok is True
     assert verdict(promoted(protocol="4.0.0")).ok is True
 
 
@@ -236,7 +238,7 @@ def test_the_older_shapes_fail_the_manifest_schema_and_a_heartbeat_with_no_capab
     without_audience = {key: value for key, value in good["payload"].items() if key != "observations"}
     without_audience["experiments"] = [{key: value for key, value in experiment.items() if key != "audience"} for experiment in good["payload"]["experiments"]]
     assert manifest.is_valid({**good, "payload": without_audience}), "observations are optional"
-    assert manifest.is_valid({**good, "payload": {**good["payload"], "protocol": "4.7.0"}}), "any 4.x"
+    assert manifest.is_valid({**good, "payload": {**good["payload"], "protocol": LATER_MINOR}}), "any 4.x"
     heartbeat = schema("heartbeat#/$defs/request")
     request = example("heartbeat.request.json")
     assert request["capabilities"] == []

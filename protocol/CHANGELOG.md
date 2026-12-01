@@ -1,24 +1,16 @@
 # Protocol changelog
 
-## Unreleased · a held-back or expired bundle carries its disables; a failed stage keeps a staged Freeze (AIR-2610)
+## Unreleased
 
-No wire change: `VERSION` stays. `trust-chain.md` rule 6 names a bundle past its `notAfter` among the refusals that contribute disables only, and says a staged release whose slot cannot load at start keeps the disables of the manifest left in the slot when its envelope verifies. The SDKs did not do either before (a held-back or expired bundle returned before any check, and a failed stage that cleared the staged slot lost its directives at restart); rule 6 already named held-back releases.
+## 4.6.0 · disables.json in the customer's datastore, and a run row says how many of its runs left a sealed setting off (AIR-2632, AIR-2576)
 
-## Unreleased · where `variable_details` is listed when only an experiment's candidate is typed (AIR-2633)
-
-No wire change: no schema, vector or digest moves, so `VERSION` stays. A clarification of 4.5.0 to match what the service seals.
-
-- `capabilities.md` › `variable_details`: a slot lists it when its **own** variables carry `type` or `choices`. An arm override whose variables carry them lists it in the **override's** `requires`; the base slot does not gain it, because the control serves the base slot and the base slot is sealed in the release digest (adding `requires` would change it). Before, the row also asked the base slot to list it for a typed override, which a sealed control cannot do. A reader without the capability drops the override by the existing arm-override rule: for the experiment's own tag it sits out that experiment and serves the base text.
-
-## Unreleased · disables.json in the customer's datastore, proposed 4.6.0 (AIR-2632)
-
-For the next protocol tag, proposed **4.6.0 (minor, additive)**: a new datastore record kind. The datastore stays on format 1, and no capability is added. `VERSION` (and `openapi.yaml`'s `info.version`) stays 4.5.0 until the tag is cut, in the same commit. The protocol hygiene first proposed as 4.5.1 (AIR-2607) was never tagged and ships in 4.6.0 too (below).
+Released 2026-12-01. Minor, additive: a new datastore record kind, a new window-row measure, and schema and vector hygiene. The datastore stays on format 1, window rows stay v5, and no capability is added. `VERSION` and `openapi.yaml`'s `info.version` are 4.6.0. The protocol hygiene first proposed as a 4.5.1 patch (AIR-2607) was never tagged and ships here (below). store.json gains format 3 (a local file, not wire): a reader of formats 1 and 2 refuses a store holding the record, so readers ship with the writer in SDK 1.0.0-rc.7 (`store-format.md` › Format 3).
 
 - `datastore-format.md`, `schemas/datastore-record.schema.json`: **`disables.json`** `{ format: 1, kind: "disables", generation, manifest, recordedAt, reason? }`, the signed manifest of the newest generation whose envelope the puller verified and could not carry, written only when it has a `disable`. Only the puller writes it, forward only (`ifAbsent` / `ifVersion`; the same or a higher generation, or a newer format, stops the writer); it is never deleted to lift. Every reader re-verifies the manifest against its own pinned root and scope, applies its disables only, and ignores it once it has staged a release at or above `generation`.
-- A reader before 4.6.0 never reads the key, so nothing it serves changes. Postgres, Redis and S3 carry it through their `KvStore`; a DynamoDB adapter is a separate ticket.
+- A reader before 4.6.0 never reads the key, so nothing it serves changes, and a host on an older SDK does not get a shared disable: upgrade every host that hydrates from the datastore. Postgres, Redis and S3 carry it through their `KvStore`; a DynamoDB adapter is a separate ticket.
 - `vectors/datastore.json`: every key case gains `disables`; two new records (with and without `reason`) and six new refusals (one a newer format, `datastore_record_newer`). `recordedAt` is RFC 3339 with a time and an offset. `conformance/datastore.mjs` and both SDKs encode and decode them.
 
-Also proposed for 4.6.0, a run row says how many of its runs left a sealed setting off (AIR-2576):
+Also in 4.6.0, a run row says how many of its runs left a sealed setting off (AIR-2576):
 
 - `spool-format.md`, `schemas/telemetry-window.schema.json`: window rows (still v5) gain the measure **`settingsLeftOffRuns`**, the runs that made at least one model call without a sealed setting their release carries (an adapter left it off for the installed client, the API version it sends, the framework or the request shape; each such call is what it logs as `adapter_inference_unsupported`, once per slot, model and settings). At most `count`; a writer omits it when no run left one off (a reader takes 0 as absent), so it is never on a feedback-only row and a row where nothing was left off is byte-for-byte a 4.5.0 row. Only the run count splits: a comparison flags a row carrying it or leaves the whole row out, since its tokens, latency, moments, outcomes and checks cannot be split. Absent means none reported; the instance's heartbeat `protocol` tells a 4.6.0 writer (none left off) from an earlier one (unknown). A run counts once however many calls left one off; a late record, and a declined or unrendered slot's error row, never count. Not in the window key, as `callsReportedRuns` (4.1.0) is not: in the key it would bump `v`, and a reader that strips it would fold two rows into one.
 - A reader before 4.6.0 strips the field and keeps the row (`spool-format.md` › Readers), so a newer SDK never costs an older service a row; `conformance/run.mjs` reads a row carrying it, and one carrying a value above `count`, with the 4.5.0 field list and gets the 4.5.0 row back. A 4.6.0 reader refuses a value that is not a whole count or exceeds `count` (`settingsLeftOffRuns`).
@@ -26,19 +18,29 @@ Also proposed for 4.6.0, a run row says how many of its runs left a sealed setti
 - Not exported to OpenTelemetry (`spool-format.md` › Field names), like `callsReportedRuns`.
 - No capability: nothing a manifest asks for changes.
 
-Also proposed for 4.6.0, protocol hygiene (AIR-2607; first proposed as a 4.5.1 patch, which was never tagged). A writer may emit less than before, but nothing the service accepts is refused:
+Also in 4.6.0, protocol hygiene (AIR-2607; first proposed as a 4.5.1 patch, which was never tagged). A writer may emit less than before, but nothing the service accepts is refused:
 
 - **No unpaired UTF-16 surrogate in a telemetry row's `step`, `versionId`, `model` or `sdk`.** `spool-rows.schema.json`'s `step` pattern gains the exclusion `heartbeat.schema.json` already has (tags 3.0.0 to 4.5.0 shipped without it), and `telemetry-window.schema.json`'s `versionId`, `model` and `sdk` (which `spool-rows` references) gain a well-formed-UTF-16 pattern. A lone surrogate has no UTF-8 form; the service already refuses one at ingest (`malformed_utf16`), and both SDKs already wrote `other` for such a step. A paired surrogate (one astral character) stays valid. `conformance/run.mjs` checks each field both ways.
 - **`vectors/manifest-verify.json`: every arm with overrides carries its real `releaseDigest`** (the manifest's slots with the arm's overrides in place), not a placeholder (`sha256:8888…` and the like, and one `sha256:yyyy…` that was not hex). Both SDKs' vector tests recompute them. Two cases whose candidate arm had no overrides but a digest of its own ("both arms must be countersigned", "bad weights") now give that arm an override, since an arm with none is the release itself; each is refused for the same reason as before. The one placeholder left is a countersignature over a deliberately different digest.
 - **The synthetic trusted root a runtime builds from a pinned key says the protocol its reader speaks**, not `"0.0.0"` (both SDKs' `trustedRootFromPinnedKey` and `conformance/trust.mjs`). No rule reads it.
 
-## Unreleased · store.json format 3, and a lift waits for its release to be staged (AIR-2610)
+Also in 4.6.0, store.json format 3, and a lift waits for its release to be staged (AIR-2610):
 
-No wire change: no manifest, heartbeat, row or datastore record moved, so `VERSION` stays.
+No wire change: no manifest, heartbeat, row or datastore record moved.
 
 - `store-format.md`, `schemas/store.schema.json`: **format 3** adds `refusedDisables` `{ manifest, recordedAt }`, the signed manifest of the newest generation a host verified and has not activated whose disables stand. A restart re-verifies its envelope against the trusted root before the disables apply again; a record that fails is dropped and logged, and the release in hand serves. Readers accept formats 1, 2 and 3 and refuse 4 with `store_newer`. A writer writes format 3 only while the file holds the record, format 2 otherwise, so a rolled-back format-2 reader still opens every store without one. The SDKs write the record by default (`persistRefusedDisables` / `persist_refused_disables`, AIR-2631), so readers and writers ship in the same release (1.0.0-rc.7, owner waiver 2026-12-01, that release only and not a precedent): an SDK or `airprompter` CLI of 1.0.0-rc.6 or older refuses a store holding the record with `store_newer`, so upgrade the CLI before or with the SDK and roll the SDK back first (`store-format.md` › Format 3 says how to recover).
 - Examples: `examples/store.v3.json`; refused `store.v3-without-record.json`, `store.v3-unsigned-record.json`, `store.v2-with-record.json`; `store.newer-format.json` is now format 4.
 - `trust-chain.md` › The apply policy is the customer's, rule 6 (owner ruling 2026-11-30): a verified envelope contributes its disables at once; a lift takes effect only once its release is staged. A refused, held-back or unstaged release, or a sync pass with a payload missing, contributes disables only; the next pass that stages it applies the lift. `capabilities.md` says the same for a manifest refused for a capability. Before, a sync pass and a bundle took every directive of a verified envelope before the stage, so a lift landed from a release the host never staged.
+
+Also in 4.6.0, a held-back or expired bundle carries its disables, and a failed stage keeps a staged Freeze (AIR-2610):
+
+No wire change. `trust-chain.md` rule 6 names a bundle past its `notAfter` among the refusals that contribute disables only, and says a staged release whose slot cannot load at start keeps the disables of the manifest left in the slot when its envelope verifies. The SDKs did not do either before (a held-back or expired bundle returned before any check, and a failed stage that cleared the staged slot lost its directives at restart); rule 6 already named held-back releases.
+
+Also in 4.6.0, where `variable_details` is listed when only an experiment's candidate is typed (AIR-2633):
+
+No wire change: no schema, vector or digest moves. A clarification of 4.5.0 to match what the service seals.
+
+- `capabilities.md` › `variable_details`: a slot lists it when its **own** variables carry `type` or `choices`. An arm override whose variables carry them lists it in the **override's** `requires`; the base slot does not gain it, because the control serves the base slot and the base slot is sealed in the release digest (adding `requires` would change it). Before, the row also asked the base slot to list it for a typed override, which a sealed control cannot do. A reader without the capability drops the override by the existing arm-override rule: for the experiment's own tag it sits out that experiment and serves the base text.
 
 ## 4.5.0 · A slot variable says what kind of value it takes (variable details)
 

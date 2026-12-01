@@ -360,7 +360,7 @@ def test_in_a_scope_a_setting_the_client_refuses_is_left_off_and_logged_once_per
     assert [sent["max_tokens"] for sent in client.sent] == [800, 800, 800]
     refused = [(e["slot"], e["settings"]) for e in events if e.get("event") == ADAPTER_EVENTS["inference_unsupported"]]
     assert refused == [(tag, [{"setting": "temperatureMilli", "reason": "client"}]) for tag in ("support.reply", "support.other")], "once per slot: one client serves every scope"
-    # AIR-2576 (proposed 4.6.0): logged once per slot, yet every one-call run that went out without it is counted.
+    # AIR-2576 (4.6.0): logged once per slot, yet every one-call run that went out without it is counted.
     assert sorted((r["tag"], r["count"], r["status"], r.get("settingsLeftOffRuns")) for r in rows()) == [("support.other", 1, "ok", 1), ("support.reply", 2, "ok", 2)]
 
 

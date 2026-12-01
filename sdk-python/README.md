@@ -13,7 +13,7 @@ conformance vectors and the same on-disk store as the TypeScript SDK — a
 store one SDK wrote is a store the other (and the `airprompter` CLI) opens.
 
 ```bash
-pip install "airprompter-agent==1.0.0rc6"   # extras: [openai] [anthropic] [litellm] [kms] [vault] [keyring]
+pip install "airprompter-agent==1.0.0rc7"   # extras: [openai] [anthropic] [litellm] [kms] [vault] [keyring]
 ```
 
 ## Packages
@@ -23,7 +23,7 @@ you use. The tree mirrors the TypeScript SDK's subpaths.
 
 ```bash
 # With a satellite, pin each one to the same version:
-pip install "airprompter-agent==1.0.0rc6" "airprompter-datastore-s3==1.0.0rc6" "airprompter-agent-otel==1.0.0rc6"
+pip install "airprompter-agent==1.0.0rc7" "airprompter-datastore-s3==1.0.0rc7" "airprompter-agent-otel==1.0.0rc7"
 ```
 
 <!-- release-candidate -->
@@ -406,7 +406,7 @@ host as a finding instead of hiding it.
 | Provider | `storageProtection` | Extra |
 |---|---|---|
 | `file_key(path)` (default: `store.key` beside the store, 0600) | `file_key` | — |
-| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install "airprompter-agent[kms]==1.0.0rc6"` |
+| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install "airprompter-agent[kms]==1.0.0rc7"` |
 | `vault(transit_key)` — HashiCorp Vault transit | `vault` | `[vault]` |
 | `os_keystore()` — Keychain / Credential Locker / Secret Service | `os_keystore` | `[keyring]` |
 | `custom_key_provider(wrap=…, unwrap=…)` | `custom` | — |
@@ -490,7 +490,7 @@ What every adapter does, the same as in TypeScript:
   (`clientVersion`). Through LiteLLM a Claude model gets one sampling parameter (the temperature, never `top_p`
   beside it), logged once per slot and model; `litellm_params` does the same, logging through `logger=ap.log` or the
   registered `AirPrompterLiteLLMCallback`.
-  Every run that sent a call without a sealed setting is counted on its window row (`settingsLeftOffRuns`, proposed
+  Every run that sent a call without a sealed setting is counted on its window row (`settingsLeftOffRuns`,
   protocol 4.6.0), so the platform can tell runs measured at other settings apart; every adapter that leaves one off sets
   it, `litellm_params` with the logging callback included (a call you place yourself, below).
   Whether a model takes a value is the provider's answer.
@@ -682,7 +682,7 @@ tests/test_frameworks_live.py` locally). **Writing an adapter:** `airprompter_ag
 
 Outside the 1.0 promise for now: it came after the promise was drawn, and a minor release may change it. Python only.
 
-Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==1.0.0rc6" "pydantic-ai-slim[openai]"`;
+Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==1.0.0rc7" "pydantic-ai-slim[openai]"`;
 the extra brings no provider) and start `ap` as in [Quick start](#quick-start). Then add one capability to the agent.
 Each `agent.run` (and `run_sync`, `run_stream`, `run_stream_events`, `iter`) is then one run on the approved
 instructions, model and sealed settings of the agent's slot, however many model and tool calls it makes:

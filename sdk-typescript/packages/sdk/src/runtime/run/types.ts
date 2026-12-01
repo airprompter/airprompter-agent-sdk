@@ -73,7 +73,7 @@ export interface ModelCallRecord {
    */
   toolsObserved?: boolean;
   /**
-   * Proposed protocol 4.6.0 (AIR-2576): this call went out without a sealed setting its release carries, the one the
+   * Protocol 4.6.0 (AIR-2576): this call went out without a sealed setting its release carries, the one the
    * adapter logged as `adapter_inference_unsupported`. Once true on a slot in a run, its run row counts the run in
    * `settingsLeftOffRuns`, so the platform can tell runs measured at other settings apart.
    */

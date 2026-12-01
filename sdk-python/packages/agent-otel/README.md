@@ -9,7 +9,7 @@ separate distribution so the main package carries no exporter.
 ## Install
 
 ```bash
-pip install "airprompter-agent==1.0.0rc6" "airprompter-agent-otel==1.0.0rc6"
+pip install "airprompter-agent==1.0.0rc7" "airprompter-agent-otel==1.0.0rc7"
 ```
 
 It depends on `airprompter-agent` (exactly this version on a release candidate, this version or later

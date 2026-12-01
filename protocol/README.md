@@ -72,7 +72,10 @@ carries the `protocol` version it was written for. SDK packages declare the
 protocol range they speak. Consumers pin a tag and vendor `schemas/`,
 `vectors/` and `examples/` — the hosted service does exactly that
 (`packages/contracts/protocol/` in prompt-haven, refreshed by
-`protocol-sync.mjs`, drift-checked in CI).
+`protocol-sync.mjs`, drift-checked in CI). A change for the next tag is
+recorded under `## Unreleased` in `CHANGELOG.md`; `VERSION` and `openapi.yaml`'s
+`info.version` move only in the commit that becomes the tag, which turns that
+section into the version's own.
 
 Breaking changes are a major. A 4.x minor adds a feature behind a named
 capability (`capabilities.md`), so a reader never compares minors.

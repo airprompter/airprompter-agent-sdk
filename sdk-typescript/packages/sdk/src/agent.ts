@@ -762,9 +762,10 @@ export class AirPrompterAgent implements AgentRuntime {
       throw error;
     }
     const pinned = pinnedRoot;
-    // The stored root (accepted on an earlier run) is trusted only if it still verifies against the pinned key.
+    // The stored root is trusted if it still chains to the pinned key (R1–R4); expired, it still loads the release in hand (D39, AIR-2002).
     const stored = store.state.root;
-    const trusted = stored && verifyRootMetadata({ candidate: stored, trusted: pinned, now: new Date(options.now?.() ?? Date.now()).toISOString() }).ok ? stored : pinned;
+    const verdict = stored && verifyRootMetadata({ candidate: stored, trusted: pinned, now: new Date(options.now?.() ?? Date.now()).toISOString() });
+    const trusted = verdict && (verdict.ok || verdict.reason === "root_expired") ? stored! : pinned;
     // S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
     // their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
     const agent = new AirPrompterAgent(options, store, trusted, AirPrompterAgent.newInstanceId(), spoolPlacement(options, store.dir, options.now?.() ?? Date.now()), store.instanceId);

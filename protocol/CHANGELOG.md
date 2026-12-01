@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### A host keeps serving what it verified: the no-stranding vector (AIR-2002)
+
+Vectors only: no schema, wire, capability or rule changes. `VERSION` stays 4.6.0 until the next protocol release carries this.
+
+- NEW `vectors/no-stranding.json` (34 cases, `tools/gen_no_stranding_vectors.mjs`, every answer written by hand): a host that verified a release keeps serving it through a revoked key, a refusing or unreachable service, a payload no longer stored, a release at another major or requiring an unimplemented capability, a root rotation, a lapsed lease and a restart, alone and in sequence; a later and an earlier minor activate (M2: minors are never compared); a new host with nothing verified starts and passes through with healthz `degraded`. It pins today's rules: three failed passes are `sync_failing`, a lapsed lease is `lease_expired`, a refused release is reported in `refusal` and a refused root document in `rootRefusal`.
+- The harness runs it on a real agent through a new adapter operation, `serveAfter`, in the repository-only `no-stranding` section (`conformance/ADAPTER.md`); both SDKs pass it.
+- Four cases are `open`: a restart after a rotation retired the release's signing key (the service up, and down), after that key passed its `notAfter`, and after two root-key rotations. Their `expected` is the right answer; a runner passes an open case while it is still missed and fails it once met. Closing them changes `store-format.md` and this file (an owner question on AIR-2002).
+- `trust-chain.md` › "Expiry degrades, it never bricks" now has a case: an offline host restarted past its root's `expires` serves the release it verified (`sdkSince: 1.0.0-rc.8`; both SDKs kept the expired stored root out at start before, the root `CHANGELOG.md` entry).
+
 ## 4.6.0 · disables.json in the customer's datastore, and a run row says how many of its runs left a sealed setting off (AIR-2632, AIR-2576)
 
 Released 2026-12-01. Minor, additive: a new datastore record kind, a new window-row measure, and schema and vector hygiene. The datastore stays on format 1, window rows stay v5, and no capability is added. `VERSION` and `openapi.yaml`'s `info.version` are 4.6.0. The protocol hygiene first proposed as a 4.5.1 patch (AIR-2607) was never tagged and ships here (below). store.json gains format 3 (a local file, not wire): a reader of formats 1 and 2 refuses a store holding the record, so readers ship with the writer in SDK 1.0.0-rc.7 (`store-format.md` › Format 3).

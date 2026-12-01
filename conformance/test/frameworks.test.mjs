@@ -55,6 +55,7 @@ function tree(files) {
 test("the harness lists the framework sections and their operations", () => {
   assert.deepEqual(SECTIONS.frameworks, ["driveRun"]);
   assert.deepEqual(SECTIONS["run-session"], ["sessionScenario", "unavailableReasons"]);
+  assert.deepEqual(SECTIONS["no-stranding"], ["serveAfter"]);
 });
 
 test("every fixture and vector in the tree passes its schema; at least 25 vectors, one for every rule, unique names", () => {

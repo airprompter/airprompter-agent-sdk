@@ -10,6 +10,10 @@ may change a public shape and says so here.
 
 ## Unreleased
 
+### Fixed
+
+- **An offline host restarted after its root document expired serves the release it verified** (AIR-2002), in both SDKs. At start, the stored root was kept only if it passed R1 to R5 against the pinned key; an expired one failed R5 and was swapped for the pinned root, which names no signing key, so the store loaded nothing and the host came up at generation 0 passing through. The stored root is now kept when it fails only on expiry: its signatures still chain to the pinned key (R1 to R4), the store loads the release under D39, and new manifests are refused `root_expired` until a newer root is accepted, as `protocol/trust-chain.md` › "Expiry degrades, it never bricks" says. 1.0.0-rc.7 and earlier strand such a host; the no-stranding vector's case pins it (`sdkSince: 1.0.0-rc.8`).
+
 ## 1.0.0-rc.7 — 2026-12-01 (protocol 4.6.0)
 
 The seventh release candidate. Both SDKs move from protocol 4.5.0 to 4.6.0 (major unchanged, additive): a run row says how many of its runs left a sealed setting off (`settingsLeftOffRuns`), a disable the puller verified but could not carry reaches every host through the customer's datastore (`disables.json`), and the telemetry row schemas refuse a lone UTF-16 surrogate in `step`, `versionId`, `model` and `sdk` (the service already did, and the SDKs already wrote `other` for such a step). A refused or held-back release's Freeze now holds across a restart: store.json format 3 is read (AIR-2610) and written by default (`persistRefusedDisables`, AIR-2631), and a lift waits until its release is staged. New: Pydantic AI as an agent capability, in Python. Python moves in lockstep (`1.0.0rc7`).

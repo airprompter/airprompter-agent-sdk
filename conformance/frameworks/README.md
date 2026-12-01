@@ -9,6 +9,10 @@ contract as the protocol vectors ([`../ADAPTER.md`](../ADAPTER.md)):
 | `run-session` | `sessionScenario`, `unavailableReasons` | [`vectors/run-session.json`](vectors/run-session.json): rules 1 to 11 of the run session as scripts, on each SDK's real agent, no framework; and the SDK's reason list against [`vectors/placement-reasons.json`](vectors/placement-reasons.json) |
 | `frameworks` | `driveRun` | every fixture in [`fixtures/`](fixtures) for the adapter's language, through the framework's real hooks, plus the coverage rule |
 
+The same registry ([`operations/`](operations)) holds `no-stranding` (AIR-2002): `serveAfter` runs
+[`../../protocol/vectors/no-stranding.json`](../../protocol/vectors/no-stranding.json) on each SDK's real agent, so a host that
+verified a release is shown to keep serving it whatever AirPrompter does.
+
 ```sh
 node harness.mjs --adapter adapters/agent-sdk.mjs --only frameworks,run-session
 node harness.mjs --adapter-command "python ../examples/conformance-adapter/python/adapter.py" --only frameworks,run-session

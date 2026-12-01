@@ -492,7 +492,8 @@ What every adapter does, the same as in TypeScript:
   registered `AirPrompterLiteLLMCallback`.
   Every run that sent a call without a sealed setting is counted on its window row (`settingsLeftOffRuns`, proposed
   protocol 4.6.0), so the platform can tell runs measured at other settings apart; every adapter that leaves one off sets
-  it, except `litellm_params` with the callback (a call you place yourself), which only logs it.
+  it. With `litellm_params` and the callback (a call you place yourself), give `litellm_metadata` the placement
+  (`(run, placed)`), the rendered prompt or the workflow step, so it can mark the call.
   Whether a model takes a value is the provider's answer.
 - **Troubleshooting: a sealed setting the model refuses.** AirPrompter refuses a release whose sealed settings its
   model is known to refuse, at seal and at promote (AIR-2564). A model its table does not know yet can still refuse
@@ -586,7 +587,10 @@ ended. With `metadata=litellm_metadata((run, slot))` a record that reaches the l
 that arrives later is dropped with one `adapter_late_record` log; the run's row then says its call was not measured
 (`callsReportedRuns` 0, protocol 4.1.0), never that it made none. An instrumented call drops `metadata["airprompter"]`,
 so the callback never counts it twice. `litellm_params(placed)` is the release's model and settings as keyword
-arguments, for a call you place yourself.
+arguments, for a call you place yourself. A Claude model gets the temperature and not `top_p` beside it; pass the same
+placement to `litellm_metadata((run, placed))` (or pass the rendered prompt) and the run is counted as one that left a
+sealed setting off (`settingsLeftOffRuns`), as `instrument` counts it. `(run, slot)` by name carries no settings, so it
+cannot.
 
 ### OpenAI Agents SDK
 

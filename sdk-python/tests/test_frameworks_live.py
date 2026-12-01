@@ -468,3 +468,57 @@ def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model
     assert [(r["tag"], r["status"], r.get("errorClass"), r["modelCalls"]) for r in rows] == [("support.reply", "ok", None, 2), ("support.triage", "error", "model_unresolved", 0), ("support.triage", "ok", None, 1)], rows
     # AIR-2576 (proposed 4.6.0): the Claude run that went out without top_p is marked; the declined and the full runs are not.
     assert [r.get("settingsLeftOffRuns") for r in rows] == [1, None, None]
+
+
+def test_litellm_params_with_the_callback_marks_the_claude_run_that_left_top_p_off_in_a_run_and_outside_one(state_dir):
+    # AIR-2648: litellm_params drops top_p beside a Claude temperature; litellm_metadata given the placement (or the
+    # rendered prompt) carries the mark, and the callback counts the run in settingsLeftOffRuns, as instrument does.
+    litellm = load("litellm")
+    from airprompter_agent.frameworks.contract import Approved
+    from airprompter_agent.frameworks.litellm import AirPrompterLiteLLMCallback, litellm_metadata, litellm_params
+
+    plane = FakeControlPlane(SCOPE)
+    inference = {"temperatureMilli": 200, "topPBps": 9000, "maxOutputTokens": 50}
+    plane.promote([
+        {**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": inference},
+        {**plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-4.1", variables=[]), "inference": inference},
+    ])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=lambda event: None)
+    seen = threading.Semaphore(0)
+    sent: list = []
+
+    class LeftOff(AirPrompterLiteLLMCallback):  # LiteLLM keeps one callback per class name: never reuse another test's
+        def _observe(self, kwargs, *args, **rest):
+            try:
+                sent.append((kwargs.get("model"), (kwargs.get("optional_params") or {}).get("top_p")))
+                super()._observe(kwargs, *args, **rest)
+            finally:
+                seen.release()
+
+    def hooked() -> None:
+        assert seen.acquire(timeout=10), "the logger hook fired"
+
+    messages = [{"role": "user", "content": "hi"}]
+    litellm.callbacks = [LeftOff(ap)]
+    try:
+        for slot in ("support.reply", "support.triage"):
+            with ap.run(subject=slot) as run:
+                placed = run.place(slot)
+                litellm.completion(messages=messages, mock_response="Regards", metadata=litellm_metadata((run, placed)), **litellm_params(placed))
+                hooked()  # inside the block: the record reaches the live run
+        # Outside any run: a one-call row through ap.report.
+        rendered = ap.prompt("support.reply").render()
+        placed = Approved(slot=rendered.tag, instructions=rendered.text, model=rendered.model, settings=dict(rendered.inference or {}))
+        litellm.completion(messages=messages, mock_response="Regards", metadata=litellm_metadata(rendered), **litellm_params(placed))
+        hooked()
+    finally:
+        litellm.callbacks = []
+    assert [model for model, _ in sent] == ["claude-haiku-4-5", "gpt-4.1", "claude-haiku-4-5"]
+    assert [top_p for _, top_p in sent][0::2] == [None, None], "the Claude calls went out without top_p"
+    ap.stop()
+    rows = [r for r in ap.drain_memory_sink() if r["type"] == "window"]
+    by_tag: dict = {}
+    for r in rows:
+        count, left_off = by_tag.get(r["tag"], (0, 0))
+        by_tag[r["tag"]] = (count + r["count"], left_off + r.get("settingsLeftOffRuns", 0))
+    assert by_tag == {"support.reply": (2, 2), "support.triage": (1, 0)}, rows

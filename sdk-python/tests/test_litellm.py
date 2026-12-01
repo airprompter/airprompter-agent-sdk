@@ -532,3 +532,65 @@ def test_a_positional_call_the_method_does_not_name_passes_through_with_one_log(
     assert _as_keywords(completion, ("gpt-5", []), {"stream": True}) == ((), {"model": "gpt-5", "messages": [], "stream": True})
     assert _as_keywords(keyword_only, ("gpt-5",), {}) == (("gpt-5",), {}), "the provider SDKs take keywords only: unchanged"
     assert _as_keywords(completion, ("gpt-5",), {"model": "x"}) == (("gpt-5",), {"model": "x"}), "named twice: left for the method to refuse"
+
+
+def test_litellm_metadata_marks_a_call_left_without_top_p_and_the_callback_counts_its_run_in_and_out_of_a_run():
+    # AIR-2648: the placement, a rendered prompt or a workflow step carries the release's model and sealed settings, so
+    # the metadata marks a Claude call that litellm_params placed without top_p; the callback counts the run.
+    state_dir = tempfile.mkdtemp(prefix="ap-integrations-")
+    plane = FakeControlPlane({"organizationId": "org_1", "agentId": "agt_1", "target": "prod"})
+    both = {"temperatureMilli": 200, "topPBps": 9000}
+    plane.promote([
+        {**plane.slot(tag="support.reply", text="Reply.", model="claude-sonnet-5"), "inference": both},
+        {**plane.slot(tag="support.triage", text="Triage.", model="gpt-5"), "inference": both},
+        {**plane.slot(tag="support.short", text="Short.", model="claude-sonnet-5"), "inference": {"temperatureMilli": 200}},
+    ])
+    ap = AirPrompterAgent.start(organization_id="org_1", agent_id="agt_1", target="prod", api_key=plane.api_key, base_url="https://api.test", state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="on_invoke", root_url="https://edge.test/roots/prod/root.json"), transport=plane.transport(), telemetry={"sink": "memory"})
+    try:
+        callback = AirPrompterLiteLLMCallback(ap)
+        for slot, model in (("support.reply", "claude-sonnet-5"), ("support.triage", "gpt-5"), ("support.short", "claude-sonnet-5")):
+            with ap.run(subject=slot) as run:
+                placed = run.place(slot)
+                metadata = litellm_metadata((run, placed))
+                assert ("top_p" in litellm_params(placed)) == (slot == "support.triage")
+                assert metadata["airprompter"].get("settingsLeftOff") is (True if slot == "support.reply" else None), slot
+                assert metadata["airprompter"]["tag"] == slot
+                _success(callback, metadata, model=model)
+        # (run, slot) has no settings to read: no mark.
+        with ap.run(subject="by-name") as run:
+            run.place("support.reply")
+            assert "settingsLeftOff" not in litellm_metadata((run, "support.reply"))["airprompter"]
+        # Outside any run: the rendered prompt carries the settings, and the one-call row is marked.
+        rendered = ap.prompt("support.reply").render()
+        assert litellm_metadata(rendered)["airprompter"].get("settingsLeftOff") is True
+        assert "settingsLeftOff" not in litellm_metadata(ap.prompt("support.triage").render())["airprompter"]
+        _success(callback, litellm_metadata(rendered), model="claude-sonnet-5")
+        rows = _windows(ap)
+        totals: dict = {}
+        for r in rows:
+            count, left_off = totals.get(r["tag"], (0, 0))
+            totals[r["tag"]] = (count + r["count"], left_off + r.get("settingsLeftOffRuns", 0))
+        assert totals == {"support.reply": (3, 2), "support.triage": (1, 0), "support.short": (1, 0)}, rows
+    finally:
+        ap.stop()
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
+def test_an_unsigned_mark_on_a_call_whose_release_model_is_not_claude_is_ignored(agent):
+    # The mark is unsigned: honoured only where the signed reference names a Claude model.
+    callback = AirPrompterLiteLLMCallback(agent)
+    with agent.run(variables={"team": "Billing", "ticket": "refund"}) as run:
+        run.place("support.triage")
+        forged = litellm_metadata((run, "support.triage"))
+        forged["airprompter"]["settingsLeftOff"] = True
+        _success(callback, forged)
+    assert [w.get("settingsLeftOffRuns") for w in _windows(agent)] == [None]
+
+
+def test_a_workflow_step_on_a_claude_model_sealing_both_carries_the_mark():
+    from airprompter_agent.runtime.release.resolver import WorkflowStep
+
+    step = WorkflowStep(step_id="docs.flow#1", ordinal=1, version_id="v", artifact_id="a", text="x", run_ref="ref", inference={"temperatureMilli": 200, "topPBps": 9000}, model="claude-haiku-4-5")
+    assert litellm_metadata(step)["airprompter"]["settingsLeftOff"] is True
+    assert "settingsLeftOff" not in litellm_metadata(replace(step, model=None))["airprompter"], "no model, no mark"
+    assert "settingsLeftOff" not in litellm_metadata(replace(step, model="gpt-5"))["airprompter"]

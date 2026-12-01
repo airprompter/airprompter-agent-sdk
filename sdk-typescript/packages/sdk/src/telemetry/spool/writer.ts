@@ -497,6 +497,8 @@ export class SpoolWriter {
     row.agentRun += totals.agentRun;
     // A measure, not in the key: a 4.0 reader strips it (spool-format.md).
     if (totals.callsReported) row.callsReportedRuns = (row.callsReportedRuns ?? 0) + 1;
+    // Proposed 4.6.0 (AIR-2576): the same kind of measure, written only once a run left a sealed setting off.
+    if (totals.settingsLeftOff === true) row.settingsLeftOffRuns = (row.settingsLeftOffRuns ?? 0) + 1;
     row.modelCalls += countOf(totals.modelCalls);
     addTools(row, totals.tools);
     const bucket = latencyBucketIndex(totals.latencyMs);
@@ -573,7 +575,7 @@ export class SpoolWriter {
     const toolsReported = observation.toolCalls !== undefined;
     const errorClass = observation.errorClass ?? null;
     const checks = observation.checks ? { passed: observation.checks.passed ?? 0, failed: observation.checks.failed ?? 0 } : undefined;
-    const row = this.addRun({ dimensions, status: observation.status, errorClass, usageSource, toolsReported, callsReported: usageSource !== "unavailable", agentRun: 1, modelCalls: 1, latencyMs: observation.latencyMs, tokens, tools, ...(checks ? { checks } : {}) }, nowMs);
+    const row = this.addRun({ dimensions, status: observation.status, errorClass, usageSource, toolsReported, callsReported: usageSource !== "unavailable", ...(observation.settingsLeftOff === true ? { settingsLeftOff: true } : {}), agentRun: 1, modelCalls: 1, latencyMs: observation.latencyMs, tokens, tools, ...(checks ? { checks } : {}) }, nowMs);
     if (observation.outcomes) mergeOutcomes(row, observation.outcomes);
     if (step === undefined) return;
     const buckets = emptyHistogram();

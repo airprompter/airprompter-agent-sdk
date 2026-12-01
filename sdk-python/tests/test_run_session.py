@@ -1141,9 +1141,12 @@ def test_take_reports_tools_when_the_observation_carries_tool_calls(fx):
 
 #: Session vectors both SDKs run, in AIR-2233's run-session step format, so the two sessions answer the same cases.
 CALLS_REPORTED = json.loads((pathlib.Path(__file__).resolve().parents[2] / "conformance" / "frameworks" / "vectors" / "calls-reported.json").read_text(encoding="utf-8"))
+#: AIR-2576 (proposed protocol 4.6.0): ``settingsLeftOffRuns`` in the same step format; ``None`` expects the field absent.
+SETTINGS_LEFT_OFF = json.loads((pathlib.Path(__file__).resolve().parents[2] / "conformance" / "frameworks" / "vectors" / "settings-left-off.json").read_text(encoding="utf-8"))
+SESSION_VECTORS = CALLS_REPORTED["vectors"] + SETTINGS_LEFT_OFF["vectors"]
 
 
-@pytest.mark.parametrize("vector", CALLS_REPORTED["vectors"], ids=[v["name"] for v in CALLS_REPORTED["vectors"]])
+@pytest.mark.parametrize("vector", SESSION_VECTORS, ids=[v["name"] for v in SESSION_VECTORS])
 def test_calls_reported_vectors(fx, vector):
     release = vector["release"]
     fx.plane.promote([fx.plane.slot(tag=release["tag"], text=release["text"], version_id=release["versionId"], model=release["model"], variables=[])])
@@ -1157,7 +1160,7 @@ def test_calls_reported_vectors(fx, vector):
         elif op == "place":
             run.place(step["slot"])
         elif op == "beginModelCall":
-            measures[step["id"]] = begin_measure(run, step["slot"], model=release["model"])
+            measures[step["id"]] = begin_measure(run, step["slot"], model=release["model"], settings_left_off=step.get("settingsLeftOff", False))
         elif op == "settleModelCall":
             measures[step["id"]].settle(step.get("response"))
         elif op == "failModelCall":
@@ -1171,10 +1174,35 @@ def test_calls_reported_vectors(fx, vector):
     rows = fx.counted(ap)
     assert len(rows) == len(vector["expect"]["rows"]), "one run row per slot, never a second for a late record"
     for row, expected in zip(rows, vector["expect"]["rows"]):
-        got = {key: ({"input": row["tokens"]["input"], "output": row["tokens"]["output"]} if key == "tokens" else row[key]) for key in expected}
+        got = {key: ({"input": row["tokens"]["input"], "output": row["tokens"]["output"]} if key == "tokens" else row.get(key)) for key in expected}
         assert got == expected
     for event in vector.get("logs", []):
         assert fx.named(event), event
+    ap.stop()
+
+
+def test_settings_left_off_a_measure_that_learns_it_after_its_clock_started_marks_the_run_and_a_session_of_its_own_is_untouched(fx):
+    # AIR-2576: LangGraph's structured output finds a setting with no field only while it builds the runnable.
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    with ap.run() as run:
+        run.place(TAG)
+        measure = begin_measure(run, TAG, model="gpt-5")
+        measure._left_off()
+        measure.settle({"usage": {"input_tokens": 1, "output_tokens": 1}})
+    ap.observe(ap.prompt(TAG).render(), lambda: {"usage": {"input_tokens": 1, "output_tokens": 1}}, settings_left_off=True)
+    assert sorted((row["count"], row.get("settingsLeftOffRuns")) for row in fx.counted(ap)) == [(2, 2)]
+
+    class Own:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        def record_model_call(self, slot: str, **call: Any) -> None:
+            self.calls.append(call)
+
+    own = Own()
+    begin_measure(own, TAG, model="gpt-5").settle({"usage": {"input_tokens": 1, "output_tokens": 1}})  # type: ignore[arg-type]
+    assert "settings_left_off" not in own.calls[0], "a session written to the Protocol is handed the keyword only when it is set"
     ap.stop()
 
 

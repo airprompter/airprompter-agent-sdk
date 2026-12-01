@@ -105,12 +105,20 @@ class _SlotState(_Counts):
         self.steps: dict[tuple[str, str, str], _StepCounts] = {}
         #: Model calls begun through ``_call_begun`` and not yet recorded. One still open at the end is a call the row lacks.
         self.in_flight = 0
+        #: Proposed 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting.
+        self.settings_left_off = False
 
     @property
     def calls_reported(self) -> bool:
         """Every call of the slot measured, a slot with none included: nothing recorded without usage, nothing open. A slot
         that declined or failed to render served nothing."""
         return self.all_reported and self.in_flight == 0 and not self.pin.row_error
+
+    @property
+    def counts_settings_left_off(self) -> bool:
+        """A call of the slot went out without a sealed setting. A declined or unrendered slot's error row served no
+        version, so it never counts."""
+        return self.settings_left_off and not self.pin.row_error
 
     def add_checks(self, passed: int, failed: int) -> None:
         self.checks = {"passed": (self.checks or {}).get("passed", 0) + passed, "failed": (self.checks or {}).get("failed", 0) + failed}
@@ -282,11 +290,12 @@ class Session:
             self._host.log({"event": "run_passthrough", "runId": self.run_id, "slot": slot, "reason": reason})
             return placement
 
-    def record_model_call(self, slot: str, *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, tools_observed: bool = False) -> None:
+    def record_model_call(self, slot: str, *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, tools_observed: bool = False, settings_left_off: bool = False) -> None:
         """``output_text`` is read once for the slot's declared checks, then dropped: never kept, never recorded.
         ``tools_observed=True`` says the adapter sees this run's tool calls, so a run with none writes ``toolsReported``
-        true and ``tools.calls`` 0."""
-        self._add_model_call(slot, None, model=model, latency_ms=latency_ms, step=step, usage=usage, error_class=error_class, output_text=output_text, tools_observed=tools_observed)
+        true and ``tools.calls`` 0. ``settings_left_off=True`` (proposed protocol 4.6.0) says the call went out without a
+        sealed setting its release carries, so the slot's run row counts the run in ``settingsLeftOffRuns``."""
+        self._add_model_call(slot, None, model=model, latency_ms=latency_ms, step=step, usage=usage, error_class=error_class, output_text=output_text, tools_observed=tools_observed, settings_left_off=settings_left_off)
 
     def _call_begun(self, slot: str) -> Callable[..., bool]:
         """Internal, AIR-2547, for ``begin_measure`` and the LiteLLM pre-call hook only: a model call on this slot has
@@ -307,7 +316,7 @@ class Session:
 
         return record
 
-    def _add_model_call(self, slot: str, begun: Optional[list[bool]], *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, tools_observed: bool = False) -> bool:
+    def _add_model_call(self, slot: str, begun: Optional[list[bool]], *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, tools_observed: bool = False, settings_left_off: bool = False) -> bool:
         """False when the call was not taken: the run had ended (logged as late) or the slot is not pinned."""
         with self._lock:
             state = self._recordable(slot)
@@ -321,6 +330,8 @@ class Session:
             state.add_call(tokens, reported)
             if tools_observed:
                 state.tools_reported = True
+            if settings_left_off:
+                state.settings_left_off = True
             if step is not None:
                 counts = self._step(state, step, "error" if error_class else "ok", error_class)
                 counts.add_call(tokens, reported)
@@ -489,6 +500,8 @@ class Session:
             state.add_call(tokens, reported)
             if observation.tool_calls is not None:
                 state.tools_reported = True
+            if getattr(observation, "settings_left_off", False) is True:
+                state.settings_left_off = True
             state.tool_calls += int(tool_calls.get("calls") or 0)
             state.tool_errors += int(tool_calls.get("errors") or 0)
             if observation.checks:
@@ -623,7 +636,7 @@ class Session:
                 row_error = state.pin.row_error
                 rows.append(
                     (
-                        RunTotals(dimensions=state.dims, status="error" if row_error else result[0], error_class=row_error or result[1], usage_source=state.usage_source if state.calls_reported else "unavailable", tools_reported=state.tools_reported, calls_reported=state.calls_reported, agent_run=1, model_calls=state.model_calls, latency_ms=latency_ms, tokens=state.tokens, tools=state.tools, checks=dict(state.checks) if state.checks else None),
+                        RunTotals(dimensions=state.dims, status="error" if row_error else result[0], error_class=row_error or result[1], usage_source=state.usage_source if state.calls_reported else "unavailable", tools_reported=state.tools_reported, calls_reported=state.calls_reported, agent_run=1, model_calls=state.model_calls, latency_ms=latency_ms, tokens=state.tokens, tools=state.tools, checks=dict(state.checks) if state.checks else None, settings_left_off=state.counts_settings_left_off),
                         [StepTotals(dimensions=state.dims, step=step.step, status=step.status, error_class=step.error_class, usage_source=step.usage_source, tools_reported=state.tools_reported, model_calls=step.model_calls, latency={"buckets": list(step.buckets), "sum": step.latency_sum}, tokens=step.tokens, tools=step.tools) for step in state.steps.values()],
                     )
                 )

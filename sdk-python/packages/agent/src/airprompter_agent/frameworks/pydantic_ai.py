@@ -50,7 +50,7 @@ SAMPLING = ("temperature", "top_p")  # what an OpenAI model drops while it reaso
 KEPT_SOURCES = (ToolsetInstructionSource, CapabilityInstructionSource)  # how to use the tools and other capabilities
 
 _OURS = object()  # resolve's answer for an id the caller's model class and provider serve; also "the caller set none"
-_Step = namedtuple("_Step", "slot placed model name ours dropped swapped written")  # what placement changed, for a fallback
+_Step = namedtuple("_Step", "slot placed model name ours dropped swapped written left_off", defaults=(False,))  # what placement changed, for a fallback
 
 
 def _read(response: Any) -> dict:  # usage, finish reason, a text turn's text (read once for checks, never kept); None: no usage
@@ -242,7 +242,7 @@ class AirPrompter(AbstractCapability[Any]):
                    for new in [dataclasses.replace(m, parts=[p for p in m.parts if not (isinstance(p, SystemPromptPart) and p.scope == "conversation")])]}
         bare = {id(old): new for new, old in swapped.values()}
         ours = InstructionPart(content=placed.instructions)
-        self._step = step._replace(ours=ours, dropped=[p for p in parts if p not in kept], swapped=swapped, written={k: caller.get(k, _OURS) for k in {*values, *overridden}})
+        self._step = step._replace(ours=ours, dropped=[p for p in parts if p not in kept], swapped=swapped, written={k: caller.get(k, _OURS) for k in {*values, *overridden}}, left_off=bool(left))
         return dataclasses.replace(request_context, model=model, model_settings=settings, messages=[bare.get(id(m), m) for m in request_context.messages],
                                    model_request_parameters=dataclasses.replace(params, instruction_parts=InstructionPart.sorted([*kept, ours])))
 
@@ -269,7 +269,7 @@ class AirPrompter(AbstractCapability[Any]):
 
     def _begin(self) -> Any:
         self._settle_open()
-        self._measure = begin_measure(self._run, self._step.slot, model=self._step.placed.model, step=self._step.name, now=self._now, read=_read, tools_observed=True)
+        self._measure = begin_measure(self._run, self._step.slot, model=self._step.placed.model, step=self._step.name, now=self._now, read=_read, tools_observed=True, settings_left_off=self._step.left_off)
         return self._measure
 
     async def after_model_request(self, ctx: Any, *, request_context: Any, response: Any) -> Any:

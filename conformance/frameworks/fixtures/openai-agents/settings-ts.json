@@ -67,7 +67,8 @@
       {
         "tag": "support-reply",
         "count": 1,
-        "modelCalls": 1
+        "modelCalls": 1,
+        "settingsLeftOffRuns": 1
       }
     ],
     "events": {

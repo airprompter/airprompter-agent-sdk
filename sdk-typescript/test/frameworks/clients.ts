@@ -14,7 +14,7 @@ import type { ManifestSlot } from "../../packages/sdk/src/core/protocol/types.js
 
 export const scope = { organizationId: "org_1", agentId: "agt_1", target: "prod" as const };
 
-export type Row = { type: string; tag: string; arm: string; versionId: string; model: string; count: number; modelCalls?: number; agentRun?: number; status: string; errorClass: string | null; usageSource: string; tokens: { input: number; output: number; cachedInput?: number }; checks?: { passed: number; failed: number } };
+export type Row = { type: string; tag: string; arm: string; versionId: string; model: string; count: number; modelCalls?: number; agentRun?: number; status: string; errorClass: string | null; usageSource: string; tokens: { input: number; output: number; cachedInput?: number }; checks?: { passed: number; failed: number }; settingsLeftOffRuns?: number };
 
 /** An agent serving `slots(plane)`; `rows()` stops it and returns the window rows. */
 export async function startAgent(slots: (plane: FakeControlPlane) => ManifestSlot[], events: Record<string, unknown>[] = []) {

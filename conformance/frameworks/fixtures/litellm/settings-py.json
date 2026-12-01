@@ -88,7 +88,8 @@
         "model": "gpt-4.1",
         "versionId": "ver_a",
         "count": 1,
-        "status": "ok"
+        "status": "ok",
+        "settingsLeftOffRuns": null
       }
     ]
   }

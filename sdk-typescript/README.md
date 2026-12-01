@@ -475,7 +475,11 @@ What every adapter does:
   temperature or either beside `thinking` on Messages, and on Messages every
   sampling setting when the client sends API version `2026-10-21` or later,
   set in `defaultHeaders` or a call's `headers`, reason `client`), logged once
-  per slot, method and model with the client's version (`clientVersion`). On
+  per slot, method and model with the client's version (`clientVersion`).
+  Every run that sent a call without one is counted on its window row
+  (`settingsLeftOffRuns`, proposed protocol 4.6.0), so the platform can tell
+  runs measured at other settings apart; every adapter that leaves a setting
+  off sets it. On
   Messages the approved text replaces `system` whole, so your own `system`
   blocks and their `cache_control` do not go out.
 - **Troubleshooting: a sealed setting the model refuses.** AirPrompter

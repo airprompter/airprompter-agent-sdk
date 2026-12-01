@@ -63,6 +63,8 @@ export interface Observation {
   toolCalls?: { calls: number; errors: number };
   checks?: { passed?: number; failed?: number };
   outcomes?: Record<string, number | boolean>;
+  /** Proposed 4.6.0 (AIR-2576): the call went out without a sealed setting its release carries. Adds 1 to `settingsLeftOffRuns`. */
+  settingsLeftOff?: boolean;
 }
 
 export interface RunDimensions {
@@ -91,6 +93,11 @@ export interface RunTotals {
   toolsReported: boolean;
   /** Every model call of the run on this slot was measured (none is true). Adds 1 to `callsReportedRuns`. */
   callsReported: boolean;
+  /**
+   * Proposed 4.6.0 (AIR-2576): a model call of the run on this slot went out without a sealed setting its release carries
+   * (left off for the client, the API version, the framework or the request shape). Adds 1 to `settingsLeftOffRuns`.
+   */
+  settingsLeftOff?: boolean;
   /** 1 when this is the first slot of its run, so an agent-wide total counts a two-slot run once. */
   agentRun: 0 | 1;
   modelCalls: number;
@@ -154,6 +161,8 @@ export interface WindowRow {
   agentRun: number;
   /** 4.1.0: runs whose model calls were all measured. Not in the key; absent from an earlier writer. */
   callsReportedRuns?: number;
+  /** Proposed 4.6.0 (AIR-2576): runs that made a call without a sealed setting. Not in the key; written only above 0. */
+  settingsLeftOffRuns?: number;
   tools: { calls: number; errors: number };
   latencyMs: { buckets: number[]; sum: number };
   tokens: { input: number; cachedInput?: number; output: number };

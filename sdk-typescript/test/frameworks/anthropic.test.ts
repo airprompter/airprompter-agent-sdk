@@ -147,7 +147,7 @@ test("the installed default is read from buildHeaders' source; a source with no 
 
 test("in ap.attribute, an API version that refuses sampling: left off, the client drop logged once per slot", async () => {
   const events: Record<string, unknown>[] = [];
-  const { ap } = await startAgent(slots, events);
+  const { ap, rows } = await startAgent(slots, events);
   const client = new VersionedAnthropic({ "anthropic-version": "2026-10-21" });
   const anthropic = instrument(client, ap);
   for (let i = 0; i < 2; i += 1) {
@@ -156,4 +156,6 @@ test("in ap.attribute, an API version that refuses sampling: left off, the clien
   }
   assert.deepEqual(client.calls.map((c) => ["temperature" in (c as Params), "top_p" in (c as Params)]), [[false, false], [false, false]]);
   assert.deepEqual(unsupported(events).filter((e) => (e[2] as { reason: string }[])[0]!.reason === "client").map((e) => e[2]), [[{ setting: "temperatureMilli", reason: "client" }]]);
+  // AIR-2576 (proposed 4.6.0): logged once, yet every one-call run that went out without it is counted on its row.
+  assert.deepEqual((await rows()).map((r) => [r.count, r.settingsLeftOffRuns]), [[2, 2]]);
 });

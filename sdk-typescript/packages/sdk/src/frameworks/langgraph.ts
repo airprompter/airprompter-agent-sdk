@@ -275,7 +275,7 @@ export class AirPrompterChatModel extends BaseChatModel {
       const left = Object.keys(prepared.options);
       if (left.length > 0 && !this.shared.unsupported.has(prepared.slot)) (this.shared.unsupported.add(prepared.slot), this.log(ADAPTER_EVENTS.inferenceUnsupported, { slot: prepared.slot, method: "withStructuredOutput", model: prepared.placed.model, settings: left.map((setting) => ({ setting, reason: "framework" })) }));
       const structured = prepared.model.withStructuredOutput(schema, { ...config, includeRaw: true });
-      const options = { ...this.measureOptions(prepared), read: (out: unknown) => shape((out as { raw?: unknown }).raw) };
+      const options = { ...this.measureOptions(prepared), read: (out: unknown) => shape((out as { raw?: unknown }).raw), ...(left.length > 0 ? { settingsLeftOff: true } : {}) };
       const out = (await measureCall(prepared.run, prepared.slot, () => structured.invoke(prepared.messages, runConfig), options)) as { raw: BaseMessage; parsed: unknown; parsing_error?: unknown };
       if (includeRaw) return out;
       if (out.parsing_error) throw out.parsing_error;

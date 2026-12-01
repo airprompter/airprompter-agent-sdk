@@ -44,6 +44,7 @@ export interface TakenObservation {
   usageSource?: UsageSource;
   toolCalls?: { calls: number; errors: number };
   checks?: { passed?: number; failed?: number };
+  settingsLeftOff?: boolean;
 }
 
 export class RunRegistry {

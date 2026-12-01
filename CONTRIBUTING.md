@@ -87,6 +87,11 @@ release. The rules are in the header of
   entry in `ADAPTERS` in `sdk-typescript/scripts/lint-imports.mjs` and in
   `sdk-python/tools/lint_imports.py`. Log with `ADAPTER_EVENTS`, and take a
   `now` option for the agent's clock.
+- A sealed setting the call cannot carry is left off, logged once as
+  `adapter_inference_unsupported`, and marked on every call that goes out
+  without it (`settingsLeftOff` / `settings_left_off` on `beginMeasure` /
+  `begin_measure`, `measureCall` / `measure_call` or the call record), so its
+  run counts in `settingsLeftOffRuns` (AIR-2576).
 - `exports["./frameworks/<name>"]` and `typesVersions` in
   `sdk-typescript/packages/sdk/package.json`, the framework as an optional
   peer (`peerDependenciesMeta`), and `airprompter.sizeBudgetBytes` for the

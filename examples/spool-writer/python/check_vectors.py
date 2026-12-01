@@ -48,7 +48,7 @@ def main(path: str) -> int:
         for event in case["events"]:
             if event["kind"] == "observe":
                 o = event["observation"]
-                writer.observe(tool_calls=o.get("toolCalls"), step=o.get("step"), tag=o["tag"], artifact_id=o.get("artifactId"), version_id=o["versionId"], arm=o.get("arm", "none"), model=o["model"], status=o.get("status", "ok"), error_class=o.get("errorClass"), usage_source=o.get("usageSource", "reported"), audience_ids=tuple(o["audienceIds"]) if "audienceIds" in o else None, latency_ms=o["latencyMs"], tokens=o.get("tokens"), checks=o.get("checks"), outcomes=o.get("outcomes"), at=event["at"])
+                writer.observe(tool_calls=o.get("toolCalls"), step=o.get("step"), tag=o["tag"], artifact_id=o.get("artifactId"), version_id=o["versionId"], arm=o.get("arm", "none"), model=o["model"], status=o.get("status", "ok"), error_class=o.get("errorClass"), usage_source=o.get("usageSource", "reported"), audience_ids=tuple(o["audienceIds"]) if "audienceIds" in o else None, latency_ms=o["latencyMs"], tokens=o.get("tokens"), checks=o.get("checks"), outcomes=o.get("outcomes"), settings_left_off=o.get("settingsLeftOff", False), at=event["at"])
             elif event["kind"] == "recordRun":
                 writer.record_run(event["run"], event["at"])
             elif event["kind"] == "recordStep":

@@ -28,7 +28,7 @@ const APPROVED = "Approved text.";
 
 type Turn = { content?: string; toolCalls?: string[]; usage?: { input: number; output: number }; fail?: number };
 type Seen = { model: string; system: string[]; stream: boolean; temperature?: number; top_p?: number; max_tokens?: number; max_completion_tokens?: number; stop?: unknown; tools?: unknown[]; response_format?: unknown };
-type Row = { type?: string; tag: string; step?: string; versionId: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; toolsReported: boolean; tools: { calls: number; errors: number }; tokens: { input: number; output: number } };
+type Row = { type?: string; tag: string; step?: string; versionId: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; toolsReported: boolean; tools: { calls: number; errors: number }; tokens: { input: number; output: number }; settingsLeftOffRuns?: number };
 
 const textOf = (content: unknown) => (Array.isArray(content) ? content.map((block: { text?: string }) => block.text ?? "").join("") : String(content ?? ""));
 
@@ -208,6 +208,17 @@ test("bindTools and withStructuredOutput run on the release's model when it diff
   const [row] = windows(await rows());
   assert.equal(row!.modelCalls, 2);
   assert.equal(row!.tokens.input, 20);
+});
+
+test("AIR-2576: a run whose structured-output call left a stop sequence off counts in settingsLeftOffRuns; a plain call's run does not", async () => {
+  const { ap, rows, events } = await host({ inference: { temperatureMilli: 200, stopSequences: ["END"] } });
+  const wire = provider([{ content: "plain" }, { content: JSON.stringify({ answer: "yes" }) }]);
+  const model = airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch, "gpt-5"));
+  await ap.run({ subject: "user-1" }, () => model.invoke([new HumanMessage("hi")]));
+  await ap.run({ subject: "user-2" }, () => model.withStructuredOutput(z.object({ answer: z.string() }), { method: "jsonSchema" }).invoke([new HumanMessage("hi")]));
+  assert.deepEqual(wire.seen.map((call) => call.stop), [["END"], undefined], "the structured call went out without it");
+  assert.equal(events.filter((e) => e.event === "adapter_inference_unsupported").length, 1);
+  assert.deepEqual(windows(await rows()).map((row) => [row.count, row.settingsLeftOffRuns]), [[2, 1]]);
 });
 
 test("includeRaw is honoured, and the system text replaces the caller's own system message", async () => {

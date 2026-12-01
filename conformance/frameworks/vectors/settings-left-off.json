@@ -1,0 +1,338 @@
+{
+  "description": "Run-session vectors for `settingsLeftOffRuns` (proposed protocol 4.6.0, AIR-2576; spool-format.md), in the step format of `calls-reported.json`, which the same runners read. Hand-written. `beginModelCall` with `settingsLeftOff: true` opens a call the adapter sent without a sealed setting its release carries (`beginMeasure` / `begin_measure` with `settingsLeftOff` / `settings_left_off`). `expect.rows` are the window rows with a count, matched on the named fields; `settingsLeftOffRuns: null` means the row does not carry the field.",
+  "vectors": [
+    {
+      "name": "a run whose call carried every sealed setting writes no settingsLeftOffRuns",
+      "release": {
+        "tag": "support.reply",
+        "text": "You answer support tickets.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      },
+      "steps": [
+        {
+          "op": "open",
+          "input": {
+            "subject": "user-1"
+          }
+        },
+        {
+          "op": "place",
+          "slot": "support.reply"
+        },
+        {
+          "op": "beginModelCall",
+          "slot": "support.reply",
+          "id": "a"
+        },
+        {
+          "op": "settleModelCall",
+          "id": "a",
+          "response": {
+            "choices": [
+              {
+                "message": {
+                  "content": "Hi"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2
+            }
+          }
+        },
+        {
+          "op": "end"
+        }
+      ],
+      "expect": {
+        "rows": [
+          {
+            "tag": "support.reply",
+            "count": 1,
+            "modelCalls": 1,
+            "usageSource": "reported",
+            "settingsLeftOffRuns": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a run with one call that left a sealed setting off counts once, however many calls it made",
+      "release": {
+        "tag": "support.reply",
+        "text": "You answer support tickets.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      },
+      "steps": [
+        {
+          "op": "open",
+          "input": {
+            "subject": "user-1"
+          }
+        },
+        {
+          "op": "place",
+          "slot": "support.reply"
+        },
+        {
+          "op": "beginModelCall",
+          "slot": "support.reply",
+          "id": "a"
+        },
+        {
+          "op": "settleModelCall",
+          "id": "a",
+          "response": {
+            "choices": [
+              {
+                "message": {
+                  "content": "Hi"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2
+            }
+          }
+        },
+        {
+          "op": "beginModelCall",
+          "slot": "support.reply",
+          "id": "b",
+          "settingsLeftOff": true
+        },
+        {
+          "op": "settleModelCall",
+          "id": "b",
+          "response": {
+            "choices": [
+              {
+                "message": {
+                  "content": "Hi"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2
+            }
+          }
+        },
+        {
+          "op": "beginModelCall",
+          "slot": "support.reply",
+          "id": "c",
+          "settingsLeftOff": true
+        },
+        {
+          "op": "settleModelCall",
+          "id": "c",
+          "response": {
+            "choices": [
+              {
+                "message": {
+                  "content": "Hi"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2
+            }
+          }
+        },
+        {
+          "op": "end"
+        }
+      ],
+      "expect": {
+        "rows": [
+          {
+            "tag": "support.reply",
+            "count": 1,
+            "modelCalls": 3,
+            "usageSource": "reported",
+            "settingsLeftOffRuns": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "a failed call that left a setting off still counts: it went out",
+      "release": {
+        "tag": "support.reply",
+        "text": "You answer support tickets.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      },
+      "steps": [
+        {
+          "op": "open",
+          "input": {
+            "subject": "user-1"
+          }
+        },
+        {
+          "op": "place",
+          "slot": "support.reply"
+        },
+        {
+          "op": "beginModelCall",
+          "slot": "support.reply",
+          "id": "a",
+          "settingsLeftOff": true
+        },
+        {
+          "op": "failModelCall",
+          "id": "a"
+        },
+        {
+          "op": "end"
+        }
+      ],
+      "expect": {
+        "rows": [
+          {
+            "tag": "support.reply",
+            "count": 1,
+            "modelCalls": 1,
+            "settingsLeftOffRuns": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "a call whose record arrives after the run ended adds nothing to the written row",
+      "release": {
+        "tag": "support.reply",
+        "text": "You answer support tickets.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      },
+      "steps": [
+        {
+          "op": "open",
+          "input": {
+            "subject": "user-1"
+          }
+        },
+        {
+          "op": "place",
+          "slot": "support.reply"
+        },
+        {
+          "op": "beginModelCall",
+          "slot": "support.reply",
+          "id": "a",
+          "settingsLeftOff": true
+        },
+        {
+          "op": "end"
+        },
+        {
+          "op": "settleModelCall",
+          "id": "a",
+          "response": {
+            "choices": [
+              {
+                "message": {
+                  "content": "Hi"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2
+            }
+          }
+        }
+      ],
+      "expect": {
+        "rows": [
+          {
+            "tag": "support.reply",
+            "count": 1,
+            "modelCalls": 0,
+            "callsReportedRuns": 0,
+            "settingsLeftOffRuns": null
+          }
+        ]
+      },
+      "logs": [
+        "run_late_record"
+      ]
+    },
+    {
+      "name": "a declined slot's error row never counts: its version served nothing",
+      "release": {
+        "tag": "support.reply",
+        "text": "You answer support tickets.",
+        "versionId": "ver_a",
+        "model": "gpt-5"
+      },
+      "steps": [
+        {
+          "op": "open",
+          "input": {
+            "subject": "user-1"
+          }
+        },
+        {
+          "op": "place",
+          "slot": "support.reply"
+        },
+        {
+          "op": "beginModelCall",
+          "slot": "support.reply",
+          "id": "a",
+          "settingsLeftOff": true
+        },
+        {
+          "op": "settleModelCall",
+          "id": "a",
+          "response": {
+            "choices": [
+              {
+                "message": {
+                  "content": "Hi"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 2
+            }
+          }
+        },
+        {
+          "op": "decline",
+          "slot": "support.reply"
+        },
+        {
+          "op": "end"
+        }
+      ],
+      "expect": {
+        "rows": [
+          {
+            "tag": "support.reply",
+            "count": 1,
+            "status": "error",
+            "errorClass": "model_unresolved",
+            "settingsLeftOffRuns": null
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -30,7 +30,7 @@ const _assignable = (p: MastraProcessor): Processor => p;
 void _assignable;
 
 const scope = { organizationId: "org_1", agentId: "agt_mastra", target: "prod" as const };
-type Row = { tag: string; versionId: string; model: string; arm: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; usageSource: string; toolsReported?: boolean; tools?: { calls: number; errors: number }; tokens: { input: number; cachedInput?: number; output: number } };
+type Row = { tag: string; versionId: string; model: string; arm: string; count: number; agentRun: number; modelCalls: number; status: string; errorClass: string | null; usageSource: string; toolsReported?: boolean; tools?: { calls: number; errors: number }; tokens: { input: number; cachedInput?: number; output: number }; settingsLeftOffRuns?: number };
 type Turn = { text?: string; tools?: string[]; args?: Record<string, unknown>; finish?: string; fail?: number; input?: number; output?: number; cached?: number };
 type Seen = { model: string; system: unknown[]; temperature?: number; topP?: number; maxOutputTokens?: number; stopSequences?: string[]; providerOptions?: Record<string, unknown> };
 
@@ -177,7 +177,7 @@ test("the release's settings reach the model over the caller's", async () => {
   await agent.generate("hi", { modelSettings: { temperature: 1 } });
   assert.deepEqual([seen[0]!.temperature, seen[0]!.topP, seen[0]!.maxOutputTokens, seen[0]!.stopSequences], [0.2, 0.9, 800, ["END"]]);
   assert.deepEqual(events.find((e) => e.event === "adapter_inference_overridden")?.parameters, ["temperature"]);
-  await rows();
+  assert.deepEqual((await rows()).map((r) => r.settingsLeftOffRuns), [undefined], "every sealed setting went on: no settingsLeftOffRuns (AIR-2576)");
 });
 
 test("a reasoning effort goes to OpenAI's provider options", async () => {
@@ -198,7 +198,8 @@ test("a reasoning effort for another provider is not sent, and is said once", as
   await agent.generate("hi");
   assert.equal(seen[0]!.providerOptions?.openai, undefined);
   assert.equal(events.filter((e) => e.event === "adapter_inference_unsupported").length, 1);
-  await rows();
+  // AIR-2576 (proposed 4.6.0): logged once, but the run that went out without it is marked on its row.
+  assert.deepEqual((await rows()).map((r) => [r.count, r.settingsLeftOffRuns]), [[1, 1]]);
 });
 
 test("model: the caller's other model with no modelFor declines, untouched; modelFor swaps it; a router id is handed to Mastra", async () => {

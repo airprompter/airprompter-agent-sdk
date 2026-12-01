@@ -10927,6 +10927,524 @@
       "expectedRefusals": []
     },
     {
+      "name": "settings left off: a measure, written only once a run left a sealed setting off",
+      "note": "settingsLeftOffRuns (proposed 4.6.0) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "instanceClass": "resident",
+      "sdk": "agent-sdk-ts/0.1.0",
+      "events": [
+        {
+          "kind": "recordRun",
+          "at": 1789221790000,
+          "run": {
+            "dimensions": {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "arm": "none",
+              "model": "claude-haiku-4-5"
+            },
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "callsReported": true,
+            "agentRun": 1,
+            "modelCalls": 2,
+            "latencyMs": 400,
+            "tokens": {
+              "input": 200,
+              "cachedInput": 0,
+              "output": 40
+            },
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            },
+            "settingsLeftOff": true
+          }
+        },
+        {
+          "kind": "recordRun",
+          "at": 1789221790001,
+          "run": {
+            "dimensions": {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "arm": "none",
+              "model": "claude-haiku-4-5"
+            },
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "callsReported": true,
+            "agentRun": 1,
+            "modelCalls": 1,
+            "latencyMs": 300,
+            "tokens": {
+              "input": 100,
+              "cachedInput": 0,
+              "output": 20
+            },
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            }
+          }
+        },
+        {
+          "kind": "recordRun",
+          "at": 1789221790002,
+          "run": {
+            "dimensions": {
+              "tag": "support.reply",
+              "artifactId": "prm_support_reply",
+              "versionId": "ver_reply_3",
+              "arm": "candidate",
+              "model": "gpt-5"
+            },
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "callsReported": true,
+            "agentRun": 1,
+            "modelCalls": 1,
+            "latencyMs": 200,
+            "tokens": {
+              "input": 100,
+              "cachedInput": 0,
+              "output": 20
+            },
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            }
+          }
+        },
+        {
+          "kind": "close",
+          "at": 1789221790003
+        }
+      ],
+      "expectedWindows": [
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:03:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 2,
+          "modelCalls": 3,
+          "agentRun": 2,
+          "callsReportedRuns": 2,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 700
+          },
+          "tokens": {
+            "input": 300,
+            "output": 60
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "settingsLeftOffRuns": 1,
+          "tokensSq": {
+            "input": 50000,
+            "cachedInput": 0,
+            "output": 2000,
+            "inputOutput": 10000,
+            "inputCached": 0,
+            "cachedOutput": 0
+          }
+        },
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_reply",
+          "minute": "2026-09-12T14:03:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.reply",
+          "versionId": "ver_reply_3",
+          "arm": "candidate",
+          "model": "gpt-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 1,
+          "modelCalls": 1,
+          "agentRun": 1,
+          "callsReportedRuns": 1,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 200
+          },
+          "tokens": {
+            "input": 100,
+            "output": 20
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "tokensSq": {
+            "input": 10000,
+            "cachedInput": 0,
+            "output": 400,
+            "inputOutput": 2000,
+            "inputCached": 0,
+            "cachedOutput": 0
+          }
+        }
+      ],
+      "expectedSteps": [],
+      "expectedRefusals": []
+    },
+    {
+      "name": "settings left off: one-call rows and feedback",
+      "note": "an observation that left a sealed setting off counts once on its row, whatever its usageSource; a feedback-only row never carries the field",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "instanceClass": "resident",
+      "sdk": "agent-sdk-ts/0.1.0",
+      "events": [
+        {
+          "kind": "observe",
+          "at": 1789221850000,
+          "observation": {
+            "tag": "support.triage",
+            "artifactId": "prm_support_triage",
+            "versionId": "ver_triage_7",
+            "arm": "none",
+            "model": "claude-haiku-4-5",
+            "status": "ok",
+            "latencyMs": 10,
+            "tokens": {
+              "input": 50,
+              "output": 5
+            },
+            "settingsLeftOff": true
+          }
+        },
+        {
+          "kind": "observe",
+          "at": 1789221850001,
+          "observation": {
+            "tag": "support.triage",
+            "artifactId": "prm_support_triage",
+            "versionId": "ver_triage_7",
+            "arm": "none",
+            "model": "claude-haiku-4-5",
+            "status": "ok",
+            "latencyMs": 20,
+            "usageSource": "unavailable",
+            "settingsLeftOff": true
+          }
+        },
+        {
+          "kind": "observe",
+          "at": 1789221850002,
+          "observation": {
+            "tag": "support.triage",
+            "artifactId": "prm_support_triage",
+            "versionId": "ver_triage_7",
+            "arm": "none",
+            "model": "claude-haiku-4-5",
+            "status": "ok",
+            "latencyMs": 30,
+            "tokens": {
+              "input": 40,
+              "output": 4
+            }
+          }
+        },
+        {
+          "kind": "feedback",
+          "at": 1789221850003,
+          "feedback": {
+            "tag": "support.triage",
+            "artifactId": "prm_support_triage",
+            "versionId": "ver_triage_7",
+            "arm": "none",
+            "model": "claude-haiku-4-5",
+            "outcomeRunMinute": "2026-09-12T14:03:00Z",
+            "outcomes": {
+              "thumbs": true
+            }
+          }
+        },
+        {
+          "kind": "close",
+          "at": 1789221850004
+        }
+      ],
+      "expectedWindows": [
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:04:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 2,
+          "modelCalls": 2,
+          "agentRun": 2,
+          "callsReportedRuns": 2,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 40
+          },
+          "tokens": {
+            "input": 90,
+            "output": 9
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "settingsLeftOffRuns": 1,
+          "tokensSq": {
+            "input": 4100,
+            "cachedInput": 0,
+            "output": 41,
+            "inputOutput": 410,
+            "inputCached": 0,
+            "cachedOutput": 0
+          }
+        },
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:04:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "unavailable",
+          "toolsReported": false,
+          "count": 1,
+          "modelCalls": 1,
+          "agentRun": 1,
+          "callsReportedRuns": 0,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 20
+          },
+          "tokens": {
+            "input": 0,
+            "output": 0
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "settingsLeftOffRuns": 1,
+          "tokensSq": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "inputOutput": 0,
+            "inputCached": 0,
+            "cachedOutput": 0
+          }
+        },
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:04:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 0,
+          "modelCalls": 0,
+          "agentRun": 0,
+          "callsReportedRuns": 0,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 0
+          },
+          "tokens": {
+            "input": 0,
+            "output": 0
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "outcomeRunMinute": "2026-09-12T14:03:00Z",
+          "outcomes": {
+            "thumbs": {
+              "n": 1,
+              "sum": 1,
+              "sumSq": 1
+            }
+          }
+        }
+      ],
+      "expectedSteps": [],
+      "expectedRefusals": []
+    },
+    {
       "name": "a long run stays below the last bucket",
       "note": "a 200-second run lands in the 262,144 ms bucket, so p95 does not saturate",
       "instanceId": "i-7f3aQx9kLmN2pQ",
@@ -11670,6 +12188,206 @@
           {
             "line": 1,
             "reason": "callsReportedRuns"
+          }
+        ],
+        "skipped": [],
+        "stripped": []
+      }
+    },
+    {
+      "name": "a window row with settingsLeftOffRuns (proposed 4.6.0) passes",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "nowMs": 1789221790000,
+      "lines": [
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"settingsLeftOffRuns\":1}"
+      ],
+      "expected": {
+        "rows": [
+          {
+            "type": "window",
+            "v": 5,
+            "artifactId": "prm_support_triage",
+            "minute": "2026-09-12T14:03:00Z",
+            "instanceId": "i-7f3aQx9kLmN2pQ",
+            "instanceClass": "resident",
+            "tag": "support.triage",
+            "versionId": "ver_1",
+            "arm": "none",
+            "model": "gpt-5",
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "count": 1,
+            "modelCalls": 1,
+            "agentRun": 1,
+            "callsReportedRuns": 1,
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            },
+            "latencyMs": {
+              "buckets": [
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "sum": 10
+            },
+            "tokens": {
+              "input": 0,
+              "output": 0
+            },
+            "sdk": "agent-sdk-ts/0.1.0",
+            "tokensSq": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0,
+              "inputOutput": 0,
+              "inputCached": 0,
+              "cachedOutput": 0
+            },
+            "settingsLeftOffRuns": 1
+          }
+        ],
+        "invalid": [],
+        "skipped": [],
+        "stripped": []
+      }
+    },
+    {
+      "name": "settingsLeftOffRuns 0 passes and reads as absent: a writer should omit it",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "nowMs": 1789221790000,
+      "lines": [
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"settingsLeftOffRuns\":0}"
+      ],
+      "expected": {
+        "rows": [
+          {
+            "type": "window",
+            "v": 5,
+            "artifactId": "prm_support_triage",
+            "minute": "2026-09-12T14:03:00Z",
+            "instanceId": "i-7f3aQx9kLmN2pQ",
+            "instanceClass": "resident",
+            "tag": "support.triage",
+            "versionId": "ver_1",
+            "arm": "none",
+            "model": "gpt-5",
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "count": 1,
+            "modelCalls": 1,
+            "agentRun": 1,
+            "callsReportedRuns": 1,
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            },
+            "latencyMs": {
+              "buckets": [
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "sum": 10
+            },
+            "tokens": {
+              "input": 0,
+              "output": 0
+            },
+            "sdk": "agent-sdk-ts/0.1.0",
+            "tokensSq": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0,
+              "inputOutput": 0,
+              "inputCached": 0,
+              "cachedOutput": 0
+            },
+            "settingsLeftOffRuns": 0
+          }
+        ],
+        "invalid": [],
+        "skipped": [],
+        "stripped": []
+      }
+    },
+    {
+      "name": "settingsLeftOffRuns above count is corruption",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "nowMs": 1789221790000,
+      "lines": [
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"settingsLeftOffRuns\":2}"
+      ],
+      "expected": {
+        "rows": [],
+        "invalid": [
+          {
+            "line": 1,
+            "reason": "settingsLeftOffRuns"
+          }
+        ],
+        "skipped": [],
+        "stripped": []
+      }
+    },
+    {
+      "name": "settingsLeftOffRuns that is not a whole count is corruption",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "nowMs": 1789221790000,
+      "lines": [
+        "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0},\"settingsLeftOffRuns\":-1}"
+      ],
+      "expected": {
+        "rows": [],
+        "invalid": [
+          {
+            "line": 1,
+            "reason": "settingsLeftOffRuns"
           }
         ],
         "skipped": [],

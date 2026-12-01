@@ -86,6 +86,18 @@ test("the approved text and sealed settings reach the model; no run open, a gene
   ]);
 });
 
+test("AIR-2576: a sealed reasoning effort the call options have no name for is left off, and its run counts in settingsLeftOffRuns", async () => {
+  const events: Record<string, unknown>[] = [];
+  const { ap, rows } = await startAgent((plane) => [{ ...plane.slot({ tag: "support.reply", text: "Reply politely.", model: "gpt-5", variables: [] }), inference: { ...settings, reasoningEffort: "low" } }], events);
+  const { model } = mock();
+  const wrapped = wrap(model, airprompterMiddleware(ap, { slot: "support.reply" }));
+  await generateText({ model: wrapped, prompt: "hi" });
+  const streamed = streamText({ model: wrapped, prompt: "hi" });
+  await streamed.text;
+  assert.deepEqual(events.filter((e) => e.event === "adapter_inference_unsupported").map((e) => e.settings), [[{ setting: "reasoningEffort", reason: "shape" }], [{ setting: "reasoningEffort", reason: "shape" }]]);
+  assert.deepEqual(byKey(await rows()).map((r) => [r.count, r.settingsLeftOffRuns]), [[1, 1], [1, 1]], "a generate and a stream, each its own run");
+});
+
 test("two calls and a stream consumed inside one ap.run are one run", async () => {
   const { ap, rows } = await startAgent(slots);
   const { model } = mock();

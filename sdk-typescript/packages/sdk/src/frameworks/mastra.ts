@@ -228,7 +228,7 @@ export function airprompterProcessor(ap: AgentRuntime, options: MastraProcessorO
         if (!texts.has(placed.instructions)) texts.set(placed.instructions, restored(run, args.systemMessages) ?? args.systemMessages ?? []);
         held.placed = { slot, model: placed.model };
         // A retried step fires this hook again: the clock keeps the first attempt, and the step counts once.
-        if (held.pending?.step !== args.stepNumber) delete held.error, (held.pending = { step: args.stepNumber, measurement: beginMeasure(run, slot, { model: placed.model, now, toolsObserved: true, ...stepOf(args) }) });
+        if (held.pending?.step !== args.stepNumber) delete held.error, (held.pending = { step: args.stepNumber, measurement: beginMeasure(run, slot, { model: placed.model, now, toolsObserved: true, ...(unsent.length > 0 ? { settingsLeftOff: true } : {}), ...stepOf(args) }) });
         return {
           systemMessages: [{ role: "system", content: placed.instructions }],
           ...(chosen !== args.model ? { model: chosen as never } : {}),

@@ -67,7 +67,7 @@ class InstrumentRuntime(AgentRuntime, Protocol):
 
     def current_attribution(self) -> Optional[Attribution]: ...
 
-    def _begin_observation(self, attribution: Attribution, model: str) -> Pending: ...
+    def _begin_observation(self, attribution: Attribution, model: str, settings_left_off: bool = False) -> Pending: ...
 
 
 class _EndOnly:
@@ -197,8 +197,9 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
         chosen = choose_model(release_model_id=release_model_id, caller_model=caller, caller_model_id=caller, model_for=model_for, resolve=(lambda id: id) if caller is None else None)
         return chosen if isinstance(chosen, str) else None
 
-    def placed_kwargs(run: RunSession, placement: Any, method: ClientMethod, original: Callable[..., Any], kwargs: dict, name: str) -> Optional[tuple[dict, str]]:
-        """The keyword arguments to send and the release's model id, or None to send the caller's untouched."""
+    def placed_kwargs(run: RunSession, placement: Any, method: ClientMethod, original: Callable[..., Any], kwargs: dict, name: str) -> Optional[tuple[dict, str, bool]]:
+        """The keyword arguments to send, the release's model id and whether a sealed setting was left off (proposed
+        protocol 4.6.0), or None to send the caller's untouched."""
         if placement.kind != "approved":
             return None
         try:
@@ -210,7 +211,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             params = apply(kwargs, dataclasses.replace(placement, model=model, settings={}), method.kind)
             applied = apply_inference(method.kind, params, placement.settings or {}, accepted_for(original, name, method.kind, kwargs), one_sampling=single_sampling(placement.model, model))
             say_unsupported(applied.unsupported, name, slot, placement.model)
-            return (measured(applied.params) if measured is not None else applied.params), placement.model
+            return (measured(applied.params) if measured is not None else applied.params), placement.model, bool(applied.unsupported)
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["placement_failed"], slot=slot, method=name, reason=str(error))
             # The slot pinned a version this call will not serve: decline it, so no row or feedback names that version.
@@ -220,15 +221,15 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                 pass
             return None
 
-    def pending_for(run: RunSession, owned: bool, send: Optional[tuple[dict, str]]) -> Pending:
+    def pending_for(run: RunSession, owned: bool, send: Optional[tuple[dict, str, bool]]) -> Pending:
         if send is None:
             return _EndOnly(run) if owned else _Nothing()
-        return begin_measure(run, slot, model=send[1], now=now, on_settled=run.end if owned else None)  # type: ignore[arg-type]
+        return begin_measure(run, slot, model=send[1], now=now, on_settled=run.end if owned else None, settings_left_off=send[2])  # type: ignore[arg-type]
 
     def positional(name: str) -> None:
         once(ADAPTER_EVENTS["placement_failed"], key=(slot, name, "positional"), slot=slot, method=name, reason="positional arguments the method does not name: passed through")
 
-    def place(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str]]:
+    def place(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str, bool]]:
         # Positional arguments left after ``_as_keywords``: the call is passed through untouched, said once.
         if args:
             positional(name)
@@ -240,7 +241,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             return None
         return placed_kwargs(run, placement, method, original, kwargs, name)
 
-    async def place_async(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str]]:
+    async def place_async(run: RunSession, method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Optional[tuple[dict, str, bool]]:
         if args:
             positional(name)
             return None
@@ -308,6 +309,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             once(ADAPTER_EVENTS["unattributed"], method=name)
             return original(*args, **kwargs)
         unresolved = False
+        settings_left_off = False
         if not args:
             try:
                 # The caller placed the text. The release's model and sealed settings go on, or nothing does.
@@ -323,6 +325,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                     if skipped:
                         log(ADAPTER_EVENTS["inference_unsupported"], slot=attribution.tag, method=name, settings=skipped, **({"clientVersion": client_version} if client_version else {}))
                     say_unsupported([entry for entry in applied.unsupported if entry["reason"] == "client"], name, attribution.tag, attribution.model)
+                    settings_left_off = bool(applied.unsupported)
                     kwargs = applied.params
             except Exception as error:  # noqa: BLE001
                 log(ADAPTER_EVENTS["placement_failed"], slot=attribution.tag, method=name, reason=str(error))
@@ -339,7 +342,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
                 return original(*args, **kwargs)
         try:
             # Under the release's id, as every adapter measures, whatever id ``model_for`` sent the call under.
-            pending = ap._begin_observation(attribution, attribution.model)
+            pending = ap._begin_observation(attribution, attribution.model, settings_left_off)
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["attribution_failed"], slot=attribution.tag, method=name, reason=str(error))
             return original(*args, **kwargs)

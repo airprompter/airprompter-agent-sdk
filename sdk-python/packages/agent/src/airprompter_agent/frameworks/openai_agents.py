@@ -210,7 +210,7 @@ class _GovernedModel(_Model):
                 flat["reasoning"] = base.reasoning.model_copy(update={"effort": effort}) if base.reasoning is not None else Reasoning(effort=effort)
             sealed = dataclasses.replace(base, **flat)
             self._last = model
-            measure = begin_measure(run, slot, model=placed.model, step=name, now=gov.now, tools_observed=not any(isinstance(tool, HOSTED) for tool in tools or []))
+            measure = begin_measure(run, slot, model=placed.model, step=name, now=gov.now, tools_observed=not any(isinstance(tool, HOSTED) for tool in tools or []), settings_left_off=bool(mapped.unsupported))
             return _Call(model, placed.instructions, sealed, {**extra, "prompt": None}, measure, finish)
         except Exception as error:  # noqa: BLE001 — placement never fails the customer's call
             gov.log(("failed", name), ADAPTER_EVENTS["placement_failed"], name=name, method="get_response", reason=classify_error(error))

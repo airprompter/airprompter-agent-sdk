@@ -56,7 +56,7 @@ export function forcedResolved(payload: Pick<ManifestPayload, "slots" | "experim
 
 /** The run host a forced run sees: the release under test, every write a run makes turned off, and references marked forced. */
 export function forcedHost(base: RunHost, resolver: ReleaseResolver): RunHost {
-  return { ...base, release: () => ({ resolver }), mintRunRef: (runId, entries) => base.mintRunRef(runId, entries, [FORCED_RUN_MARK]), registerLabel: () => {}, stampLease: () => {}, stampDisabled: () => {}, checksFor: () => [] };
+  return { ...base, release: () => ({ resolver }), mintRunRef: (runId, entries, extra) => base.mintRunRef(runId, entries, [...(extra ?? []), FORCED_RUN_MARK]), registerLabel: () => {}, stampLease: () => {}, stampDisabled: () => {}, checksFor: () => [] };
 }
 
 export class ForcedSession extends Session {

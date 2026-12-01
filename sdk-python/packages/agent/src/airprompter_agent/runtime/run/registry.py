@@ -22,7 +22,7 @@ import contextvars
 import threading
 from typing import Any, Callable, Mapping, Optional
 
-from airprompter_agent.core import ReleaseSlot, new_run_id
+from airprompter_agent.core import ReleaseSlot, is_forced_run_ref, new_run_id
 
 from ..observe import classify_error
 from ..release.resolver import ReleaseResolver
@@ -150,16 +150,27 @@ class RunRegistry:
     def open(self, input: Optional[RunInput] = None) -> Session:
         input = input or RunInput()
         self.sweep()
+        # AIR-2227: inside a forced run, a framework that opens or resumes a run gets the forced one, whatever it resumes.
+        forced = _as_forced(self.current())
+        if forced is not None:
+            if input.resume is not None:
+                named = self._host.parse_run_ref(input.resume) if isinstance(input.resume, str) else None
+                if (named is None or named.run_id != forced.run_id) and self._hooks.first_time("resume_ignored", "forced_run"):
+                    self._host.log({"event": "run_resume_ignored", "reason": "forced_run"})
+            return forced
         run_id: Optional[str] = None
         if input.resume is not None:
             facts = self._host.parse_run_ref(input.resume) if isinstance(input.resume, str) else None
             run_id = facts.run_id if facts is not None else None
             if run_id is None:
                 self._host.log({"event": "run_resume_refused"})
-        # AIR-2227: inside a forced run, a framework that opens a run of its own gets the forced one.
-        forced = _as_forced(self.current())
-        if forced is not None and input.resume is None:
-            return forced
+            else:
+                with self._lock:
+                    live_forced = _as_forced(self._live.get(run_id)) is not None
+                # A forced run's reference never resumes outside it: no production run carries a forced run's id.
+                if is_forced_run_ref(facts) or live_forced or self._forced_releases.release_of(run_id) is not None:
+                    self._host.log({"event": "run_resume_refused", "reason": "forced_run"})
+                    run_id = None
         while True:
             with self._lock:
                 existing = self._live.get(run_id) if run_id is not None else None
@@ -202,6 +213,10 @@ class RunRegistry:
         forced = _as_forced(self.current())
         return forced.resolver if forced is not None and forced.forces(slot) else None
 
+    def _current_forced(self) -> Optional[ForcedSession]:
+        """Internal (AIR-2227): the forced run this scope is inside, else None."""
+        return _as_forced(self.current())
+
     def _find_live(self, run_ref: Any) -> Optional[Session]:
         """Internal (AIR-2231, the adapter contract only): the live run a verified reference names, or None. Lookup only:
         it never opens, extends, resumes or revives a run, and an unknown, ended, parked, idle-expired or badly signed
@@ -216,6 +231,8 @@ class RunRegistry:
             session = self._live.get(facts.run_id)
         if session is None or session.is_ended or getattr(session, "_parked", False) or session.idle(self._host.now()):
             return None
+        if _as_forced(session) is not None and self.current() is not session:
+            return None  # AIR-2227: a forced run is found only from inside it
         return session
 
     def current(self) -> Optional[Session]:

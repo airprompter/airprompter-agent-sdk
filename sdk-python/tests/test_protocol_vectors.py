@@ -38,7 +38,7 @@ from airprompter_agent.core.protocol import (
 from airprompter_agent.core.protocol import assignment
 from airprompter_agent.core.protocol.assignment import frozen_experiment, servable_experiments, servable_slots
 from airprompter_agent.core.protocol.trust import carried_payloads, optional_payloads, referenced_payloads
-from airprompter_agent.core.render.run_ref import RUN_REF_MAX_ENTRIES, RUN_REF_MAX_TOKEN_LENGTH, RUN_REF_READ_MAX_ENTRIES, RUN_REF_READ_MAX_TOKEN_LENGTH, RunRefFacts, mint_run_ref, parse_run_ref, run_ref_key_from
+from airprompter_agent.core.render.run_ref import RUN_REF_MAX_ENTRIES, RUN_REF_MAX_TOKEN_LENGTH, RUN_REF_READ_MAX_ENTRIES, RUN_REF_READ_MAX_TOKEN_LENGTH, RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
 from airprompter_agent.runtime.release.resolver import disabled_from
 
 VECTORS = os.path.join(os.path.dirname(__file__), "..", "..", "protocol", "vectors")
@@ -241,6 +241,7 @@ def test_feedback_vectors_the_one_run_reference_form_the_same_in_every_language(
     for c in rr["tokens"]:
         facts = RunRefFacts.from_wire(c["facts"])
         assert parse_run_ref(c["token"], key).to_wire() == c["facts"], f"parse: {c['name']}"
+        assert is_forced_run_ref(parse_run_ref(c["token"], key)) is c.get("forced", False), f"forced: {c['name']}"  # 4.7.0
         if c.get("mintRefused"):
             with pytest.raises(ValueError, match="run_ref_facts_invalid"):
                 mint_run_ref(facts, key)

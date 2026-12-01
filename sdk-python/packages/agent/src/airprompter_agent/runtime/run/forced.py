@@ -127,7 +127,7 @@ class ForcedHost:
         return []
 
     def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]], extra: Sequence[Any] = ()) -> str:
-        return self._base.mint_run_ref(run_id, entries, (dict(FORCED_RUN_MARK),))
+        return self._base.mint_run_ref(run_id, entries, (*extra, dict(FORCED_RUN_MARK)))
 
     def parse_run_ref(self, run_ref: str) -> Any:
         return self._base.parse_run_ref(run_ref)
@@ -198,6 +198,12 @@ def open_forced_run(runs: Any, input: ForcedRunInput, fn: Callable[[], T]) -> T:
                 stop = getattr(result, "close", None) or getattr(result, "cancel", None)
                 if callable(stop):
                     stop()
+                done = getattr(result, "done", None)
+                if callable(done) and done() and not result.cancelled():
+                    try:
+                        result.exception()  # a Task that already failed: retrieved, so asyncio logs no "never retrieved"
+                    except BaseException:
+                        pass
                 raise TypeError("a forced run's fn returned an awaitable: fn must finish before it returns (in tests use testing(ap).arun(...); in a golden invoke run the coroutine to completion inside fn, e.g. with asyncio.run)")
             return result
     finally:

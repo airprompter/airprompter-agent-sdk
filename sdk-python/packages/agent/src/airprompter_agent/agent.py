@@ -52,7 +52,7 @@ from airprompter_agent.core import SUPPORTED_CAPABILITIES
 from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
-from airprompter_agent.core import RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
+from airprompter_agent.core import FORCED_RUN_MARK, RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
 from airprompter_agent.core import Delimiters
 from airprompter_agent.core import RunRating, normalize_feedback
 from airprompter_agent.telemetry import read_daemon_discovery
@@ -2467,11 +2467,16 @@ class AirPrompterAgent:
         ``render_step_async()`` to fill a step's variables. A source sees the step id as its tag; the error row, when
         there is one, names the workflow slot."""
         with self._lock:
-            resolver = self._resolver()
+            # AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
+            resolver = self._runs._forced_resolver_for(tag) or self._resolver()
             # Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
             resolved, _run = self._runs.resolve_through(tag, subject, None, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else None), entry=False)
             slot = resolved.slot
             workflow = resolver.workflow(resolved)
+            # Inside any forced run each step's reference is the forced run's, marked: nothing files against it, on any instance.
+            forced = self._runs._current_forced()
+            if forced is not None:
+                workflow = replace(workflow, steps=[replace(step, run_ref=self._forced_step_ref(step.run_ref, forced.run_id)) for step in workflow.steps])
         row = {"tag": tag, "artifact_id": slot["artifactId"], "version_id": slot["versionId"], "arm": workflow.arm, "model": workflow.model, "audience_ids": resolved.audience_ids, "run_minute": resolved.run_minute}
         declared = list(slot.get("variables", []))
 
@@ -2724,9 +2729,14 @@ class AirPrompterAgent:
         ``testing(ap).run``'s), else None: what a judge grades it against."""
         return self._runs._forced_release_of(run_ref)
 
+    def _forced_step_ref(self, run_ref: str, run_id: str) -> str:
+        """Internal (AIR-2227): a workflow step's reference re-minted under a forced run's id, with the forced mark."""
+        facts = parse_run_ref(run_ref, self._run_ref_keys)
+        return mint_run_ref(replace(facts, run_id=run_id, extra=(*facts.extra, dict(FORCED_RUN_MARK))), self._run_ref_key)
+
     def _is_forced_run(self, run_ref: str) -> bool:
-        """Internal (AIR-2227): a forced run's reference, by its mark (any instance) or this process's registry: nothing files against it."""
-        return self._forced_release_of(run_ref) is not None or is_forced_run_ref(parse_run_ref(run_ref, self._run_ref_keys))
+        """Internal (AIR-2227): a forced run's reference, by its mark (every reference a forced run hands out carries it): nothing files against it."""
+        return is_forced_run_ref(parse_run_ref(run_ref, self._run_ref_keys))
 
     def _resolver_over(self, release: Any) -> ReleaseResolver:
         """A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags."""
@@ -2827,7 +2837,7 @@ class AirPrompterAgent:
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         if facts is None or not facts.entries:
             return False
-        if is_forced_run_ref(facts) or self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced (golden or testing) run is not a run: nothing files against it, on any instance
+        if is_forced_run_ref(facts):  # AIR-2227: a forced (golden or testing) run is not a run: nothing files against it, on any instance
             self._log({"event": "feedback_rejected", "rejected": {"runRef": "forced_run"}})
             return False
         entries = list(facts.entries) if slot is None else [entry for entry in facts.entries if entry["tag"] == slot]
@@ -2867,7 +2877,7 @@ class AirPrompterAgent:
         facts = parse_run_ref(run_ref, self._run_ref_keys)
         if facts is None or not facts.entries:
             return refuse("run_ref_invalid")
-        if is_forced_run_ref(facts) or self._forced_release_of(run_ref) is not None:  # AIR-2227: a forced run is never counted
+        if is_forced_run_ref(facts):  # AIR-2227: a forced run is never counted
             return refuse("forced_run")
         entries = list(facts.entries) if fields.get("slot") is None else [e for e in facts.entries if e["tag"] == fields["slot"]]
         if not entries:

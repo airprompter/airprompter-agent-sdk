@@ -996,6 +996,96 @@
         },
         "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJsYXRlckZpZWxkIjp7ImtlcHQiOnRydWV9fV0seyJhZGRlZEJ5IjoiYSBsYXRlciBtaW5vciJ9LDdd.g94hgIFrExXBvPMOTX9j_E",
         "note": "both survive parse and re-mint, so a 1.0 host can grow a ref a later SDK wrote"
+      },
+      {
+        "name": "a forced run's reference",
+        "facts": {
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "runId": "AAECAwQFBgcICQoLDA0ODw",
+          "entries": [
+            {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "model": "claude-haiku-4-5",
+              "arm": "none",
+              "bucket": null,
+              "runMinute": "2026-09-12T14:03:00Z"
+            }
+          ],
+          "extra": [
+            {
+              "forced": true
+            }
+          ]
+        },
+        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoifV0seyJmb3JjZWQiOnRydWV9XQ.J6vEU2e2k2YxFPN50gwkX0",
+        "forced": true,
+        "note": "4.7.0: feedback and reportRun refuse it and write nothing; a 4.6.0 reader keeps it in extra and would file it"
+      },
+      {
+        "name": "the forced mark after another element",
+        "facts": {
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "runId": "AAECAwQFBgcICQoLDA0ODw",
+          "entries": [
+            {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "model": "claude-haiku-4-5",
+              "arm": "none",
+              "bucket": null,
+              "runMinute": "2026-09-12T14:03:00Z"
+            }
+          ],
+          "extra": [
+            7,
+            {
+              "forced": true
+            }
+          ]
+        },
+        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoifV0sNyx7ImZvcmNlZCI6dHJ1ZX1d.QzpEhxWjBC2wJF77d7ByLm",
+        "forced": true
+      },
+      {
+        "name": "look-alikes are not the forced mark",
+        "facts": {
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "runId": "AAECAwQFBgcICQoLDA0ODw",
+          "entries": [
+            {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "model": "claude-haiku-4-5",
+              "arm": "none",
+              "bucket": null,
+              "runMinute": "2026-09-12T14:03:00Z",
+              "forced": true
+            }
+          ],
+          "extra": [
+            {
+              "forced": "true"
+            },
+            {
+              "forced": 1
+            },
+            [
+              {
+                "forced": true
+              }
+            ]
+          ]
+        },
+        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJmb3JjZWQiOnRydWV9XSx7ImZvcmNlZCI6InRydWUifSx7ImZvcmNlZCI6MX0sW3siZm9yY2VkIjp0cnVlfV1d.B2KWtu2cwB0s8ERaLm0j-v",
+        "forced": false,
+        "note": "only an object element whose forced is the boolean true marks a ref; an entry key does not"
       }
     ],
     "mintRefused": [

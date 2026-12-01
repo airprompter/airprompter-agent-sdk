@@ -36,7 +36,7 @@ import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/ind
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
 import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
-import { copyAudienceTags, validAudienceKey, validAudienceLabel, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
+import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
@@ -2329,9 +2329,13 @@ export class AirPrompterAgent implements AgentRuntime {
   workflow(tag: string, options: { subject?: string } = {}) {
     // Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
     const { resolved } = this.runs.resolveThrough(tag, options.subject ?? newSubject(), undefined, (subject, runTags) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined), { entry: false });
-    const workflow = this.resolver().workflow(resolved);
+    // AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
+    const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
+    const served = resolver.workflow(resolved);
+    // Inside any forced run each step's reference is the forced run's, marked: nothing files against it, on any instance.
+    const forced = this.runs.currentForced();
+    const workflow = forced ? { ...served, steps: served.steps.map((step) => ({ ...step, runRef: this.forcedStepRef(step.runRef, forced.runId) })) } : served;
     /** Render one workflow step with the workflow's variable rules. */
-    const resolver = this.resolver();
     const row = { tag, artifactId: resolved.slot.artifactId, versionId: resolved.slot.versionId, arm: workflow.arm, model: workflow.model, ...(resolved.audienceIds ? { audienceIds: resolved.audienceIds } : {}), ...(resolved.runMinute ? { runMinute: resolved.runMinute } : {}) };
     const renderStepAsync = async (stepId: string, values: RenderValues = {}): Promise<string> => {
       const step = workflow.steps.find((entry) => entry.stepId === stepId);
@@ -2343,6 +2347,12 @@ export class AirPrompterAgent implements AgentRuntime {
       return text;
     };
     return { ...workflow, renderStepAsync };
+  }
+
+  /** AIR-2227: a workflow step's reference re-minted under a forced run's id, with the forced mark. */
+  private forcedStepRef(runRef: string, runId: string): string {
+    const facts = parseRunRef(runRef, this.runRefKey)!;
+    return mintRunRef({ ...facts, runId, extra: [...(facts.extra ?? []), FORCED_RUN_MARK] }, this.runRefKey);
   }
 
   /** Open a run, or get the live one named by `resume`. Its slots stay on one version, and it counts once. */
@@ -2523,9 +2533,9 @@ export class AirPrompterAgent implements AgentRuntime {
     return this.runs.forcedReleaseOf(runRef) ?? null;
   }
 
-  /** AIR-2227: a forced run's reference, by its mark (any instance) or this process's registry: nothing files against it. */
+  /** AIR-2227: a forced run's reference, by its mark (every reference a forced run hands out carries it): nothing files against it. */
   private isForcedRun(runRef: string): boolean {
-    return this.forcedReleaseOf(runRef) !== null || isForcedRunRef(parseRunRef(runRef, this.runRefKeys));
+    return isForcedRunRef(parseRunRef(runRef, this.runRefKeys));
   }
 
   /** A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags. */
@@ -2627,7 +2637,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const all = facts?.entries;
     if (!all || all.length === 0) return false;
     // AIR-2227: a forced (golden or `testing(ap).run`) run is not a run: nothing files against it, on any instance.
-    if (isForcedRunRef(facts) || this.forcedReleaseOf(runRef)) return void this.log({ event: "feedback_rejected", rejected: { runRef: "forced_run" } }), false;
+    if (isForcedRunRef(facts)) return void this.log({ event: "feedback_rejected", rejected: { runRef: "forced_run" } }), false;
     const entries = options.slot === undefined ? all : all.filter((entry) => entry.tag === options.slot);
     if (entries.length === 0) return false;
     if (options.model !== undefined && (typeof options.model !== "string" || options.model.length < 1 || options.model.length > 128 || /[\u0000-\u001f\u007f]/u.test(options.model))) {
@@ -2663,7 +2673,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const facts = parseRunRef(runRef, this.runRefKeys);
     const all = facts?.entries;
     if (!all || all.length === 0) return refuse("run_ref_invalid");
-    if (isForcedRunRef(facts) || this.forcedReleaseOf(runRef)) return refuse("forced_run"); // AIR-2227: a forced run is never counted
+    if (isForcedRunRef(facts)) return refuse("forced_run"); // AIR-2227: a forced run is never counted
     const entries = report.slot === undefined ? all : all.filter((entry) => entry.tag === report.slot);
     if (entries.length === 0) return refuse("slot_not_in_run");
     // Usage belongs to one model step, and one step ran one slot: it is never split across a reference's entries.

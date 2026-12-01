@@ -9,7 +9,7 @@ import { assignArm, AssignmentError, orderedSteps, StepError } from "../packages
 import { canonicalJson, CanonicalJsonError, sha256Prefixed } from "../packages/sdk/src/core/protocol/canonicalJson.js";
 import { referencedPayloads, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "../packages/sdk/src/core/protocol/trust.js";
 import { disabledFrom, frozenExperiment, servableExperiments, servableSlots } from "../packages/sdk/src/core/protocol/assignment.js";
-import { mintRunRef, parseRunRef, runRefKeyFrom, RUN_REF_MAX_ENTRIES, RUN_REF_MAX_TOKEN_LENGTH, RUN_REF_READ_MAX_ENTRIES, RUN_REF_READ_MAX_TOKEN_LENGTH } from "../packages/sdk/src/core/render/runRef.js";
+import { isForcedRunRef, mintRunRef, parseRunRef, runRefKeyFrom, RUN_REF_MAX_ENTRIES, RUN_REF_MAX_TOKEN_LENGTH, RUN_REF_READ_MAX_ENTRIES, RUN_REF_READ_MAX_TOKEN_LENGTH } from "../packages/sdk/src/core/render/runRef.js";
 import { checksRefusals, evaluateChecks, patternRefusal, projectChecks, type DeclaredCheck } from "../packages/sdk/src/core/checks/index.js";
 import { SUPPORTED_CAPABILITIES } from "../packages/sdk/src/core/protocol/capabilities.js";
 
@@ -167,6 +167,7 @@ test("feedback.json: the one run reference form, the same in every language", ()
   const key = Buffer.from(rr.keyHex, "hex");
   for (const c of rr.tokens) {
     assert.deepEqual(parseRunRef(c.token, key), c.facts, `parse: ${c.name}`);
+    assert.equal(isForcedRunRef(parseRunRef(c.token, key)), c.forced ?? false, `forced: ${c.name}`); // 4.7.0
     if (c.mintRefused) assert.throws(() => mintRunRef(c.facts, key), /run_ref_facts_invalid/, c.name);
     else {
       assert.equal(mintRunRef(c.facts, key), c.token, `mint: ${c.name}`);

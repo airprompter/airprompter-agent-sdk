@@ -14,6 +14,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
+import { isForcedRunRef, parseRunRef } from "../packages/sdk/src/core/index.js";
 import { canonicalBytes, sha256Prefixed } from "../packages/sdk/src/core/protocol/canonicalJson.js";
 import { publicJwkOf } from "../packages/sdk/src/core/protocol/trust.js";
 import type { ManifestSlot } from "../packages/sdk/src/core/protocol/types.js";
@@ -242,4 +243,111 @@ test("a forced run's reference is marked: another instance of the agent, with it
   const outcomes = rows.flatMap((row) => (row.type === "window" && row.outcomes ? Object.keys(row.outcomes) : []));
   assert.deepEqual([...new Set(outcomes)], ["thumbs"], "only the ordinary reference's thumbs");
   for (const dir of [dirA, dirB]) rmSync(dir, { recursive: true, force: true });
+});
+
+const outcomesOf = (rows: unknown): string[] => [...new Set((rows as Array<{ type: string; outcomes?: Record<string, unknown> }>).flatMap((row) => (row.type === "window" && row.outcomes ? Object.keys(row.outcomes) : [])))];
+
+test("a forced workflow serves the staged steps, and every step reference files nothing on any instance", async () => {
+  const [dirA, dirB] = [mkdtempSync(join(tmpdir(), "ap-golden-agent-")), mkdtempSync(join(tmpdir(), "ap-golden-agent-"))];
+  const plane = new FakeControlPlane(scope);
+  const reply = plane.slot({ tag: "support.reply", text: "Reply for {{team}}", variables: VARIABLES, versionId: "ver_1" });
+  plane.promote([reply, plane.slot({ tag: "docs.flow", text: "flow", versionId: "wf_1", steps: [{ text: "ACTIVE step", versionId: "step_v1" }] })]);
+  const ap = await start(plane, dirA);
+  plane.promote([reply, plane.slot({ tag: "docs.flow", text: "flow", versionId: "wf_2", steps: [{ text: "STAGED step", versionId: "step_v2" }] })], { applyPolicy: "unlock_required" });
+  await ap.syncNow();
+  assert.equal(ap.status().applyState, "awaiting_unlock");
+  const keys = (ap as unknown as { runRefKeys: Uint8Array[] }).runRefKeys;
+  const verdict = async () => '{"verdicts":[{"criterion":1,"verdict":"fail"}]}';
+  const inside = async () => {
+    const flow = ap.workflow("docs.flow");
+    const step = flow.steps[0]!;
+    const rendered = ap.prompt("support.reply").render({ team: "Ops" });
+    return { text: step.text, version: step.versionId, refs: flow.steps.map((s) => s.runRef), renderRef: rendered.runRef, runRef: ap.currentRun()!.runRef, thumbs: ap.feedback(step.runRef, { thumbs: "up" }), report: ap.reportRun(step.runRef, { outputTokens: 4 }), score: (await ap.judge(step.runRef, "an answer", "helpfulness", verdict)).score };
+  };
+  // A workflow forced to its staged version, and one served on the active release inside a run forcing another slot.
+  const staged = await testing(ap).run({ force: { "docs.flow": "wf_2" }, variables: { team: "Ops" } }, inside);
+  const active = await testing(ap).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, inside);
+  assert.deepEqual([staged.text, staged.version], ["STAGED step", "step_v2"], "the release under test serves the steps, not the active one's or an empty text");
+  assert.deepEqual([active.text, active.version], ["ACTIVE step", "step_v1"]);
+  for (const outcome of [staged, active]) {
+    assert.deepEqual({ thumbs: outcome.thumbs, report: outcome.report, score: outcome.score }, { thumbs: false, report: false, score: 0 }, "the opener refuses a step reference; the judge still returns its result");
+    assert.ok([...outcome.refs, outcome.renderRef].every((ref) => isForcedRunRef(parseRunRef(ref, keys))), "every reference a forced run hands out is marked");
+    assert.deepEqual([...new Set(outcome.refs.map((ref) => parseRunRef(ref, keys)!.runId))], [parseRunRef(outcome.runRef, keys)!.runId], "a step reference names the forced run");
+  }
+  await ap.stop();
+  assert.deepEqual(outcomesOf(ap.drainMemorySink()), []);
+  const other = await start(plane, dirB);
+  for (const ref of [...staged.refs, ...active.refs]) {
+    assert.equal(other.feedback(ref, { thumbs: "up" }), false, "a second instance refuses it too");
+    assert.equal(other.reportRun(ref, { outputTokens: 4 }), false);
+  }
+  await other.stop();
+  assert.deepEqual(outcomesOf(other.drainMemorySink()), []);
+  for (const dir of [dirA, dirB]) rmSync(dir, { recursive: true, force: true });
+});
+
+test("resume never crosses the forced boundary: inside it gets the forced run, outside a forced reference opens a fresh run", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-golden-agent-"));
+  const plane = new FakeControlPlane(scope);
+  plane.promote([plane.slot({ tag: "support.reply", text: "ACTIVE for {{team}}", variables: VARIABLES, versionId: "ver_1" })]);
+  const ap = await start(plane, stateDir, { golden: { invoke: async () => "nope" } });
+  plane.promote([candidate(plane, SET)]);
+  await ap.syncNow();
+  const keys = (ap as unknown as { runRefKeys: Uint8Array[] }).runRefKeys;
+  const runs = (ap as unknown as { runs: { findLive(ref: string): RunSession | undefined } }).runs;
+  const production = ap.openRun({ subject: "user-1", variables: { team: "Ops" } });
+  await production.place("support.reply");
+  const liveRef = production.runRef;
+  // Inside: resuming a live production run (a framework's checkpoint) gets the forced run, which places the candidate.
+  const inside = await testing(ap).run({ force: { "support.reply": "ver_2" }, variables: { team: "Ops" } }, async () => {
+    const forced = ap.currentRun()!;
+    const resumed = ap.openRun({ resume: liveRef });
+    const placed = await resumed.place("support.reply");
+    return { same: resumed === forced, text: placed.kind === "approved" ? placed.instructions : placed.kind, ref: forced.runRef, found: runs.findLive(forced.runRef) === forced };
+  });
+  assert.deepEqual({ same: inside.same, text: inside.text, found: inside.found }, { same: true, text: "CANDIDATE for Ops", found: true });
+  production.end();
+  // Outside: a forced reference never resumes; a fresh production run opens, unmarked, and files normally.
+  const fresh = await ap.run({ resume: inside.ref, subject: "user-2", variables: { team: "Ops" } }, async (session) => (await session.place("support.reply"), session.runRef));
+  assert.notEqual(parseRunRef(fresh, keys)!.runId, parseRunRef(inside.ref, keys)!.runId);
+  assert.equal(isForcedRunRef(parseRunRef(fresh, keys)), false);
+  assert.equal(ap.feedback(fresh, { thumbs: "up" }), true);
+  // Outside, a live forced run is hidden from the adapter lookup and never resumed.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let liveForced = "";
+  const pending = testing(ap).run({ force: { "support.reply": "ver_2" }, variables: { team: "Ops" } }, async () => {
+    liveForced = ap.currentRun()!.runRef;
+    await held;
+  });
+  while (!liveForced) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(runs.findLive(liveForced), undefined);
+  const outsideRef = await ap.run({ resume: liveForced, subject: "user-3" }, async (session) => session.runRef);
+  assert.notEqual(parseRunRef(outsideRef, keys)!.runId, parseRunRef(liveForced, keys)!.runId);
+  release();
+  await pending;
+  await ap.stop();
+  const rows = ap.drainMemorySink() as unknown as Array<Omit<WindowRow, "type"> & { type: string }>;
+  assert.deepEqual([...new Set(rows.filter((row) => row.type === "window" && row.count > 0).map((row) => row.versionId))], ["ver_1"], "only production runs on the active version wrote rows");
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("LangChain middleware: a checkpoint holding a forced reference resumes nothing outside it, and inside a forced run the hook gets the forced run", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-golden-agent-"));
+  const plane = new FakeControlPlane(scope);
+  plane.promote([plane.slot({ tag: "support.reply", text: "ACTIVE for {{team}}", variables: VARIABLES, versionId: "ver_1" })]);
+  const ap = await start(plane, stateDir);
+  const keys = (ap as unknown as { runRefKeys: Uint8Array[] }).runRefKeys;
+  const { airprompter } = await import("../packages/sdk/src/frameworks/langchain.js");
+  const middleware = airprompter(ap, { slots: "support.reply" }) as unknown as { afterModel: ((state: object, runtime: unknown) => { airprompter_run_ref: string }) | { hook: (state: object, runtime: unknown) => { airprompter_run_ref: string } } };
+  const afterModel = typeof middleware.afterModel === "function" ? middleware.afterModel : middleware.afterModel.hook;
+  const forcedRef = await testing(ap).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => ap.currentRun()!.runRef);
+  const forcedId = parseRunRef(forcedRef, keys)!.runId;
+  const outside = afterModel({ airprompter_run_ref: forcedRef }, undefined).airprompter_run_ref;
+  assert.notEqual(parseRunRef(outside, keys)!.runId, forcedId, "outside: a fresh run, not the forced run's id");
+  assert.equal(isForcedRunRef(parseRunRef(outside, keys)), false);
+  const inside = await testing(ap).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => [afterModel({ airprompter_run_ref: outside }, undefined).airprompter_run_ref, ap.currentRun()!.runRef]);
+  assert.equal(inside[0], inside[1], "inside: the hook's run is the forced run, whatever the state resumes");
+  await ap.stop();
+  rmSync(stateDir, { recursive: true, force: true });
 });

@@ -164,3 +164,25 @@ test("AIR-2227: --outputs takes one answer per repeat (<tag>/<caseId>#<repeat> w
   assert.ok(once.stdout.some((l) => l.includes("2 case(s) reused one answer for a repeat past the first: not independent runs")), once.stdout.join("\n"));
   rmSync(work, { recursive: true, force: true });
 });
+
+test("AIR-2227: --outputs reuse is said per pin: a pin that repeats once after one that repeats three times reports no reuse", async () => {
+  const work = mkdtempSync(join(tmpdir(), "ap-cli-golden-"));
+  const plane = new FakeControlPlane(scope);
+  const plain = plane.slot({ tag: "support.triage", text: "Triage as JSON: {{ticket}}", variables: [{ name: "ticket", required: true, trust: "end_user" }] });
+  const thrice = canonicalBytes({ ...SET, repeats: 3 });
+  const once = canonicalBytes({ ...SET, setId: "gs_once" });
+  const pin = (bytes: Uint8Array, setId: string, repeats?: number): ManifestSlot => ({ ...plain, goldenSet: { setId, cases: 2, contentHash: sha256Prefixed(bytes), byteLength: bytes.length, minPassBps: 10000, ...(repeats ? { repeats } : {}) } });
+  // Two pins of one tag on one arm, as a slot and its variant pin serve: the first repeats three times, the second once.
+  const manifest = { payload: { slots: [pin(thrice, SET.setId, 3), pin(once, "gs_once")], experiments: [] } } as unknown as Parameters<typeof runGoldenSets>[0]["manifest"];
+  const payloads = new Map<string, Uint8Array>([[sha256Prefixed(thrice), Buffer.from(thrice)], [sha256Prefixed(once), Buffer.from(once)], [plain.contentHash, plane.payloads.get(plain.contentHash)!]]);
+  const h = harness(plane, work);
+  const file = join(work, "answers.json");
+  writeFileSync(file, JSON.stringify({ "support.triage/billing": '{"category":"billing"}', "support.triage/shipping": "Order 1234 is on its way" }));
+  const out = new Output(h.ctx, true);
+  const ran = await runGoldenSets({ manifest, payloads, invoke: goldenInvokeOf({ run: undefined, outputs: file }), concurrency: 1, out });
+  assert.deepEqual(ran.reports.map((r) => r.repeats), [3, 1]);
+  const json = (out as unknown as { document: { golden: { reports: Array<{ reusedAnswers?: string[] }> } } }).document.golden.reports;
+  assert.deepEqual(json.map((r) => r.reusedAnswers ?? []), [["billing", "shipping"], []], "--json lists reuse only on the pin that repeats");
+  assert.equal(h.stderr.length, 1, "one warning, for the pin that repeats");
+  rmSync(work, { recursive: true, force: true });
+});

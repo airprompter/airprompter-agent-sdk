@@ -18,6 +18,7 @@ import warnings
 import pytest
 
 from airprompter_agent import GoldenOptions
+from airprompter_agent.core import is_forced_run_ref, parse_run_ref
 from airprompter_agent.core.protocol.canonical_json import canonical_bytes, sha256_prefixed
 from airprompter_agent.testing import ForceVersionUnknownError, testing
 
@@ -230,7 +231,7 @@ def test_a_sync_forced_run_refuses_an_fn_that_returns_an_awaitable(state_dir):
     # warning fires at finalisation, where an "error" filter would only reach sys.unraisablehook: record and collect).
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        with pytest.raises(TypeError, match="arun"):
+        with pytest.raises(TypeError, match="must finish before it returns"):
             testing(ap).run({"support.reply": "ver_1"}, async_agent, variables={"team": "Ops"})
         gc.collect()
     never_awaited = [w for w in caught if issubclass(w.category, RuntimeWarning) and "never awaited" in str(w.message)]
@@ -304,11 +305,148 @@ def test_a_sync_forced_run_cancels_a_task_its_fn_returns(state_dir):
             holder["task"] = asyncio.ensure_future(async_agent())
             return holder["task"]
 
-        with pytest.raises(TypeError, match="arun"):
+        with pytest.raises(TypeError, match="must finish before it returns"):
             testing(ap).run({"support.reply": "ver_1"}, fn, variables={"team": "Ops"})
         await asyncio.sleep(0)
         assert holder["task"].cancelled(), "the scheduled task was cancelled, not left to run on the active release"
 
     asyncio.run(main())
     assert placed == [], "the task never placed a slot"
+    ap.stop()
+
+
+def _outcomes(rows: list) -> set:
+    return {name for row in rows if row.get("type") == "window" for name in (row.get("outcomes") or {})}
+
+
+def test_a_forced_workflow_serves_the_staged_steps_and_every_step_reference_files_nothing_on_any_instance(state_dir):
+    other_dir = tempfile.mkdtemp(prefix="ap-golden-agent-")
+    try:
+        plane = FakeControlPlane(SCOPE)
+        reply = plane.slot(tag="support.reply", text="Reply for {{team}}", variables=VARIABLES, version_id="ver_1")
+        plane.promote([reply, plane.slot(tag="docs.flow", text="flow", version_id="wf_1", steps=[{"text": "ACTIVE step", "versionId": "step_v1"}])])
+        ap = start(plane, state_dir, telemetry={"sink": "memory"})
+        plane.promote([reply, plane.slot(tag="docs.flow", text="flow", version_id="wf_2", steps=[{"text": "STAGED step", "versionId": "step_v2"}])], apply_policy="unlock_required")
+        ap.sync_now()
+        assert ap.generation == 1 and ap.status().apply_state == "awaiting_unlock"
+        verdict = lambda prompt: '{"verdicts":[{"criterion":1,"verdict":"fail"}]}'
+
+        def inside() -> dict:
+            flow = ap.workflow("docs.flow")
+            step = flow.steps[0]
+            rendered = ap.prompt("support.reply").render(team="Ops")
+            return {"text": step.text, "version": step.version_id, "refs": [s.run_ref for s in flow.steps], "render_ref": rendered.run_ref, "run_ref": ap.current_run().run_ref,
+                    "thumbs": ap.feedback(step.run_ref, {"thumbs": "up"}), "report": ap.report_run(step.run_ref, output_tokens=4), "score": ap.judge(step.run_ref, "an answer", "helpfulness", verdict).score}
+
+        # A workflow forced to its staged version, and one served on the active release inside a run forcing another slot.
+        staged = testing(ap).run({"docs.flow": "wf_2"}, inside, variables={"team": "Ops"})
+        active = testing(ap).run({"support.reply": "ver_1"}, inside, variables={"team": "Ops"})
+        assert (staged["text"], staged["version"]) == ("STAGED step", "step_v2"), "the release under test serves the steps, not the active one's or an empty text"
+        assert (active["text"], active["version"]) == ("ACTIVE step", "step_v1")
+        for outcome in (staged, active):
+            assert {k: outcome[k] for k in ("thumbs", "report", "score")} == {"thumbs": False, "report": False, "score": 0.0}, "the opener refuses a step reference; the judge still returns its result"
+            assert all(is_forced_run_ref(parse_run_ref(ref, ap._run_ref_keys)) for ref in [*outcome["refs"], outcome["render_ref"]]), "every reference a forced run hands out is marked"
+            assert {parse_run_ref(ref, ap._run_ref_keys).run_id for ref in outcome["refs"]} == {parse_run_ref(outcome["run_ref"], ap._run_ref_keys).run_id}, "a step reference names the forced run"
+        ap.stop()
+        assert _outcomes(ap.drain_memory_sink()) == set()
+        other = start(plane, other_dir, telemetry={"sink": "memory"})
+        for ref in [*staged["refs"], *active["refs"]]:
+            assert other.feedback(ref, {"thumbs": "up"}) is False and other.report_run(ref, output_tokens=4) is False, "a second instance refuses it too"
+        other.stop()
+        assert _outcomes(other.drain_memory_sink()) == set()
+    finally:
+        shutil.rmtree(other_dir, ignore_errors=True)
+
+
+def test_resume_never_crosses_the_forced_boundary(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1")])
+    ap = start(plane, state_dir, golden=GoldenOptions(invoke=lambda call: "nope"), telemetry={"sink": "memory"})
+    plane.promote([candidate(plane)])
+    ap.sync_now()
+    production = ap.open_run(subject="user-1", variables={"team": "Ops"})
+    production.place("support.reply")
+    live_ref = production.run_ref
+
+    def inside() -> dict:
+        forced = ap.current_run()
+        resumed = ap.open_run(resume=live_ref)
+        placed = resumed.place("support.reply")
+        return {"same": resumed is forced, "text": placed.instructions, "ref": forced.run_ref, "found": ap._runs._find_live(forced.run_ref) is forced}
+
+    # Inside: resuming a live production run gets the forced run, which places the candidate and writes nothing.
+    inside_out = testing(ap).run({"support.reply": "ver_2"}, inside, variables={"team": "Ops"})
+    assert inside_out["same"] and inside_out["text"] == "CANDIDATE for Ops" and inside_out["found"]
+    production.end()
+    forced_ref = inside_out["ref"]
+    # Outside: a forced reference never resumes; a fresh production run opens, unmarked, and files normally.
+    with ap.run(resume=forced_ref, subject="user-2", variables={"team": "Ops"}) as session:
+        assert session.run_id != parse_run_ref(forced_ref, ap._run_ref_keys).run_id
+        session.place("support.reply")
+        fresh = session.run_ref
+    assert not is_forced_run_ref(parse_run_ref(fresh, ap._run_ref_keys))
+    assert ap.feedback(fresh, {"thumbs": "up"}) is True
+
+    # Outside, a live forced run is hidden from the adapter lookup.
+    holder: dict = {}
+
+    async def scenario() -> None:
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def body() -> None:
+            holder["ref"] = ap.current_run().run_ref
+            started.set()
+            await release.wait()
+
+        task = asyncio.ensure_future(testing(ap).arun({"support.reply": "ver_2"}, body, variables={"team": "Ops"}))
+        await started.wait()
+        holder["found_outside"] = ap._runs._find_live(holder["ref"])
+        with ap.run(resume=holder["ref"], subject="user-3") as session:
+            holder["outside_id"] = session.run_id
+        release.set()
+        await task
+
+    asyncio.run(scenario())
+    assert holder["found_outside"] is None
+    assert holder["outside_id"] != parse_run_ref(holder["ref"], ap._run_ref_keys).run_id, "a live forced run never resumes from outside it"
+    ap.stop()
+    rows = [r for r in ap.drain_memory_sink() if r.get("type") == "window" and r.get("count", 0) > 0]
+    assert {r["versionId"] for r in rows} == {"ver_1"}, "only production runs on the active version wrote rows"
+
+
+def test_framework_middleware_resume_from_a_forced_reference_opens_a_fresh_run(state_dir):
+    pytest.importorskip("langchain")
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+
+    from airprompter_agent.frameworks.langchain import RUN_REF_KEY as LANGCHAIN_KEY
+    from airprompter_agent.frameworks.langchain import airprompter
+    from airprompter_agent.frameworks.pydantic_ai import RUN_REF_KEY as PYDANTIC_KEY
+    from airprompter_agent.frameworks.pydantic_ai import AirPrompter
+
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1")])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    forced_ref = testing(ap).run({"support.reply": "ver_1"}, lambda: ap.current_run().run_ref, variables={"team": "Ops"})
+    forced_id = parse_run_ref(forced_ref, ap._run_ref_keys).run_id
+
+    middleware = airprompter(ap, slots="support.reply")
+    opened = middleware._open({LANGCHAIN_KEY: forced_ref}, None)
+    assert opened.run_id != forced_id, "LangChain: a checkpoint holding a forced reference resumes nothing"
+    opened.end()
+    inside = testing(ap).run({"support.reply": "ver_1"}, lambda: (middleware._open({LANGCHAIN_KEY: forced_ref}, None), ap.current_run()), variables={"team": "Ops"})
+    assert inside[0] is inside[1], "LangChain: inside a forced run the hook gets the forced run"
+
+    capability = AirPrompter(ap, slots="support.reply")
+    held = ModelResponse(parts=[ToolCallPart(tool_name="lookup", args={})], metadata={PYDANTIC_KEY: forced_ref})
+    seen: dict = {}
+
+    async def handler():
+        seen["run_id"] = ap.current_run().run_id
+        return "ok"
+
+    from types import SimpleNamespace
+
+    asyncio.run(capability.wrap_run(SimpleNamespace(messages=[held]), handler=handler))
+    assert seen["run_id"] != forced_id, "pydantic-ai: a history holding a forced reference resumes nothing"
     ap.stop()

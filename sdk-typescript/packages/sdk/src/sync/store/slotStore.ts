@@ -156,9 +156,19 @@ function writeFileSynced(fs: FsPort, path: string, bytes: Uint8Array, mode = 0o6
 /** Write to a temp file, fsync, rename: the file is either the old one or the new one, never half. */
 function replaceFileAtomically(fs: FsPort, path: string, bytes: Uint8Array, hooks?: StoreHooks): void {
   const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSynced(fs, temp, bytes);
-  hooks?.beforeRename?.(path);
-  fs.rename(temp, path);
+  try {
+    writeFileSynced(fs, temp, bytes);
+    hooks?.beforeRename?.(path);
+    fs.rename(temp, path);
+  } catch (error) {
+    // A write that fails (a full disk) leaves nothing behind: the old file stands.
+    try {
+      fs.rm(temp, { force: true });
+    } catch {
+      // Best effort: the error that matters is the write's.
+    }
+    throw error;
+  }
   try {
     const dir = fs.open(join(path, ".."), "r");
     try {
@@ -335,7 +345,7 @@ export class SlotStore {
       const aad = payloadAad({ agentId: this.file.agentId, target: this.file.target, generation, contentHash: hash });
       writeFileSynced(this.fs, join(slotDir, "payloads", `${hash.replace(":", "-")}.enc`), encryptPayload(this.dek, bytes, aad));
     }
-    writeFileSynced(this.fs, join(slotDir, "manifest.json"), Buffer.from(JSON.stringify(input.manifest), "utf8"));
+    replaceFileAtomically(this.fs, join(slotDir, "manifest.json"), Buffer.from(JSON.stringify(input.manifest), "utf8"));
     this.write({ ...this.file, staged: slot, ...(input.force && generation < this.file.generation ? { forcedDowngrade: true } : {}) });
     return slot;
   }
@@ -452,6 +462,15 @@ export class SlotStore {
   listSlotFiles(slot: SlotName): string[] {
     const dir = join(this.dir, "slots", slot);
     return this.fs.listRecursive(dir);
+  }
+
+  /** A slot's manifest as written, unverified (the caller verifies it), or null when it is missing or unreadable. */
+  slotManifest(slot: SlotName): Manifest | null {
+    try {
+      return this.readManifest(slot);
+    } catch {
+      return null;
+    }
   }
 
   private readManifest(slot: SlotName): Manifest {

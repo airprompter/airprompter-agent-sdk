@@ -1,5 +1,9 @@
 # Protocol changelog
 
+## Unreleased · a held-back or expired bundle carries its disables; a failed stage keeps a staged Freeze (AIR-2610)
+
+No wire change: `VERSION` stays. `trust-chain.md` rule 6 names a bundle past its `notAfter` among the refusals that contribute disables only, and says a staged release whose slot cannot load at start keeps the disables of the manifest left in the slot when its envelope verifies. The SDKs did not do either before (a held-back or expired bundle returned before any check, and a failed stage that cleared the staged slot lost its directives at restart); rule 6 already named held-back releases.
+
 ## Unreleased · where `variable_details` is listed when only an experiment's candidate is typed (AIR-2633)
 
 No wire change: no schema, vector or digest moves, so `VERSION` stays. A clarification of 4.5.0 to match what the service seals.

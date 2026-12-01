@@ -884,9 +884,11 @@ class AirPrompterAgent:
                 return {"outcome": "refused", "generation": generation, "reason": "generation_rollback", "held": held}
             held_back = store.state.get("heldBackBelow")
             if held_back is not None and generation <= int(held_back):
+                self._take_verified_disables(contents["manifest"], now, contents.get("keySet"))
                 self._log({"event": f"{source}_held_back", "bundleGeneration": generation, "heldBackBelow": held_back})
                 return {"outcome": "held_back", "generation": generation, "heldBackBelow": int(held_back)}
             if days_left < 0:
+                self._take_verified_disables(contents["manifest"], now, contents.get("keySet"))
                 self._log({"event": f"{source}_refused", "reason": "expired", "bundleGeneration": generation, "notAfter": contents["notAfter"]})
                 return {"outcome": "refused", "generation": generation, "reason": "expired"}
         else:
@@ -1021,9 +1023,13 @@ class AirPrompterAgent:
                 self._staged_manifest = store.load(staged, **self._verify_options(now)).manifest
             except Exception as error:  # noqa: BLE001
                 self._log({"event": "staged_slot_unusable", "slot": staged, "reason": str(error)})
+                # AIR-2610: a stage that failed part-way leaves the slot's signed manifest; its disables stand if it verifies.
+                left = store.slot_manifest(staged)
+                if left is not None:
+                    self._take_verified_disables(left, now)
                 store.discard_staged()
         # AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
-        # ``persist_refused_disables`` says: a staged Freeze survives an offline restart. Outside the load's try: a logger
+        # ``persist_refused_disables`` says: a staged Freeze survives an offline restart (a slot discarded above: rule 6). Outside the load's try: a logger
         # that raises here must never discard the staged release.
         if self._staged_manifest is not None and self._staged_manifest["payload"]["generation"] > (self._active.generation if self._active else 0):
             try:
@@ -1896,11 +1902,28 @@ class AirPrompterAgent:
         self._take_disables(payload, manifest, restoring=True)
         self._log({"event": "refused_disables_restored", "generation": generation, **self._disabled_now()})
 
-    def _envelope_refusal(self, manifest: Mapping[str, Any], now: str, stored_generation: int) -> Optional[str]:
+    def _take_verified_disables(self, manifest: Mapping[str, Any], now: str, key_set: Optional[Mapping[str, Any]] = None) -> None:
+        """AIR-2610: a manifest this host will not stage contributes its disables (never a lift) when its envelope verifies
+        against this host's trusted root, or against a newer root ``key_set`` that root chain-verifies. Never raises."""
+        payload = manifest.get("payload") if isinstance(manifest, Mapping) else None
+        generation = payload.get("generation") if isinstance(payload, Mapping) and isinstance(payload.get("generation"), int) else None
+        try:
+            root = key_set if key_set is not None and verify_root_metadata(candidate=key_set, trusted=self._trusted_root, now=now).ok else self._trusted_root
+            stored = int(self._store.state.get("generation", 0)) if self._store else 0
+            refusal = self._envelope_refusal(manifest, now, stored, root)
+            if refusal is None:
+                self._take_disables(manifest["payload"], manifest)
+            else:
+                self._log({"event": "refused_disables_unverified", "generation": generation, "reason": refusal})
+        except Exception as error:  # noqa: BLE001
+            self._log({"event": "refused_disables_unusable", "generation": generation, "reason": str(error)})
+
+    def _envelope_refusal(self, manifest: Mapping[str, Any], now: str, stored_generation: int, trusted: Optional[Mapping[str, Any]] = None) -> Optional[str]:
         """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable."""
         scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
-        lapsed_ok = {**self._trusted_root, "signed": {**self._trusted_root["signed"], "expires": "9999-12-31T23:59:59Z"}}
-        for root in (self._trusted_root, lapsed_ok):
+        trusted = self._trusted_root if trusted is None else trusted
+        lapsed_ok = {**trusted, "signed": {**trusted["signed"], "expires": "9999-12-31T23:59:59Z"}}
+        for root in (trusted, lapsed_ok):
             verdict = verify_manifest(manifest=manifest, root=root, now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
             if verdict.ok or verdict.directives_stand:
                 return None

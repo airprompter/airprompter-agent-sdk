@@ -1,5 +1,5 @@
 {
-  "protocol": "4.6.0",
+  "protocol": "4.7.0",
   "description": "ap.feedback(runRef, signals) normalisation against feedback-signals.schema.json: what becomes a window outcome, what is rejected and why. `accepted` is the call's return value. `runRef` pins the one token form (spool-format.md › Run reference): a token minted in either SDK parses in the other. A token case's `forced` (4.7.0, absent is false) says whether the reference carries the forced-run mark, so nothing files against it.",
   "cases": [
     {
@@ -1050,6 +1050,34 @@
         },
         "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoifV0sNyx7ImZvcmNlZCI6dHJ1ZX1d.QzpEhxWjBC2wJF77d7ByLm",
         "forced": true
+      },
+      {
+        "name": "the forced mark with another member is still the mark",
+        "facts": {
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "runId": "AAECAwQFBgcICQoLDA0ODw",
+          "entries": [
+            {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "model": "claude-haiku-4-5",
+              "arm": "none",
+              "bucket": null,
+              "runMinute": "2026-09-12T14:03:00Z"
+            }
+          ],
+          "extra": [
+            {
+              "forced": true,
+              "generation": 7
+            }
+          ]
+        },
+        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoifV0seyJmb3JjZWQiOnRydWUsImdlbmVyYXRpb24iOjd9XQ.rfwVUsUhU-nbB5aEu5pV7-",
+        "forced": true,
+        "note": "a later minor may add members to the mark's object (a release generation, say); a reader keys on forced alone"
       },
       {
         "name": "look-alikes are not the forced mark",

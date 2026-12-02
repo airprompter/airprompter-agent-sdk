@@ -3,7 +3,7 @@
   "reason": "a rubric slot lists rubric_slots in its requires (4.7.0)",
   "document": {
     "payload": {
-      "protocol": "4.6.0",
+      "protocol": "4.7.0",
       "organizationId": "org_7d3f9a2b",
       "agentId": "agt_4e8c1b6d",
       "target": "prod",

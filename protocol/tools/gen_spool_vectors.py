@@ -776,6 +776,7 @@ def run_ref_vectors():
         # 4.7.0 (AIR-2227): a forced run's reference carries {"forced": true} past the fourth element; nothing files against it.
         minted("a forced run's reference", facts([entry], extra=[{"forced": True}]), forced=True, note="4.7.0: feedback and reportRun refuse it and write nothing; a 4.6.0 reader keeps it in extra and would file it"),
         minted("the forced mark after another element", facts([entry], extra=[7, {"forced": True}]), forced=True),
+        minted("the forced mark with another member is still the mark", facts([entry], extra=[{"forced": True, "generation": 7}]), forced=True, note="a later minor may add members to the mark's object (a release generation, say); a reader keys on forced alone"),
         minted("look-alikes are not the forced mark", facts([{**entry, "forced": True}], extra=[{"forced": "true"}, {"forced": 1}, [{"forced": True}]]), forced=False, note="only an object element whose forced is the boolean true marks a ref; an entry key does not"),
     ]
     forged = one["token"].rsplit(".", 1)

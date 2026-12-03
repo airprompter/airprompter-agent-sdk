@@ -13,9 +13,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/openai": "4.0.125",
+    "@ai-sdk/openai": "4.0.126",
     "@airprompter/agent-sdk": "1.0.0-rc.8",
-    "ai": "7.0.183",
+    "ai": "7.0.185",
     "zod": "4.6.7"
   },
   "devDependencies": {

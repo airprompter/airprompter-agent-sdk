@@ -14,7 +14,7 @@
     "postpack": "node -e \"require('fs').rmSync('protocol',{recursive:true,force:true})\""
   },
   "devDependencies": {
-    "@redocly/cli": "2.84.0",
+    "@redocly/cli": "2.85.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1"
   },

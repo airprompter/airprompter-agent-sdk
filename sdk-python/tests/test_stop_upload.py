@@ -159,6 +159,37 @@ def test_a_pass_in_flight_at_stop_still_lets_the_last_segment_go(state_dir):
     assert unsent(state_dir) == []
 
 
+def test_with_no_drain_at_stop_a_pass_in_flight_finishes_before_stop_returns(state_dir):
+    """AIR-2677, as TypeScript's: with ``stop_upload_timeout_ms=0`` no drain runs, so stop() waits for the pass in flight
+    before it closes the client under it."""
+    p = plane()
+    gate = threading.Event()
+    posts = []
+
+    def bucket(request: httpx.Request, real: httpx.BaseTransport) -> httpx.Response:
+        posts.append(1)
+        gate.wait(5)
+        return real.handle_request(request)
+
+    ap = start(p, state_dir, transport=BucketTransport(p, bucket), telemetry=TelemetryOptions(stop_upload_timeout_ms=0))
+    serve_one(ap, 11)
+    ap.spool.close_windows(T0)
+    first = threading.Thread(target=ap.upload_now)
+    first.start()
+    deadline = time.time() + 5
+    while not posts and time.time() < deadline:
+        time.sleep(0.005)
+    stopping = threading.Thread(target=ap.stop)
+    stopping.start()
+    time.sleep(0.2)
+    assert stopping.is_alive(), "stop() waits for the pass in flight"
+    gate.set()
+    first.join(5)
+    stopping.join(5)
+    assert not stopping.is_alive()
+    assert len(p.uploads) == 1 and unsent(state_dir) == []
+
+
 def test_a_bucket_that_never_answers_returns_at_the_bound_and_keeps_the_row(state_dir):
     p = plane()
     events: list = []

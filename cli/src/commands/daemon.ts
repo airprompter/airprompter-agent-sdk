@@ -34,9 +34,9 @@ import { COMMON_OPTIONS, SCOPE_OPTIONS, STORE_OPTIONS, defaultStateDir, flag, he
 import { EXIT, refused, usage, type Context } from "../io.js";
 import { CLI_VERSION, PROTOCOL_VERSION } from "../version.js";
 
-/** Flags of the release-serving daemon that 0.3.0 removed: refused by name, so a stale unit file says what changed. */
 /** AIR-2677: how long the daemon's last drain may take at SIGTERM: the SDKs' default `telemetry.stopUploadTimeoutMs`. */
 const STOP_UPLOAD_TIMEOUT_MS = 2000;
+/** Flags of the release-serving daemon that 0.3.0 removed: refused by name, so a stale unit file says what changed. */
 const REMOVED_FLAGS = ["root", "hosted-environment", "root-url", "edge-pointer-url", "poll-seconds", "socket", "apply-policy"] as const;
 
 export const DAEMON_OPTIONS: OptionSpec = {
@@ -253,7 +253,9 @@ export async function daemon(argv: string[], ctx: Context): Promise<number> {
   log({ event: "stopping" });
   if (uploader) {
     // AIR-2677: the drain carries whatever writers closed since the last pass, bounded as an SDK's stop() is: at the bound
-    // the request in flight is aborted, and what did not go stays beside its manifest for the next start.
+    // the daemon stops waiting and aborts the request in flight through the sink's signal (AirPrompter's sink and the OTLP
+    // one honour it; a custom OTLP exporter that ignores it is only no longer waited for). What did not go stays beside
+    // its manifest for the next start.
     const closing = new AbortController();
     let bound: ReturnType<typeof setTimeout> | undefined;
     const atBound = new Promise<"bound">((resolve) => {

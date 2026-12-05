@@ -3096,11 +3096,12 @@ class AirPrompterAgent:
         self._datastore_timer.cancel()
         self._datastore_retry_timer.cancel()
         # AIR-2261: the uploader's timer first. A pass in flight cannot see a segment closed after it listed the folder: the
-        # drain below waits for it and lists the folder again, inside the bound (AIR-2677), so it never holds stop().
+        # drain below waits for it and lists the folder again, inside the bound (AIR-2677), so it never holds stop(). With
+        # no drain (no bound, or upload off) stop() waits for that pass here, as TypeScript's does, before the client closes.
         with self._placing:
             uploader = self._uploader
             if uploader is not None:
-                uploader.stop(wait=False)
+                uploader.stop(wait=self._stop_bound_ms() <= 0)
         # A pass or a heartbeat in flight finishes first.
         with self._heartbeat_lock:
             pass
@@ -3125,15 +3126,19 @@ class AirPrompterAgent:
         if self._client is not None:
             self._client.close()
 
+    def _stop_bound_ms(self) -> float:
+        """The bound on the upload at ``stop()``: ``telemetry.stop_upload_timeout_ms`` (default 2000); 0 when upload is off."""
+        if not self._telemetry.upload:
+            return 0.0
+        return 2000.0 if self._telemetry.stop_upload_timeout_ms is None else float(self._telemetry.stop_upload_timeout_ms)
+
     def _last_upload(self, uploader: Optional[SpoolUploader]) -> None:
         """AIR-2261: a short-lived process's last runs go out before ``stop()`` returns, not at the next start. One pass on a
         daemon thread, joined for at most ``telemetry.stop_upload_timeout_ms`` (default 2000, ``0`` skips): a pass still
         running then cannot hold the interpreter's exit, and what it did not send stays. AIR-2677: the uploader's drain, so a
         backoff from a failed upload before the stop, or one segment failing in it, never keeps the others from going; its
         deadline is the bound's, so a drain abandoned there ships nothing more. Never raises."""
-        if not self._telemetry.upload:
-            return
-        bound_ms = 2000.0 if self._telemetry.stop_upload_timeout_ms is None else float(self._telemetry.stop_upload_timeout_ms)
+        bound_ms = self._stop_bound_ms()
         if not bound_ms > 0:
             return
         deadline = time.monotonic() + bound_ms / 1000

@@ -336,6 +336,7 @@ test("drain({ signal }) aborts the pass in flight it waits for, through the sign
     closing.abort();
     assert.deepEqual(await inFlight, { uploaded: [], quarantined: [], dropped: 0, held: true, left: [name] });
     assert.equal(aborted, 1, "the pass in flight's request was aborted through the uploader's own signal");
+    assert.deepEqual({ attempt: uploader.status().attempt, backoffUntil: uploader.status().backoffUntil }, { attempt: 0, backoffUntil: null }, "a request the stop cut short is no failure");
     assert.deepEqual(await drained, { uploaded: [], quarantined: [], dropped: 0, held: true, left: [name] }, "an aborted drain offers nothing");
     assert.equal(shipping, 1);
 

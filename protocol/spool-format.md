@@ -352,8 +352,10 @@ SIGTERM) drains the spool: one last pass, within a bound, that waits for a
 pass in flight, lists the folder again (so it sees the segments the stop
 closed) and offers every closed segment once, oldest first, whatever a
 failure's backoff. One failed segment does not end it; two failures in a
-row do, and so does a hold, or a hold's retry-after still running at the
-stop. A segment that does not go stays beside its manifest for the next
+row do (a segment quarantined, another pair's, or one still waiting for its
+manifest is not offered, so it does not break the row), and so does a hold,
+or a hold's retry-after still running at the stop. A request the bound cuts
+short is not a failure. A segment that does not go stays beside its manifest for the next
 start; a re-sent one lands on the same object key. `vectors/stop-upload.json`
 pins it.
 

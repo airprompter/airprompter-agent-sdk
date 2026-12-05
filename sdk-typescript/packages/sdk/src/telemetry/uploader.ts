@@ -854,6 +854,8 @@ export class SpoolUploader {
           this.log({ event: "upload_held", retryAfterSeconds: Math.round(outcome.retryAfterMs / 1000), reason: outcome.reason ?? null });
           return leave(index);
         }
+        // Only the sink's answers reset the count: a quarantined, foreign or manifest-less segment between two failures is
+        // not offered, so the two are still in a row.
         if (outcome.status !== "failed") failures = 0;
         if (outcome.status === "dropped") {
           // S13: the sink gave this segment up for good (the exporter's drop-and-count): deleted, counted, never silent.
@@ -882,6 +884,9 @@ export class SpoolUploader {
           result.quarantined.push(name);
           continue;
         }
+        // The signal aborted the request: the stop's doing, not the receiver's. No failure is counted (no attempt, no
+        // backoff, no `upload_failed`); the pass ends and the segment stays.
+        if (signal.aborted) return leave(index);
         this.fail(outcome.reason);
         // AIR-2677: in a drain one segment's failure is that segment's, and the next is still offered; two in a row end it.
         failures += 1;

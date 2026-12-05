@@ -16,7 +16,8 @@ import { FakeControlPlane } from "../packages/sdk/src/core/testing/index.js";
 import type { Directive, Experiment, ManifestSlot } from "../packages/sdk/src/core/protocol/types.js";
 import type { ErrorClass } from "../packages/sdk/src/core/telemetry/rows.js";
 import { mintRunRef } from "../packages/sdk/src/core/render/runRef.js";
-import { DEFAULT_RUN_IDLE_TIMEOUT_MS } from "../packages/sdk/src/runtime/run/registry.js";
+import { DEFAULT_RUN_IDLE_TIMEOUT_MS, MAX_OPEN_RUNS, type RunRegistry } from "../packages/sdk/src/runtime/run/registry.js";
+import { Session } from "../packages/sdk/src/runtime/run/session.js";
 import { beginMeasure, type Measurement } from "../packages/sdk/src/frameworks/contract.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_run", target: "prod" as const };
@@ -1235,5 +1236,67 @@ test("hold: the idle sweep still ends a held run once nothing records, and a rel
   assert.deepEqual(rows(ap).filter((row) => row.count > 0).map((row) => [row.count, row.status]), [[1, "interrupted"]]);
   release({ errorClass: "provider_error" });
   assert.deepEqual(rows(ap).filter((row) => row.count > 0), []);
+  await ap.stop();
+});
+
+/** How many open runs `fn` examines: each reads `busy` once. */
+function examined(fn: () => void): number {
+  const busy = Object.getOwnPropertyDescriptor(Session.prototype, "busy")!;
+  let reads = 0;
+  Object.defineProperty(Session.prototype, "busy", { ...busy, get(this: Session) { reads += 1; return busy.get!.call(this); } });
+  try {
+    fn();
+  } finally {
+    Object.defineProperty(Session.prototype, "busy", busy);
+  }
+  return reads;
+}
+
+test("AIR-2618: the sweep goes by last activity and stops at the first live run, past held ones, and a clock that steps back reorders", async () => {
+  // The twin is test_run_session.py › test_air_2618_the_sweep_goes_by_last_activity.
+  const { plane, clock, start, slotOf } = fixture();
+  plane.promote([slotOf("Version A", "ver_a")]);
+  const ap = await start();
+  const registry = (ap as unknown as { runs: RunRegistry }).runs;
+  const ended = (run: unknown) => (run as { isEnded: boolean }).isEnded;
+  const a = ap.openRun();
+  clock.ms += 1;
+  const b = ap.openRun();
+  clock.ms += 1;
+  const held = ap.openRun();
+  let finish = () => {};
+  const tool = ap.withRun(held, () => new Promise<void>((resolve) => { finish = resolve; }));
+  clock.ms += 60_000;
+  assert.equal(ap.openRun({ resume: a.runRef }), a, "a resume is activity: a now comes after b");
+  const fresh = Array.from({ length: 1000 }, () => ap.openRun());
+  clock.ms += DEFAULT_RUN_IDLE_TIMEOUT_MS - 30_000;
+  assert.equal(examined(() => registry.sweep()), 3, "b (idle), held (skipped), then a, live: the 1,000 behind it are not read");
+  assert.deepEqual([ended(b), ended(held), ended(a), fresh.some(ended)], [true, false, false, false]);
+  finish();
+  await tool;
+  await new Promise((resolve) => setImmediate(resolve));
+  clock.ms = T0 + 30_000;
+  assert.equal(ap.openRun({ resume: a.runRef }), a, "touched on a clock that stepped back: a is now the run idle longest, though last in line");
+  clock.ms = T0 + 30_000 + DEFAULT_RUN_IDLE_TIMEOUT_MS;
+  registry.sweep();
+  assert.deepEqual([ended(a), ended(held), fresh.some(ended)], [true, false, false], "the order is rebuilt, so a is ended and nothing else");
+  await ap.stop();
+});
+
+test("AIR-2618: at the cap, the run idle longest goes, not the first opened", async () => {
+  // The twin is test_run_session.py › test_air_2618_at_the_cap.
+  const { plane, clock, start, slotOf } = fixture();
+  plane.promote([slotOf("Version A", "ver_a")]);
+  const ap = await start();
+  const registry = (ap as unknown as { runs: RunRegistry }).runs;
+  const a = ap.openRun();
+  clock.ms += 1;
+  const b = ap.openRun();
+  clock.ms += 1;
+  ap.openRun({ resume: a.runRef });
+  while (registry.openRuns < MAX_OPEN_RUNS) ap.openRun();
+  ap.openRun();
+  assert.equal(registry.openRuns, MAX_OPEN_RUNS);
+  assert.deepEqual([(a as unknown as { isEnded: boolean }).isEnded, (b as unknown as { isEnded: boolean }).isEnded], [false, true]);
   await ap.stop();
 });

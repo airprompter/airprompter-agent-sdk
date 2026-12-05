@@ -129,6 +129,11 @@ class RegistryHooks(Protocol):
 
     def forget(self, session: "Session") -> None: ...
 
+    def touched(self, session: "Session") -> None:
+        """Stamps the run's last activity (``session._stamp()``) and keeps the registry's open runs in last-activity order, so
+        the sweep stops at the first live one. The stamp is taken under the registry's lock, so threads never cross the order."""
+        ...
+
     def first_time(self, kind: str, key: str) -> bool:
         """True the first time a process sees this key (bounded), so a name is logged once."""
         ...
@@ -758,6 +763,10 @@ class Session:
         fn()
 
     def _touch(self) -> None:
+        self._hooks.touched(self)
+
+    def _stamp(self) -> None:
+        """``touched``'s side of a touch."""
         self._last_active_at = self._host.now()
 
     def _touch_locked(self) -> None:

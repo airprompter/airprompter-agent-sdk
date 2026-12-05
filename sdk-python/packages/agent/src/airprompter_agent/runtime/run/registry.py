@@ -53,6 +53,18 @@ class _Hooks:
             if self._registry._live.get(session.run_id) is session:
                 del self._registry._live[session.run_id]
 
+    def touched(self, session: Session) -> None:
+        registry = self._registry
+        # A run not listed (not yet, while its constructor runs under the lock, or no longer) has no place to keep.
+        if registry._live.get(session.run_id) is not session:
+            session._stamp()
+            return
+        with registry._lock:
+            session._stamp()
+            if registry._live.get(session.run_id) is session:
+                del registry._live[session.run_id]
+                registry._add(session)
+
     def first_time(self, kind: str, key: str) -> bool:
         with self._registry._lock:
             names = self._registry._said.setdefault(kind, set())
@@ -140,7 +152,11 @@ class RunRegistry:
     def __init__(self, host: RunHost, recorder: RunRecorder):
         self._host = host
         self._lock = threading.Lock()
+        #: In last-activity order (AIR-2618): a touch moves a run to the end, so the sweep and the eviction stop at the first live run.
         self._live: dict[str, Session] = {}
+        #: A run's last activity fell before the newest one (a clock that stepped back): the order is rebuilt before it is relied on.
+        self._unordered = False
+        self._newest_active = float("-inf")
         self._said: dict[str, set[str]] = {}
         self._scope: contextvars.ContextVar[Optional[Session]] = contextvars.ContextVar(f"airprompter_run_{id(self):x}", default=None)
         self._hooks = _Hooks(self, recorder)
@@ -179,7 +195,7 @@ class RunRegistry:
                     oldest = self._oldest() if len(self._live) >= MAX_OPEN_RUNS else None
                     if oldest is None:
                         session = Session(run_id or new_run_id(), input, self._host, self._hooks)
-                        self._live[session.run_id] = session
+                        self._add(session)
                         return session
             if existing is not None:
                 existing.resumed(input)
@@ -197,7 +213,7 @@ class RunRegistry:
                 oldest = self._oldest() if len(self._live) >= MAX_OPEN_RUNS else None
                 if oldest is None:
                     session = ForcedSession(new_run_id(), RunInput(variables=dict(input.variables)) if input.variables else RunInput(), ForcedHost(self._host, input.resolver), self._forced_hooks, input.release, input.resolver, input.forced)
-                    self._live[session.run_id] = session
+                    self._add(session)
                     break
             oldest.end_idle()
         self._forced_releases.remember(session.run_id, input.release)
@@ -270,9 +286,18 @@ class RunRegistry:
         return run.resolve_through(slot, lambda run_subject, run_tags: resolve(run_subject, run_tags), entry=entry), run
 
     def sweep(self) -> None:
+        """Ends the runs idle past the timeout. In last-activity order, it stops at the first run that is neither held nor
+        idle; each one it ends is checked again under its own lock."""
         now_ms = self._host.now()
+        timeout_ms = self._host.idle_timeout_ms
+        sessions: list[Session] = []
         with self._lock:
-            sessions = list(self._live.values())
+            for session in self._ordered():
+                if session.scoped:
+                    continue
+                if now_ms - session.last_active < timeout_ms:
+                    break
+                sessions.append(session)
         for session in sessions:
             if session.idle(now_ms):
                 session.end_idle()
@@ -290,5 +315,27 @@ class RunRegistry:
 
     def _oldest(self) -> Optional[Session]:
         """The session idle longest outside any ``with_run`` scope; the oldest overall only when every one is scoped."""
-        eligible = [session for session in self._live.values() if not session.scoped]
-        return min(eligible or self._live.values(), key=lambda session: session.last_active, default=None)
+        oldest_scoped: Optional[Session] = None
+        for session in self._ordered():
+            if not session.scoped:
+                return session
+            if oldest_scoped is None:
+                oldest_scoped = session
+        return oldest_scoped
+
+    def _add(self, session: Session) -> None:
+        """Under the lock."""
+        if session.last_active < self._newest_active:
+            self._unordered = True
+        else:
+            self._newest_active = session.last_active
+        self._live[session.run_id] = session
+
+    def _ordered(self) -> Any:
+        """Under the lock: the open runs, idle longest first."""
+        if self._unordered:
+            sessions = sorted(self._live.values(), key=lambda session: session.last_active)
+            self._live = {session.run_id: session for session in sessions}
+            self._unordered = False
+            self._newest_active = sessions[-1].last_active if sessions else float("-inf")
+        return self._live.values()

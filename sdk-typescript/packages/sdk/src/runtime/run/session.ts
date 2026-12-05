@@ -67,6 +67,8 @@ interface SlotState extends Counts {
 export interface RegistryHooks {
   recorder: RunRecorder;
   forget(session: Session): void;
+  /** Its last activity moved (AIR-2618). */
+  touched(session: Session): void;
   /** True the first time a process sees this key (bounded), so a name is logged once. */
   firstTime(kind: string, key: string): boolean;
 }
@@ -572,6 +574,7 @@ export class Session implements RunSession {
 
   private touch(): void {
     this.lastActiveAt = this.host.now();
+    this.hooks.touched(this);
   }
 
   /** A label is only a display name on the heartbeat: a bad one must not stop a served call. */

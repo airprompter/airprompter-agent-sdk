@@ -34,6 +34,7 @@ The next SDK release speaks protocol 4.7.0 (`PROTOCOL_VERSION`; protocol changel
 ### Changed
 
 - **`SpoolUploader.drain()`** (AIR-2677), additive: the last pass before the process goes, `drain({ signal })` in TypeScript and `drain(deadline=…)` (a `time.monotonic()` instant) in Python. `runOnce` / `run_once` keep their meaning. `PassResult` gains `left` (the segments the pass left in the spool), and Python's `UploadSegment` gains `timeout` (the seconds left before a drain's deadline, the twin of TypeScript's `signal`). `SpoolUploader.stop({ signal })` in TypeScript aborts a pass in flight; `SpoolUploader.stop(wait=False)` in Python returns without waiting for one. All optional; the defaults keep the old behaviour.
+- **Opening a run no longer reads every open run** (AIR-2618), in both SDKs. The registry keeps open runs in last-activity order, so the idle sweep at each `openRun` / `open_run` stops at the first live run, and the cap's eviction takes the first run no `withRun` holds. At 10,000 open runs an open cost about 0.2 ms in TypeScript and 2 ms in Python (more at the cap); it is now a few microseconds at any count. Which runs end, and when, is unchanged, except that of runs last active in the same millisecond, the cap now ends the one whose last activity was recorded first rather than the one opened first.
 
 ## 1.0.0-rc.8 — 2026-12-01 (protocol 4.6.0)
 

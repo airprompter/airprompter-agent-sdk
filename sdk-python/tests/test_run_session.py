@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import pytest
 
@@ -1461,3 +1461,68 @@ def test_hold_the_idle_sweep_still_ends_a_held_run_once_nothing_records_and_a_re
     assert [(row["count"], row["status"]) for row in fx.counted(ap)] == [(1, "interrupted")]
     release(error_class="provider_error")
     assert fx.counted(ap) == []
+
+
+def _examined(monkeypatch: pytest.MonkeyPatch, fn: Callable[[], None]) -> int:
+    """How many open runs ``fn`` examines: each reads ``scoped`` once."""
+    from airprompter_agent.runtime.run.session import Session
+
+    scoped = Session.scoped
+    reads = [0]
+
+    def counted(session: Session) -> bool:
+        reads[0] += 1
+        return scoped.fget(session)  # type: ignore[misc]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Session, "scoped", property(counted))
+        fn()
+    return reads[0]
+
+
+def test_air_2618_the_sweep_goes_by_last_activity(fx, monkeypatch):
+    """The sweep goes by last activity and stops at the first live run, past held ones, and a clock that steps back
+    reorders. Twin of runSession.test.ts › AIR-2618: the sweep goes by last activity."""
+    from airprompter_agent.runtime.run.registry import DEFAULT_RUN_IDLE_TIMEOUT_MS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    a = ap.open_run()
+    fx.advance(1)
+    b = ap.open_run()
+    fx.advance(1)
+    held = ap.open_run()
+    with ap.with_run(held):
+        fx.advance(MINUTE)
+        assert ap.open_run(resume=a.run_ref) is a, "a resume is activity: a now comes after b"
+        fresh = [ap.open_run() for _ in range(1000)]
+        fx.advance(DEFAULT_RUN_IDLE_TIMEOUT_MS - 30_000)
+        assert _examined(monkeypatch, registry.sweep) == 3, "b (idle), held (skipped), then a, live: the 1,000 behind it are not read"
+        assert [b.is_ended, held.is_ended, a.is_ended, any(run.is_ended for run in fresh)] == [True, False, False, False]
+    fx.clock[0] = fx.t0 + 30_000
+    assert ap.open_run(resume=a.run_ref) is a, "touched on a clock that stepped back: a is now the run idle longest, though last in line"
+    fx.clock[0] = fx.t0 + 30_000 + DEFAULT_RUN_IDLE_TIMEOUT_MS
+    registry.sweep()
+    assert [a.is_ended, held.is_ended, any(run.is_ended for run in fresh)] == [True, False, False], "the order is rebuilt, so a is ended and nothing else"
+    ap.stop()
+
+
+def test_air_2618_at_the_cap_the_run_idle_longest_goes_not_the_first_opened(fx):
+    """Twin of runSession.test.ts › AIR-2618: at the cap."""
+    from airprompter_agent.runtime.run.registry import MAX_OPEN_RUNS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    a = ap.open_run()
+    fx.advance(1)
+    b = ap.open_run()
+    fx.advance(1)
+    ap.open_run(resume=a.run_ref)
+    while registry.open_runs < MAX_OPEN_RUNS:
+        ap.open_run()
+    ap.open_run()
+    assert registry.open_runs == MAX_OPEN_RUNS
+    assert [a.is_ended, b.is_ended] == [False, True]
+    ap.stop()

@@ -45,7 +45,7 @@ export function rootDocument(input: { rootKey: P256PrivateJwk; signingKeys: P256
     purpose: input.purpose ?? "platform",
     environment: input.environment,
     version: input.version ?? 1,
-    expires: input.expires ?? "2027-12-11T00:00:00Z",
+    expires: input.expires ?? "2099-12-31T00:00:00Z",
     keys,
     roles: { root: { keyIds: [rootId], threshold: 1 }, targets: { keyIds: targetIds, threshold: 1 } },
   };

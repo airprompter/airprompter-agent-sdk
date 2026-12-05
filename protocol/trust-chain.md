@@ -66,8 +66,101 @@ runtime holds it turns into `root_expired` on the next manifest.
 
 **Expiry degrades, it never bricks.** `root_expired` and every other
 refusal below apply to *new* manifests. The active release keeps serving;
-the runtime reports the refusal on heartbeat and on evidence. An air-gapped
-host past root expiry runs indefinitely on what it verified before.
+the runtime reports the refusal on heartbeat and on evidence. A host
+restarted past its root's expiry, or past its release's signing key's
+`notAfter`, keeps serving the release it verified for 60 days (the grace
+below); one whose signing key a
+later root removed does not yet (an open no-stranding case).
+The release in hand is the one in a host's own store, or the first one a
+host that holds no release, active or staged, loads from the customer's
+datastore or a vendored bundle. Every runtime, third-party ones included,
+follows these rules (AIR-2673; `rootExpiryFor` in both SDKs):
+
+* The root a host keeps (its store's, or the key set a bundle carries) is
+  kept when R5 is its only failure, over the pinned key alone or another
+  expired root, never over an unexpired one. An expired root is written to
+  the store only once a release verified under it, and a store never
+  writes a lower root version nor an expired root over an unexpired one.
+  A host that holds a release reads anything new as an update: R5 in full,
+  for a bundle, a datastore rollback or an operator's apply, and no root
+  moves when it fails.
+* For the release in hand, M1 and the upper bound of M4 (the key's
+  `notAfter`) are read at its `issuedAt` (a strict RFC 3339 instant: no
+  date alone, space separator, extended year or missing offset, and nothing
+  trimmed, so a byte-order mark, U+0085 or a leading space makes it
+  invalid; anything invalid, or later than `now`, reads at `now`), every
+  other check in full: a key the root does not list is still
+  `unknown_signing_key`, and a key's `notBefore` is always read at `now`, so
+  a `notBefore` set after the release was issued strands nothing. A release
+  issued at or after its root's `expires` is `root_expired`, and one issued
+  at or after its key's `notAfter` is `signing_key_expired`, so a
+  compromised signing key still ages out. The disables of a refused
+  manifest stand by the same reading.
+* The grace (owner decision, AIR-2673): a host keeps the release in hand
+  for 60 days past its root's `expires` (`HELD_ROOT_GRACE_DAYS` in both
+  SDKs), and for 60 days past its signing key's `notAfter`. Exactly 60 days
+  past either still holds; a moment later M1 and M4 read at `now` again, so
+  the release is `root_expired` or `signing_key_expired`. Both bounds live
+  at the one reading (`checkedAt`, `_checked_at`).
+* What stops after the grace: a host that starts (store.json, the fleet's
+  datastore or a vendored bundle) loads no release under that root and
+  passes through, healthz `no_verified_release` and `grace_expired` (a
+  store's own slot is refused with `root_expired` or `signing_key_expired`,
+  not `slot_corrupt`). A host already running stops too: on its next tick
+  (a sync pass, a datastore read, or the minute timer of a resident host;
+  an `on_invoke` host's sync on its next invocation) it re-checks the
+  release in hand at `now` and, refused `root_expired` or
+  `signing_key_expired`, passes through from then on and logs
+  `release_past_grace` once. A host whose own store holds the release (a
+  restart, or a running host) passes through `release_past_grace`; one
+  that took nothing from a datastore or bundle, `no_verified_release`. The
+  release stays in the store and is still the one in hand: its own
+  directives stand beneath any disable taken while it is dark. A renewed
+  root reaches the host in a sync, or in a bundle or datastore row of any
+  generation, the held one included (the root is taken before the
+  generation is compared; the manifest's own generation and rollback rules
+  are unchanged). The host reloads the release once each time its trusted
+  root or its store's active slot changes: served again on that tick
+  (`release_served_again`), or, refused for any reason (a renewed root
+  that no longer lists the release's key, say), kept dark and logged
+  `release_reload_refused` once per distinct refusal. A staged release
+  refused only for expiry is kept staged, not discarded. A local rollback or an unlock past the grace
+  raises the same code (the other slot is under the same root): store.json
+  records the operator's choice (the other slot, or the staged one, made
+  active), and the host keeps passing through until a renewed root serves
+  that choice on the next tick.
+* Disables: past the grace the root's `expires` is waived for disables (a
+  disable only takes away, so this is availability only: a disable issued
+  before its root's `expires` stands for as long as the host serves
+  anything, and those already in force stay). The signing key's cut-off is
+  not waived: a disable signed by a key more than 60 days past its
+  `notAfter` is `signing_key_expired`, so a retired key cannot backdate
+  disables forever.
+* Residual exposure: `issuedAt` is signed by the same key, so a key stolen
+  before its root's `expires` or its own `notAfter` can backdate a release,
+  and a host holding nothing accepts it if it starts within 60 days of that
+  expiry. After the grace the backdated release is refused like any other.
+  The waiver above leaves one more: a key stolen while its root was live,
+  and still within its own `notAfter` + 60 days, can backdate disables
+  under an expired root after the root's grace, so a host stops serving
+  what they name (availability only; nothing is served that was not).
+* The lease is unchanged. healthz adds `root_expired` while the trusted
+  root is past its `expires` and the release in hand is within its grace,
+  and `grace_expired` once that release is past it (the root's `expires`
+  or its key's `notAfter` + 60 days), so day 1 and day 61 differ.
+  `status().graceDaysLeft` (Python `grace_days_left`) counts the grace of
+  the release in hand: the least of those two bounds + 60 days, counted up
+  so the last day reads 1, negative once past, null when the host holds no
+  release. While nothing is served it is never positive (-1 at most), so a
+  renewed root that does not serve the release again cannot read as a
+  grace left. A root counts as expired from its `expires` itself
+  (`rootDaysLeft` is -1 there).
+* A runtime warns 30 days before a root or an update file expires
+  (`EXPIRY_WARNING_DAYS` in both SDKs). The SDKs log each threshold once,
+  at start and again on any tick that crosses one: `root_expiring_soon`
+  inside that window, `root_past_expires` once past it,
+  `grace_ending_soon` inside the last 30 days of the grace and
+  `grace_expired` past it, each with `daysLeft` and `graceDaysLeft`.
 
 ## Manifest
 
@@ -76,10 +169,10 @@ this order:
 
 | # | Check | Refusal |
 |---|---|---|
-| M1 | root document not expired at `now` | `root_expired` |
+| M1 | root document not expired at `now` (for the release in hand: at its `issuedAt` until 60 days past `expires`, "Expiry degrades" below) | `root_expired` |
 | M2 | `payload.protocol` is `major.minor.patch` and the major is one the runtime speaks. Minors are never compared | `protocol_unsupported` |
 | M3 | at least one signature names a key in the root's `targets` role | `unknown_signing_key` |
-| M4 | each such key is within its `notBefore`/`notAfter` at `now` (absent means unbounded) | `signing_key_expired` |
+| M4 | each such key is within its `notBefore`/`notAfter` at `now` (for the release in hand: at its `issuedAt` until 60 days past `notAfter`) (absent means unbounded) | `signing_key_expired` |
 | M5 | signatures from those keys verify over the canonical `payload` bytes; at least one | `signature_invalid` |
 | M6 | …and at least `targets.threshold` of them | `signature_threshold` |
 | M7 | `organizationId`, `agentId`, `target` equal the runtime's configuration | `scope_mismatch` |
@@ -143,9 +236,19 @@ A pull path runs a carrier's check instead: signatures, scope and M9 and M10 ove
    either until `notAfter`.
 4. A later ceremony removes the old key. Manifests still signed by it are
    `unknown_signing_key` — `vectors/manifest-verify.json` has this case.
+5. A root document is renewed (`version + 1`, a later `expires`) before
+   its `expires`, and it must reach every host before `expires` + 60 days:
+   past the grace a host, running or restarted, with only the expired root
+   stops serving and goes dark until it fetches the renewed root. The
+   renewed root must keep the held release's signing key (its `notAfter`
+   extended), or a re-signed release must ship with it, and the copies a
+   new host starts from (a datastore, vendored bundles) must be republished
+   or rebuilt (`docs/key-handling.md` › Rotation).
 
 Evidence carries `signingKeyId`, so rotation progress is visible per fleet.
-A compromised signing key ages out with the root document that lists it;
+A compromised signing key ages out with the root document that lists it
+(within the 60-day grace it can still backdate a release, and disables while
+within its own `notAfter` + 60 days: see "Expiry degrades");
 it can never sign its own successor into trust.
 
 ## Vectors

@@ -3,7 +3,8 @@
  * on its own — no store, no daemon, no network — renders and assigns over
  * it. The same chain as OTA runs before a byte is served: the bundle's key
  * set must descend from the pinned root (or be it), and the manifest's
- * signatures, scope, expiry and every payload hash must verify. There is
+ * signatures, scope, expiry and every payload hash must verify. A key set
+ * past its own expiry still holds a release issued before it (D39). There is
  * no anti-rollback here because there is no stored generation; that is the
  * slot store's rule (`@airprompter/agent-sdk/sync`).
  *
@@ -17,7 +18,7 @@
  */
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "../bundle/apbundle.js";
-import { verifyManifest, verifyRootMetadata } from "../protocol/trust.js";
+import { verifyHeldRoot, verifyManifest } from "../protocol/trust.js";
 import type { Bundle, BundleContents, RefusalCode, RootMetadata, Target } from "../protocol/types.js";
 import type { LoadedRelease, ReleaseReader } from "./reader.js";
 
@@ -54,7 +55,7 @@ export class BundleRelease implements ReleaseReader {
       return { ok: false, reason: `bundle_${code}` as BundleReleaseRefusal };
     }
     let root = input.root;
-    const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: root, now: input.now });
+    const rootVerdict = verifyHeldRoot({ candidate: contents.keySet, trusted: root, now: input.now });
     if (rootVerdict.ok) root = contents.keySet;
     const payloads = bundlePayloadBytes(contents);
     const verdict = verifyManifest({
@@ -64,6 +65,7 @@ export class BundleRelease implements ReleaseReader {
       scope: input.scope,
       storedGeneration: 0,
       payloads,
+      rootExpiry: "held",
       countersignRoot: input.countersignRoot ?? null,
       ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}),
     });

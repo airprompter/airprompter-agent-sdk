@@ -50,7 +50,7 @@ from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
-from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
+from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, held_grace_days_left, hosted_environment_of_root, is_expiry_refusal, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_disables_manifest, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
 from airprompter_agent.core import FORCED_RUN_MARK, RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
@@ -83,7 +83,7 @@ SDK_NAME = "agent-sdk-python"
 #: second copy here drifted a whole protocol bump behind it.
 from airprompter_agent.core import PROTOCOL_VERSION  # noqa: E402
 # A vendored bundle this close to its notAfter logs vendored_bundle_expiring_soon at start (the platform warns at the same distance).
-VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30
+VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = EXPIRY_WARNING_DAYS
 _USER_AGENT = f"{SDK_NAME}/{SDK_VERSION}"
 _REFUSAL_WORD = re.compile(r"^[a-z_]+$")
 #: R1–R5's refusals, the only codes a heartbeat's ``rootRefusal`` carries (4.3.0).
@@ -296,6 +296,18 @@ class AgentStatus:
     #: T40: the customer's datastore this runtime hydrates from — ``{"region", "last_hydrate_at", "last_outcome",
     #: "newest_generation", "rows_from", "rollback"}``; None when none was given.
     datastore: Optional[dict[str, Any]] = None
+    #: Whole days until the root document this host trusts expires, negative once past (the release in hand keeps
+    #: serving; healthz says ``root_expired``); None while it trusts only its pinned key. Only a newer root renews it.
+    root_days_left: Optional[int] = None
+    #: D39: days left (counted up, negative once past) in the 60-day grace of the release this host holds: the least over
+    #: its root's ``expires`` and its signing key's ``notAfter``, each + 60 days. Past it the release is no longer served
+    #: (healthz ``grace_expired``); while nothing is served, never positive (-1 at most). None when this host holds no release.
+    grace_days_left: Optional[int] = None
+
+
+def _past_grace(error: BaseException) -> bool:
+    """D39: a store slot refused only because it is past its 60-day grace (intact; a renewed root serves it again)."""
+    return isinstance(error, StoreError) and is_expiry_refusal(error.code)
 
 
 @dataclass(frozen=True)
@@ -308,8 +320,9 @@ def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms
     """S14: what a probe asks, over any status document. Nothing AirPrompter does stops an agent from serving, so ``ok``
     stays True and ``status`` says whether anything needs a look. The rules, each a vector (``tests/test_healthz.py``):
 
-    - ``degraded``: nothing verified to serve (generation 0); the lease lapsed (serving the last verified release); three
-      or more consecutive sync failures; the uploader backing off; a forced downgrade in force; the telemetry daemon's
+    - ``degraded``: nothing verified to serve (generation 0); the lease lapsed (serving the last verified release); the
+      root it trusts past its ``expires`` (``root_expired``), or past the 60-day grace of the release it holds
+      (``grace_expired``, D39: the root's ``expires`` or the signing key's ``notAfter`` + 60 days); three or more consecutive sync failures; the uploader backing off; a forced downgrade in force; the telemetry daemon's
       file went stale and nothing here uploads instead (``upload_daemon_stale``); the spool at 80 % of its budget or more.
     - ``ok`` otherwise. ``reasons`` names every rule that fired, in that order. Keys are the wire document's (camelCase),
       the same as the TypeScript SDK's."""
@@ -319,6 +332,11 @@ def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms
         reasons.append("no_verified_release")
     if status.lease_expired:
         reasons.append("lease_expired")
+    # D39: within the grace ``root_expired``; past it (the root's ``expires`` or the key's ``notAfter`` + 60 days) ``grace_expired``.
+    if (status.grace_days_left or 0) < 0:
+        reasons.append("grace_expired")
+    elif (status.root_days_left or 0) < 0:
+        reasons.append("root_expired")
     if status.consecutive_sync_failures >= 3:
         reasons.append("sync_failing")
     backoff_until = (status.upload or {}).get("backoffUntil")
@@ -509,7 +527,9 @@ class _RunHost:
         agent = self._agent
         if agent._active is not None:
             return agent._resolver()
-        return "awaiting_unlock" if agent._staged_manifest is not None else "no_verified_release"
+        if agent._staged_manifest is not None:
+            return "awaiting_unlock"
+        return "release_past_grace" if agent._grace_held is not None else "no_verified_release"
 
     def tags_for(self, overrides: Optional[Mapping[str, str]] = None) -> Mapping[str, str]:
         agent = self._agent
@@ -617,6 +637,12 @@ class AirPrompterAgent:
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
         self._last_refusal: Optional[str] = None
+        #: D39: the release in hand that is past its grace and so no longer served (stopped on a tick, or refused at boot).
+        self._grace_held: Optional[Mapping[str, Any]] = None
+        #: D39: the root version and slot the dark release was last tried under, and the refusal logged then (once each).
+        self._grace_tried: Optional[tuple[str, str]] = None
+        #: D39: the last expiry warning logged (``_log_expiry_phase``), so each threshold is logged once.
+        self._expiry_phase: Optional[str] = None
         #: 4.3.0: the root document refusal the heartbeat reports as ``rootRefusal``; cleared when a root is accepted.
         self._root_refusal: Optional[dict[str, str]] = None
         # T15: the required models the last model_unavailable refusal named; empty once a release activates.
@@ -832,8 +858,7 @@ class AirPrompterAgent:
         # The stored root is trusted if it still chains to the pinned key (R1–R4); expired, it still loads the release in hand (D39, AIR-2002).
         stored = store.state.get("root")
         now_iso = iso_ms(now() if now else now_ms())
-        stored_verdict = verify_root_metadata(candidate=stored, trusted=pinned_root, now=now_iso) if stored else None
-        trusted = stored if stored_verdict is not None and (stored_verdict.ok or stored_verdict.reason == "root_expired") else pinned_root
+        trusted = stored if stored and verify_held_root(candidate=stored, trusted=pinned_root, now=now_iso).ok else pinned_root
         # S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
         # their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
         agent = cls(options, store, trusted, cls.new_instance_id(), _spool_placement(options, store.dir, now() if now else now_ms()), store.instance_id)
@@ -847,8 +872,54 @@ class AirPrompterAgent:
 
     # ------------------------------------------------------------------ boot
 
-    def _verify_options(self, now: str) -> dict[str, Any]:
-        return {"now": now, "root": self._trusted_root, "countersign_root": self._o.get("countersign_root"), "require_countersign": self._o.get("require_countersign")}
+    def _verify_options(self, now: str, root: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+        """The options every verify of a release under this host's trust takes (TypeScript ``verifyOptions``)."""
+        return {"now": now, "root": self._trusted_root if root is None else root, "countersign_root": self._o.get("countersign_root"), "require_countersign": self._o.get("require_countersign")}
+
+    def _scope(self) -> dict[str, str]:
+        return {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
+
+    def _take_newer_root(self, key_set: Mapping[str, Any], now: str) -> None:
+        """A root carried in a bundle or a datastore row, taken when it is newer and chains (``accept_root``: never an
+        expired root over a live one). It settles a root refusal; the same root again says nothing about the root URL."""
+        if key_set["signed"]["version"] <= self._trusted_root["signed"]["version"] or not verify_root_metadata(candidate=key_set, trusted=self._trusted_root, now=now).ok:
+            return
+        self._root_refusal = None
+        assert self._store is not None
+        if self._store.accept_root(key_set, now):
+            self._trusted_root = key_set
+
+    def _in_hand(self) -> Optional[Mapping[str, Any]]:
+        """D39: the release this host holds: the one served, else the one kept dark past its grace."""
+        return self._active.manifest if self._active is not None else self._grace_held
+
+    def _serve(self, release: LoadedSlot) -> LoadedSlot:
+        """Every activation: the release goes live and nothing is kept dark any more."""
+        with self._lock:
+            self._active = release
+            self._grace_held = None
+            self._grace_tried = None
+        return release
+
+    def _serve_slot(self, slot: str, **options: Any) -> LoadedSlot:
+        """Serves the slot the store now points at; refused past its grace on a dark host, it is the release kept dark (D39)."""
+        assert self._store is not None
+        try:
+            return self._serve(self._store.load(slot, **options))
+        except StoreError as error:
+            if _past_grace(error) and self._active is None:
+                self._keep_dark(self._store.slot_manifest(slot), error.code)
+            raise
+
+    def _keep_dark(self, manifest: Optional[Mapping[str, Any]], refusal: str) -> None:
+        """D39: ``manifest`` is kept in hand, not served; it is reloaded once the trusted root or the store's slot changes."""
+        with self._lock:
+            self._grace_held = manifest
+            self._last_refusal = refusal
+            self._grace_tried = (self._grace_key(), refusal)
+
+    def _grace_key(self) -> str:
+        return f"{self._trusted_root['signed']['version']}:{(self._store.state.get('active') if self._store is not None else None) or ''}"
 
     def _take_vendored_bundle(self, now: str) -> None:
         vendored: VendoredBundle = self._o["vendored_bundle"]
@@ -878,8 +949,12 @@ class AirPrompterAgent:
         days_left = (instant(contents["notAfter"]) - instant(now)) // 86_400_000
         # A first release staged under unlock_required (nothing active, something staged) is a HELD generation: a bundle
         # at or below it is not a fallback to activate around the unlock, it is the update path with its rules.
-        updating = self._active is not None or self._staged_manifest is not None
+        # A release kept past its grace is still the one in hand: what arrives is an update.
+        root_expiry = root_expiry_for(active=self._active if self._active is not None else self._grace_held, staged=self._staged_manifest)
+        updating = root_expiry == "enforce"
         if updating:
+            # A renewed root in the bundle is taken before the generation decides anything (key-handling.md › Rotation).
+            self._take_newer_root(contents["keySet"], now)
             held = max(int(store.state.get("generation", 0)), int(self._staged_manifest["payload"]["generation"]) if self._staged_manifest else 0)
             if generation == held:
                 return {"outcome": "unchanged", "generation": generation}
@@ -903,22 +978,19 @@ class AirPrompterAgent:
             elif days_left < VENDORED_BUNDLE_EXPIRY_WARNING_DAYS:
                 self._log({"event": f"{source}_expiring_soon", "notAfter": contents["notAfter"], "daysLeft": days_left})
         try:
-            verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
-            if verdict.ok:
-                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
-                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
-                    self._root_refusal = None
-                self._trusted_root = contents["keySet"]
-                store.accept_root(contents["keySet"])
+            # D39: with nothing held, an expired root is kept for the release it carries, and only once that release verifies.
+            held = not updating and verify_held_root(candidate=contents["keySet"], trusted=self._trusted_root, now=now).expired
+            if not updating and not held:
+                self._take_newer_root(contents["keySet"], now)
             payloads = bundle_payload_bytes(contents)
             # The same chain as OTA — signatures, scope, anti-rollback, every payload's hash — BEFORE a byte is staged, in
             # both branches. Staging first and letting load refuse left store.json advanced to a forged generation, and a
             # fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
-            scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
-            full = verify_manifest(manifest=contents["manifest"], root=self._trusted_root, now=now, scope=scope, stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+            # An update is a new release: refused ``root_expired``.
+            full = verify_manifest(**self._verify_options(now, contents["keySet"] if held else None), manifest=contents["manifest"], root_expiry=root_expiry, scope=self._scope(), stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads)
             if not full.ok:
                 # AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
-                if full.directives_stand or (updating and self._envelope_refusal(contents["manifest"], now, int(store.state.get("generation", 0))) is None):
+                if full.directives_stand or (updating and self._envelope_refusal(contents["manifest"], now, int(store.state.get("generation", 0)), self._disables_root(contents["keySet"], now)) is None):
                     self._take_disables(contents["manifest"]["payload"], contents["manifest"])
                 self._log({"event": f"{source}_refused", "reason": full.reason, "bundleGeneration": generation})
                 self._last_refusal = full.reason
@@ -933,6 +1005,8 @@ class AirPrompterAgent:
                 self._log({"event": f"{source}_refused", "reason": "model_unavailable", "bundleGeneration": generation, "models": missing})
                 self._last_refusal = "model_unavailable"
                 return {"outcome": "refused", "generation": generation, "reason": "model_unavailable", "detail": ", ".join(missing)}
+            if held and store.accept_root(contents["keySet"], now):
+                self._trusted_root = contents["keySet"]
             if updating:
                 # AIR-2610 (owner ruling a1): its disables stand now; its lifts only once the release is staged.
                 self._take_verified(contents["manifest"]["payload"], reduce_only=True, pending=True, manifest=contents["manifest"])
@@ -944,10 +1018,8 @@ class AirPrompterAgent:
                     self._emit_change()
                     return {"outcome": "staged", "generation": generation}
                 if decision == "activated":
-                    slot = store.activate()
-                    loaded = store.load(slot, **self._verify_options(now))
+                    self._serve_slot(store.activate(), **self._verify_options(now))
                     with self._lock:
-                        self._active = loaded
                         self._staged_manifest = None
                 with self._lock:
                     self._source = "store"
@@ -958,17 +1030,15 @@ class AirPrompterAgent:
                 return {"outcome": "activated", "generation": self._active.generation}
             # Stage through the store so the bundle's release becomes the encrypted A slot: verified above, like OTA.
             store.stage(manifest=contents["manifest"], payloads=payloads)
-            slot = store.activate()
-            loaded = store.load(slot, **self._verify_options(now))
+            loaded = self._serve_slot(store.activate(), **self._verify_options(now))
             with self._lock:
-                self._active = loaded
                 self._staged_manifest = None
                 self._source = "vendored_bundle" if source == "vendored_bundle" else "store"
                 self._last_refusal = None
                 self._unavailable_models = []
-            self._log({"event": f"{source}_applied", "generation": self._active.generation})
+            self._log({"event": f"{source}_applied", "generation": loaded.generation})
             self._emit_change()
-            return {"outcome": "activated", "generation": self._active.generation}
+            return {"outcome": "activated", "generation": loaded.generation}
         except Exception as error:  # noqa: BLE001
             self._log({"event": f"{source}_unusable", "reason": str(error)})
             return {"outcome": "refused", "generation": generation, "reason": "unusable", "detail": str(error)}
@@ -1016,11 +1086,14 @@ class AirPrompterAgent:
                 loaded = store.load(slot, **self._verify_options(now), **extra)
                 if slot != active_slot:
                     self._log({"event": "fallback_to_other_slot", "slot": slot})
-                self._active = loaded
+                self._serve(loaded)
                 self._source = "store"
                 break
             except Exception as error:  # noqa: BLE001
                 self._log({"event": "slot_unusable", "slot": slot, "reason": str(error)})
+                # D39: the release in hand past its grace is still the one this host holds (status, healthz ``grace_expired``).
+                if slot == active_slot and _past_grace(error):
+                    self._keep_dark(store.slot_manifest(slot), error.code)  # type: ignore[attr-defined]
         # A staged slot left by an unanswered unlock (or a crash after staging) is still staged: report it, keep it verifiable.
         staged = state.get("staged")
         if staged and staged != active_slot:
@@ -1032,7 +1105,9 @@ class AirPrompterAgent:
                 left = store.slot_manifest(staged)
                 if left is not None:
                     self._take_verified_disables(left, now)
-                store.discard_staged()
+                # D39: a staged release past its grace is not corrupt; it stays staged for a renewed root to activate.
+                if not _past_grace(error):
+                    store.discard_staged()
         # AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
         # ``persist_refused_disables`` says: a staged Freeze survives an offline restart (a slot discarded above: rule 6). Outside the load's try: a logger
         # that raises here must never discard the staged release.
@@ -1068,6 +1143,8 @@ class AirPrompterAgent:
                 self._log({"event": "awaiting_first_unlock", "generation": self._staged_manifest["payload"]["generation"]})
             else:
                 self._log({"event": "started_without_release", "reason": f"no verified release in the store, no usable vendored bundle, and {self._describe_fetch_failure()}"})
+        # At start, after the first sync; then on every tick that crosses a threshold (``_check_grace``).
+        self._log_expiry_phase(self._now_iso())
         if self._client is not None and self._sync_options.mode == "resident":
             self._schedule()
             # The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -1125,7 +1202,9 @@ class AirPrompterAgent:
         if self._store is None:
             return {"outcome": "refused", "generation": None, "reason": "no_store"}
         with self._sync_lock:
-            return self._take_datastore(self._now_iso())
+            outcome = self._take_datastore(self._now_iso())
+            self._check_grace()
+            return outcome
 
     def _take_shared_disables(self, plan: HydrationPlan, now: str) -> None:
         """AIR-2632: the datastore's ``disables.json``, re-verified against this host's own root and scope; its disables
@@ -1236,6 +1315,8 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001
             self._log({"event": "datastore_row_unusable", "region": key.region, "generation": plan.row.generation, "reason": str(error)})
             return record(plan, {"outcome": "refused", "generation": plan.row.generation, "reason": "unusable", "detail": str(error)})
+        # A renewed root in the row is taken whatever its generation (key-handling.md › Rotation step 2).
+        self._take_newer_root(contents["keySet"], now)
         # 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
         edge = plan.edge
         self._observe_holds(datastore_hold_observation({"holds": edge.holds, "holdsFetchedAt": edge.holds_fetched_at} if edge is not None else None, now_ms=self._now_ms(), lease_seconds=float(contents["manifest"]["payload"]["leaseSeconds"])))
@@ -1269,17 +1350,9 @@ class AirPrompterAgent:
             self._log({"event": "datastore_rollback_refused", "reason": "expired", "generation": generation, "notAfter": contents["notAfter"]})
             return {"outcome": "refused", "generation": generation, "reason": "expired"}
         try:
-            verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
-            if verdict.ok:
-                # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
-                if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
-                    self._root_refusal = None
-                self._trusted_root = contents["keySet"]
-                store.accept_root(contents["keySet"])
             payloads = bundle_payload_bytes(contents)
-            scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
             # An older release is still a SIGNED release for this scope: everything but the counter is checked.
-            full = verify_manifest(manifest=contents["manifest"], root=self._trusted_root, now=now, scope=scope, stored_generation=0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+            full = verify_manifest(**self._verify_options(now), manifest=contents["manifest"], scope=self._scope(), stored_generation=0, payloads=payloads)
             if not full.ok:
                 self._log({"event": "datastore_rollback_refused", "reason": full.reason, "generation": generation})
                 self._last_refusal = full.reason
@@ -1294,9 +1367,8 @@ class AirPrompterAgent:
             store.stage(manifest=contents["manifest"], payloads=payloads, force=True)
             slot = store.activate()
             store.hold_back(held_back_below)
-            loaded = store.load(slot, **self._verify_options(now))
+            loaded = self._serve_slot(slot, **self._verify_options(now))
             with self._lock:
-                self._active = loaded
                 self._staged_manifest = None
                 # AIR-2610: the rollback is a signed operator act that unapproves the discarded release, so its directives
                 # go with it (as they would after a restart); the target's own stand, with a newer refused generation's
@@ -1324,6 +1396,7 @@ class AirPrompterAgent:
 
         def tick() -> None:
             try:
+                self._grace_tick()
                 self._runs.sweep()
                 self.spool.close_stale_windows(self._now_ms())
                 self.check_telemetry_daemon()
@@ -1612,6 +1685,9 @@ class AirPrompterAgent:
     def sync_now(self) -> None:
         """One sync pass now (resident timers call this; on_invoke hosts call it from ``invoke``). Never raises."""
         if self._client is None or self._store is None:
+            # The tick runs under the pass lock, as every other tick does (the spool minute's `_grace_tick`).
+            with self._sync_lock:
+                self._check_grace()
             return
         with self._sync_lock:
             root_url = self._root_url
@@ -1686,7 +1762,7 @@ class AirPrompterAgent:
                 self._consecutive_sync_failures = 0 if (contact or result.outcome == "pointer_unchanged") else self._consecutive_sync_failures + 1
                 activated = result.outcome == "activated" and result.active is not None
                 if activated:
-                    self._active = result.active
+                    self._serve(result.active)
                     self._source = "store"
                     self._staged_manifest = None
                     self._last_refusal = None
@@ -1696,6 +1772,7 @@ class AirPrompterAgent:
             if result.outcome == "staged":
                 self._log({"event": "release_staged", "generation": result.generation})
                 self._emit_change()
+            self._check_grace()
 
     def _declared_models(self) -> Optional[list[str]]:
         """T15: the models this application declared it can call; None when it declared nothing (then no release is refused over a model)."""
@@ -1806,8 +1883,10 @@ class AirPrompterAgent:
         """AIR-2610 gap 4: what a manifest not staged builds on. The release staged above the active one, all of it (ruling
         a1: its lifts landed at the stage); a release held and then overwritten or discarded, by its disables only, on top
         of the active release's own; else the active release's own."""
-        active = list(self._active.manifest["payload"].get("directives") or []) if self._active else []
-        active_generation = self._active.generation if self._active else 0
+        # D39: a release kept dark past its grace is still the one in hand; its own directives are the base too.
+        in_hand = self._in_hand()
+        active = list(in_hand["payload"].get("directives") or []) if in_hand is not None else []
+        active_generation = int(in_hand["payload"]["generation"]) if in_hand is not None else 0
         held = self._held_directives
         if not held or held[0] <= active_generation:
             return active
@@ -1914,9 +1993,8 @@ class AirPrompterAgent:
         payload = manifest.get("payload") if isinstance(manifest, Mapping) else None
         generation = payload.get("generation") if isinstance(payload, Mapping) and isinstance(payload.get("generation"), int) else None
         try:
-            root = key_set if key_set is not None and verify_root_metadata(candidate=key_set, trusted=self._trusted_root, now=now).ok else self._trusted_root
             stored = int(self._store.state.get("generation", 0)) if self._store else 0
-            refusal = self._envelope_refusal(manifest, now, stored, root)
+            refusal = self._envelope_refusal(manifest, now, stored, self._disables_root(key_set, now))
             if refusal is None:
                 self._take_disables(manifest["payload"], manifest)
             else:
@@ -1924,18 +2002,80 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001
             self._log({"event": "refused_disables_unusable", "generation": generation, "reason": str(error)})
 
+    def _grace_days_left(self, now: str) -> Optional[int]:
+        """D39: the grace days of the release in hand (never positive while nothing is served); None with none."""
+        held = self._in_hand()
+        days = held_grace_days_left(self._trusted_root, now, held) if held is not None else None
+        return days if self._active is not None or days is None else min(-1, days)
+
+    def _grace_tick(self) -> None:
+        """The spool minute's grace check, under the pass lock: a pass in flight ends with its own check, so a busy lock skips this one."""
+        if not self._sync_lock.acquire(blocking=False):
+            return
+        try:
+            self._check_grace()
+        finally:
+            self._sync_lock.release()
+
+    def _check_grace(self) -> None:
+        """D39, on every tick (a sync pass, a datastore read, the spool minute), under the pass lock: the release in hand past
+        its grace stops being served, and a dark one is reloaded once per trusted root and slot (trust-chain.md › Expiry
+        degrades). Never raises."""
+        try:
+            now = self._now_iso()
+            slot = self._store.state.get("active") if self._store is not None else None
+            tried = self._grace_tried
+            if self._active is None and self._grace_held is not None and slot and (tried is None or tried[0] != self._grace_key()):
+                assert self._store is not None
+                try:
+                    loaded = self._serve(self._store.load(slot, **self._verify_options(now)))
+                    self._last_refusal = None
+                    self._log({"event": "release_served_again", "generation": loaded.generation})
+                    self._emit_change()
+                except Exception as error:  # noqa: BLE001
+                    refusal = (error.detail or error.code) if isinstance(error, StoreError) else str(error)
+                    if tried is None or refusal != tried[1]:
+                        self._log({"event": "release_reload_refused", "slot": slot, "reason": refusal})
+                    self._keep_dark(self._store.slot_manifest(slot) or self._grace_held, refusal)
+            active = self._active
+            grace_days = held_grace_days_left(self._trusted_root, now, active.manifest) if active is not None else None
+            if active is not None and grace_days is not None and grace_days < 0:
+                verdict = verify_manifest(**self._verify_options(now), manifest=active.manifest, root_expiry="held", scope=self._scope(), stored_generation=0, payloads=None)
+                if not verdict.ok and is_expiry_refusal(verdict.reason):
+                    with self._lock:
+                        self._active = None
+                    self._keep_dark(active.manifest, verdict.reason)
+                    self._log({"event": "release_past_grace", "generation": active.generation, "reason": verdict.reason, "graceDaysLeft": grace_days})
+                    self._emit_change()
+            self._log_expiry_phase(now)
+        except Exception as error:  # noqa: BLE001
+            self._log({"event": "grace_check_failed", "reason": str(error)})
+
+    def _log_expiry_phase(self, now: str) -> None:
+        """The expiry warnings (``EXPIRY_WARNING_DAYS``), logged once each time a threshold is crossed: at start or on a tick."""
+        days_left = root_days_left(self._trusted_root, now)
+        grace_days = self._grace_days_left(now)
+        if grace_days is not None and grace_days < EXPIRY_WARNING_DAYS:
+            phase: Optional[str] = "grace_expired" if grace_days < 0 else "grace_ending_soon"
+        elif days_left is not None and days_left < EXPIRY_WARNING_DAYS:
+            phase = "root_past_expires" if days_left < 0 else "root_expiring_soon"
+        else:
+            phase = None
+        if phase == self._expiry_phase:
+            return
+        self._expiry_phase = phase
+        if phase:
+            self._log({"event": phase, "rootVersion": self._trusted_root["signed"]["version"], "expires": self._trusted_root["signed"]["expires"], "daysLeft": days_left, "graceDaysLeft": grace_days})
+
+    def _disables_root(self, key_set: Optional[Mapping[str, Any]], now: str) -> Mapping[str, Any]:
+        """The root a refused manifest's disables verify under: a carried ``key_set`` that chains, expired too (D39); never persisted."""
+        return key_set if key_set is not None and verify_held_root(candidate=key_set, trusted=self._trusted_root, now=now).ok else self._trusted_root
+
     def _envelope_refusal(self, manifest: Mapping[str, Any], now: str, stored_generation: int, trusted: Optional[Mapping[str, Any]] = None) -> Optional[str]:
-        """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable."""
-        scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
-        trusted = self._trusted_root if trusted is None else trusted
-        lapsed_ok = {**trusted, "signed": {**trusted["signed"], "expires": "9999-12-31T23:59:59Z"}}
-        for root in (trusted, lapsed_ok):
-            verdict = verify_manifest(manifest=manifest, root=root, now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
-            if verdict.ok or verdict.directives_stand:
-                return None
-            if verdict.reason != "root_expired":
-                return verdict.reason or "signature_invalid"
-        return "root_expired"
+        """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. "held"
+        (D39): the root's grace is waived for disables, the key's is not (trust-chain.md › Expiry degrades)."""
+        verdict = verify_disables_manifest(**self._verify_options(now, trusted), manifest=manifest, root_expiry="held", scope=self._scope(), stored_generation=stored_generation, payloads=None)
+        return None if verdict.ok or verdict.directives_stand else verdict.reason or "signature_invalid"
 
     def _ramp_statuses(self, manifest: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
         """S9/S16: every experiment's plan as this host walks it — per slot, each on its own clock and retreat."""
@@ -2259,11 +2399,10 @@ class AirPrompterAgent:
             if not store.state.get("staged"):
                 return None
             self._window_timer.cancel()
-            slot = store.activate()
-            self._active = store.load(slot, now=self._now_iso(), root=self._trusted_root, countersign_root=self._o.get("countersign_root"))
+            loaded = self._serve_slot(store.activate(), now=self._now_iso(), root=self._trusted_root, countersign_root=self._o.get("countersign_root"))
             self._staged_manifest = None
             self._source = "store"
-            generation = self._active.generation
+            generation = loaded.generation
         self._emit_change()
         return {"generation": generation}
 
@@ -2275,10 +2414,9 @@ class AirPrompterAgent:
         assert store is not None
         with self._lock:
             before = store.state["generation"]
-            slot = store.rollback_local()
-            self._active = store.load(slot, now=self._now_iso(), root=self._trusted_root, countersign_root=self._o.get("countersign_root"))
-            forced = self._active.generation < before
-            generation = self._active.generation
+            loaded = self._serve_slot(store.rollback_local(), now=self._now_iso(), root=self._trusted_root, countersign_root=self._o.get("countersign_root"))
+            forced = loaded.generation < before
+            generation = loaded.generation
             if forced:
                 self.spool.refusal(at=self._now_iso(), reason="forced_downgrade", generation=generation, tag=None, at_ms=self._now_ms())
         self._emit_change()
@@ -3044,6 +3182,8 @@ class AirPrompterAgent:
             next_sync_at=None if self._next_sync_ms is None or not self._timer.armed else iso_ms(self._next_sync_ms),
             golden=self._last_golden,
             root_refusal=dict(self._root_refusal) if self._root_refusal else None,
+            root_days_left=root_days_left(self._trusted_root, self._now_iso()),
+            grace_days_left=self._grace_days_left(self._now_iso()),
             apply_policy=self._effective_apply_policy(),
             upload=self._uploader.status() if self._uploader is not None else None,
             telemetry=self._telemetry_placement(),

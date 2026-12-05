@@ -12,8 +12,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { AirPrompterAgent } from "../../sdk-typescript/packages/sdk/src/agent.js";
-import { publicJwkOf } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
-import type { Bundle } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
+import { createPlaintextBundle } from "../../sdk-typescript/packages/sdk/src/core/bundle/apbundle.js";
+import { canonicalBytes } from "../../sdk-typescript/packages/sdk/src/core/protocol/canonicalJson.js";
+import { keyThumbprint, publicJwkOf, signBytes } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import type { Bundle, Manifest } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane, newKey, rootDocument } from "../../sdk-typescript/test/helpers/controlPlane.js";
 import { run } from "../src/cli.js";
 import { EXIT, type Context } from "../src/io.js";
@@ -145,6 +147,8 @@ test("keygen → pull (encrypted) → verify → apply on a clean host → statu
   assert.equal(status.storageProtection, "file_key");
   assert.equal((status.active as { verified: boolean }).verified, true);
   assert.deepEqual(status.spool, { segments: 0, bytes: 0, openSegments: 0 });
+  // AIR-2673: days to the held root's expiry beside its date (null only while no root was ever accepted).
+  assert.equal(status.rootDaysLeft, status.rootExpires === null ? null : Math.floor((Date.parse(status.rootExpires as string) - h.ctx.now()) / 86_400_000));
   h.reset();
   assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.ok);
   assert.equal(h.json().ok, true);
@@ -518,4 +522,113 @@ test("S6: telemetry verify --budget --sink-absent is the customer's proof — th
   assert.equal(await run(["telemetry", "verify", "--budget", "12", "--sink-absent"], h.ctx), EXIT.usage);
   assert.equal(await run(["telemetry", "prove"], h.ctx), EXIT.usage);
   rmSync(work, { recursive: true, force: true });
+});
+
+test("verify judges a bundle as an update and says whether an empty host would hold it (D39); apply and a store hold an expired root for a release issued before it, as the runtime does", async () => {
+  const { work, plane, rootPath, stateDir } = setup();
+  const day = 86_400_000;
+  const t0 = Date.now();
+  const expires = new Date(t0 + 60 * day).toISOString();
+  const root = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", expires });
+  const sealed = plane.promote([plane.slot({ tag: "a.b", text: "first" })]);
+  const payloads = [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") }));
+  const write = (name: string, manifest: Manifest) => {
+    const path = join(work, name);
+    writeFileSync(path, JSON.stringify(createPlaintextBundle({ createdAt: new Date(t0).toISOString(), notAfter: new Date(t0 + 730 * day).toISOString(), manifest, keySet: root, payloads })));
+    return path;
+  };
+  const held = write("held.apbundle", sealed);
+  const payload = { ...sealed.payload, issuedAt: new Date(t0 + 60 * day + 60_000).toISOString() };
+  const later = write("later.apbundle", { ...sealed, payload, signatures: [{ keyId: keyThumbprint(plane.signingKey), alg: "ES256", sig: signBytes(canonicalBytes(payload), plane.signingKey) }] });
+  const h = harness(null, work);
+  h.ctx.now = () => t0 + 60 * day + 3_600_000;
+  try {
+    // The verdict is an update's: the bundle's root is expired. An empty host would still hold it, for the grace left.
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused);
+    assert.match(h.all(), /root: pinned_key, refused \(root_expired\), version 1/);
+    assert.match(h.all(), /an empty host would hold it \(60 days of grace left\)/);
+    h.reset();
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.refused);
+    assert.deepEqual([h.json().ok, h.json().step, h.json().reason], [false, "root", "root_expired"]);
+    h.reset();
+    assert.equal(await run(["verify", later, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused);
+    assert.match(h.all(), /an empty host would not hold it: past grace/, "issued after its root expired: no grace to hold it for");
+    h.reset();
+    assert.equal(await run(["apply", held, ...scopeArgs, "--root", rootPath, "--state-dir", stateDir, "--json"], h.ctx), EXIT.ok, h.all());
+    h.reset();
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.ok, h.all());
+    h.reset();
+    // D39's grace: exactly 60 days past expires still held; a second later past grace, refused for verify and apply.
+    h.ctx.now = () => Date.parse(expires) + 60 * day;
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
+    assert.match(h.all(), /an empty host would hold it \(0 days of grace left\)/);
+    h.reset();
+    h.ctx.now = () => Date.parse(expires) + 60 * day - 1000;
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok, h.all());
+    assert.match(h.all(), /root: expired root, held \(1 day of grace left\), version 1/, "the last day reads 1");
+    h.reset();
+    h.ctx.now = () => Date.parse(expires) + 60 * day;
+    h.reset();
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok, h.all());
+    assert.match(h.all(), /root: expired root, held \(0 days of grace left\), version 1/);
+    h.reset();
+    h.ctx.now = () => Date.parse(expires) + 60 * day + 1000;
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
+    assert.match(h.all(), /an empty host would not hold it: past grace/);
+    h.reset();
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
+    assert.match(h.all(), /root: expired root, past grace, version 1/);
+    assert.match(h.all(), /active slot A: REFUSED \(root_expired\)/, "the expiry code, not slot_corrupt/root_expired");
+    h.reset();
+    assert.equal(await run(["apply", held, ...scopeArgs, "--root", rootPath, "--state-dir", join(work, "fresh-state"), "--json"], h.ctx), EXIT.refused, h.all());
+    assert.deepEqual([h.json().step, h.json().reason], ["manifest", "root_expired"]);
+    h.reset();
+    h.ctx.now = () => t0 + 60 * day + 3_600_000;
+    const statusArgs = ["status", "--agent", scope.agentId, "--environment", scope.target, "--state-dir", stateDir, "--json"];
+    assert.equal(await run(statusArgs, h.ctx), EXIT.ok);
+    assert.equal(h.json().rootDaysLeft, -1);
+    h.reset();
+    // A half-edited store.json reports null, never a crash.
+    const storePath = join(stateDir, "airprompter", scope.agentId, scope.target, "store.json");
+    const stored = JSON.parse(readFileSync(storePath, "utf8")) as { root: { signed: { expires: string } } };
+    stored.root.signed.expires = "soon";
+    writeFileSync(storePath, JSON.stringify(stored));
+    assert.equal(await run(statusArgs, h.ctx), EXIT.ok, h.all());
+    assert.equal(h.json().rootDaysLeft, null);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("apply on a host that holds a release is an update: an expired root it carries is refused against the store's live root, active or staged only", async () => {
+  const day = 86_400_000;
+  const t0 = Date.now();
+  for (const holding of ["active", "staged"] as const) {
+    const { work, plane, rootPath, stateDir } = setup();
+    const v5 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 5, expires: new Date(t0 + 400 * day).toISOString() });
+    const v3 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 3, expires: new Date(t0 + 60 * day).toISOString() });
+    const write = (name: string, manifest: Manifest, keySet: typeof v5) => {
+      const payloads = [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") }));
+      const path = join(work, name);
+      writeFileSync(path, JSON.stringify(createPlaintextBundle({ createdAt: new Date(t0).toISOString(), notAfter: new Date(t0 + 730 * day).toISOString(), manifest, keySet, payloads })));
+      return path;
+    };
+    const first = write("first.apbundle", plane.promote([plane.slot({ tag: "a.b", text: "first" })]), v5);
+    const second = write("second.apbundle", plane.promote([plane.slot({ tag: "a.b", text: "second" })]), v3);
+    const h = harness(null, work);
+    const storeRoot = () => (JSON.parse(readFileSync(join(stateDir, "airprompter", scope.agentId, scope.target, "store.json"), "utf8")) as { root: { signed: { version: number } } }).root.signed.version;
+    try {
+      h.ctx.now = () => t0;
+      assert.equal(await run(["apply", first, ...scopeArgs, "--root", rootPath, "--state-dir", stateDir, ...(holding === "staged" ? ["--stage-only"] : []), "--json"], h.ctx), EXIT.ok, h.all());
+      assert.equal(h.json().outcome, holding === "staged" ? "staged" : "activated");
+      assert.equal(storeRoot(), 5);
+      h.reset();
+      h.ctx.now = () => t0 + 60 * day + 3_600_000;
+      assert.equal(await run(["apply", second, ...scopeArgs, "--root", rootPath, "--state-dir", stateDir, "--json"], h.ctx), EXIT.refused, `${holding}: ${h.all()}`);
+      assert.deepEqual([h.json().step, h.json().reason], ["root", "root_rollback"], holding);
+      assert.equal(storeRoot(), 5, `${holding}: the live v5 stays`);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
 });

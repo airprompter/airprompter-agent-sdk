@@ -15,12 +15,12 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 
 import type { Bundle, Manifest } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
-import { referencedPayloads, slotHashes } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { referencedPayloads, rootDaysLeft, slotHashes } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import { SlotStore, isStoreError } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
 import { fileKey } from "../../../sdk-typescript/packages/sdk/src/sync/store/keyProvider.js";
 import { join } from "node:path";
 import { COMMON_OPTIONS, ROOT_OPTIONS, SCOPE_OPTIONS, flag, helpFor, parse, rootOf, scopeOf, str, type OptionSpec } from "../args.js";
-import { EXPIRY_WARNING_DAYS, openBundleFile, payloadsOf, summarizeManifest, verifyChain, type ChainReport } from "../chain.js";
+import { EXPIRY_WARNING_DAYS, heldGraceText, heldRootText, openBundleFile, payloadsOf, summarizeManifest, verifyChain, type ChainReport } from "../chain.js";
 import { GOLDEN_OPTIONS, goldenInvokeOf, runGoldenSets } from "../golden.js";
 import { EXIT, Output, refused, usage, type Context } from "../io.js";
 import { loadDistributionPrivateKey } from "../keys.js";
@@ -44,7 +44,7 @@ function printReport(out: Output, report: ChainReport): void {
   out.field("step", report.step);
   out.field("reason", report.reason);
   out.set("root", report.root);
-  out.line(`root: ${report.root.trusted}, ${report.root.accepted ? "accepted" : `refused (${report.root.reason})`}${report.root.version !== null ? `, version ${report.root.version}, expires ${report.root.expires}` : ""}`);
+  out.line(`root: ${report.root.trusted}, ${report.root.held ? "expired root, held" : report.root.accepted ? "accepted" : `refused (${report.root.reason})`}${report.root.version !== null ? `, version ${report.root.version}, expires ${report.root.expires}` : ""}`);
   if (report.manifest) {
     out.set("manifest", report.manifest);
     const m = report.manifest;
@@ -99,7 +99,7 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
         const loaded = store.load(slot, { now, root: state.root ?? trusted, ...(label === "active" ? { expectGeneration: state.generation } : {}) });
         // The store's own reading of M9 (`store.load`): a payload only a `requires` slot names may be missing, and that
         // slot is absent until the next sync fetches it. Strict M9 here reported payload_missing for a store the runtime serves.
-        const report = verifyChain({ manifest: loaded.manifest, keySet: state.root, payloads: loaded.payloads, root, scope, now, storedGeneration: 0, absentRequires: true });
+        const report = verifyChain({ manifest: loaded.manifest, keySet: state.root, payloads: loaded.payloads, root, scope, now, storedGeneration: 0, absentRequires: true, rootExpiry: "held" });
         const absent = absentOf(loaded.manifest, loaded.payloads);
         results[label] = { slot, ...report, trustedRoot: undefined, ...(report.ok ? { absent } : {}) };
         out.line(`${label} slot ${slot}: ${report.ok ? "verified" : `REFUSED at ${report.step} (${report.reason})`}, generation ${loaded.generation}`);
@@ -118,6 +118,8 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
       }
     }
     if (!state.active) out.line("no active release");
+    // D39: a store's slots are a release the host holds; past its root's expiry, the grace it has left (or not).
+    if (state.root && state.root.signed.version > 0 && (rootDaysLeft(state.root, now) ?? 0) < 0) out.line(`root: ${heldRootText(state.root, now, state.active ? store.slotManifest(state.active) : null)}, version ${state.root.signed.version}`);
     out.set("slots", results);
     out.field("generation", state.generation);
     out.field("forcedDowngrade", state.forcedDowngrade === true, "forced downgrade");
@@ -139,7 +141,8 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
     ctx.stderr(`refused: ${(error as Error).message}`);
     return EXIT.refused;
   }
-  const report = verifyChain({ manifest: opened.contents.manifest, keySet: opened.contents.keySet, payloads: payloadsOf(opened.contents), root, scope, now, storedGeneration: 0 });
+  // The verdict is an update's ("enforce"): what a host that already holds a release would do with this file.
+  const report = verifyChain({ manifest: opened.contents.manifest, keySet: opened.contents.keySet, payloads: payloadsOf(opened.contents), root, scope, now, storedGeneration: 0, rootExpiry: "enforce" });
   out.field("encryption", opened.encryption);
   out.field("recipientKeyId", opened.recipientKeyId, "recipient key");
   out.field("notAfter", opened.contents.notAfter, "not after");
@@ -149,6 +152,13 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
   out.set("daysLeft", opened.daysLeft);
   out.set("expiringSoon", !opened.expired && opened.daysLeft < EXPIRY_WARNING_DAYS);
   printReport(out, { ...report, manifest: summarizeManifest(opened.contents.manifest) });
+  // D39: refused only for expiry, a host with nothing would still hold it for its 60-day grace ("held"), or not past it.
+  if (!report.ok && (report.reason === "root_expired" || report.reason === "signing_key_expired")) {
+    const held = verifyChain({ manifest: opened.contents.manifest, keySet: opened.contents.keySet, payloads: payloadsOf(opened.contents), root, scope, now, storedGeneration: 0, rootExpiry: "held" });
+    const grace = held.ok ? heldGraceText(held.trustedRoot, now, opened.contents.manifest) : null;
+    if (held.ok) out.line(`an empty host would hold it (${grace})`);
+    else if (held.reason === "root_expired" || held.reason === "signing_key_expired") out.line("an empty host would not hold it: past grace");
+  }
   // T34: with --golden, a verified bundle's cases run here, offline, exactly as a runtime would run them before activation.
   let goldenMet = true;
   if (report.ok && flag(parsed, "golden")) {

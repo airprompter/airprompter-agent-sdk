@@ -141,7 +141,7 @@ def sync_once(
                     verdict = Verdict(ok=False, reason="root_signature_invalid")
                 if verdict.ok:
                     root = candidate
-                    store.accept_root(candidate)
+                    store.accept_root(candidate, at)
                     if on_root_accepted:
                         on_root_accepted()
                 elif on_root_refusal:

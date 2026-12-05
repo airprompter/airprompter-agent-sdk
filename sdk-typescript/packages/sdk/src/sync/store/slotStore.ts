@@ -33,7 +33,7 @@ import { join } from "node:path";
 
 import { sha256Prefixed } from "../../core/index.js";
 import { SDK_VERSION } from "../../core/index.js";
-import { optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
+import { instant, isExpiryRefusal, optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
 import type { ApplyPolicy, Manifest, RefusalCode, RootMetadata, Target } from "../../core/index.js";
 import type { KeyProvider, StorageProtection } from "./keyProvider.js";
 import { decryptPayload, encryptPayload, isPayloadDecryptError, payloadAad } from "./payloadCrypto.js";
@@ -115,7 +115,8 @@ export interface LoadedSlot {
   payloads: Map<string, Buffer>;
 }
 
-export type StoreErrorCode = "kek_unavailable" | "store_corrupt" | "store_newer" | "slot_corrupt" | "generation_rollback" | "no_release" | "not_staged" | "release_staged" | "no_previous_release";
+/** `root_expired` and `signing_key_expired` (4.7.0, D39): a slot past its 60-day grace; intact, it loads again under a renewed root. */
+export type StoreErrorCode = "kek_unavailable" | "store_corrupt" | "store_newer" | "slot_corrupt" | "root_expired" | "signing_key_expired" | "generation_rollback" | "no_release" | "not_staged" | "release_staged" | "no_previous_release";
 
 export class StoreError extends Error {
   constructor(
@@ -292,9 +293,15 @@ export class SlotStore {
     this.write({ ...this.file, wrappedDek: Buffer.from(wrapped).toString("base64url"), storageProtection: provider.storageProtection });
   }
 
-  /** Persist a newly accepted root document (the caller verified it). */
-  acceptRoot(root: RootMetadata): void {
+  /**
+   * Persist a newly accepted root document (the caller verified it). Never over a higher version, and never an expired
+   * root over a live one at `now` (D39): the store keeps the newest root it can still use. Returns whether it was written.
+   */
+  acceptRoot(root: RootMetadata, now: string = new Date().toISOString()): boolean {
+    const held = this.file.root;
+    if (held && (root.signed.version < held.signed.version || (instant(held.signed.expires) > instant(now) && !(instant(root.signed.expires) > instant(now))))) return false;
     this.write({ ...this.file, root });
+    return true;
   }
 
   /**
@@ -445,17 +452,15 @@ export class SlotStore {
       storedGeneration: 0,
       payloads,
       absentRequires: true,
+      // D39: a store's own slot is the release in hand; an expired root still loads it, every other check in full.
+      rootExpiry: "held",
       countersignRoot: input.countersignRoot ?? null,
       ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}),
     });
-    if (!verdict.ok) {
-      // Expired root: the bytes are still the last verified release; report and serve (D39). Everything else is corrupt.
-      if (verdict.reason === "root_expired") {
-        const relaxed = verifyManifest({ manifest, root: { ...root, signed: { ...root.signed, expires: "9999-12-31T23:59:59Z" } }, now: input.now, scope: { organizationId: manifest.payload.organizationId, agentId: this.file.agentId, target: this.file.target }, storedGeneration: 0, payloads, absentRequires: true });
-        if (relaxed.ok) return { slot, manifest, generation, signingKeyId: relaxed.signingKeyId, payloads };
-      }
-      throw new StoreError("slot_corrupt", `slot ${slot} failed verification: ${verdict.reason}`, verdict.reason);
-    }
+    // D39: past its grace a slot is refused with the expiry code, not `slot_corrupt`: it is intact, and a renewed root
+    // serves it again (the agent keeps a staged slot so refused rather than discarding it).
+    if (!verdict.ok && isExpiryRefusal(verdict.reason)) throw new StoreError(verdict.reason, `slot ${slot} is past its 60-day grace: ${verdict.reason}`);
+    if (!verdict.ok) throw new StoreError("slot_corrupt", `slot ${slot} failed verification: ${verdict.reason}`, verdict.reason);
     return { slot, manifest, generation, signingKeyId: verdict.signingKeyId, payloads };
   }
 

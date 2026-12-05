@@ -30,9 +30,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
 from airprompter_agent.core import SDK_VERSION
-from airprompter_agent.core._util import b64url_decode, b64url_encode, fsync_dir, iso_ms, now_ms, random_id
+from airprompter_agent.core._util import b64url_decode, b64url_encode, fsync_dir, instant, iso_ms, now_ms, random_id
 from airprompter_agent.core import sha256_prefixed
-from airprompter_agent.core import Verdict, optional_payloads, referenced_payloads, verify_manifest
+from airprompter_agent.core import Verdict, is_expiry_refusal, optional_payloads, referenced_payloads, verify_manifest
 from .key_provider import KeyProvider
 from .payload_crypto import PayloadDecryptError, decrypt_payload, encrypt_payload, payload_aad
 
@@ -53,8 +53,10 @@ class LoadedSlot:
 
 class StoreError(Exception):
     def __init__(self, code: str, message: str, detail: Optional[str] = None):
-        # code: "kek_unavailable" | "store_corrupt" | "store_newer" | "slot_corrupt" | "generation_rollback" | "no_release" | "not_staged"
-        #       | "release_staged" | "no_previous_release"
+        # code: "kek_unavailable" | "store_corrupt" | "store_newer" | "slot_corrupt" | "root_expired" | "signing_key_expired"
+        #       | "generation_rollback" | "no_release" | "not_staged" | "release_staged" | "no_previous_release"
+        # ``root_expired`` and ``signing_key_expired`` (4.7.0, D39): a slot past its 60-day grace; intact, it loads again
+        # under a renewed root.
         super().__init__(message)
         self.code = code
         self.detail = detail
@@ -187,9 +189,15 @@ class SlotStore:
         wrapped = provider.wrap(self._dek)
         self._write({**self._file, "wrappedDek": b64url_encode(wrapped), "storageProtection": provider.storage_protection})
 
-    def accept_root(self, root: Mapping[str, Any]) -> None:
-        """Persist a newly accepted root document (the caller verified it)."""
+    def accept_root(self, root: Mapping[str, Any], now: Optional[str] = None) -> bool:
+        """Persist a newly accepted root document (the caller verified it). Never over a higher version, and never an expired
+        root over a live one at ``now`` (D39): the store keeps the newest root it can still use. Returns whether it was written."""
+        now = now or iso_ms(now_ms())
+        held = self._file.get("root")
+        if held and (root["signed"]["version"] < held["signed"]["version"] or (instant(held["signed"]["expires"]) > instant(now) and not instant(root["signed"]["expires"]) > instant(now))):
+            return False
         self._write({**self._file, "root": dict(root)})
+        return True
 
     def record_refused_disables(self, manifest: Mapping[str, Any]) -> None:
         """AIR-2610: keep a verified, not-activated manifest whose disables stand (format 3), so a restart during an outage
@@ -307,7 +315,8 @@ class SlotStore:
         countersign_root: Optional[Mapping[str, Any]] = None,
         expect_generation: Optional[int] = None,
     ) -> LoadedSlot:
-        """Load and verify a slot. Raises ``slot_corrupt`` on any failure — never returns unverified bytes."""
+        """Load and verify a slot. Raises ``slot_corrupt`` on any failure, ``root_expired`` / ``signing_key_expired`` past
+        the 60-day grace (D39) — never returns unverified bytes."""
         trusted = root if root is not None else self._file.get("root")
         if not trusted:
             raise StoreError("slot_corrupt", "no trusted root document to verify against")
@@ -335,14 +344,13 @@ class SlotStore:
                 raise StoreError("slot_corrupt", f"payload {content_hash} does not decrypt for this slot", "payload_hash_mismatch") from error
         scope = {"organizationId": manifest["payload"]["organizationId"], "agentId": self._file["agentId"], "target": self._file["target"]}
         # A stored slot is checked against itself, not the store's counter: the counter is the anti-rollback for NEW manifests.
-        verdict: Verdict = verify_manifest(manifest=manifest, root=trusted, now=now, scope=scope, stored_generation=0, payloads=payloads, countersign_root=countersign_root, require_countersign=require_countersign, absent_requires=True)
+        # D39: an expired root still loads the release it verified, every other check in full.
+        verdict: Verdict = verify_manifest(manifest=manifest, root=trusted, now=now, scope=scope, stored_generation=0, payloads=payloads, countersign_root=countersign_root, require_countersign=require_countersign, absent_requires=True, root_expiry="held")
+        # D39: past its grace a slot is refused with the expiry code, not ``slot_corrupt``: it is intact, and a renewed root
+        # serves it again (the agent keeps a staged slot so refused rather than discarding it).
+        if not verdict.ok and is_expiry_refusal(verdict.reason):
+            raise StoreError(verdict.reason, f"slot {slot} is past its 60-day grace: {verdict.reason}")
         if not verdict.ok:
-            # Expired root: the bytes are still the last verified release; report and serve (D39). Everything else is corrupt.
-            if verdict.reason == "root_expired":
-                relaxed_root = {**trusted, "signed": {**trusted["signed"], "expires": "9999-12-31T23:59:59Z"}}
-                relaxed = verify_manifest(manifest=manifest, root=relaxed_root, now=now, scope=scope, stored_generation=0, payloads=payloads, absent_requires=True)
-                if relaxed.ok:
-                    return LoadedSlot(slot, manifest, generation, relaxed.signing_key_id or "", payloads)
             raise StoreError("slot_corrupt", f"slot {slot} failed verification: {verdict.reason}", verdict.reason)
         return LoadedSlot(slot, manifest, generation, verdict.signing_key_id or "", payloads)
 

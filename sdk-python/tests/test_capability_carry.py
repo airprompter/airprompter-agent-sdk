@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from airprompter_agent.agent import AgentStartError, AirPrompterAgent, ApplyOptions, GoldenOptions, RenderRefusedError, SyncOptions, VendoredBundle
-from airprompter_agent.core._util import b64url_encode, iso_ms, now_ms
+from airprompter_agent.core._util import b64url_encode, instant, iso_ms, now_ms
 from airprompter_agent.core.bundle.apbundle import DistributionKey, create_encrypted_bundle, create_plaintext_bundle, open_bundle
 from airprompter_agent.core.bundle.hpke import generate_x25519_key_pair
 from airprompter_agent.core.control.client import SyncClient
@@ -476,7 +476,8 @@ def test_store_load_on_an_expired_root_still_comes_up_without_an_optional_payloa
     store.stage(manifest=manifest, payloads={base["contentHash"]: plane.payloads[base["contentHash"]]})
     slot = store.activate()
     with gaining():
-        assert sorted(store.load(slot, now="2199-01-01T00:00:00Z", root=plane.root).payloads) == [base["contentHash"]]
+        # A month past the root's expiry: within the 60-day grace a held release still loads (D39, AIR-2673).
+        assert sorted(store.load(slot, now=iso_ms(instant(plane.root["signed"]["expires"]) + 30 * 86_400_000), root=plane.root).payloads) == [base["contentHash"]]
 
 
 def test_store_load_keeps_a_hash_mismatch_on_an_ordinary_payload_corrupt(state_dir):

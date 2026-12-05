@@ -28,6 +28,8 @@ const exporter = await import(dist("agent-otel", "exporter"));
 // AIR-2002: the agent itself and the CI kit's fake control plane, for `serveAfter`.
 const agentRoot = await import(pathToFileURL(join(here, "..", "..", "sdk-typescript", "packages", "sdk", "dist", "esm", "index.js")).href);
 const kit = await import(dist("sdk", "core/testing"));
+// AIR-2673: the datastore a `serveAfter` restart from the fleet's copy reads.
+const sync = await import(dist("sdk", "sync"));
 
 /** A refusal the protocol names travels as `{ reason }`. */
 const refusing = (fn) => (args) => {
@@ -52,7 +54,7 @@ export const ops = {
   // AIR-2233: `sessionScenario`, `unavailableReasons`, `driveRun` (agent-sdk-run.mjs).
   ...runOps,
   // AIR-2002: `serveAfter`, the no-stranding section (no-stranding.mjs).
-  ...noStrandingOps({ agent: agentRoot, plane: kit, core }),
+  ...noStrandingOps({ agent: agentRoot, plane: kit, core, sync }),
   audiencePredicate: ({selector,tags}) => ({valid:core.validAudienceSelector(selector), matches:core.matchesAudience(selector,tags)}),
   audienceValidator: ({kind,value}) => ({valid:kind === "key" ? core.validAudienceKey(value) : kind === "label" ? core.validAudienceLabel(value) : core.validAudienceInstant(value)}),
   canonicalJson: refusing(({ json }) => {

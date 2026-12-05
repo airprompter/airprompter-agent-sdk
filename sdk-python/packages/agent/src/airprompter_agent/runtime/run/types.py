@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, ContextManager, Mapping, Optional, Protocol, TypeVar, Union
 
 #: Why a slot passes through: the framework's own prompt and model run unchanged.
-UNAVAILABLE_REASONS = ("no_verified_release", "awaiting_unlock", "slot_disabled", "no_slot", "slot_kind_unsupported", "model_unresolved", "variables_unfilled")
+UNAVAILABLE_REASONS = ("no_verified_release", "awaiting_unlock", "release_past_grace", "slot_disabled", "no_slot", "slot_kind_unsupported", "model_unresolved", "variables_unfilled")
 
 TModel = TypeVar("TModel")
 

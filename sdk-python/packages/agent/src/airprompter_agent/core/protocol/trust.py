@@ -16,6 +16,7 @@ Example::
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional, overload
@@ -25,7 +26,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
-from .._util import b64url_decode, b64url_encode, instant, js_numbers
+from .._util import b64url_decode, b64url_encode, instant, js_numbers, strict_instant
 from .assignment import AssignmentError, capabilities_implemented, names_unplaceable_slot, overrides_conflict, servable_experiments, servable_overrides, servable_pins, servable_rubric_overrides, servable_rubrics, valid_audience_manifest, validate_ramp
 from ._version import PROTOCOL_VERSION
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
@@ -98,6 +99,55 @@ def verify_bytes(data: bytes, signature: str, public_jwk: Mapping[str, Any]) -> 
         return False
 
 
+#: A host warns this many days before a root or an update file expires (trust-chain.md, "Expiry degrades").
+EXPIRY_WARNING_DAYS = 30
+
+#: D39 (AIR-2673, owner decision): a host keeps a release it holds this many days past its root's ``expires`` or its
+#: signing key's ``notAfter``, then stops serving it (trust-chain.md, "Expiry degrades").
+HELD_ROOT_GRACE_DAYS = 60
+_HELD_ROOT_GRACE_MS = HELD_ROOT_GRACE_DAYS * 86_400_000
+
+
+def is_pinned_key_only(root: Mapping[str, Any]) -> bool:
+    """The synthetic root ``trusted_root_from_pinned_key`` builds (version 0): no root document trusted yet."""
+    return root["signed"]["version"] == 0
+
+
+def root_days_left(root: Mapping[str, Any], now: str) -> Optional[int]:
+    """Whole days to a root's ``expires``, negative once past; None for the pinned key alone. At ``expires`` itself the
+    root has expired (R5, M1), so it reads -1, never 0."""
+    if is_pinned_key_only(root):
+        return None
+    left = instant(root["signed"]["expires"]) - instant(now)
+    days = int(left // 86_400_000)
+    return days if left > 0 else min(-1, days)
+
+
+def held_grace_days_left(root: Mapping[str, Any], now: str, manifest: Optional[Mapping[str, Any]] = None) -> Optional[int]:
+    """D39: the days left in the grace of the release in hand, the one place its day math lives: the least over its root's
+    ``expires`` and, given the release, the ``notAfter`` its signatures stop meeting the threshold at, each + 60 days.
+    Counted up (the last day reads 1, the last instant 0) and negative once past. None with no bound: the pinned key alone
+    and no key ``notAfter``."""
+    bounds = [] if is_pinned_key_only(root) else [instant(root["signed"]["expires"])]
+    if manifest is not None:
+        targets = root["signed"]["roles"]["targets"]
+        keys = root["signed"]["keys"]
+        named = {s.get("keyId") for s in manifest.get("signatures", []) if isinstance(s, Mapping)}
+        ends = sorted((instant(keys[k]["notAfter"]) if keys[k].get("notAfter") else math.inf for k in named if isinstance(k, str) and k in targets["keyIds"] and k in keys), reverse=True)
+        threshold = max(1, int(targets["threshold"]))
+        if len(ends) >= threshold and ends[threshold - 1] != math.inf:
+            bounds.append(int(ends[threshold - 1]))
+    if not bounds:
+        return None
+    left = min(bounds) + _HELD_ROOT_GRACE_MS - instant(now)
+    return int(left // 86_400_000) if left < 0 else -int(-left // 86_400_000)
+
+
+def is_expiry_refusal(reason: Optional[str]) -> bool:
+    """D39: the two refusals that mean "past its grace" (the store's ``load`` and the agent's tick say the same)."""
+    return reason in ("root_expired", "signing_key_expired")
+
+
 @overload
 def trusted_root_from_pinned_key(*, purpose: Literal["platform"], environment: HostedEnvironment, pinned_root: Mapping[str, Any]) -> dict[str, Any]: ...
 @overload
@@ -146,6 +196,8 @@ class Verdict:
     generation: Optional[int] = None
     #: Refused, but its signature, scope and generation verified, so its disables reach this host (``capabilities.md``).
     directives_stand: bool = False
+    #: ``verify_held_root``: kept past its own ``expires`` (D39).
+    expired: bool = False
 
 
 def verify_root_metadata(*, candidate: Mapping[str, Any], trusted: Mapping[str, Any], now: str) -> Verdict:
@@ -167,6 +219,15 @@ def verify_root_metadata(*, candidate: Mapping[str, Any], trusted: Mapping[str, 
     if not instant(signed["expires"]) > instant(now):
         return Verdict(False, "root_expired")
     return Verdict(True)
+
+
+def verify_held_root(*, candidate: Mapping[str, Any], trusted: Mapping[str, Any], now: str) -> Verdict:
+    """D39: R1–R5 for the root a host keeps (store.json, a datastore, a bundle). One whose only failure is ``expires`` (R5,
+    checked last) is kept, ``expired=True``, over the pinned key alone or an expired root, never over a live one."""
+    verdict = verify_root_metadata(candidate=candidate, trusted=trusted, now=now)
+    if verdict.ok or verdict.reason != "root_expired":
+        return verdict
+    return Verdict(True, expired=True) if is_pinned_key_only(trusted) or not instant(trusted["signed"]["expires"]) > instant(now) else verdict
 
 
 def slot_hashes(entry: Mapping[str, Any]) -> dict[str, int]:
@@ -288,13 +349,43 @@ def experiment_conflict(payload: Mapping[str, Any]) -> str | None:
     return None if all(d["experimentId"] in ids for d in disables) else "experiment_conflict"
 
 
-def _key_usable_at(key: Mapping[str, Any], now: str) -> bool:
-    at = instant(now)
-    if key.get("notBefore") and not instant(key["notBefore"]) <= at:
+def _key_usable_at(key: Mapping[str, Any], at: int, now: int) -> bool:
+    """M4: ``notBefore`` is read at now, always; ``notAfter`` at ``at`` (``_checked_at``: issuedAt for a held release)."""
+    if key.get("notBefore") and not instant(key["notBefore"]) <= now:
         return False
     if key.get("notAfter") and not at < instant(key["notAfter"]):
         return False
     return True
+
+
+RootExpiry = Literal["enforce", "held"]
+"""D39: "enforce" reads M1 and the signing key's window at ``now``; "held" reads them when the release was issued, so a
+host keeps the release in hand past its root's ``expires`` and its key's ``notAfter``, for ``HELD_ROOT_GRACE_DAYS`` past
+either, and a release issued at or after either is still refused."""
+
+
+def root_expiry_for(*, active: object, staged: object) -> RootExpiry:
+    """D39, the one definition of "holds nothing" (AIR-2673): "held" while a host holds no release, active or staged, so
+    what it loads is the release in hand; "enforce" once it holds one, so what arrives is an update. A store's own slot
+    and a bundle loaded on its own (``BundleRelease``) pass "held" directly."""
+    return "held" if active is None and staged is None else "enforce"
+
+
+def _checked_at(root_expiry: RootExpiry, payload: Mapping[str, Any], now: str, bound: Optional[int], graceless: bool) -> int:
+    """D39: the instant one bound (the root's ``expires``, a signing key's ``notAfter``) is read at. The one seam for a
+    held release (AIR-2673, owner decisions): under "held" it is read when the release was issued, ``min(issuedAt, now)``,
+    until ``HELD_ROOT_GRACE_DAYS`` past the bound, then at now, so the release is refused. ``issuedAt`` is signed by the
+    same key, so a key stolen before the bound can backdate it; the grace caps how long that works. A malformed or future
+    ``issuedAt`` reads at now. Only these upper bounds are relaxed: a key's ``notBefore`` is read at now
+    (``_key_usable_at``). ``graceless``: the root's ``expires`` for disables only, which stand as long as the host holds
+    the release; a key's ``notAfter`` keeps its grace for disables too, so a retired key cannot backdate them past it."""
+    at = instant(now)
+    if root_expiry != "held" or (not graceless and bound is not None and at > bound + _HELD_ROOT_GRACE_MS):
+        return at
+    try:
+        return min(strict_instant(payload["issuedAt"]), at)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return at
 
 
 def verify_manifest(
@@ -309,16 +400,45 @@ def verify_manifest(
     require_countersign: Optional[bool] = None,
     carrying: bool = False,
     absent_requires: bool = False,
+    root_expiry: RootExpiry = "enforce",
 ) -> Verdict:
     """M1–M15. ``payloads=None`` skips M9/M10 (verify the envelope before fetching). ``carrying`` is a pull path's check: no
     capability refusal and no servable filter, so a puller carries a release it cannot read itself. M9 and M10 run over
     ``carried_payloads``. The runtime that opens the bundle verifies it again, in full. ``absent_requires`` lets M9 pass
-    over ``optional_payloads``: only a store load and a carrying path say so. Numbers are read as JavaScript reads them
+    over ``optional_payloads``: only a store load and a carrying path say so. ``root_expiry`` is M1 under a root past
+    ``expires`` and the signing key's window (D39, ``root_expiry_for``): "held" reads them when the release was issued.
+    Numbers are read as JavaScript reads them
     (``js_numbers``), so a manifest a caller parsed with ``json.loads`` gets the TypeScript verdict: 5.0 is 5."""
+    return _verify_manifest(False, manifest=manifest, root=root, now=now, scope=scope, stored_generation=stored_generation, payloads=payloads, countersign_root=countersign_root, require_countersign=require_countersign, carrying=carrying, absent_requires=absent_requires, root_expiry=root_expiry)
+
+
+def verify_disables_manifest(**kwargs: Any) -> Verdict:
+    """The envelope check a disable stands on (internal, not in ``airprompter_agent.core``'s ``__all__``): "held", with no
+    cut-off at the root's ``expires`` + 60 days, so a root running out never lifts a disable (availability only). A key's
+    ``notAfter`` + 60 days still holds."""
+    return _verify_manifest(True, **kwargs)
+
+
+def _verify_manifest(
+    graceless: bool,
+    *,
+    manifest: Mapping[str, Any],
+    root: Mapping[str, Any],
+    now: str,
+    scope: Mapping[str, str],
+    stored_generation: int,
+    payloads: Optional[Mapping[str, bytes]] = None,
+    countersign_root: Optional[Mapping[str, Any]] = None,
+    require_countersign: Optional[bool] = None,
+    carrying: bool = False,
+    absent_requires: bool = False,
+    root_expiry: RootExpiry = "enforce",
+) -> Verdict:
     manifest = js_numbers(manifest)
     payload = manifest["payload"]
     root_signed = root["signed"]
-    if not instant(root_signed["expires"]) > instant(now):
+    expires = instant(root_signed["expires"])
+    if not expires > _checked_at(root_expiry, payload, now, expires, graceless):
         return Verdict(False, "root_expired")
     protocol = payload.get("protocol")
     version = _PROTOCOL_SHAPE.fullmatch(protocol) if isinstance(protocol, str) else None
@@ -340,7 +460,10 @@ def verify_manifest(
     named = [s for s in manifest.get("signatures", []) if isinstance(s, Mapping) and isinstance(s.get("keyId"), str) and s["keyId"] in targets["keyIds"] and s["keyId"] in keys]
     if not named:
         return Verdict(False, "unknown_signing_key")
-    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], now)]
+    def held_at(key: Mapping[str, Any]) -> int:
+        return _checked_at(root_expiry, payload, now, instant(key["notAfter"]) if key.get("notAfter") else None, False)
+
+    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], held_at(keys[s["keyId"]]), instant(now))]
     if not usable:
         return Verdict(False, "signing_key_expired")
     valid = _count_valid_signatures(canonical_bytes(payload), usable, list(targets["keyIds"]), keys)

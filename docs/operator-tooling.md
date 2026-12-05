@@ -57,6 +57,10 @@ and `status` as the one degraded middle:
 - **degraded** (`ok: true`, 200): nothing verified to serve (generation 0),
   so the agent runs its own prompt and a liveness probe must not restart it;
   the lease lapsed (`lease_expired`: stale, serving the last verified release);
+  the trusted root is past its `expires` (`root_expired`: new manifests are
+  refused, the release in hand keeps serving for its 60-day grace); the
+  release in hand is past that grace (`grace_expired`, in place of
+  `root_expired`: the host has stopped serving it);
   three or more consecutive sync failures; the uploader is backing off; a
   forced downgrade is in force; the telemetry daemon that shipped this
   process's spool has gone stale and nothing here uploads instead
@@ -75,6 +79,23 @@ state: `live` / `stale` / `null`), `spool` (with `budgetBytes`),
 `lastUploadAt`, `backoffUntil`. The telemetry daemon itself is probed with
 `airprompter status --require-daemon` (exit `1` when its `daemon.json` is
 missing or stale).
+How long the trusted root has left is on `status()` (`rootDaysLeft`, Python
+`root_days_left`: whole days, negative once expired, null for the pinned key
+alone) and in `airprompter status` (`root days left`). How long the release
+in hand has left is `status().graceDaysLeft` (Python `grace_days_left`): a
+host keeps it 60 days past its root's `expires` or its signing key's
+`notAfter`, whichever comes first; the count reads 1 on the last day, is
+negative once past, never positive while nothing is served, and null while
+the host holds no release. Past it the host stops serving that release,
+running or restarted (`grace_expired`; a slot passes through
+`release_past_grace`), and serves it again once a renewed root reaches it
+(`release_served_again`; refused, `release_reload_refused`).
+Each threshold is logged once, at start and on any sync pass or timer tick
+that crosses it: `root_expiring_soon` (the root's last 30 days),
+`root_past_expires`, `grace_ending_soon` (the grace's last 30 days) and
+`grace_expired`, each with `daysLeft` and `graceDaysLeft`. Renew the root,
+and get it to every host, before `expires` + 60 days
+(`key-handling.md` › Rotation).
 `Cache-Control: no-store`; `HEAD` is answered; other methods get 405.
 Vectors: `sdk-typescript/test/healthz.test.ts`,
 `sdk-python/tests/test_healthz.py`.

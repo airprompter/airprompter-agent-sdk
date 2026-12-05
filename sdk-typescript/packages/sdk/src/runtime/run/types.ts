@@ -37,6 +37,7 @@ export interface RunInput {
 export type UnavailableReason =
   | "no_verified_release"
   | "awaiting_unlock"
+  | "release_past_grace"
   | "slot_disabled"
   | "no_slot"
   | "slot_kind_unsupported"
@@ -47,7 +48,7 @@ export type UnavailableReason =
  * The same list as a value, frozen, as Python's `UNAVAILABLE_REASONS` (internal: the conformance adapter reads it from
  * the runtime barrel). The two type checks below fail the build if the list and the union ever differ.
  */
-export const UNAVAILABLE_REASONS = Object.freeze(["no_verified_release", "awaiting_unlock", "slot_disabled", "no_slot", "slot_kind_unsupported", "model_unresolved", "variables_unfilled"] as const) satisfies readonly UnavailableReason[];
+export const UNAVAILABLE_REASONS = Object.freeze(["no_verified_release", "awaiting_unlock", "release_past_grace", "slot_disabled", "no_slot", "slot_kind_unsupported", "model_unresolved", "variables_unfilled"] as const) satisfies readonly UnavailableReason[];
 type Exhaustive<T extends true> = T;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- a compile-time check, never used
 type UnavailableReasonsCoverTheUnion = Exhaustive<UnavailableReason extends (typeof UNAVAILABLE_REASONS)[number] ? true : false>;

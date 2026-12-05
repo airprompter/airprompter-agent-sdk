@@ -38,7 +38,7 @@ class RunHost(Protocol):
     idle_timeout_ms: float
 
     def release(self) -> Union[ReleaseResolver, str]:
-        """The resolver over the active release, or why there is none: ``no_verified_release`` or ``awaiting_unlock``."""
+        """The resolver over the active release, or why there is none: ``no_verified_release``, ``awaiting_unlock`` or ``release_past_grace``."""
         ...
 
     def tags_for(self, overrides: Optional[Mapping[str, str]] = None) -> Mapping[str, str]:

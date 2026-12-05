@@ -12,11 +12,13 @@ import test from "node:test";
 import * as agent from "../packages/sdk/src/agent.js";
 import * as core from "../packages/sdk/src/core/index.js";
 import * as kit from "../packages/sdk/src/core/testing/index.js";
+import * as sync from "../packages/sdk/src/sync/index.js";
 
 interface Case {
   name: string;
   /** Not met yet: `expected` is the answer the SDK should give (see the generator). */
   open?: string;
+  pastGrace?: string;
   verified: { text: string; leaseSeconds?: number } | null;
   events: Array<Record<string, unknown>>;
   expected: Record<string, unknown>;
@@ -26,8 +28,8 @@ type ServeAfter = (input: { slot: string; verified: Case["verified"]; events: Ca
 const vector = JSON.parse(readFileSync(new URL("../../protocol/vectors/no-stranding.json", import.meta.url), "utf8")) as { slot: string; cases: Case[] };
 // A plain module beside the adapters, typed here at the one place it is used.
 const driver = new URL("../../conformance/adapters/no-stranding.mjs", import.meta.url).href;
-const { noStrandingOps } = (await import(driver)) as { noStrandingOps: (sdk: { agent: unknown; plane: unknown; core: unknown }) => { serveAfter: ServeAfter } };
-const { serveAfter } = noStrandingOps({ agent, plane: kit, core });
+const { noStrandingOps } = (await import(driver)) as { noStrandingOps: (sdk: { agent: unknown; plane: unknown; core: unknown; sync: unknown }) => { serveAfter: ServeAfter } };
+const { serveAfter } = noStrandingOps({ agent, plane: kit, core, sync });
 
 test("the vector has every kind of event the ticket names, the cold start, and combined sequences", () => {
   const kinds = new Set(vector.cases.flatMap((c) => c.events.map((e) => e.kind)));
@@ -48,8 +50,9 @@ for (const c of vector.cases) {
       return;
     }
     assert.deepEqual(got, c.expected);
-    // The guarantee itself, whatever the vector says: a host that verified a release renders; healthz never refuses.
-    if (c.verified) assert.equal(got.renders, true);
+    // The guarantee itself, whatever the vector says: a host that verified a release renders; healthz never refuses. A
+    // new host from a forged fleet copy verified nothing (AIR-2673); past D39's grace a host stops serving by design.
+    if (c.verified && !c.pastGrace && !c.events.some((e) => String(e.kind).startsWith("fleet_copy_"))) assert.equal(got.renders, true);
     assert.equal(got.started, true);
     assert.ok(got.healthz === "ok" || got.healthz === "degraded");
   });

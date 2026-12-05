@@ -111,10 +111,20 @@ follows these rules (AIR-2673; `rootExpiryFor` in both SDKs):
   an `on_invoke` host's sync on its next invocation) it re-checks the
   release in hand at `now` and, refused `root_expired` or
   `signing_key_expired`, passes through from then on and logs
-  `release_past_grace` once. The release stays in the store: a renewed root
-  (or key) that reaches the host serves it again on the next tick
-  (`release_served_again`), and a staged release refused only for expiry is
-  kept staged, not discarded. A local rollback or an unlock past the grace
+  `release_past_grace` once. A host whose own store holds the release (a
+  restart, or a running host) passes through `release_past_grace`; one
+  that took nothing from a datastore or bundle, `no_verified_release`. The
+  release stays in the store and is still the one in hand: its own
+  directives stand beneath any disable taken while it is dark. A renewed
+  root reaches the host in a sync, or in a bundle or datastore row of any
+  generation, the held one included (the root is taken before the
+  generation is compared; the manifest's own generation and rollback rules
+  are unchanged). The host reloads the release once each time its trusted
+  root or its store's active slot changes: served again on that tick
+  (`release_served_again`), or, refused for any reason (a renewed root
+  that no longer lists the release's key, say), kept dark and logged
+  `release_reload_refused` once per distinct refusal. A staged release
+  refused only for expiry is kept staged, not discarded. A local rollback or an unlock past the grace
   raises the same code (the other slot is under the same root): store.json
   records the operator's choice (the other slot, or the staged one, made
   active), and the host keeps passing through until a renewed root serves
@@ -141,7 +151,9 @@ follows these rules (AIR-2673; `rootExpiryFor` in both SDKs):
   `status().graceDaysLeft` (Python `grace_days_left`) counts the grace of
   the release in hand: the least of those two bounds + 60 days, counted up
   so the last day reads 1, negative once past, null when the host holds no
-  release. A root counts as expired from its `expires` itself
+  release. While nothing is served it is never positive (-1 at most), so a
+  renewed root that does not serve the release again cannot read as a
+  grace left. A root counts as expired from its `expires` itself
   (`rootDaysLeft` is -1 there).
 * A runtime warns 30 days before a root or an update file expires
   (`EXPIRY_WARNING_DAYS` in both SDKs). The SDKs log each threshold once,

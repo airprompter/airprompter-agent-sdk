@@ -248,6 +248,109 @@ test("a running host past the grace stops serving on its next tick (passes throu
   }
 });
 
+test("a release kept dark keeps its own directives: a disable taken while dark joins them, and both stand once it serves again", async () => {
+  const plane = new FakeControlPlane(scope);
+  const root = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", expires: EXPIRES });
+  plane.promote([plane.slot({ tag: "support.reply", text: "r1" }), plane.slot({ tag: "support.other", text: "o1" })], { directives: [{ kind: "disable", scope: "slot", tag: "support.other", issuedAt: iso(T0) }] });
+  const clock = { ms: T0 };
+  const { ap } = await start(plane, { now: () => clock.ms, vendoredBundle: { bundle: bundleOf(plane, root) } });
+  try {
+    clock.ms = Date.parse(EXPIRES) + 60 * DAY + 1000;
+    await ap.syncNow();
+    assert.equal(ap.generation, 0);
+    plane.promote([plane.slot({ tag: "support.reply", text: "r2" }), plane.slot({ tag: "support.other", text: "o2" })], { directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: iso(T0) }] });
+    const refused = await ap.applyBundle(bundleOf(plane, root, reissued(plane.manifest!, T0 + DAY, plane.signingKey)));
+    assert.deepEqual([refused.outcome, (refused as { reason?: string }).reason], ["refused", "root_expired"]);
+    assert.deepEqual(ap.status().disabled.slots, ["support.other", "support.reply"], "dark: the held release's own disable and the new one");
+    const renewed = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 2, expires: iso(clock.ms + 365 * DAY) });
+    plane.promote([plane.slot({ tag: "support.reply", text: "r3" })]);
+    await ap.applyBundle(bundleOf(plane, renewed, resigned(plane.manifest!)));
+    await ap.syncNow();
+    assert.equal(ap.generation, 1, "served again");
+    assert.deepEqual(ap.status().disabled.slots, ["support.other", "support.reply"], "served again: neither is lifted");
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("a renewed root that no longer lists the dark release's key: it stays dark, graceDaysLeft negative, the refusal logged once and tried again only when the root or the slot changes", async () => {
+  const { plane, root } = setup();
+  const clock = { ms: T0 };
+  const { ap, events } = await start(plane, { now: () => clock.ms, vendoredBundle: { bundle: bundleOf(plane, root) } });
+  try {
+    clock.ms = Date.parse(EXPIRES) + 60 * DAY + 1000;
+    await ap.syncNow();
+    assert.equal(ap.generation, 0);
+    const renewed = rootDocument({ rootKey: plane.rootKey, signingKeys: [newKey()], environment: "prod", version: 2, expires: iso(clock.ms + 365 * DAY) });
+    plane.promote([plane.slot({ tag: "support.reply", text: "r2" })]);
+    await ap.applyBundle(bundleOf(plane, renewed, resigned(plane.manifest!)));
+    assert.equal(ap.status().rootDaysLeft, 365, "the renewed root is kept");
+    for (let i = 0; i < 3; i++) await ap.syncNow();
+    clock.ms += 60_000;
+    await ap.syncNow();
+    assert.equal(ap.generation, 0, "still dark");
+    assert.equal(ap.status().graceDaysLeft, -1, "never positive while nothing is served");
+    assert.deepEqual(ap.healthz().reasons, ["no_verified_release", "grace_expired"]);
+    assert.equal(ap.status().lastRefusal, "unknown_signing_key");
+    assert.deepEqual(events.filter((e) => e.event === "release_reload_refused").map((e) => e.reason), ["unknown_signing_key"], "once, under the renewed root: going dark already tried the old one");
+    assert.equal(events.filter((e) => e.event === "grace_check_failed").length, 0);
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("a same-generation bundle carrying a renewed root is taken before the generation decides: a dark host serves again, an active one renews; an older bundle is still refused", async () => {
+  const { plane, root } = setup();
+  const clock = { ms: T0 };
+  const { ap } = await start(plane, { now: () => clock.ms, vendoredBundle: { bundle: bundleOf(plane, root) } });
+  try {
+    const gen1 = plane.manifest!;
+    plane.promote([plane.slot({ tag: "support.reply", text: "Reply from generation 2" })]);
+    assert.equal((await ap.applyBundle(bundleOf(plane, root))).outcome, "activated");
+    clock.ms = Date.parse(EXPIRES) + 60 * DAY + 1000;
+    await ap.syncNow();
+    assert.equal(ap.generation, 0);
+    const stranger = rootDocument({ rootKey: newKey(), signingKeys: [plane.signingKey], environment: "prod", version: 2, expires: iso(clock.ms + 365 * DAY) });
+    assert.equal((await ap.applyBundle(bundleOf(plane, stranger))).outcome, "unchanged");
+    assert.ok((ap.status().rootDaysLeft ?? 0) < 0, "a root that does not chain is not taken");
+    const renewed = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 2, expires: iso(clock.ms + 365 * DAY) });
+    assert.deepEqual(await ap.applyBundle(bundleOf(plane, renewed)), { outcome: "unchanged", generation: 2 });
+    assert.equal(ap.status().rootDaysLeft, 365);
+    await ap.syncNow();
+    assert.equal(ap.generation, 2, "served again");
+    const older = await ap.applyBundle(bundleOf(plane, renewed, gen1));
+    assert.deepEqual([older.outcome, (older as { reason?: string }).reason], ["refused", "generation_rollback"], "the manifest's own rules are unchanged");
+    const v3 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 3, expires: iso(clock.ms + 400 * DAY) });
+    assert.equal((await ap.applyBundle(bundleOf(plane, v3))).outcome, "unchanged");
+    assert.equal(ap.status().rootDaysLeft, 400, "an active host renews from the same generation too");
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("rollback() while dark: the rollback's target is the release kept in hand, and a renewed root serves it", async () => {
+  const { plane, root } = setup();
+  const clock = { ms: T0 };
+  const { ap, events } = await start(plane, { now: () => clock.ms, vendoredBundle: { bundle: bundleOf(plane, root) } });
+  try {
+    plane.promote([plane.slot({ tag: "support.reply", text: "Reply from generation 2" })]);
+    assert.equal((await ap.applyBundle(bundleOf(plane, root))).outcome, "activated");
+    clock.ms = Date.parse(EXPIRES) + 60 * DAY + 1000;
+    await ap.syncNow();
+    assert.equal(ap.generation, 0);
+    await assert.rejects(ap.rollback(), (error: Error & { code?: string }) => error.code === "root_expired");
+    assert.equal(ap.generation, 0);
+    assert.ok(ap.healthz().reasons.includes("grace_expired"));
+    const renewed = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 2, expires: iso(clock.ms + 365 * DAY) });
+    await ap.applyBundle(bundleOf(plane, renewed));
+    await ap.syncNow();
+    assert.equal(ap.generation, 1, "the rollback's target serves");
+    assert.deepEqual(events.filter((e) => e.event === "release_served_again").map((e) => e.generation), [1]);
+  } finally {
+    await ap.stop();
+  }
+});
+
 test("rootDaysLeft: whole days to expires, negative once past, null for the pinned key alone; 30 and 29 either side of the window", () => {
   const { root, pinned } = setup("2027-02-25T20:19:21Z");
   assert.equal(rootDaysLeft(pinned, "2027-02-26T00:00:00Z"), null);

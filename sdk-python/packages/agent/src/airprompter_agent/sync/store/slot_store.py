@@ -32,7 +32,7 @@ from typing import Any, Callable, Mapping, Optional
 from airprompter_agent.core import SDK_VERSION
 from airprompter_agent.core._util import b64url_decode, b64url_encode, fsync_dir, instant, iso_ms, now_ms, random_id
 from airprompter_agent.core import sha256_prefixed
-from airprompter_agent.core import Verdict, optional_payloads, referenced_payloads, verify_manifest
+from airprompter_agent.core import Verdict, is_expiry_refusal, optional_payloads, referenced_payloads, verify_manifest
 from .key_provider import KeyProvider
 from .payload_crypto import PayloadDecryptError, decrypt_payload, encrypt_payload, payload_aad
 
@@ -348,7 +348,7 @@ class SlotStore:
         verdict: Verdict = verify_manifest(manifest=manifest, root=trusted, now=now, scope=scope, stored_generation=0, payloads=payloads, countersign_root=countersign_root, require_countersign=require_countersign, absent_requires=True, root_expiry="held")
         # D39: past its grace a slot is refused with the expiry code, not ``slot_corrupt``: it is intact, and a renewed root
         # serves it again (the agent keeps a staged slot so refused rather than discarding it).
-        if not verdict.ok and verdict.reason in ("root_expired", "signing_key_expired"):
+        if not verdict.ok and is_expiry_refusal(verdict.reason):
             raise StoreError(verdict.reason, f"slot {slot} is past its 60-day grace: {verdict.reason}")
         if not verdict.ok:
             raise StoreError("slot_corrupt", f"slot {slot} failed verification: {verdict.reason}", verdict.reason)

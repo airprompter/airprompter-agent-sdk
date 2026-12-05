@@ -33,7 +33,7 @@ import { join } from "node:path";
 
 import { sha256Prefixed } from "../../core/index.js";
 import { SDK_VERSION } from "../../core/index.js";
-import { instant, optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
+import { instant, isExpiryRefusal, optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
 import type { ApplyPolicy, Manifest, RefusalCode, RootMetadata, Target } from "../../core/index.js";
 import type { KeyProvider, StorageProtection } from "./keyProvider.js";
 import { decryptPayload, encryptPayload, isPayloadDecryptError, payloadAad } from "./payloadCrypto.js";
@@ -459,7 +459,7 @@ export class SlotStore {
     });
     // D39: past its grace a slot is refused with the expiry code, not `slot_corrupt`: it is intact, and a renewed root
     // serves it again (the agent keeps a staged slot so refused rather than discarding it).
-    if (!verdict.ok && (verdict.reason === "root_expired" || verdict.reason === "signing_key_expired")) throw new StoreError(verdict.reason, `slot ${slot} is past its 60-day grace: ${verdict.reason}`);
+    if (!verdict.ok && isExpiryRefusal(verdict.reason)) throw new StoreError(verdict.reason, `slot ${slot} is past its 60-day grace: ${verdict.reason}`);
     if (!verdict.ok) throw new StoreError("slot_corrupt", `slot ${slot} failed verification: ${verdict.reason}`, verdict.reason);
     return { slot, manifest, generation, signingKeyId: verdict.signingKeyId, payloads };
   }

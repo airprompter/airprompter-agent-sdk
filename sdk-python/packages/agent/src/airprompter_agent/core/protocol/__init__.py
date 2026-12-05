@@ -32,6 +32,7 @@ from .trust import (
     release_digest,
     root_days_left,
     held_grace_days_left,
+    is_expiry_refusal,
     root_expiry_for,
     release_digest_input,
     optional_payloads,

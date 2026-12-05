@@ -1104,7 +1104,7 @@
         "started": true,
         "renders": false,
         "placement": "passthrough",
-        "reason": "no_verified_release",
+        "reason": "release_past_grace",
         "generation": 0,
         "healthz": "degraded",
         "healthzReasons": [
@@ -1146,7 +1146,7 @@
         "started": true,
         "renders": false,
         "placement": "passthrough",
-        "reason": "no_verified_release",
+        "reason": "release_past_grace",
         "generation": 0,
         "healthz": "degraded",
         "healthzReasons": [
@@ -1391,7 +1391,7 @@
         "started": true,
         "renders": false,
         "placement": "passthrough",
-        "reason": "no_verified_release",
+        "reason": "release_past_grace",
         "generation": 0,
         "healthz": "degraded",
         "healthzReasons": [
@@ -1434,7 +1434,7 @@
         "started": true,
         "renders": false,
         "placement": "passthrough",
-        "reason": "no_verified_release",
+        "reason": "release_past_grace",
         "generation": 0,
         "healthz": "degraded",
         "healthzReasons": [

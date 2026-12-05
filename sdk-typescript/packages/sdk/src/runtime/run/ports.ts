@@ -24,7 +24,7 @@ export interface RunRecorder {
 }
 
 export interface RunHost {
-  release(): { resolver: ReleaseResolver } | { unavailable: "no_verified_release" | "awaiting_unlock" };
+  release(): { resolver: ReleaseResolver } | { unavailable: "no_verified_release" | "awaiting_unlock" | "release_past_grace" };
   /** The process tags merged with these. Throws on tags `copyAudienceTags` refuses; the session catches it. */
   tagsFor(overrides?: Readonly<Record<string, string>>): Readonly<Record<string, string>>;
   registerLabel(tag: string): void;

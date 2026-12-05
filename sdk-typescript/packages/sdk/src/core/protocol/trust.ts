@@ -104,6 +104,11 @@ export function heldGraceDaysLeft(root: RootMetadata, now: string, manifest?: Ma
   return left < 0 ? Math.floor(left / 86_400_000) : Math.ceil(left / 86_400_000);
 }
 
+/** D39: the two refusals that mean "past its grace" (the store's `load` and the agent's tick say the same). */
+export function isExpiryRefusal(reason: string | null | undefined): reason is "root_expired" | "signing_key_expired" {
+  return reason === "root_expired" || reason === "signing_key_expired";
+}
+
 /**
  * The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. It says the
  * protocol this SDK speaks (AIR-2607; it said "0.0.0"): no rule reads it, but a document that names a version names a

@@ -143,6 +143,11 @@ def held_grace_days_left(root: Mapping[str, Any], now: str, manifest: Optional[M
     return int(left // 86_400_000) if left < 0 else -int(-left // 86_400_000)
 
 
+def is_expiry_refusal(reason: Optional[str]) -> bool:
+    """D39: the two refusals that mean "past its grace" (the store's ``load`` and the agent's tick say the same)."""
+    return reason in ("root_expired", "signing_key_expired")
+
+
 @overload
 def trusted_root_from_pinned_key(*, purpose: Literal["platform"], environment: HostedEnvironment, pinned_root: Mapping[str, Any]) -> dict[str, Any]: ...
 @overload

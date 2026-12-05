@@ -85,8 +85,11 @@ alone) and in `airprompter status` (`root days left`). How long the release
 in hand has left is `status().graceDaysLeft` (Python `grace_days_left`): a
 host keeps it 60 days past its root's `expires` or its signing key's
 `notAfter`, whichever comes first; the count reads 1 on the last day, is
-negative once past, and null while the host holds no release. Past it the
-host stops serving that release, running or restarted (`grace_expired`).
+negative once past, never positive while nothing is served, and null while
+the host holds no release. Past it the host stops serving that release,
+running or restarted (`grace_expired`; a slot passes through
+`release_past_grace`), and serves it again once a renewed root reaches it
+(`release_served_again`; refused, `release_reload_refused`).
 Each threshold is logged once, at start and on any sync pass or timer tick
 that crosses it: `root_expiring_soon` (the root's last 30 days),
 `root_past_expires`, `grace_ending_soon` (the grace's last 30 days) and

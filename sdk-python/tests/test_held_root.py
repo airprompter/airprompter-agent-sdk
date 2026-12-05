@@ -15,7 +15,10 @@ import copy
 import json
 import shutil
 import tempfile
+import threading
 from typing import Any, Optional
+
+import pytest
 
 from airprompter_agent import AirPrompterAgent
 from airprompter_agent.core._util import b64url_encode, instant, iso_ms, now_ms
@@ -256,6 +259,145 @@ def test_a_running_host_past_the_grace_stops_serving_on_its_next_tick_its_disabl
         assert ap.generation == 1, "served again"
         assert [e["generation"] for e in host.events if e.get("event") == "release_served_again"] == [1]
         assert ap.healthz()["reasons"] == []
+    finally:
+        host.done()
+
+
+def test_a_release_kept_dark_keeps_its_own_directives_and_a_disable_taken_while_dark_joins_them_once_served_again():
+    plane = FakeControlPlane(SCOPE)
+    root = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", expires=EXPIRES)
+    plane.promote([plane.slot(tag="support.reply", text="r1"), plane.slot(tag="support.other", text="o1")], directives=[{"kind": "disable", "scope": "slot", "tag": "support.other", "issuedAt": iso_ms(T0)}])
+    clock = {"ms": T0}
+    host = Host(plane, now=lambda: clock["ms"], vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        ap = host.ap
+        clock["ms"] = instant(EXPIRES) + 60 * DAY + 1000
+        ap.sync_now()
+        assert ap.generation == 0
+        plane.promote([plane.slot(tag="support.reply", text="r2"), plane.slot(tag="support.other", text="o2")], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": iso_ms(T0)}])
+        refused = ap.apply_bundle(bundle_of(plane, root, reissued(plane.manifest, T0 + DAY, plane.signing_key)))
+        assert (refused["outcome"], refused.get("reason")) == ("refused", "root_expired")
+        assert ap.status().disabled["slots"] == ["support.other", "support.reply"], "dark: the held release's own disable and the new one"
+        renewed = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires=iso_ms(clock["ms"] + 365 * DAY))
+        plane.promote([plane.slot(tag="support.reply", text="r3")])
+        ap.apply_bundle(bundle_of(plane, renewed, resigned(plane.manifest)))
+        ap.sync_now()
+        assert ap.generation == 1, "served again"
+        assert ap.status().disabled["slots"] == ["support.other", "support.reply"], "served again: neither is lifted"
+    finally:
+        host.done()
+
+
+def test_a_renewed_root_that_no_longer_lists_the_dark_releases_key_keeps_it_dark_logged_once_and_tried_again_only_on_a_change():
+    plane, root, _manifest, _pinned = setup()
+    clock = {"ms": T0}
+    host = Host(plane, now=lambda: clock["ms"], vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        ap = host.ap
+        clock["ms"] = instant(EXPIRES) + 60 * DAY + 1000
+        ap.sync_now()
+        assert ap.generation == 0
+        renewed = root_document(root_key=plane.root_key, signing_keys=[new_key()], environment="prod", version=2, expires=iso_ms(clock["ms"] + 365 * DAY))
+        plane.promote([plane.slot(tag="support.reply", text="r2")])
+        ap.apply_bundle(bundle_of(plane, renewed, resigned(plane.manifest)))
+        assert ap.status().root_days_left == 365, "the renewed root is kept"
+        for _ in range(3):
+            ap.sync_now()
+        clock["ms"] += 60_000
+        ap.sync_now()
+        assert ap.generation == 0, "still dark"
+        assert ap.status().grace_days_left == -1, "never positive while nothing is served"
+        assert ap.healthz()["reasons"] == ["no_verified_release", "grace_expired"]
+        assert ap.status().last_refusal == "unknown_signing_key"
+        assert [e["reason"] for e in host.events if e.get("event") == "release_reload_refused"] == ["unknown_signing_key"], "once, under the renewed root: going dark already tried the old one"
+        assert not [e for e in host.events if e.get("event") == "grace_check_failed"]
+    finally:
+        host.done()
+
+
+def test_a_same_generation_bundle_carrying_a_renewed_root_is_taken_before_the_generation_decides():
+    plane, root, gen1, _pinned = setup()
+    clock = {"ms": T0}
+    host = Host(plane, now=lambda: clock["ms"], vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        ap = host.ap
+        plane.promote([plane.slot(tag="support.reply", text="Reply from generation 2")])
+        assert ap.apply_bundle(bundle_of(plane, root))["outcome"] == "activated"
+        clock["ms"] = instant(EXPIRES) + 60 * DAY + 1000
+        ap.sync_now()
+        assert ap.generation == 0
+        stranger = root_document(root_key=new_key(), signing_keys=[plane.signing_key], environment="prod", version=2, expires=iso_ms(clock["ms"] + 365 * DAY))
+        assert ap.apply_bundle(bundle_of(plane, stranger))["outcome"] == "unchanged"
+        assert (ap.status().root_days_left or 0) < 0, "a root that does not chain is not taken"
+        renewed = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires=iso_ms(clock["ms"] + 365 * DAY))
+        assert ap.apply_bundle(bundle_of(plane, renewed)) == {"outcome": "unchanged", "generation": 2}
+        assert ap.status().root_days_left == 365
+        ap.sync_now()
+        assert ap.generation == 2, "served again"
+        older = ap.apply_bundle(bundle_of(plane, renewed, gen1))
+        assert (older["outcome"], older.get("reason")) == ("refused", "generation_rollback"), "the manifest's own rules are unchanged"
+        v3 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=3, expires=iso_ms(clock["ms"] + 400 * DAY))
+        assert ap.apply_bundle(bundle_of(plane, v3))["outcome"] == "unchanged"
+        assert ap.status().root_days_left == 400, "an active host renews from the same generation too"
+    finally:
+        host.done()
+
+
+def test_rollback_while_dark_keeps_the_rollbacks_target_in_hand_and_a_renewed_root_serves_it():
+    plane, root, _manifest, _pinned = setup()
+    clock = {"ms": T0}
+    host = Host(plane, now=lambda: clock["ms"], vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        ap = host.ap
+        plane.promote([plane.slot(tag="support.reply", text="Reply from generation 2")])
+        assert ap.apply_bundle(bundle_of(plane, root))["outcome"] == "activated"
+        clock["ms"] = instant(EXPIRES) + 60 * DAY + 1000
+        ap.sync_now()
+        assert ap.generation == 0
+        with pytest.raises(StoreError) as raised:
+            ap.rollback()
+        assert raised.value.code == "root_expired"
+        assert ap.generation == 0
+        assert "grace_expired" in ap.healthz()["reasons"]
+        renewed = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires=iso_ms(clock["ms"] + 365 * DAY))
+        ap.apply_bundle(bundle_of(plane, renewed))
+        ap.sync_now()
+        assert ap.generation == 1, "the rollback's target serves"
+        assert [e["generation"] for e in host.events if e.get("event") == "release_served_again"] == [1]
+    finally:
+        host.done()
+
+
+def test_the_grace_check_runs_under_the_pass_lock_the_spool_minute_skips_while_a_pass_holds_it_and_sync_now_waits():
+    """Deterministic: the pass lock is held from another thread, so nothing below races on timing."""
+    plane, root, _manifest, _pinned = setup()
+    clock = {"ms": T0}
+    host = Host(plane, now=lambda: clock["ms"], vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        ap = host.ap
+        clock["ms"] = instant(EXPIRES) + 60 * DAY + 1000
+        holding, done = threading.Event(), threading.Event()
+
+        def a_pass_in_flight() -> None:
+            with ap._sync_lock:
+                holding.set()
+                done.wait(10)
+
+        holder = threading.Thread(target=a_pass_in_flight)
+        holder.start()
+        assert holding.wait(10)
+        ap._grace_tick()
+        assert ap.generation == 1, "the spool minute skips: the pass in flight ends with its own check"
+        waiting = threading.Thread(target=ap.sync_now)
+        waiting.start()
+        assert ap.generation == 1, "sync_now's own check waits for the lock"
+        done.set()
+        holder.join(10)
+        waiting.join(10)
+        assert not waiting.is_alive()
+        assert ap.generation == 0, "once the lock is free, the check runs"
+        ap._grace_tick()
+        assert [e["generation"] for e in host.events if e.get("event") == "release_past_grace"] == [1]
     finally:
         host.done()
 

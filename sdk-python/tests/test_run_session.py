@@ -14,8 +14,9 @@ import shutil
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import pytest
 
@@ -1461,3 +1462,157 @@ def test_hold_the_idle_sweep_still_ends_a_held_run_once_nothing_records_and_a_re
     assert [(row["count"], row["status"]) for row in fx.counted(ap)] == [(1, "interrupted")]
     release(error_class="provider_error")
     assert fx.counted(ap) == []
+
+
+
+class _CountingLive(OrderedDict):  # type: ignore[type-arg]
+    """A spy on one registry's open runs: counts the runs read through ``values()``."""
+
+    reads = 0
+
+    def values(self) -> Iterator[Any]:  # type: ignore[override]
+        for session in super().values():
+            self.reads += 1
+            yield session
+
+
+def _examined(registry: Any, fn: Callable[[], None]) -> int:
+    """How many open runs ``fn`` reads from the registry; the spy is taken off after."""
+    spy = _CountingLive(registry._live)
+    registry._live = spy
+    try:
+        fn()
+    finally:
+        registry._live = OrderedDict(spy)
+    return spy.reads
+
+
+def test_air_2618_the_sweep_goes_by_last_activity(fx):
+    """The sweep goes by last activity and stops at the first live run no scope holds. Twin of runSession.test.ts ›
+    AIR-2618: the sweep goes by last activity."""
+    from airprompter_agent.runtime.run.registry import DEFAULT_RUN_IDLE_TIMEOUT_MS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    a = ap.open_run()
+    fx.advance(1)
+    b = ap.open_run()
+    fx.advance(1)
+    held = ap.open_run()
+    with ap.with_run(held):
+        fx.advance(MINUTE)
+        assert ap.open_run(resume=a.run_ref) is a, "a resume is activity: a now comes after b"
+        fresh = [ap.open_run() for _ in range(1000)]
+        fx.advance(DEFAULT_RUN_IDLE_TIMEOUT_MS - 30_000)
+        assert _examined(registry, registry.sweep) == 3, "b (idle), held (skipped), then a, live: the 1,000 behind it are not read"
+        assert [b.is_ended, held.is_ended, a.is_ended, any(run.is_ended for run in fresh)] == [True, False, False, False]
+    ap.stop()
+
+
+def test_air_2618_after_a_clock_steps_back_no_live_run_is_ended_and_the_sweep_still_makes_progress(fx):
+    """Twin of runSession.test.ts › AIR-2618: after a clock steps back."""
+    from airprompter_agent.runtime.run.registry import DEFAULT_RUN_IDLE_TIMEOUT_MS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    a = ap.open_run()
+    fx.advance(1)
+    b = ap.open_run()
+    fx.clock[0] = fx.t0 + 10 * MINUTE
+    ap.open_run(resume=b.run_ref)
+    fx.clock[0] = fx.t0 + 5 * MINUTE
+    ap.open_run(resume=a.run_ref)  # a is now last in line, though active before b
+    fx.clock[0] = fx.t0 + 5 * MINUTE + DEFAULT_RUN_IDLE_TIMEOUT_MS
+    registry.sweep()
+    assert b.is_ended is False, "b is live: no live run is ended (a, idle but behind it in line, may wait for a later sweep)"
+    fx.clock[0] = fx.t0 + 10 * MINUTE + DEFAULT_RUN_IDLE_TIMEOUT_MS
+    fresh = ap.open_run()
+    assert [a.is_ended, b.is_ended, fresh.is_ended] == [True, True, False], "once b is idle too, both end"
+    ap.stop()
+
+
+def test_air_2618_a_run_with_run_releases_goes_behind_the_runs_opened_while_it_was_held(fx):
+    """Twin of runSession.test.ts › AIR-2618: a run withRun releases."""
+    from airprompter_agent.runtime.run.registry import DEFAULT_RUN_IDLE_TIMEOUT_MS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    x = ap.open_run()
+    fx.advance(1)
+    y = ap.open_run()
+    fx.advance(1)
+    with ap.with_run(x):
+        fresh = [ap.open_run() for _ in range(5)]
+        fx.advance(MINUTE)
+    fx.clock[0] = fx.t0 + 2 + DEFAULT_RUN_IDLE_TIMEOUT_MS
+    registry.sweep()
+    assert [y.is_ended, all(run.is_ended for run in fresh), x.is_ended] == [True, True, False], "x's release is its last activity: it no longer stands in front of the runs opened meanwhile"
+    ap.stop()
+
+
+def test_air_2618_at_the_cap_the_run_idle_longest_goes_and_a_held_run_stays(fx):
+    """Of two runs idle as long, the one active first goes. Twin of runSession.test.ts › AIR-2618: at the cap."""
+    from airprompter_agent.runtime.run.registry import MAX_OPEN_RUNS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    held = ap.open_run()
+    with ap.with_run(held):
+        fx.advance(1)
+        a = ap.open_run()
+        b = ap.open_run()
+        ap.open_run(resume=a.run_ref)  # the same millisecond: a and b tie, and a's activity came last
+        fx.advance(1)
+        # In line: held (first, and held), b, a, then the rest.
+        while registry.open_runs < MAX_OPEN_RUNS:
+            ap.open_run()
+        ap.open_run()
+        assert [a.is_ended, b.is_ended, held.is_ended] == [False, True, False], "b goes first, though opened after a"
+        ap.open_run()
+        assert [a.is_ended, held.is_ended] == [True, False], "then a; the held run is never the one"
+        assert registry.open_runs == MAX_OPEN_RUNS
+    ap.stop()
+
+
+def test_air_2618_with_run_moves_a_run_to_the_end_so_the_sweep_does_not_step_over_it(fx):
+    """Twin of runSession.test.ts › AIR-2618: withRun moves a run to the end."""
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    held = ap.open_run()
+    fx.advance(1)
+    fresh = [ap.open_run() for _ in range(1000)]
+    with ap.with_run(held):
+        fx.advance(MINUTE)
+        assert _examined(registry, registry.sweep) == 1, "the first fresh run is live: held is behind it, not in front"
+        assert [held.is_ended, any(run.is_ended for run in fresh)] == [False, False]
+    ap.stop()
+
+
+def test_air_2618_at_the_cap_with_every_run_held_the_one_active_longest_ago_goes(fx):
+    """Wherever it stands in line. Twin of runSession.test.ts › AIR-2618: at the cap with every run held."""
+    from airprompter_agent.runtime.run.registry import MAX_OPEN_RUNS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    oldest = ap.open_run()
+    fx.advance(1)
+    others = []
+    while registry.open_runs < MAX_OPEN_RUNS:
+        others.append(ap.open_run())
+    scopes = [ap.with_run(run) for run in others]
+    scopes.append(ap.with_run(oldest))  # entered last, so last in line; its last activity is still the oldest
+    for scope in scopes:
+        scope.__enter__()
+    try:
+        ap.open_run()
+        assert [oldest.is_ended, others[0].is_ended] == [True, False], "the oldest by last activity goes, not the first in line"
+    finally:
+        for scope in reversed(scopes):
+            scope.__exit__(None, None, None)
+    ap.stop()

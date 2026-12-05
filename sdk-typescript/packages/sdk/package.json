@@ -242,7 +242,7 @@
       ".": 352000,
       "./core": 373500,
       "./sync": 228000,
-      "./runtime": 275500,
+      "./runtime": 276900,
       "./telemetry": 200000,
       "./testing": 85000,
       "./frameworks/contract": 10000,

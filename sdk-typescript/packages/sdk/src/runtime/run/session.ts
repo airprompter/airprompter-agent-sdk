@@ -67,6 +67,12 @@ interface SlotState extends Counts {
 export interface RegistryHooks {
   recorder: RunRecorder;
   forget(session: Session): void;
+  /**
+   * AIR-2618: moves a listed run to the end of the registry's order. The session calls it after stamping its own `lastActive`,
+   * and on `enter`, so a held run leaves the front and the sweep stops at the first live run no scope holds. (The Python twin
+   * also documents its lock order here; a JavaScript registry needs no lock.)
+   */
+  touched(session: Session): void;
   /** True the first time a process sees this key (bounded), so a name is logged once. */
   firstTime(kind: string, key: string): boolean;
 }
@@ -327,6 +333,7 @@ export class Session implements RunSession {
   /** `withRun` holds a scope open, so a long tool never looks idle to the sweep. */
   enter(): () => void {
     this.openScopes += 1;
+    this.hooks.touched(this);
     let left = false;
     return () => {
       if (left) return;
@@ -572,6 +579,7 @@ export class Session implements RunSession {
 
   private touch(): void {
     this.lastActiveAt = this.host.now();
+    this.hooks.touched(this);
   }
 
   /** A label is only a display name on the heartbeat: a bad one must not stop a served call. */

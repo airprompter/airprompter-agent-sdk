@@ -1239,26 +1239,34 @@ test("hold: the idle sweep still ends a held run once nothing records, and a rel
   await ap.stop();
 });
 
-/** How many open runs `fn` examines: each reads `busy` once. */
-function examined(fn: () => void): number {
-  const busy = Object.getOwnPropertyDescriptor(Session.prototype, "busy")!;
+/** How many open runs `fn` reads from the registry: a spy on this registry's map, taken off after. */
+function examined(registry: RunRegistry, fn: () => void): number {
+  const live = (registry as unknown as { live: Map<string, Session> }).live;
   let reads = 0;
-  Object.defineProperty(Session.prototype, "busy", { ...busy, get(this: Session) { reads += 1; return busy.get!.call(this); } });
+  live.values = function* (this: Map<string, Session>) {
+    for (const session of Map.prototype.values.call(this)) {
+      reads += 1;
+      yield session;
+    }
+  } as typeof live.values;
   try {
     fn();
   } finally {
-    Object.defineProperty(Session.prototype, "busy", busy);
+    delete (live as { values?: unknown }).values;
   }
   return reads;
 }
 
-test("AIR-2618: the sweep goes by last activity and stops at the first live run, past held ones, and a clock that steps back reorders", async () => {
+const isEnded = (run: unknown): boolean => (run as { isEnded: boolean }).isEnded;
+const registryOf = (ap: AirPrompterAgent): RunRegistry => (ap as unknown as { runs: RunRegistry }).runs;
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("AIR-2618: the sweep goes by last activity and stops at the first live run no scope holds", async () => {
   // The twin is test_run_session.py › test_air_2618_the_sweep_goes_by_last_activity.
   const { plane, clock, start, slotOf } = fixture();
   plane.promote([slotOf("Version A", "ver_a")]);
   const ap = await start();
-  const registry = (ap as unknown as { runs: RunRegistry }).runs;
-  const ended = (run: unknown) => (run as { isEnded: boolean }).isEnded;
+  const registry = registryOf(ap);
   const a = ap.openRun();
   clock.ms += 1;
   const b = ap.openRun();
@@ -1270,33 +1278,79 @@ test("AIR-2618: the sweep goes by last activity and stops at the first live run,
   assert.equal(ap.openRun({ resume: a.runRef }), a, "a resume is activity: a now comes after b");
   const fresh = Array.from({ length: 1000 }, () => ap.openRun());
   clock.ms += DEFAULT_RUN_IDLE_TIMEOUT_MS - 30_000;
-  assert.equal(examined(() => registry.sweep()), 3, "b (idle), held (skipped), then a, live: the 1,000 behind it are not read");
-  assert.deepEqual([ended(b), ended(held), ended(a), fresh.some(ended)], [true, false, false, false]);
+  assert.equal(examined(registry, () => registry.sweep()), 3, "b (idle), held (skipped), then a, live: the 1,000 behind it are not read");
+  assert.deepEqual([isEnded(b), isEnded(held), isEnded(a), fresh.some(isEnded)], [true, false, false, false]);
   finish();
   await tool;
-  await new Promise((resolve) => setImmediate(resolve));
-  clock.ms = T0 + 30_000;
-  assert.equal(ap.openRun({ resume: a.runRef }), a, "touched on a clock that stepped back: a is now the run idle longest, though last in line");
-  clock.ms = T0 + 30_000 + DEFAULT_RUN_IDLE_TIMEOUT_MS;
-  registry.sweep();
-  assert.deepEqual([ended(a), ended(held), fresh.some(ended)], [true, false, false], "the order is rebuilt, so a is ended and nothing else");
   await ap.stop();
 });
 
-test("AIR-2618: at the cap, the run idle longest goes, not the first opened", async () => {
+test("AIR-2618: after a clock steps back, no live run is ended and the sweep still makes progress", async () => {
+  // The twin is test_run_session.py › test_air_2618_after_a_clock_steps_back.
+  const { plane, clock, start, slotOf } = fixture();
+  plane.promote([slotOf("Version A", "ver_a")]);
+  const ap = await start();
+  const registry = registryOf(ap);
+  const a = ap.openRun();
+  clock.ms += 1;
+  const b = ap.openRun();
+  clock.ms = T0 + 10 * 60_000;
+  ap.openRun({ resume: b.runRef });
+  clock.ms = T0 + 5 * 60_000;
+  ap.openRun({ resume: a.runRef }); // a is now last in line, though active before b
+  clock.ms = T0 + 5 * 60_000 + DEFAULT_RUN_IDLE_TIMEOUT_MS;
+  registry.sweep();
+  assert.equal(isEnded(b), false, "b is live: no live run is ended (a, idle but behind it in line, may wait for a later sweep)");
+  clock.ms = T0 + 10 * 60_000 + DEFAULT_RUN_IDLE_TIMEOUT_MS;
+  const fresh = ap.openRun();
+  assert.deepEqual([isEnded(a), isEnded(b), isEnded(fresh)], [true, true, false], "once b is idle too, both end");
+  await ap.stop();
+});
+
+test("AIR-2618: a run withRun releases goes behind the runs opened while it was held", async () => {
+  // The twin is test_run_session.py › test_air_2618_a_run_with_run_releases.
+  const { plane, clock, start, slotOf } = fixture();
+  plane.promote([slotOf("Version A", "ver_a")]);
+  const ap = await start();
+  const registry = registryOf(ap);
+  const x = ap.openRun();
+  clock.ms += 1;
+  const y = ap.openRun();
+  clock.ms += 1;
+  let finish = () => {};
+  const tool = ap.withRun(x, () => new Promise<void>((resolve) => { finish = resolve; }));
+  const fresh = Array.from({ length: 5 }, () => ap.openRun());
+  clock.ms += 60_000;
+  finish();
+  await tool;
+  await settle();
+  clock.ms = T0 + 2 + DEFAULT_RUN_IDLE_TIMEOUT_MS;
+  registry.sweep();
+  assert.deepEqual([isEnded(y), fresh.every(isEnded), isEnded(x)], [true, true, false], "x's release is its last activity: it no longer stands in front of the runs opened meanwhile");
+  await ap.stop();
+});
+
+test("AIR-2618: at the cap, the run idle longest goes; of two idle as long, the one active first; a held run stays", async () => {
   // The twin is test_run_session.py › test_air_2618_at_the_cap.
   const { plane, clock, start, slotOf } = fixture();
   plane.promote([slotOf("Version A", "ver_a")]);
   const ap = await start();
-  const registry = (ap as unknown as { runs: RunRegistry }).runs;
+  const registry = registryOf(ap);
   const a = ap.openRun();
-  clock.ms += 1;
   const b = ap.openRun();
+  ap.openRun({ resume: a.runRef }); // the same millisecond: a and b tie, and a's activity came last
   clock.ms += 1;
-  ap.openRun({ resume: a.runRef });
+  const held = ap.openRun();
+  let finish = () => {};
+  const tool = ap.withRun(held, () => new Promise<void>((resolve) => { finish = resolve; }));
+  clock.ms += 1;
   while (registry.openRuns < MAX_OPEN_RUNS) ap.openRun();
   ap.openRun();
+  assert.deepEqual([isEnded(a), isEnded(b), isEnded(held)], [false, true, false], "b goes first, though opened after a");
+  ap.openRun();
+  assert.deepEqual([isEnded(a), isEnded(held)], [true, false], "then a; the held run is never the one");
   assert.equal(registry.openRuns, MAX_OPEN_RUNS);
-  assert.deepEqual([(a as unknown as { isEnded: boolean }).isEnded, (b as unknown as { isEnded: boolean }).isEnded], [false, true]);
+  finish();
+  await tool;
   await ap.stop();
 });

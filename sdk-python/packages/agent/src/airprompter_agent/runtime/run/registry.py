@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextvars
 import threading
+from collections import OrderedDict
 from typing import Any, Callable, Mapping, Optional
 
 from airprompter_agent.core import ReleaseSlot, is_forced_run_ref, new_run_id
@@ -44,6 +45,9 @@ def _as_forced(session: Optional[Session]) -> Optional[ForcedSession]:
 
 
 class _Hooks:
+    """The registry's side of a session. Lock order: a session's lock, then the registry's, never the reverse; the
+    registry never takes a session's lock while it holds its own (``sweep`` checks ``idle()`` after letting go)."""
+
     def __init__(self, registry: "RunRegistry", recorder: RunRecorder):
         self._registry = registry
         self.recorder = recorder
@@ -54,16 +58,15 @@ class _Hooks:
                 del self._registry._live[session.run_id]
 
     def touched(self, session: Session) -> None:
+        """Moves a listed run to the end of the order. The caller holds the session's lock, which makes the unlocked "not
+        listed" answer safe: a run is listed once, by ``open`` before any other thread has it, and once forgotten is never
+        listed again, so "not listed" stays true; "listed" is checked again under the registry's lock."""
         registry = self._registry
-        # A run not listed (not yet, while its constructor runs under the lock, or no longer) has no place to keep.
         if registry._live.get(session.run_id) is not session:
-            session._stamp()
             return
         with registry._lock:
-            session._stamp()
             if registry._live.get(session.run_id) is session:
-                del registry._live[session.run_id]
-                registry._add(session)
+                registry._live.move_to_end(session.run_id)
 
     def first_time(self, kind: str, key: str) -> bool:
         with self._registry._lock:
@@ -152,11 +155,8 @@ class RunRegistry:
     def __init__(self, host: RunHost, recorder: RunRecorder):
         self._host = host
         self._lock = threading.Lock()
-        #: In last-activity order (AIR-2618): a touch moves a run to the end, so the sweep and the eviction stop at the first live run.
-        self._live: dict[str, Session] = {}
-        #: A run's last activity fell before the newest one (a clock that stepped back): the order is rebuilt before it is relied on.
-        self._unordered = False
-        self._newest_active = float("-inf")
+        #: In touch order (AIR-2618, ``touched``), so the sweep and the eviction stop at the first live run no scope holds.
+        self._live: OrderedDict[str, Session] = OrderedDict()
         self._said: dict[str, set[str]] = {}
         self._scope: contextvars.ContextVar[Optional[Session]] = contextvars.ContextVar(f"airprompter_run_{id(self):x}", default=None)
         self._hooks = _Hooks(self, recorder)
@@ -195,7 +195,7 @@ class RunRegistry:
                     oldest = self._oldest() if len(self._live) >= MAX_OPEN_RUNS else None
                     if oldest is None:
                         session = Session(run_id or new_run_id(), input, self._host, self._hooks)
-                        self._add(session)
+                        self._live[session.run_id] = session
                         return session
             if existing is not None:
                 existing.resumed(input)
@@ -213,7 +213,7 @@ class RunRegistry:
                 oldest = self._oldest() if len(self._live) >= MAX_OPEN_RUNS else None
                 if oldest is None:
                     session = ForcedSession(new_run_id(), RunInput(variables=dict(input.variables)) if input.variables else RunInput(), ForcedHost(self._host, input.resolver), self._forced_hooks, input.release, input.resolver, input.forced)
-                    self._add(session)
+                    self._live[session.run_id] = session
                     break
             oldest.end_idle()
         self._forced_releases.remember(session.run_id, input.release)
@@ -292,7 +292,7 @@ class RunRegistry:
         timeout_ms = self._host.idle_timeout_ms
         sessions: list[Session] = []
         with self._lock:
-            for session in self._ordered():
+            for session in self._live.values():
                 if session.scoped:
                     continue
                 if now_ms - session.last_active < timeout_ms:
@@ -316,26 +316,9 @@ class RunRegistry:
     def _oldest(self) -> Optional[Session]:
         """The session idle longest outside any ``with_run`` scope; the oldest overall only when every one is scoped."""
         oldest_scoped: Optional[Session] = None
-        for session in self._ordered():
+        for session in self._live.values():
             if not session.scoped:
                 return session
-            if oldest_scoped is None:
+            if oldest_scoped is None or session.last_active < oldest_scoped.last_active:
                 oldest_scoped = session
         return oldest_scoped
-
-    def _add(self, session: Session) -> None:
-        """Under the lock."""
-        if session.last_active < self._newest_active:
-            self._unordered = True
-        else:
-            self._newest_active = session.last_active
-        self._live[session.run_id] = session
-
-    def _ordered(self) -> Any:
-        """Under the lock: the open runs, idle longest first."""
-        if self._unordered:
-            sessions = sorted(self._live.values(), key=lambda session: session.last_active)
-            self._live = {session.run_id: session for session in sessions}
-            self._unordered = False
-            self._newest_active = sessions[-1].last_active if sessions else float("-inf")
-        return self._live.values()

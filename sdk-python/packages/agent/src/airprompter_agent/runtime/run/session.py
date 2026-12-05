@@ -130,8 +130,10 @@ class RegistryHooks(Protocol):
     def forget(self, session: "Session") -> None: ...
 
     def touched(self, session: "Session") -> None:
-        """Stamps the run's last activity (``session._stamp()``) and keeps the registry's open runs in last-activity order, so
-        the sweep stops at the first live one. The stamp is taken under the registry's lock, so threads never cross the order."""
+        """AIR-2618: moves a listed run to the end of the registry's order. The session calls it after stamping its own
+        ``last_active``, and on ``enter``, so a held run leaves the front and the sweep stops at the first live run no scope
+        holds. Called with the session's lock held; it may take the registry's lock. Lock order: session, then registry,
+        never the reverse."""
         ...
 
     def first_time(self, kind: str, key: str) -> bool:
@@ -436,6 +438,7 @@ class Session:
         """``with_run`` holds a scope open, so a long tool never looks idle to the sweep."""
         with self._lock:
             self._open_scopes += 1
+            self._hooks.touched(self)
         left = [False]
 
         def leave() -> None:
@@ -763,11 +766,8 @@ class Session:
         fn()
 
     def _touch(self) -> None:
-        self._hooks.touched(self)
-
-    def _stamp(self) -> None:
-        """``touched``'s side of a touch."""
         self._last_active_at = self._host.now()
+        self._hooks.touched(self)
 
     def _touch_locked(self) -> None:
         with self._lock:

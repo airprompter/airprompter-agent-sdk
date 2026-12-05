@@ -50,11 +50,8 @@ export interface TakenObservation {
 }
 
 export class RunRegistry {
-  /** AIR-2618: in last-activity order, so the sweep and eviction stop at the first live run. */
+  /** AIR-2618: in touch order (`touched`), so the sweep and the eviction stop at the first live run no scope holds. */
   private readonly live = new Map<string, Session>();
-  /** A clock stepped back: rebuild the order before relying on it. */
-  private unordered = false;
-  private newestActive = -Infinity;
   private readonly scope = new AsyncLocalStorage<Session>();
   private readonly said = new Map<string, Set<string>>();
   private readonly hooks: RegistryHooks;
@@ -69,7 +66,7 @@ export class RunRegistry {
       touched: (session) => {
         if (this.live.get(session.runId) !== session) return;
         this.live.delete(session.runId);
-        this.add(session);
+        this.live.set(session.runId, session);
       },
       firstTime: (kind, key) => {
         let names = this.said.get(kind);
@@ -109,7 +106,7 @@ export class RunRegistry {
     }
     if (this.live.size >= MAX_OPEN_RUNS) this.endOldest();
     const session = new Session(runId ?? newRunId(), input, this.host, this.hooks);
-    this.add(session);
+    this.live.set(session.runId, session);
     return session;
   }
 
@@ -121,7 +118,7 @@ export class RunRegistry {
     this.sweep();
     if (this.live.size >= MAX_OPEN_RUNS) this.endOldest();
     const session = new ForcedSession(newRunId(), input.variables ? { variables: input.variables } : {}, forcedHost(this.host, input.resolver), { ...this.hooks, recorder: NO_ROWS }, input.release, input.resolver, input.forced);
-    this.add(session);
+    this.live.set(session.runId, session);
     this.forcedReleases.remember(session.runId, input.release);
     return session;
   }
@@ -202,7 +199,7 @@ export class RunRegistry {
   sweep(): void {
     const nowMs = this.host.now();
     const idle: Session[] = [];
-    for (const session of this.ordered()) {
+    for (const session of this.live.values()) {
       if (session.busy) continue;
       if (!session.idle(nowMs)) break;
       idle.push(session);
@@ -221,27 +218,13 @@ export class RunRegistry {
   /** By the idle rule: the run idle longest that no `withRun` scope holds, and only when every run is held, the oldest. */
   private endOldest(): void {
     let oldestHeld: Session | undefined;
-    for (const session of this.ordered()) {
-      if (!session.busy) return session.endIdle();
-      oldestHeld ??= session;
+    for (const session of this.live.values()) {
+      if (!session.busy) {
+        session.endIdle();
+        return;
+      }
+      if (!oldestHeld || session.lastActive < oldestHeld.lastActive) oldestHeld = session;
     }
     oldestHeld?.endIdle();
-  }
-
-  private add(session: Session): void {
-    if (session.lastActive < this.newestActive) this.unordered = true;
-    else this.newestActive = session.lastActive;
-    this.live.set(session.runId, session);
-  }
-
-  private ordered(): Iterable<Session> {
-    if (this.unordered) {
-      const sessions = [...this.live.values()].sort((a, b) => a.lastActive - b.lastActive);
-      this.live.clear();
-      for (const session of sessions) this.live.set(session.runId, session);
-      this.unordered = false;
-      this.newestActive = sessions[sessions.length - 1]?.lastActive ?? -Infinity;
-    }
-    return this.live.values();
   }
 }

@@ -34,7 +34,7 @@ import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
-import { hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, trustedRootFromPinnedKey, verifyHeldManifest, verifyHeldRoot, verifyManifest } from "./core/index.js";
+import { EXPIRY_WARNING_DAYS, hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, trustedRootFromPinnedKey, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
@@ -66,9 +66,7 @@ export const SDK_NAME = "agent-sdk-ts";
 /** This package's version and the protocol it speaks (`protocol/version.ts`); the heartbeat names both, store.json records the first (S8). */
 export { PROTOCOL_VERSION, SDK_VERSION };
 /** A vendored bundle this close to its notAfter logs `vendored_bundle_expiring_soon` at start (the platform warns at the same distance). */
-export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30;
-/** AIR-2673: `root_expiring_soon` at start; the platform's AGENT_ROOT_WARNING_WINDOW_DAYS (alarm `root_expiring`). */
-const ROOT_EXPIRY_WARNING_DAYS = 30;
+export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = EXPIRY_WARNING_DAYS;
 /** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (4.3.0). */
 const ROOT_REFUSALS: readonly RootRefusalCode[] = ["root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"];
 
@@ -325,8 +323,8 @@ export interface AgentStatus {
    */
   rootRefusal: { reason: RootRefusalCode; at: string } | null;
   /**
-   * AIR-2673: whole days until the root document this host trusts expires, negative once it has (the release in hand
-   * keeps serving, `leaseExpired`); null while it trusts only its pinned key. Nothing renews past it but a newer root.
+   * Whole days until the root document this host trusts expires, negative once past (the release in hand keeps
+   * serving; healthz says `root_expired`); null while it trusts only its pinned key. Only a newer root renews it.
    */
   rootDaysLeft: number | null;
   storageProtection: StorageProtection;
@@ -448,6 +446,7 @@ export function healthzOf(status: AgentStatus, input: { spoolBudgetBytes?: numbe
   // Generation 0 serves the agent's own prompt.
   if (status.generation <= 0) degraded("no_verified_release");
   if (status.leaseExpired) degraded("lease_expired");
+  if ((status.rootDaysLeft ?? 0) < 0) degraded("root_expired");
   if (status.consecutiveSyncFailures >= 3) degraded("sync_failing");
   const backoffUntil = status.upload?.backoffUntil ?? null;
   if (backoffUntil && instant(backoffUntil) > input.nowMs) degraded("upload_backing_off");
@@ -847,9 +846,10 @@ export class AirPrompterAgent implements AgentRuntime {
       else if (daysLeft < VENDORED_BUNDLE_EXPIRY_WARNING_DAYS) this.log({ event: `${source}_expiring_soon`, notAfter: contents.notAfter, daysLeft });
     }
     try {
-      // D39: kept as store.json's root is, expired included (AIR-2673).
-      const rootVerdict = verifyHeldRoot({ candidate: contents.keySet, trusted: this.trustedRoot, now });
-      if (rootVerdict.ok) {
+      // D39: with nothing held, an expired root is kept for the release it carries, and only once that release verifies.
+      const rootVerdict = (updating ? verifyRootMetadata : verifyHeldRoot)({ candidate: contents.keySet, trusted: this.trustedRoot, now });
+      const held = rootVerdict.ok && "expired" in rootVerdict;
+      if (rootVerdict.ok && !held) {
         // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
         if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
@@ -859,8 +859,8 @@ export class AirPrompterAgent implements AgentRuntime {
       // The same chain as OTA — signatures, scope, anti-rollback, every payload's hash — BEFORE a byte is staged, in
       // both branches. Staging first and letting `load` refuse left store.json advanced to a forged generation, and a
       // fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
-      // D39: with nothing held the bundle is the release in hand; an update is new, refused `root_expired`.
-      const verdict = (updating ? verifyManifest : verifyHeldManifest)({ manifest: contents.manifest, root: this.trustedRoot, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: updating ? store.state.generation : 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+      // An update is a new release: refused `root_expired`.
+      const verdict = verifyManifest({ manifest: contents.manifest, root: held ? contents.keySet : this.trustedRoot, rootExpiry: updating ? "enforce" : "held", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: updating ? store.state.generation : 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
       if (!verdict.ok) {
         // AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
         if (verdict.directivesStand || (updating && this.envelopeRefusal(contents.manifest, now, store.state.generation) === null)) this.takeDisables(contents.manifest.payload, contents.manifest);
@@ -877,6 +877,10 @@ export class AirPrompterAgent implements AgentRuntime {
         this.log({ event: `${source}_refused`, reason: "model_unavailable", bundleGeneration: generation, models: missing });
         this.lastRefusal = "model_unavailable";
         return { outcome: "refused", generation, reason: "model_unavailable", detail: missing.join(", ") };
+      }
+      if (held) {
+        this.trustedRoot = contents.keySet;
+        store.acceptRoot(contents.keySet);
       }
       if (updating) {
         this.takeApplyPolicy(contents.manifest.payload);
@@ -1022,9 +1026,9 @@ export class AirPrompterAgent implements AgentRuntime {
       if (this.stagedManifest) this.log({ event: "awaiting_first_unlock", generation: this.stagedManifest.payload.generation });
       else this.log({ event: "started_without_release", reason: `no verified release in the store, no usable vendored bundle, and ${this.describeFetchFailure()}` });
     }
-    // AIR-2673: once per start, after the first sync.
-    const rootDays = rootDaysLeft(this.trustedRoot, this.nowIso());
-    if (rootDays !== null && rootDays < ROOT_EXPIRY_WARNING_DAYS) this.log({ event: "root_expiring_soon", rootVersion: this.trustedRoot.signed.version, expires: this.trustedRoot.signed.expires, daysLeft: rootDays });
+    // Once per start, after the first sync.
+    const daysLeft = rootDaysLeft(this.trustedRoot, this.nowIso());
+    if (daysLeft !== null && daysLeft < EXPIRY_WARNING_DAYS) this.log({ event: daysLeft < 0 ? "root_past_expires" : "root_expiring_soon", rootVersion: this.trustedRoot.signed.version, expires: this.trustedRoot.signed.expires, daysLeft });
     if (this.client && (this.options.sync?.mode ?? "resident") === "resident") {
       this.schedule();
       // The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -1205,8 +1209,7 @@ export class AirPrompterAgent implements AgentRuntime {
       return { outcome: "refused", generation, reason: "expired" };
     }
     try {
-      // D39: kept as store.json's root is, expired included (AIR-2673).
-      const rootVerdict = verifyHeldRoot({ candidate: contents.keySet, trusted: this.trustedRoot, now });
+      const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
       if (rootVerdict.ok) {
         // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
         if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
@@ -1821,7 +1824,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private takeVerifiedDisables(manifest: Manifest, now: string, keySet?: RootMetadata): void {
     const generation = typeof manifest?.payload?.generation === "number" ? manifest.payload.generation : null;
     try {
-      const root = keySet && verifyHeldRoot({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
+      const root = keySet && verifyRootMetadata({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
       const refusal = this.envelopeRefusal(manifest, now, this.store?.state.generation ?? 0, root);
       if (refusal === null) this.takeDisables(manifest.payload, manifest);
       else this.log({ event: "refused_disables_unverified", generation, reason: refusal });
@@ -1832,7 +1835,7 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /** Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable. */
   private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number, trusted: RootMetadata = this.trustedRoot): string | null {
-    const verdict = verifyHeldManifest({ manifest, root: trusted, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+    const verdict = verifyManifest({ manifest, root: trusted, rootExpiry: "ignore", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
     return verdict.ok || verdict.directivesStand ? null : verdict.reason;
   }
 
@@ -2199,9 +2202,9 @@ export class AirPrompterAgent implements AgentRuntime {
   private leaseExpiresAt(): string | null {
     const manifest = this.active?.manifest.payload;
     if (!manifest) return null;
-    const leaseMs = this.lastContactMs !== null ? this.lastContactMs + manifest.leaseSeconds * 1000 : this.bundleNotAfter && this.source === "vendored_bundle" ? instant(this.bundleNotAfter) : instant(manifest.issuedAt) + manifest.leaseSeconds * 1000;
-    // AIR-2673: never past the root's expiry, so every load path under an expired root reads `lease_expired`.
-    return new Date(Math.min(leaseMs, instant(this.trustedRoot.signed.expires))).toISOString();
+    if (this.lastContactMs !== null) return new Date(this.lastContactMs + manifest.leaseSeconds * 1000).toISOString();
+    if (this.bundleNotAfter && this.source === "vendored_bundle") return new Date(instant(this.bundleNotAfter)).toISOString();
+    return new Date(instant(manifest.issuedAt) + manifest.leaseSeconds * 1000).toISOString();
   }
 
   /** The lease: the facade's rule (it knows the origin); the runtime knows nothing of contact. A lapsed lease is staleness: the spool carries one row and rendering goes on. */

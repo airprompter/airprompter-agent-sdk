@@ -33,7 +33,7 @@ import { join } from "node:path";
 
 import { sha256Prefixed } from "../../core/index.js";
 import { SDK_VERSION } from "../../core/index.js";
-import { optionalPayloads, referencedPayloads, verifyHeldManifest, type Verdict } from "../../core/index.js";
+import { optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
 import type { ApplyPolicy, Manifest, RefusalCode, RootMetadata, Target } from "../../core/index.js";
 import type { KeyProvider, StorageProtection } from "./keyProvider.js";
 import { decryptPayload, encryptPayload, isPayloadDecryptError, payloadAad } from "./payloadCrypto.js";
@@ -436,8 +436,7 @@ export class SlotStore {
         throw error;
       }
     }
-    // An expired root still verifies the bytes it verified, every other check in full (D39: `verifyHeldManifest`).
-    const verdict: Verdict<{ signingKeyId: string; generation: number }> = verifyHeldManifest({
+    const verdict: Verdict<{ signingKeyId: string; generation: number }> = verifyManifest({
       manifest,
       root,
       now: input.now,
@@ -446,6 +445,8 @@ export class SlotStore {
       storedGeneration: 0,
       payloads,
       absentRequires: true,
+      // D39: an expired root still loads the release it verified, every other check in full.
+      rootExpiry: "held",
       countersignRoot: input.countersignRoot ?? null,
       ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}),
     });

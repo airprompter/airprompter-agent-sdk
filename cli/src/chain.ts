@@ -13,7 +13,7 @@
  */
 
 import { openBundle, bundlePayloadBytes, type DistributionKey } from "../../sdk-typescript/packages/sdk/src/core/bundle/apbundle.js";
-import { carriedPayloads, instant, referencedPayloads, verifyManifest, verifyRootMetadata } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { carriedPayloads, instant, referencedPayloads, rootDaysLeft, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import type { Bundle, BundleContents, Manifest, RootMetadata, Target } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { refused } from "./io.js";
 import type { RootSource } from "./keys.js";
@@ -44,7 +44,8 @@ export interface ChainReport {
   ok: boolean;
   step: "root" | "manifest" | "payloads" | "complete";
   reason: string | null;
-  root: { trusted: "pinned_key" | "document"; accepted: boolean; version: number | null; expires: string | null; keys: string[]; reason: string | null };
+  /** `held`: accepted past its own expiry, for a release issued before it (D39, `rootExpiry: "held"`). */
+  root: { trusted: "pinned_key" | "document"; accepted: boolean; held: boolean; version: number | null; expires: string | null; keys: string[]; reason: string | null };
   manifest: ManifestSummary | null;
   signingKeyId: string | null;
   storedGeneration: number;
@@ -70,11 +71,12 @@ export function summarizeManifest(manifest: Manifest, options: { carrying?: bool
 }
 
 /** Root first: a candidate key-set document is accepted only against what `--root` already trusts. */
-export function resolveRoot(source: RootSource, candidate: RootMetadata | null, now: string): { trusted: RootMetadata; report: ChainReport["root"] } {
+export function resolveRoot(source: RootSource, candidate: RootMetadata | null, now: string, rootExpiry: "enforce" | "held" = "enforce"): { trusted: RootMetadata; report: ChainReport["root"] } {
   const base = source.kind === "pinned" ? source.trusted : source.document;
   const describe = (document: RootMetadata, accepted: boolean, reason: string | null): ChainReport["root"] => ({
     trusted: source.kind === "pinned" ? "pinned_key" : "document",
     accepted,
+    held: accepted && rootExpiry === "held" && (rootDaysLeft(document, now) ?? 0) < 0,
     version: document.signed.version,
     expires: document.signed.expires,
     keys: Object.keys(document.signed.keys),
@@ -84,7 +86,7 @@ export function resolveRoot(source: RootSource, candidate: RootMetadata | null, 
     if (source.kind === "pinned") throw refused("a pinned key alone names no signing keys; pass a root document (--root root.json) or --root-url", { reason: "root_document_required" });
     return { trusted: base, report: describe(base, true, null) };
   }
-  const verdict = verifyRootMetadata({ candidate, trusted: base, now });
+  const verdict = (rootExpiry === "held" ? verifyHeldRoot : verifyRootMetadata)({ candidate, trusted: base, now });
   if (verdict.ok) return { trusted: candidate, report: describe(candidate, true, null) };
   return { trusted: base, report: describe(candidate, false, verdict.reason) };
 }
@@ -106,16 +108,18 @@ export interface VerifyInput {
    * them. A slot stored before this SDK gained its capability is absent, not corrupt; the next sync fetches it.
    */
   absentRequires?: boolean;
+  /** M1 as the runtime reads it here: "held" for a release a host keeps (a store's slot, a bundle on an empty host). */
+  rootExpiry?: "enforce" | "held";
 }
 
 export function verifyChain(input: VerifyInput): ChainReport & { trustedRoot: RootMetadata } {
-  const { trusted, report: rootReport } = resolveRoot(input.root, input.keySet, input.now);
+  const { trusted, report: rootReport } = resolveRoot(input.root, input.keySet, input.now, input.rootExpiry);
   const base: ChainReport & { trustedRoot: RootMetadata } = { ok: false, step: "root", reason: null, root: rootReport, manifest: summarizeManifest(input.manifest, { carrying: input.carrying === true }), signingKeyId: null, storedGeneration: input.storedGeneration, trustedRoot: trusted };
   if (!rootReport.accepted) return { ...base, reason: rootReport.reason };
-  const envelope = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, payloads: null, carrying: input.carrying === true, absentRequires: input.carrying === true || input.absentRequires === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
+  const envelope = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, rootExpiry: input.rootExpiry ?? "enforce", payloads: null, carrying: input.carrying === true, absentRequires: input.carrying === true || input.absentRequires === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
   if (!envelope.ok) return { ...base, step: "manifest", reason: envelope.reason };
   if (!input.payloads) return { ...base, ok: true, step: "manifest", signingKeyId: envelope.signingKeyId };
-  const full = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, payloads: input.payloads, carrying: input.carrying === true, absentRequires: input.carrying === true || input.absentRequires === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
+  const full = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, rootExpiry: input.rootExpiry ?? "enforce", payloads: input.payloads, carrying: input.carrying === true, absentRequires: input.carrying === true || input.absentRequires === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
   if (!full.ok) return { ...base, step: "payloads", reason: full.reason, signingKeyId: envelope.signingKeyId };
   return { ...base, ok: true, step: "complete", signingKeyId: full.signingKeyId };
 }
@@ -130,7 +134,7 @@ export interface OpenedBundle {
 }
 
 /** The platform warns this many days before an update file's `notAfter`; `verify` / `apply` say the same thing. */
-export const EXPIRY_WARNING_DAYS = 30;
+export { EXPIRY_WARNING_DAYS } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 
 export function openBundleFile(bundle: Bundle, scope: { agentId: string; target: string }, key: DistributionKey | undefined, now: string): OpenedBundle {
   const contents = openBundle(bundle, scope, key);

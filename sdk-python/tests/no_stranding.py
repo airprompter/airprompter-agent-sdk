@@ -34,7 +34,7 @@ SCOPE = {"organizationId": "org_ns", "agentId": "agt_no_stranding", "target": "p
 KW = {"organization_id": "org_ns", "agent_id": "agt_no_stranding", "target": "prod"}
 ROOT_URL = "https://edge.test/roots/prod/root.json"
 #: Events that only move the clock, the service's state or the fleet's copy: no sync pass follows them.
-_CLOCK_ONLY = ("lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned")
+_CLOCK_ONLY = ("lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued")
 
 
 def serve_after(args: dict[str, Any]) -> dict[str, Any]:
@@ -137,6 +137,12 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
             copy = state["fleet_copy"]
             payload = copy["manifest"]["payload"]
             state["fleet_copy"] = {**copy, "manifest": {**copy["manifest"], "signatures": [{"keyId": key_thumbprint(stranger), "alg": "ES256", "sig": sign_bytes(canonical_bytes(payload), stranger)}]}}
+        elif kind == "fleet_copy_reissued":
+            # The fleet's copy issued now, after its root expired, by a key that root lists: a new release, not the one in hand.
+            copy = state["fleet_copy"]
+            payload = {**copy["manifest"]["payload"], "issuedAt": iso_ms(clock["ms"])}
+            signer = state["signer"]
+            state["fleet_copy"] = {**copy, "manifest": {**copy["manifest"], "payload": payload, "signatures": [{"keyId": key_thumbprint(signer), "alg": "ES256", "sig": sign_bytes(canonical_bytes(payload), signer)}]}}
         elif kind == "root_untrusted":
             # A root document the host cannot follow (not signed by a key it trusts), and releases signed under it.
             nxt = new_key()

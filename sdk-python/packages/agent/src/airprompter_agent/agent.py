@@ -50,7 +50,7 @@ from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
-from airprompter_agent.core import AGENT_ID, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, root_days_left, trusted_root_from_pinned_key, verify_held_manifest, verify_held_root, verify_manifest
+from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, root_days_left, trusted_root_from_pinned_key, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
 from airprompter_agent.core import FORCED_RUN_MARK, RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
@@ -83,9 +83,7 @@ SDK_NAME = "agent-sdk-python"
 #: second copy here drifted a whole protocol bump behind it.
 from airprompter_agent.core import PROTOCOL_VERSION  # noqa: E402
 # A vendored bundle this close to its notAfter logs vendored_bundle_expiring_soon at start (the platform warns at the same distance).
-VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30
-#: AIR-2673: ``root_expiring_soon`` at start; the platform's AGENT_ROOT_WARNING_WINDOW_DAYS (alarm ``root_expiring``).
-_ROOT_EXPIRY_WARNING_DAYS = 30
+VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = EXPIRY_WARNING_DAYS
 _USER_AGENT = f"{SDK_NAME}/{SDK_VERSION}"
 _REFUSAL_WORD = re.compile(r"^[a-z_]+$")
 #: R1–R5's refusals, the only codes a heartbeat's ``rootRefusal`` carries (4.3.0).
@@ -279,9 +277,6 @@ class AgentStatus:
     #: reason the latest, ``at`` when that reason was first refused. The release in hand keeps serving: it never makes
     #: ``apply_state`` "refused", and ``last_refusal`` is only ever a release's.
     root_refusal: Optional[dict[str, str]] = None
-    #: AIR-2673: whole days until the root this host trusts expires, negative once it has (the release in hand keeps
-    #: serving, ``lease_expired``); None while it trusts only its pinned key. Nothing renews past it but a newer root.
-    root_days_left: Optional[int] = None
     #: S4: the apply policy in force and where it comes from — {"effective", "source": local|pinned|operator|manifest, "manifestSaid"}.
     apply_policy: dict[str, Any] = field(default_factory=lambda: {"effective": "auto", "source": "manifest", "manifestSaid": None})
     #: S5: this process's own uploader; None when a live telemetry daemon, a memory sink or ``upload=False`` owns the spool.
@@ -301,6 +296,9 @@ class AgentStatus:
     #: T40: the customer's datastore this runtime hydrates from — ``{"region", "last_hydrate_at", "last_outcome",
     #: "newest_generation", "rows_from", "rollback"}``; None when none was given.
     datastore: Optional[dict[str, Any]] = None
+    #: Whole days until the root document this host trusts expires, negative once past (the release in hand keeps
+    #: serving; healthz says ``root_expired``); None while it trusts only its pinned key. Only a newer root renews it.
+    root_days_left: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -313,8 +311,8 @@ def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms
     """S14: what a probe asks, over any status document. Nothing AirPrompter does stops an agent from serving, so ``ok``
     stays True and ``status`` says whether anything needs a look. The rules, each a vector (``tests/test_healthz.py``):
 
-    - ``degraded``: nothing verified to serve (generation 0); the lease lapsed (serving the last verified release); three
-      or more consecutive sync failures; the uploader backing off; a forced downgrade in force; the telemetry daemon's
+    - ``degraded``: nothing verified to serve (generation 0); the lease lapsed (serving the last verified release); the
+      root it trusts past its ``expires`` (``root_expired``); three or more consecutive sync failures; the uploader backing off; a forced downgrade in force; the telemetry daemon's
       file went stale and nothing here uploads instead (``upload_daemon_stale``); the spool at 80 % of its budget or more.
     - ``ok`` otherwise. ``reasons`` names every rule that fired, in that order. Keys are the wire document's (camelCase),
       the same as the TypeScript SDK's."""
@@ -324,6 +322,8 @@ def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms
         reasons.append("no_verified_release")
     if status.lease_expired:
         reasons.append("lease_expired")
+    if (status.root_days_left or 0) < 0:
+        reasons.append("root_expired")
     if status.consecutive_sync_failures >= 3:
         reasons.append("sync_failing")
     backoff_until = (status.upload or {}).get("backoffUntil")
@@ -907,9 +907,10 @@ class AirPrompterAgent:
             elif days_left < VENDORED_BUNDLE_EXPIRY_WARNING_DAYS:
                 self._log({"event": f"{source}_expiring_soon", "notAfter": contents["notAfter"], "daysLeft": days_left})
         try:
-            # D39: kept as store.json's root is, expired included (AIR-2673).
-            verdict = verify_held_root(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
-            if verdict.ok:
+            # D39: with nothing held, an expired root is kept for the release it carries, and only once that release verifies.
+            verdict = (verify_root_metadata if updating else verify_held_root)(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
+            held = verdict.expired
+            if verdict.ok and not held:
                 # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
                 if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
                     self._root_refusal = None
@@ -920,8 +921,8 @@ class AirPrompterAgent:
             # both branches. Staging first and letting load refuse left store.json advanced to a forged generation, and a
             # fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
             scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
-            # D39: with nothing held the bundle is the release in hand; an update is new, refused ``root_expired``.
-            full = (verify_manifest if updating else verify_held_manifest)(manifest=contents["manifest"], root=self._trusted_root, now=now, scope=scope, stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+            # An update is a new release: refused ``root_expired``.
+            full = verify_manifest(manifest=contents["manifest"], root=contents["keySet"] if held else self._trusted_root, root_expiry="enforce" if updating else "held", now=now, scope=scope, stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
             if not full.ok:
                 # AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
                 if full.directives_stand or (updating and self._envelope_refusal(contents["manifest"], now, int(store.state.get("generation", 0))) is None):
@@ -939,6 +940,9 @@ class AirPrompterAgent:
                 self._log({"event": f"{source}_refused", "reason": "model_unavailable", "bundleGeneration": generation, "models": missing})
                 self._last_refusal = "model_unavailable"
                 return {"outcome": "refused", "generation": generation, "reason": "model_unavailable", "detail": ", ".join(missing)}
+            if held:
+                self._trusted_root = contents["keySet"]
+                store.accept_root(contents["keySet"])
             if updating:
                 # AIR-2610 (owner ruling a1): its disables stand now; its lifts only once the release is staged.
                 self._take_verified(contents["manifest"]["payload"], reduce_only=True, pending=True, manifest=contents["manifest"])
@@ -1074,10 +1078,10 @@ class AirPrompterAgent:
                 self._log({"event": "awaiting_first_unlock", "generation": self._staged_manifest["payload"]["generation"]})
             else:
                 self._log({"event": "started_without_release", "reason": f"no verified release in the store, no usable vendored bundle, and {self._describe_fetch_failure()}"})
-        # AIR-2673: once per start, after the first sync.
+        # Once per start, after the first sync.
         root_days = root_days_left(self._trusted_root, self._now_iso())
-        if root_days is not None and root_days < _ROOT_EXPIRY_WARNING_DAYS:
-            self._log({"event": "root_expiring_soon", "rootVersion": self._trusted_root["signed"]["version"], "expires": self._trusted_root["signed"]["expires"], "daysLeft": root_days})
+        if root_days is not None and root_days < EXPIRY_WARNING_DAYS:
+            self._log({"event": "root_past_expires" if root_days < 0 else "root_expiring_soon", "rootVersion": self._trusted_root["signed"]["version"], "expires": self._trusted_root["signed"]["expires"], "daysLeft": root_days})
         if self._client is not None and self._sync_options.mode == "resident":
             self._schedule()
             # The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -1279,8 +1283,7 @@ class AirPrompterAgent:
             self._log({"event": "datastore_rollback_refused", "reason": "expired", "generation": generation, "notAfter": contents["notAfter"]})
             return {"outcome": "refused", "generation": generation, "reason": "expired"}
         try:
-            # D39: kept as store.json's root is, expired included (AIR-2673).
-            verdict = verify_held_root(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
+            verdict = verify_root_metadata(candidate=contents["keySet"], trusted=self._trusted_root, now=now)
             if verdict.ok:
                 # A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
                 if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
@@ -1925,7 +1928,7 @@ class AirPrompterAgent:
         payload = manifest.get("payload") if isinstance(manifest, Mapping) else None
         generation = payload.get("generation") if isinstance(payload, Mapping) and isinstance(payload.get("generation"), int) else None
         try:
-            root = key_set if key_set is not None and verify_held_root(candidate=key_set, trusted=self._trusted_root, now=now).ok else self._trusted_root
+            root = key_set if key_set is not None and verify_root_metadata(candidate=key_set, trusted=self._trusted_root, now=now).ok else self._trusted_root
             stored = int(self._store.state.get("generation", 0)) if self._store else 0
             refusal = self._envelope_refusal(manifest, now, stored, root)
             if refusal is None:
@@ -1939,7 +1942,7 @@ class AirPrompterAgent:
         """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable."""
         scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
         trusted = self._trusted_root if trusted is None else trusted
-        verdict = verify_held_manifest(manifest=manifest, root=trusted, now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+        verdict = verify_manifest(manifest=manifest, root=trusted, root_expiry="ignore", now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
         return None if verdict.ok or verdict.directives_stand else verdict.reason or "signature_invalid"
 
     def _ramp_statuses(self, manifest: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -2304,13 +2307,10 @@ class AirPrompterAgent:
             return None
         payload = self._active.manifest["payload"]
         if self._last_contact_ms is not None:
-            lease_ms = self._last_contact_ms + payload["leaseSeconds"] * 1000
-        elif self._bundle_not_after and self._source == "vendored_bundle":
-            lease_ms = instant(self._bundle_not_after)
-        else:
-            lease_ms = instant(payload["issuedAt"]) + payload["leaseSeconds"] * 1000
-        # AIR-2673: never past the root's expiry, so every load path under an expired root reads ``lease_expired``.
-        return iso_ms(min(lease_ms, instant(self._trusted_root["signed"]["expires"])))
+            return iso_ms(self._last_contact_ms + payload["leaseSeconds"] * 1000)
+        if self._bundle_not_after and self._source == "vendored_bundle":
+            return iso_ms(instant(self._bundle_not_after))
+        return iso_ms(instant(payload["issuedAt"]) + payload["leaseSeconds"] * 1000)
 
     def _guard_lease(self) -> None:
         """The lease: the facade's rule (it knows the origin); the runtime knows nothing of contact. A lapsed lease is staleness: the spool carries one row and rendering goes on."""

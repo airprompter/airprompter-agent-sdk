@@ -1,7 +1,7 @@
 """A bundle the customer loads, as a ``ReleaseReader`` (S10): ``airprompter_agent.runtime`` on its own — no store, no
 daemon, no network — renders and assigns over it. The same chain as OTA runs before a byte is served: the bundle's key
 set must descend from the pinned root (or be it), and the manifest's signatures, scope, expiry and every payload hash
-must verify. There is no anti-rollback here because there is no stored generation; that is the slot store's rule
+must verify. A key set past its own expiry still holds a release issued before it (D39). There is no anti-rollback here because there is no stored generation; that is the slot store's rule
 (``airprompter_agent.sync``).
 
 Example::
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 from ..bundle.apbundle import BundleError, DistributionKey, bundle_payload_bytes, open_bundle
-from ..protocol.trust import verify_manifest, verify_root_metadata
+from ..protocol.trust import verify_held_root, verify_manifest
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ class BundleRelease:
         except (KeyError, TypeError, ValueError) as error:
             raise BundleReleaseRefused("bundle_malformed") from error
         trusted = root
-        if verify_root_metadata(candidate=contents["keySet"], trusted=trusted, now=now).ok:
+        if verify_held_root(candidate=contents["keySet"], trusted=trusted, now=now).ok:
             trusted = contents["keySet"]
         payloads = bundle_payload_bytes(contents)
         verdict = verify_manifest(
@@ -76,6 +76,7 @@ class BundleRelease:
             scope=scope,
             stored_generation=0,
             payloads=payloads,
+            root_expiry="held",
             countersign_root=countersign_root,
             require_countersign=require_countersign,
         )

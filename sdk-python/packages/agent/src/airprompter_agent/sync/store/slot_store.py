@@ -32,7 +32,7 @@ from typing import Any, Callable, Mapping, Optional
 from airprompter_agent.core import SDK_VERSION
 from airprompter_agent.core._util import b64url_decode, b64url_encode, fsync_dir, iso_ms, now_ms, random_id
 from airprompter_agent.core import sha256_prefixed
-from airprompter_agent.core import Verdict, optional_payloads, referenced_payloads, verify_held_manifest
+from airprompter_agent.core import Verdict, optional_payloads, referenced_payloads, verify_manifest
 from .key_provider import KeyProvider
 from .payload_crypto import PayloadDecryptError, decrypt_payload, encrypt_payload, payload_aad
 
@@ -335,8 +335,8 @@ class SlotStore:
                 raise StoreError("slot_corrupt", f"payload {content_hash} does not decrypt for this slot", "payload_hash_mismatch") from error
         scope = {"organizationId": manifest["payload"]["organizationId"], "agentId": self._file["agentId"], "target": self._file["target"]}
         # A stored slot is checked against itself, not the store's counter: the counter is the anti-rollback for NEW manifests.
-        # An expired root still verifies the bytes it verified, every other check in full (D39: ``verify_held_manifest``).
-        verdict: Verdict = verify_held_manifest(manifest=manifest, root=trusted, now=now, scope=scope, stored_generation=0, payloads=payloads, countersign_root=countersign_root, require_countersign=require_countersign, absent_requires=True)
+        # D39: an expired root still loads the release it verified, every other check in full.
+        verdict: Verdict = verify_manifest(manifest=manifest, root=trusted, now=now, scope=scope, stored_generation=0, payloads=payloads, countersign_root=countersign_root, require_countersign=require_countersign, absent_requires=True, root_expiry="held")
         if not verdict.ok:
             raise StoreError("slot_corrupt", f"slot {slot} failed verification: {verdict.reason}", verdict.reason)
         return LoadedSlot(slot, manifest, generation, verdict.signing_key_id or "", payloads)

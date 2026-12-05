@@ -69,12 +69,27 @@ refusal below apply to *new* manifests. The active release keeps serving;
 the runtime reports the refusal on heartbeat and on evidence. An air-gapped
 host past root expiry runs indefinitely on what it verified before.
 The release in hand is also the one a host with nothing held loads from
-the customer's datastore or a vendored bundle: the root that bundle
-carries is kept when its only failure is R5, and M1 alone is lifted for
-that release, every other check in full (a signing key the root does not
-list is still `unknown_signing_key`). An expired root is never kept over
-an unexpired one. From the trusted root's `expires` on, the lease has
-lapsed whatever renewed it: healthz says `lease_expired`.
+the customer's datastore or a vendored bundle. Every runtime, third-party
+ones included, follows these rules (AIR-2673):
+
+* The root a host keeps (its store's, or the key set a bundle carries) is
+  kept when R5 is its only failure, over the pinned key alone or another
+  expired root, never over an unexpired one. An expired root is written to
+  the store only once a release verified under it; an update or a rollback
+  checks R5 in full and moves no root when it fails.
+* Under that root, M1 is lifted for a release issued before the root's
+  `expires` (`issuedAt` < `expires`), every other check in full: a key the
+  root does not list is still `unknown_signing_key`. A release issued at or
+  after it is `root_expired`, so a compromised signing key still ages out
+  with the root that lists it. Open (owner decision): `issuedAt` is signed
+  by that same key, so a key stolen before the expiry can backdate a
+  release; any bound on that (a grace window from the expiry, a minimum
+  root version shipped in the SDK) applies at this one check.
+* The lease is unchanged. healthz adds `root_expired` while the trusted
+  root is past its `expires`.
+* A runtime warns 30 days before a root or an update file expires
+  (`EXPIRY_WARNING_DAYS` in both SDKs): the SDKs log `root_expiring_soon`
+  once per start inside that window and `root_past_expires` once past it.
 
 ## Manifest
 
@@ -152,7 +167,8 @@ A pull path runs a carrier's check instead: signatures, scope and M9 and M10 ove
    `unknown_signing_key` — `vectors/manifest-verify.json` has this case.
 
 Evidence carries `signingKeyId`, so rotation progress is visible per fleet.
-A compromised signing key ages out with the root document that lists it;
+A compromised signing key ages out with the root document that lists it
+(but see the open backdating case under "Expiry degrades");
 it can never sign its own successor into trust.
 
 ## Vectors

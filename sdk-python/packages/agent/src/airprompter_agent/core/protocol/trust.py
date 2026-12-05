@@ -98,14 +98,18 @@ def verify_bytes(data: bytes, signature: str, public_jwk: Mapping[str, Any]) -> 
         return False
 
 
-#: The pinned key's synthetic root, and a held root's lifted expiry (D39).
-_NEVER_EXPIRES = "9999-12-31T23:59:59Z"
+#: A host warns this many days before a root or an update file expires (trust-chain.md, "Expiry degrades").
+EXPIRY_WARNING_DAYS = 30
+
+
+def is_pinned_key_only(root: Mapping[str, Any]) -> bool:
+    """The synthetic root ``trusted_root_from_pinned_key`` builds (version 0): no root document trusted yet."""
+    return root["signed"]["version"] == 0
 
 
 def root_days_left(root: Mapping[str, Any], now: str) -> Optional[int]:
-    """AIR-2673: whole days to a root's ``expires``, negative once past; None for the pinned key's (version 0)."""
-    signed = root["signed"]
-    return None if signed["version"] == 0 else (instant(signed["expires"]) - instant(now)) // 86_400_000
+    """Whole days to a root's ``expires``, negative once past; None for the pinned key alone."""
+    return None if is_pinned_key_only(root) else int((instant(root["signed"]["expires"]) - instant(now)) // 86_400_000)
 
 
 @overload
@@ -124,7 +128,7 @@ def trusted_root_from_pinned_key(*, purpose: str, environment: str, pinned_root:
             "purpose": purpose,
             "environment": environment,
             "version": 0,
-            "expires": _NEVER_EXPIRES,
+            "expires": "9999-12-31T23:59:59Z",
             "keys": {key_id: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": public_jwk_of(pinned_root)}},
             "roles": {"root": {"keyIds": [key_id], "threshold": 1}, "targets": {"keyIds": [], "threshold": 1}},
         },
@@ -156,6 +160,8 @@ class Verdict:
     generation: Optional[int] = None
     #: Refused, but its signature, scope and generation verified, so its disables reach this host (``capabilities.md``).
     directives_stand: bool = False
+    #: ``verify_held_root``: kept past its own ``expires`` (D39).
+    expired: bool = False
 
 
 def verify_root_metadata(*, candidate: Mapping[str, Any], trusted: Mapping[str, Any], now: str) -> Verdict:
@@ -180,13 +186,12 @@ def verify_root_metadata(*, candidate: Mapping[str, Any], trusted: Mapping[str, 
 
 
 def verify_held_root(*, candidate: Mapping[str, Any], trusted: Mapping[str, Any], now: str) -> Verdict:
-    """D39 (AIR-2002, AIR-2673): R1–R5 for the root a host keeps, from store.json, a datastore or a bundle: one whose only
-    failure is ``expires`` (R5, checked last) is kept, over the pinned key or an expired root, never over a live one."""
+    """D39: R1–R5 for the root a host keeps (store.json, a datastore, a bundle). One whose only failure is ``expires`` (R5,
+    checked last) is kept, ``expired=True``, over the pinned key alone or an expired root, never over a live one."""
     verdict = verify_root_metadata(candidate=candidate, trusted=trusted, now=now)
     if verdict.ok or verdict.reason != "root_expired":
         return verdict
-    trusted_signed = trusted["signed"]
-    return Verdict(True) if trusted_signed["version"] == 0 or not instant(trusted_signed["expires"]) > instant(now) else verdict
+    return Verdict(True, expired=True) if is_pinned_key_only(trusted) or not instant(trusted["signed"]["expires"]) > instant(now) else verdict
 
 
 def slot_hashes(entry: Mapping[str, Any]) -> dict[str, int]:
@@ -317,6 +322,16 @@ def _key_usable_at(key: Mapping[str, Any], now: str) -> bool:
     return True
 
 
+def _root_expiry_lifted(root_expiry: str, payload: Mapping[str, Any], root_signed: Mapping[str, Any]) -> bool:
+    """D39: whether M1 is lifted. The one seam for any further bound on a held release (AIR-2673, owner decision)."""
+    if root_expiry == "ignore":
+        return True
+    try:
+        return root_expiry == "held" and instant(payload["issuedAt"]) < instant(root_signed["expires"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def verify_manifest(
     *,
     manifest: Mapping[str, Any],
@@ -329,16 +344,19 @@ def verify_manifest(
     require_countersign: Optional[bool] = None,
     carrying: bool = False,
     absent_requires: bool = False,
+    root_expiry: Literal["enforce", "held", "ignore"] = "enforce",
 ) -> Verdict:
     """M1–M15. ``payloads=None`` skips M9/M10 (verify the envelope before fetching). ``carrying`` is a pull path's check: no
     capability refusal and no servable filter, so a puller carries a release it cannot read itself. M9 and M10 run over
     ``carried_payloads``. The runtime that opens the bundle verifies it again, in full. ``absent_requires`` lets M9 pass
-    over ``optional_payloads``: only a store load and a carrying path say so. Numbers are read as JavaScript reads them
+    over ``optional_payloads``: only a store load and a carrying path say so. ``root_expiry`` is M1 under a root past
+    ``expires`` (D39): "held" keeps a release issued before the root expired (the one a host keeps), "ignore" is for
+    disables only, which never lift. Numbers are read as JavaScript reads them
     (``js_numbers``), so a manifest a caller parsed with ``json.loads`` gets the TypeScript verdict: 5.0 is 5."""
     manifest = js_numbers(manifest)
     payload = manifest["payload"]
     root_signed = root["signed"]
-    if not instant(root_signed["expires"]) > instant(now):
+    if not instant(root_signed["expires"]) > instant(now) and not _root_expiry_lifted(root_expiry, payload, root_signed):
         return Verdict(False, "root_expired")
     protocol = payload.get("protocol")
     version = _PROTOCOL_SHAPE.fullmatch(protocol) if isinstance(protocol, str) else None
@@ -426,14 +444,6 @@ def verify_manifest(
 
 
 INFERENCE_DIGEST_KEYS = ("maxOutputTokens", "reasoningEffort", "stopSequences", "temperatureMilli", "topPBps")
-
-
-def verify_held_manifest(*, root: Mapping[str, Any], **rest: Any) -> Verdict:
-    """D39: M1–M15 for the release in hand under a held root; only M1 (root expiry) is lifted."""
-    verdict = verify_manifest(root=root, **rest)
-    if verdict.ok or verdict.reason != "root_expired":
-        return verdict
-    return verify_manifest(root={**root, "signed": {**root["signed"], "expires": _NEVER_EXPIRES}}, **rest)
 
 
 def inference_digest_input(inference: Mapping[str, Any]) -> dict[str, Any]:

@@ -12,8 +12,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { AirPrompterAgent } from "../../sdk-typescript/packages/sdk/src/agent.js";
-import { publicJwkOf } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
-import type { Bundle } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
+import { createPlaintextBundle } from "../../sdk-typescript/packages/sdk/src/core/bundle/apbundle.js";
+import { canonicalBytes } from "../../sdk-typescript/packages/sdk/src/core/protocol/canonicalJson.js";
+import { keyThumbprint, publicJwkOf, signBytes } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import type { Bundle, Manifest } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane, newKey, rootDocument } from "../../sdk-typescript/test/helpers/controlPlane.js";
 import { run } from "../src/cli.js";
 import { EXIT, type Context } from "../src/io.js";
@@ -520,4 +522,49 @@ test("S6: telemetry verify --budget --sink-absent is the customer's proof — th
   assert.equal(await run(["telemetry", "verify", "--budget", "12", "--sink-absent"], h.ctx), EXIT.usage);
   assert.equal(await run(["telemetry", "prove"], h.ctx), EXIT.usage);
   rmSync(work, { recursive: true, force: true });
+});
+
+test("verify and apply hold an expired root for a release issued before it (D39), as the runtime does; a release issued after it is refused", async () => {
+  const { work, plane, rootPath, stateDir } = setup();
+  const day = 86_400_000;
+  const t0 = Date.now();
+  const expires = new Date(t0 + 60 * day).toISOString();
+  const root = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", expires });
+  const sealed = plane.promote([plane.slot({ tag: "a.b", text: "first" })]);
+  const payloads = [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") }));
+  const write = (name: string, manifest: Manifest) => {
+    const path = join(work, name);
+    writeFileSync(path, JSON.stringify(createPlaintextBundle({ createdAt: new Date(t0).toISOString(), notAfter: new Date(t0 + 730 * day).toISOString(), manifest, keySet: root, payloads })));
+    return path;
+  };
+  const held = write("held.apbundle", sealed);
+  const payload = { ...sealed.payload, issuedAt: new Date(t0 + 60 * day + 60_000).toISOString() };
+  const later = write("later.apbundle", { ...sealed, payload, signatures: [{ keyId: keyThumbprint(plane.signingKey), alg: "ES256", sig: signBytes(canonicalBytes(payload), plane.signingKey) }] });
+  const h = harness(null, work);
+  h.ctx.now = () => t0 + 60 * day + 3_600_000;
+  try {
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok);
+    assert.match(h.all(), /root: pinned_key, expired root, held, version 1/);
+    h.reset();
+    assert.equal(await run(["verify", later, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.refused);
+    assert.deepEqual([h.json().step, h.json().reason], ["manifest", "root_expired"]);
+    h.reset();
+    assert.equal(await run(["apply", held, ...scopeArgs, "--root", rootPath, "--state-dir", stateDir, "--json"], h.ctx), EXIT.ok, h.all());
+    h.reset();
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.ok, h.all());
+    h.reset();
+    const statusArgs = ["status", "--agent", scope.agentId, "--environment", scope.target, "--state-dir", stateDir, "--json"];
+    assert.equal(await run(statusArgs, h.ctx), EXIT.ok);
+    assert.equal(h.json().rootDaysLeft, -1);
+    h.reset();
+    // A half-edited store.json reports null, never a crash.
+    const storePath = join(stateDir, "airprompter", scope.agentId, scope.target, "store.json");
+    const stored = JSON.parse(readFileSync(storePath, "utf8")) as { root: { signed: { expires: string } } };
+    stored.root.signed.expires = "soon";
+    writeFileSync(storePath, JSON.stringify(stored));
+    assert.equal(await run(statusArgs, h.ctx), EXIT.ok, h.all());
+    assert.equal(h.json().rootDaysLeft, null);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });

@@ -43,7 +43,7 @@ def transport_of(handler: Any) -> Transport:
     return send
 
 
-def root_document(*, root_key: dict, signing_keys: list[dict], environment: str, version: int = 1, expires: str = "2027-12-11T00:00:00Z", purpose: str = "platform") -> dict[str, Any]:
+def root_document(*, root_key: dict, signing_keys: list[dict], environment: str, version: int = 1, expires: str = "2099-12-31T00:00:00Z", purpose: str = "platform") -> dict[str, Any]:
     keys: dict[str, Any] = {}
     root_id = key_thumbprint(root_key)
     keys[root_id] = {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": public_jwk_of(root_key)}

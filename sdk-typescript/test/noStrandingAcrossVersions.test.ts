@@ -10,8 +10,8 @@
  *   1.0.0-rc.7, but no test here rolls back over one).
  *
  * The vector's own minor cases (a later and an earlier minor) hold the same rule in both languages on every SDK; this
- * file proves it once on code that shipped. When the dev dependency moves, keep it one protocol minor behind, on a
- * release that does not strand (1.0.0-rc.7 strands on the root-expiry restart that `sdkSince: 1.0.0-rc.8` names).
+ * file proves it once on code that shipped. When the dev dependency moves, keep it one protocol minor behind (1.0.0-rc.8
+ * misses what `sdkSince: 1.0.0-rc.9` names: a new host from the fleet's copy after the root expired, healthz `root_expired`).
  */
 
 import assert from "node:assert/strict";

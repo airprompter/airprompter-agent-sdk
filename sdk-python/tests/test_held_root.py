@@ -1,31 +1,35 @@
 """AIR-2673: one rule for the root a host keeps (D39, "Expiry degrades, it never bricks"), whatever loaded the release:
 store.json (AIR-2002), the customer's datastore or a vendored bundle. A root whose only failure is its own ``expires`` is
-kept over the pinned key or another expired root, never over a live one, and lifts M1 alone for the release in hand: a
-key its root does not list, a key past its ``notAfter``, a tampered payload, another scope or a missing countersignature
-is refused as before. The host says so: ``lease_expired``, ``status().root_days_left`` and ``root_expiring_soon`` once
-per start. Parity with ``sdk-typescript/test/heldRoot.test.ts``; the restarts themselves are the no-stranding vector's
-(``protocol/vectors/no-stranding.json``)."""
+kept over the pinned key alone or another expired root, never over a live one, and lifts M1 alone, only for a release
+issued before that expiry: a later release, a key its root does not list, a key past its ``notAfter``, a tampered
+payload, another scope or a missing countersignature is refused as before. The host says so: healthz ``root_expired``,
+``status().root_days_left``, and ``root_expiring_soon`` / ``root_past_expires`` once per start. Parity with
+``sdk-typescript/test/heldRoot.test.ts``; the restarts themselves are the no-stranding vector's."""
 from __future__ import annotations
 
 import copy
+import json
 import shutil
 import tempfile
 from typing import Any, Optional
 
 from airprompter_agent import AirPrompterAgent
-from airprompter_agent.core._util import b64url_encode, instant, iso_ms
+from airprompter_agent.core._util import b64url_encode, instant, iso_ms, now_ms
 from airprompter_agent.core.bundle.apbundle import create_plaintext_bundle
 from airprompter_agent.core.protocol.canonical_json import canonical_bytes
-from airprompter_agent.core.protocol.trust import key_thumbprint, public_jwk_of, root_days_left, sign_bytes, trusted_root_from_pinned_key, verify_held_manifest, verify_held_root
+from airprompter_agent.core.protocol.trust import key_thumbprint, public_jwk_of, root_days_left, sign_bytes, trusted_root_from_pinned_key, verify_held_root, verify_manifest
+from airprompter_agent.sync import MemoryReleaseDatastore, ReleaseKey, StoredReleaseRow
 
 from .control_plane import FakeControlPlane, new_key, root_document
 
 SCOPE = {"organizationId": "org_1", "agentId": "agt_held_root", "target": "prod"}
 KW = {"organization_id": "org_1", "agent_id": "agt_held_root", "target": "prod"}
-#: The production root's own expiry (root v1), and a host clock four hours past it.
-EXPIRES = "2027-02-25T20:19:21Z"
-AFTER = instant("2027-02-26T00:00:00Z")
 DAY = 86_400_000
+#: On the wall's clock, which seals ``issuedAt``: a root that expires in 60 days, and a host clock four hours past it.
+T0 = now_ms()
+EXPIRES = iso_ms(T0 + 60 * DAY)
+AFTER = T0 + 60 * DAY + 4 * 3_600_000
+NOT_AFTER = iso_ms(T0 + 2 * 365 * DAY)
 
 
 def setup(expires: str = EXPIRES) -> tuple[FakeControlPlane, dict, dict, dict]:
@@ -38,19 +42,33 @@ def setup(expires: str = EXPIRES) -> tuple[FakeControlPlane, dict, dict, dict]:
 
 def bundle_of(plane: FakeControlPlane, key_set: dict, manifest: Optional[dict] = None) -> dict:
     payloads = [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in plane.payloads.items()]
-    return create_plaintext_bundle({"createdAt": iso_ms(AFTER - 30 * DAY), "notAfter": "2028-06-01T00:00:00Z", "manifest": manifest or plane.manifest, "keySet": key_set, "payloads": payloads})
+    return create_plaintext_bundle({"createdAt": iso_ms(T0), "notAfter": NOT_AFTER, "manifest": manifest or plane.manifest, "keySet": key_set, "payloads": payloads})
 
 
-def resigned(manifest: dict, key: Optional[dict] = None) -> dict:
-    key = key or new_key()
-    return {**manifest, "signatures": [{"keyId": key_thumbprint(key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(manifest["payload"]), key)}]}
+def signed(manifest: dict, payload: dict, key: dict) -> dict:
+    return {**manifest, "payload": payload, "signatures": [{"keyId": key_thumbprint(key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(payload), key)}]}
 
 
-class Offline:
-    def __init__(self, plane: FakeControlPlane, bundle: dict, now: float = AFTER) -> None:
-        self.dir = tempfile.mkdtemp(prefix="ap-held-root-")
+def resigned(manifest: dict) -> dict:
+    return signed(manifest, manifest["payload"], new_key())
+
+
+def reissued(manifest: dict, at_ms: float, key: dict) -> dict:
+    return signed(manifest, {**manifest["payload"], "issuedAt": iso_ms(at_ms)}, key)
+
+
+class Host:
+    def __init__(self, plane: FakeControlPlane, *, now: float = AFTER, state_dir: Optional[str] = None, **options: Any) -> None:
+        self.dir = state_dir or tempfile.mkdtemp(prefix="ap-held-root-")
         self.events: list[dict[str, Any]] = []
-        self.ap = AirPrompterAgent.start(**KW, state_dir=self.dir, root={"pinned": public_jwk_of(plane.root_key)}, vendored_bundle={"bundle": bundle}, now=lambda: now, logger=self.events.append, telemetry={"sink": "memory"})
+        options.setdefault("root", {"pinned": public_jwk_of(plane.root_key)})
+        self.ap = AirPrompterAgent.start(**KW, state_dir=self.dir, now=lambda: now, logger=self.events.append, telemetry={"sink": "memory"}, **options)
+
+    def root_events(self) -> list[dict[str, Any]]:
+        return [{k: e[k] for k in ("event", "rootVersion", "expires", "daysLeft")} for e in self.events if e.get("event") in ("root_expiring_soon", "root_past_expires")]
+
+    def stop(self) -> None:
+        self.ap.stop()
 
     def done(self) -> None:
         self.ap.stop()
@@ -58,99 +76,191 @@ class Offline:
 
 
 def test_verify_held_root_keeps_an_expired_root_over_the_pinned_key_or_another_expired_root_never_over_a_live_one():
-    plane, root, _manifest, pinned = setup()
-    now = iso_ms(AFTER)
-    assert verify_held_root(candidate=root, trusted=pinned, now=now).ok
+    plane, root, _manifest, pinned = setup("2027-02-25T20:19:21Z")
+    now = "2027-02-26T00:00:00.000Z"
+    verdict = verify_held_root(candidate=root, trusted=pinned, now=now)
+    assert verdict.ok and verdict.expired
+    live_verdict = verify_held_root(candidate=root, trusted=pinned, now="2027-02-25T00:00:00.000Z")
+    assert live_verdict.ok and not live_verdict.expired, "a live root is not marked"
     v2 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires="2027-02-25T23:00:00Z")
-    assert verify_held_root(candidate=v2, trusted=root, now=now).ok, "a newer expired root over an expired one"
+    assert verify_held_root(candidate=v2, trusted=root, now=now).expired, "a newer expired root over an expired one"
     live = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires="2028-02-25T00:00:00Z")
     v3 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=3, expires="2027-02-25T23:00:00Z")
     assert verify_held_root(candidate=v3, trusted=live, now=now).reason == "root_expired", "never over a live root"
-    stranger = root_document(root_key=new_key(), signing_keys=[plane.signing_key], environment="prod", expires=EXPIRES)
+    stranger = root_document(root_key=new_key(), signing_keys=[plane.signing_key], environment="prod", expires="2027-02-25T20:19:21Z")
     assert verify_held_root(candidate=stranger, trusted=pinned, now=now).reason == "root_signature_invalid"
-    staging = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="staging", expires=EXPIRES)
+    staging = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="staging", expires="2027-02-25T20:19:21Z")
     assert verify_held_root(candidate=staging, trusted=pinned, now=now).reason == "root_scope_mismatch"
 
 
-def test_verify_held_manifest_lifts_m1_alone():
+def test_verify_manifest_root_expiry_held_lifts_m1_only_for_a_release_issued_before_its_root_expired():
     plane, root, manifest, _pinned = setup()
     payloads = dict(plane.payloads)
     base = {"manifest": manifest, "root": root, "now": iso_ms(AFTER), "scope": SCOPE, "stored_generation": 0, "payloads": payloads}
-    assert verify_held_manifest(**base).ok
-    assert verify_held_manifest(**{**base, "manifest": resigned(manifest)}).reason == "unknown_signing_key"
+    assert verify_manifest(**base).reason == "root_expired", '"enforce" is the default'
+    held = {**base, "root_expiry": "held"}
+    assert verify_manifest(**held).ok
+    assert verify_manifest(**{**held, "manifest": reissued(manifest, instant(EXPIRES) - 1, plane.signing_key)}).ok, "issued the millisecond before"
+    assert verify_manifest(**{**held, "manifest": reissued(manifest, instant(EXPIRES), plane.signing_key)}).reason == "root_expired", "issued as it expired: a new release"
+    assert verify_manifest(**{**held, "manifest": reissued(manifest, AFTER, plane.signing_key)}).reason == "root_expired"
+    assert verify_manifest(**{**held, "manifest": {**manifest, "payload": {**manifest["payload"], "issuedAt": "yesterday"}}}).reason == "root_expired", "an unreadable issuedAt lifts nothing"
+    assert verify_manifest(**{**base, "manifest": reissued(manifest, AFTER, plane.signing_key), "root_expiry": "ignore"}).ok, "disables only"
+    assert verify_manifest(**{**held, "manifest": resigned(manifest)}).reason == "unknown_signing_key"
     lapsed = copy.deepcopy(root)
-    lapsed["signed"]["keys"][key_thumbprint(plane.signing_key)]["notAfter"] = "2027-01-01T00:00:00Z"
+    lapsed["signed"]["keys"][key_thumbprint(plane.signing_key)]["notAfter"] = iso_ms(T0 - DAY)
     lapsed["signatures"] = [{"keyId": key_thumbprint(plane.root_key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(lapsed["signed"]), plane.root_key)}]
-    assert verify_held_manifest(**{**base, "root": lapsed}).reason == "signing_key_expired"
+    assert verify_manifest(**{**held, "root": lapsed}).reason == "signing_key_expired"
     content_hash = next(iter(payloads))
-    assert verify_held_manifest(**{**base, "payloads": {content_hash: b"tampered"}}).reason == "payload_hash_mismatch"
-    assert verify_held_manifest(**{**base, "scope": {**SCOPE, "agentId": "agt_other"}}).reason == "scope_mismatch"
+    assert verify_manifest(**{**held, "payloads": {content_hash: b"tampered"}}).reason == "payload_hash_mismatch"
+    assert verify_manifest(**{**held, "scope": {**SCOPE, "agentId": "agt_other"}}).reason == "scope_mismatch"
     countersign_key = new_key()
     countersign_root = root_document(root_key=countersign_key, signing_keys=[countersign_key], environment="prod", purpose="countersign")
-    assert verify_held_manifest(**base, countersign_root=countersign_root, require_countersign=True).reason == "countersign_missing"
+    assert verify_manifest(**held, countersign_root=countersign_root, require_countersign=True).reason == "countersign_missing"
 
 
-def test_root_days_left_whole_days_negative_once_past_none_for_the_pinned_key():
-    _plane, root, _manifest, pinned = setup()
-    assert root_days_left(pinned, iso_ms(AFTER)) is None
-    assert root_days_left(root, iso_ms(AFTER)) == -1
+def test_root_days_left_whole_days_negative_once_past_none_for_the_pinned_key_30_and_29_either_side_of_the_window():
+    _plane, root, _manifest, pinned = setup("2027-02-25T20:19:21Z")
+    assert root_days_left(pinned, "2027-02-26T00:00:00Z") is None
+    assert root_days_left(root, "2027-02-26T00:00:00Z") == -1
     assert root_days_left(root, "2027-01-26T20:19:21Z") == 30
     assert root_days_left(root, "2027-01-26T20:19:22Z") == 29
 
 
-def test_a_new_host_on_a_vendored_bundle_after_its_root_expired_serves_degraded_and_refuses_a_newer_bundle():
+def test_a_new_host_on_a_vendored_bundle_after_its_root_expired_serves_it_and_an_update_moves_no_root():
     plane, root, _manifest, _pinned = setup()
-    host = Offline(plane, bundle_of(plane, root))
+    host = Host(plane, vendored_bundle={"bundle": bundle_of(plane, root)})
     try:
         ap = host.ap
         assert ap.generation == 1
         assert ap.prompt("support.reply").render().text == "Reply from generation 1"
         status = ap.status()
-        assert status.lease_expires_at == "2027-02-25T20:19:21.000Z", "the bundle's notAfter is later: the root's expiry caps the lease"
-        assert status.lease_expired is True
+        assert status.lease_expires_at == NOT_AFTER, "the bundle's notAfter, whatever the root says"
+        assert status.lease_expired is False
         assert status.root_days_left == -1
-        assert ap.healthz()["reasons"] == ["lease_expired"]
-        assert [{k: e[k] for k in ("rootVersion", "expires", "daysLeft")} for e in host.events if e.get("event") == "root_expiring_soon"] == [{"rootVersion": 1, "expires": EXPIRES, "daysLeft": -1}]
+        assert ap.healthz()["reasons"] == ["root_expired"]
+        assert host.root_events() == [{"event": "root_past_expires", "rootVersion": 1, "expires": EXPIRES, "daysLeft": -1}]
         plane.promote([plane.slot(tag="support.reply", text="Reply from generation 2")])
-        outcome = ap.apply_bundle(bundle_of(plane, root))
-        assert outcome["outcome"] == "refused" and outcome["reason"] == "root_expired", "a new release waits for a newer root"
+        newer = ap.apply_bundle(bundle_of(plane, root))
+        assert (newer["outcome"], newer.get("reason")) == ("refused", "root_expired"), "a new release waits for a newer root"
+        # A newer root, itself expired, carried by an update that fails: the host keeps the root it had (strict R5).
+        key2 = new_key()
+        v2 = root_document(root_key=plane.root_key, signing_keys=[key2], environment="prod", version=2, expires=iso_ms(AFTER - 6 * DAY))
+        plane.promote([plane.slot(tag="support.reply", text="Reply from generation 3")], sign_with=key2)
+        assert ap.apply_bundle(bundle_of(plane, v2))["outcome"] == "refused"
         assert ap.generation == 1
+        assert ap.status().root_days_left == -1, "still root v1"
+        host.stop()
+        again = Host(plane, state_dir=host.dir)
+        assert again.ap.generation == 1
+        assert again.ap.status().root_days_left == -1, "store.json kept root v1"
+        again.stop()
     finally:
         host.done()
 
 
-def test_an_expired_root_lets_no_forged_release_through():
+def test_a_new_host_from_the_fleets_datastore_after_its_root_expired_serves_the_release_it_holds():
     plane, root, manifest, _pinned = setup()
-    forged = Offline(plane, bundle_of(plane, root, resigned(manifest)))
+    store = MemoryReleaseDatastore()
+    row = StoredReleaseRow(generation=1, release_digest=manifest["payload"]["releaseDigest"], bundle=json.dumps(bundle_of(plane, root)), created_at=iso_ms(T0), not_after=NOT_AFTER, rollout={"applyPolicy": "auto", "experiments": [], "disabled": {"agent": False, "slots": [], "arms": []}})
+    store.put_release(ReleaseKey(SCOPE["organizationId"], SCOPE["agentId"], SCOPE["target"], None), row)
+    host = Host(plane, datastore={"store": store})
+    try:
+        assert host.ap.generation == 1
+        assert host.ap.status().root_days_left == -1
+        assert "root_expired" in host.ap.healthz()["reasons"]
+        assert [e["event"] for e in host.root_events()] == ["root_past_expires"]
+    finally:
+        host.done()
+
+
+def test_an_expired_root_lets_no_forged_or_later_release_through_and_is_kept_only_once_a_release_verified_under_it():
+    plane, root, manifest, _pinned = setup()
+    forged = Host(plane, vendored_bundle={"bundle": bundle_of(plane, root, resigned(manifest))})
     try:
         assert forged.ap.generation == 0
         assert forged.ap.status().last_refusal == "unknown_signing_key"
         assert forged.ap.healthz()["reasons"] == ["no_verified_release"]
     finally:
         forged.done()
-    stranger_root = root_document(root_key=new_key(), signing_keys=[plane.signing_key], environment="prod", expires=EXPIRES)
-    host = Offline(plane, bundle_of(plane, stranger_root))
+    later = Host(plane, vendored_bundle={"bundle": bundle_of(plane, root, reissued(manifest, AFTER - 3_600_000, plane.signing_key))})
     try:
-        assert host.ap.generation == 0, "the stranger's root is not kept, so its signing key is unknown"
-        assert host.ap.status().last_refusal == "unknown_signing_key"
-        assert host.ap.status().root_days_left is None, "only the pinned key is trusted"
+        assert later.ap.generation == 0, "issued after its root expired, by a key that root lists"
+        assert later.ap.status().last_refusal == "root_expired"
+        assert later.ap.status().root_days_left is None, "the expired root is not kept for a release it did not verify"
+        later.stop()
+        again = Host(plane, state_dir=later.dir)
+        assert again.ap.status().root_days_left is None, "nor written to store.json"
+        again.stop()
+    finally:
+        later.done()
+    stranger_root = root_document(root_key=new_key(), signing_keys=[plane.signing_key], environment="prod", expires=EXPIRES)
+    stranger = Host(plane, vendored_bundle={"bundle": bundle_of(plane, stranger_root)})
+    try:
+        assert stranger.ap.generation == 0, "the stranger's root is not kept, so its signing key is unknown"
+        assert stranger.ap.status().last_refusal == "unknown_signing_key"
+        assert stranger.ap.status().root_days_left is None
+    finally:
+        stranger.done()
+
+
+def test_an_expired_root_never_displaces_a_live_one():
+    plane, _root, _manifest, _pinned = setup()
+    live = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires=iso_ms(AFTER + 365 * DAY))
+    expired = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=3, expires=EXPIRES)
+    host = Host(plane, root=live, vendored_bundle={"bundle": bundle_of(plane, expired)})
+    try:
+        assert host.ap.generation == 1
+        assert host.ap.status().root_days_left == 365, "root v2, not the newer expired v3"
+        assert host.ap.healthz()["reasons"] == []
     finally:
         host.done()
 
 
-def test_root_expiring_soon_once_at_start_inside_the_30_day_window_only():
-    plane, root, _manifest, _pinned = setup("2027-03-08T00:00:00Z")
-    near = Offline(plane, bundle_of(plane, root))
+def test_store_json_under_an_expired_root_checks_the_countersignature_in_full():
+    countersign_key = new_key()
+    countersign_root = root_document(root_key=countersign_key, signing_keys=[countersign_key], environment="prod", purpose="countersign")
+    plane = FakeControlPlane(SCOPE)
+    plane.require_countersign = True
+    root = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", expires=EXPIRES)
+    sealed = plane.promote([plane.slot(tag="support.reply", text="Reply from generation 1")])
+    digest = sealed["payload"]["releaseDigest"]
+    countersigned = {**sealed, "countersignatures": [{"releaseDigest": digest, "keyId": key_thumbprint(countersign_key), "alg": "ES256", "sig": sign_bytes(digest.encode("utf-8"), countersign_key), "signedAt": iso_ms(T0)}]}
+    first = Host(plane, now=T0, countersign_root=countersign_root, vendored_bundle={"bundle": bundle_of(plane, root, countersigned)})
     try:
-        assert near.ap.status().root_days_left == 10
-        assert [e["daysLeft"] for e in near.events if e.get("event") == "root_expiring_soon"] == [10]
-        assert near.ap.healthz()["reasons"] == [], "a root that has not expired degrades nothing"
+        assert first.ap.generation == 1
+        first.stop()
+        restarted = Host(plane, state_dir=first.dir, countersign_root=countersign_root)
+        assert restarted.ap.generation == 1, "rc.8 stranded it: its relaxed check dropped the countersign root"
+        assert restarted.ap.healthz()["reasons"] == ["lease_expired", "root_expired"]
+        restarted.stop()
     finally:
-        near.done()
-    plane, root, _manifest, _pinned = setup("2027-04-07T00:00:00Z")
-    far = Offline(plane, bundle_of(plane, root))
+        first.done()
+    plain, plain_root, _manifest, _pinned = setup()
+    unsigned = Host(plain, now=T0, vendored_bundle={"bundle": bundle_of(plain, plain_root)})
     try:
-        assert far.ap.status().root_days_left == 40
-        assert not any(e.get("event") == "root_expiring_soon" for e in far.events)
+        assert unsigned.ap.generation == 1
+        unsigned.stop()
+        stricter = Host(plain, state_dir=unsigned.dir, countersign_root=countersign_root, require_countersign=True)
+        assert stricter.ap.generation == 0, "the local requirement holds under an expired root too"
+        assert any(e.get("event") == "slot_unusable" and "countersign_missing" in str(e.get("reason")) for e in stricter.events), [e.get("event") for e in stricter.events]
+        stricter.stop()
     finally:
-        far.done()
+        unsigned.done()
+
+
+def test_root_expiring_soon_once_at_start_inside_the_30_day_window_29_days_not_at_30():
+    plane, root, _manifest, _pinned = setup(iso_ms(AFTER + 30 * DAY - 1))
+    inside = Host(plane, vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        assert inside.ap.status().root_days_left == 29
+        assert [(e["event"], e["daysLeft"]) for e in inside.root_events()] == [("root_expiring_soon", 29)]
+        assert inside.ap.healthz()["reasons"] == [], "a root that has not expired degrades nothing"
+    finally:
+        inside.done()
+    plane, root, _manifest, _pinned = setup(iso_ms(AFTER + 30 * DAY))
+    outside = Host(plane, vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        assert outside.ap.status().root_days_left == 30
+        assert outside.root_events() == []
+    finally:
+        outside.done()

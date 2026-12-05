@@ -51,7 +51,7 @@ for (const c of vector.cases) {
     assert.deepEqual(got, c.expected);
     // The guarantee itself, whatever the vector says: a host that verified a release renders; healthz never refuses. A
     // new host from a forged fleet copy verified nothing (AIR-2673).
-    if (c.verified && !c.events.some((e) => e.kind === "fleet_copy_resigned")) assert.equal(got.renders, true);
+    if (c.verified && !c.events.some((e) => e.kind === "fleet_copy_resigned" || e.kind === "fleet_copy_reissued")) assert.equal(got.renders, true);
     assert.equal(got.started, true);
     assert.ok(got.healthz === "ok" || got.healthz === "degraded");
   });

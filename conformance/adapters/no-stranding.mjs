@@ -28,7 +28,7 @@ const SCOPE = { organizationId: "org_ns", agentId: "agt_no_stranding", target: "
 const ROOT_URL = "https://edge.test/roots/prod/root.json";
 
 /** Events that only move the clock, the service's state or the fleet's copy: no sync pass follows them. */
-const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned"]);
+const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued"]);
 
 /** A response the SDK's `fetch` port takes. */
 function respond(status, body = "") {
@@ -172,6 +172,12 @@ export function noStrandingOps({ agent, plane: kit, core, sync, restartAgent = n
           const stranger = kit.newKey();
           const { payload } = fleetCopy.manifest;
           fleetCopy = { ...fleetCopy, manifest: { ...fleetCopy.manifest, payload, signatures: [{ keyId: core.keyThumbprint(stranger), alg: "ES256", sig: core.signBytes(core.canonicalBytes(payload), stranger) }] } };
+          return;
+        }
+        case "fleet_copy_reissued": {
+          // The fleet's copy issued now, after its root expired, by a key that root lists: a new release, not the one in hand.
+          const payload = { ...fleetCopy.manifest.payload, issuedAt: new Date(clock.ms).toISOString() };
+          fleetCopy = { ...fleetCopy, manifest: { ...fleetCopy.manifest, payload, signatures: [{ keyId: core.keyThumbprint(signer), alg: "ES256", sig: core.signBytes(core.canonicalBytes(payload), signer) }] } };
           return;
         }
         case "root_untrusted": {

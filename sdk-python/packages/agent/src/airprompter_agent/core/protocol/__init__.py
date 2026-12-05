@@ -18,6 +18,7 @@ from .hosted_roots import HOSTED_ROOTS, hosted_environment_of_root
 from .canonical_json import UNDEFINED, CanonicalJsonError, canonical_bytes, canonical_json, sha256_prefixed
 from .trust import (
     AGENT_ID,
+    EXPIRY_WARNING_DAYS,
     SUPPORTED_PROTOCOL_MAJORS,
     TARGET_SLUG,
     Verdict,
@@ -34,7 +35,6 @@ from .trust import (
     sign_bytes,
     trusted_root_from_pinned_key,
     verify_bytes,
-    verify_held_manifest,
     verify_held_root,
     verify_manifest,
     verify_root_metadata,

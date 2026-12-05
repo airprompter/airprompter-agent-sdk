@@ -21,6 +21,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { instant, rootDaysLeft } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import type { RootMetadata } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { isStoreError } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
 import { SlotStore } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
 import { nodeFs } from "../../../sdk-typescript/packages/sdk/src/core/ports/node.js";
@@ -101,8 +102,9 @@ export async function status(argv: string[], ctx: Context): Promise<number> {
     out.field("keptFreeze", kept ? { generation: kept.manifest?.payload?.generation ?? null, recordedAt: kept.recordedAt ?? null } : null, "kept freeze");
     out.field("rootVersion", state.root?.signed.version ?? null, "root version");
     out.field("rootExpires", state.root?.signed.expires ?? null, "root expires");
-    // AIR-2673: what `status().rootDaysLeft` reports; negative once expired (the release in hand serves, lease_expired).
-    out.field("rootDaysLeft", state.root ? rootDaysLeft(state.root, new Date(now).toISOString()) : null, "root days left");
+    // What `status().rootDaysLeft` reports: negative once expired (the release in hand serves; healthz root_expired). A malformed
+    // `expires` reports null, as a half-edited store.json does elsewhere here.
+    out.field("rootDaysLeft", daysLeftOf(state.root, new Date(now).toISOString()), "root days left");
     // S4: the apply policy is the host's; this is what store.json holds, whatever the console says.
     const pin = state.applyPolicyPin ?? null;
     out.field("applyPolicyPin", pin, "apply policy");
@@ -154,4 +156,12 @@ export async function status(argv: string[], ctx: Context): Promise<number> {
   }
   out.flush();
   return exit;
+}
+
+function daysLeftOf(root: RootMetadata | null | undefined, now: string): number | null {
+  try {
+    return root ? rootDaysLeft(root, now) : null;
+  } catch {
+    return null;
+  }
 }

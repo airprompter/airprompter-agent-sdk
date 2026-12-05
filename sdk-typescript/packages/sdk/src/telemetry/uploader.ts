@@ -421,17 +421,13 @@ export interface PassResult {
   uploaded: string[];
   quarantined: string[];
   dropped: number;
-  /** The pass left a segment for a hold, a failure, a backoff, or its signal; `left` names them. */
+  /** A hold, failure, backoff or the signal kept a segment back. */
   held: boolean;
-  /**
-   * The closed segments the pass listed and left in the spool, each with its manifest, for a later pass: the ones a hold,
-   * a failure, a backoff or the signal kept from going, and the ones still waiting for a manifest. Another pair's are not
-   * here once read (see `scope`).
-   */
+  /** Listed segments left in the spool with their manifests (also those awaiting a manifest). */
   left: string[];
 }
 
-/** AIR-2677: a drain ends at this many failed segments in a row: the receiver is down, not one segment wrong. */
+/** AIR-2677: failures in a row that end a drain. */
 const DRAIN_FAILURES_IN_A_ROW = 2;
 
 /**
@@ -480,11 +476,10 @@ export class SpoolUploader {
   private lastUploadMs: number | null = null;
   private lastError: string | null = null;
   private backoffUntilMs: number | null = null;
-  /** Whether `backoffUntilMs` is the receiver's own hold (a refused grant, a Retry-After), which even a drain honours. */
+  /** `backoffUntilMs` came from a hold, which a drain honours too. */
   private backoffFromHold = false;
   private attempt = 0;
   private inFlight: Promise<PassResult> | null = null;
-  /** Aborts the pass in flight: `stop({ signal })` and `drain({ signal })` pull it at their caller's bound. */
   private inFlightAbort: AbortController | null = null;
   private intervalSeconds: number;
   private nextPassMs: number | null = null;
@@ -741,11 +736,8 @@ export class SpoolUploader {
   }
 
   /**
-   * AIR-2677: the last pass before the process goes (`stop()`, the daemon's SIGTERM). It waits for a pass in flight
-   * rather than returning it, so it lists the folder itself and sees the segments closed since; `signal` aborts that pass
-   * too. It offers every segment once whatever a failure's backoff, so one failed segment never keeps the ones after it
-   * from going; two failures in a row end it, and so does a hold, or a backoff a hold set: the receiver asked for none.
-   * What does not go stays in the spool with its manifest, for the next start, and is named in `left`. Never throws.
+   * AIR-2677: the last pass before exit. Waits out a pass in flight, then offers every segment despite a failure's
+   * backoff; a hold, or two failures in a row, end it. The rest stays spooled, named in `left`. Never throws.
    */
   async drain(options: { signal?: AbortSignal } = {}): Promise<PassResult> {
     while (this.inFlight) {
@@ -786,8 +778,7 @@ export class SpoolUploader {
         result.held = true;
         return result;
       };
-      // A drain is the last chance before the process goes, bounded by its signal: a failure's backoff waits for no one
-      // then. A hold's does: the receiver asked for nothing until then, and a short-lived host would otherwise defeat it.
+      // A drain skips a failure's backoff, never a hold's.
       if (this.backoffUntilMs !== null && this.now() < this.backoffUntilMs && (!drain || this.backoffFromHold)) return leave(0);
       let failures = 0;
       for (let index = 0; index < names.length; index += 1) {
@@ -854,8 +845,6 @@ export class SpoolUploader {
           this.log({ event: "upload_held", retryAfterSeconds: Math.round(outcome.retryAfterMs / 1000), reason: outcome.reason ?? null });
           return leave(index);
         }
-        // Only the sink's answers reset the count: a quarantined, foreign or manifest-less segment between two failures is
-        // not offered, so the two are still in a row.
         if (outcome.status !== "failed") failures = 0;
         if (outcome.status === "dropped") {
           // S13: the sink gave this segment up for good (the exporter's drop-and-count): deleted, counted, never silent.
@@ -884,11 +873,9 @@ export class SpoolUploader {
           result.quarantined.push(name);
           continue;
         }
-        // The signal aborted the request: the stop's doing, not the receiver's. No failure is counted (no attempt, no
-        // backoff, no `upload_failed`); the pass ends and the segment stays.
+        // Aborted by our signal: not a failure.
         if (signal.aborted) return leave(index);
         this.fail(outcome.reason);
-        // AIR-2677: in a drain one segment's failure is that segment's, and the next is still offered; two in a row end it.
         failures += 1;
         if (drain && failures < DRAIN_FAILURES_IN_A_ROW) {
           result.left.push(name);
@@ -933,7 +920,7 @@ export class SpoolUploader {
     this.timer.unref?.();
   }
 
-  /** Stops the timer and waits for a pass in flight; `signal` aborts that pass's POST, whose segment stays in the spool. */
+  /** `signal` aborts the pass in flight; its segment stays. */
   async stop(options: { signal?: AbortSignal } = {}): Promise<void> {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
@@ -944,11 +931,7 @@ export class SpoolUploader {
     unlink();
   }
 
-  /**
-   * Every pass has its own controller, which a caller's signal (the pass's own, a stop's, a drain's) aborts: the timer's
-   * passes have none. The returned function takes the listener off again once the pass has settled, so a long-lived
-   * signal (`closing`) keeps none per pass.
-   */
+  /** Links `signal` to the pass in flight; returns the unlink. */
   private abortInFlightOn(signal: AbortSignal | undefined): () => void {
     const pass = this.inFlightAbort;
     if (!signal || !pass) return () => {};

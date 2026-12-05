@@ -2883,8 +2883,7 @@ export class AirPrompterAgent implements AgentRuntime {
       await wait(this.heartbeating);
       await wait(this.syncing);
       await wait(this.placing);
-      // The uploader first: a pass in flight cannot see a segment closed after it began. At the bound its POST is aborted
-      // too (a pass the timer started has no signal of ours), so it cannot hold the exit; its segment stays.
+      // The uploader first: a pass in flight cannot see a segment closed after it began. The bound aborts its POST.
       uploader = this.uploader;
       if (uploader) await wait(uploader.stop({ signal: this.closing.signal }));
       // an observation settled by an instrumented client's stream helper lands a few microtasks after the customer's own
@@ -2896,23 +2895,17 @@ export class AirPrompterAgent implements AgentRuntime {
     } finally {
       if (boundTimer) clearTimeout(boundTimer);
     }
-    // AIR-2677: never silent. What stop() could not send waits in the spool, each segment beside its manifest. Counted once
-    // the drain has settled, or at the bound once it is aborted: a segment leaves the spool only on its ack, so a POST the
-    // abort cut short is counted (an overcount at worst, never an undercount). stop() never throws: a spool it cannot list
-    // counts none.
+    // AIR-2677: what stop() could not send stays spooled; say so. Never throws.
     let left = 0;
     try {
       left = uploader?.depth().segments ?? 0;
     } catch {
-      // The listing failed; the segments, if any, are still on disk for the next start.
+      /* unlistable: counts none */
     }
     if (left > 0) this.log({ event: "stop_upload_left", segments: left });
   }
 
-  /**
-   * AIR-2261: one upload pass at `stop()`, until the bound. Never throws. AIR-2677: the uploader's drain, so a backoff from
-   * a failed upload before the stop, or one segment failing in it, never keeps the others from going.
-   */
+  /** AIR-2261/AIR-2677: the uploader's drain at `stop()`, until the bound. Never throws. */
   private async lastUpload(uploader: SpoolUploader | null, atBound: Promise<"bound">): Promise<void> {
     const signal = this.closing.signal;
     let pass: Promise<boolean> | null = null;

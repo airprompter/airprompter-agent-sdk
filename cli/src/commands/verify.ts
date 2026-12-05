@@ -15,7 +15,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 
 import type { Bundle, Manifest } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
-import { referencedPayloads, slotHashes } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { referencedPayloads, rootExpiryFor, slotHashes } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import { SlotStore, isStoreError } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
 import { fileKey } from "../../../sdk-typescript/packages/sdk/src/sync/store/keyProvider.js";
 import { join } from "node:path";
@@ -99,7 +99,7 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
         const loaded = store.load(slot, { now, root: state.root ?? trusted, ...(label === "active" ? { expectGeneration: state.generation } : {}) });
         // The store's own reading of M9 (`store.load`): a payload only a `requires` slot names may be missing, and that
         // slot is absent until the next sync fetches it. Strict M9 here reported payload_missing for a store the runtime serves.
-        const report = verifyChain({ manifest: loaded.manifest, keySet: state.root, payloads: loaded.payloads, root, scope, now, storedGeneration: 0, absentRequires: true, rootExpiry: "held" });
+        const report = verifyChain({ manifest: loaded.manifest, keySet: state.root, payloads: loaded.payloads, root, scope, now, storedGeneration: 0, absentRequires: true, rootExpiry: rootExpiryFor() });
         const absent = absentOf(loaded.manifest, loaded.payloads);
         results[label] = { slot, ...report, trustedRoot: undefined, ...(report.ok ? { absent } : {}) };
         out.line(`${label} slot ${slot}: ${report.ok ? "verified" : `REFUSED at ${report.step} (${report.reason})`}, generation ${loaded.generation}`);
@@ -139,7 +139,7 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
     ctx.stderr(`refused: ${(error as Error).message}`);
     return EXIT.refused;
   }
-  const report = verifyChain({ manifest: opened.contents.manifest, keySet: opened.contents.keySet, payloads: payloadsOf(opened.contents), root, scope, now, storedGeneration: 0, rootExpiry: "held" });
+  const report = verifyChain({ manifest: opened.contents.manifest, keySet: opened.contents.keySet, payloads: payloadsOf(opened.contents), root, scope, now, storedGeneration: 0, rootExpiry: rootExpiryFor() });
   out.field("encryption", opened.encryption);
   out.field("recipientKeyId", opened.recipientKeyId, "recipient key");
   out.field("notAfter", opened.contents.notAfter, "not after");

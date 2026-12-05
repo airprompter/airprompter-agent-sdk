@@ -216,8 +216,7 @@ export function optionalPayloads(payload: ManifestPayload): Set<string> {
   return new Set([...underRequires].filter((hash) => !plain.has(hash)));
 }
 
-function keyUsableAt(key: RootMetadataSigned["keys"][string], now: string): boolean {
-  const at = instant(now);
+function keyUsableAt(key: RootMetadataSigned["keys"][string], at: number): boolean {
   if (key.notBefore && !(instant(key.notBefore) <= at)) return false;
   if (key.notAfter && !(at < instant(key.notAfter))) return false;
   return true;
@@ -241,25 +240,57 @@ export interface VerifyManifestInput {
   carrying?: boolean;
   /** M9 may go without `optionalPayloads`. A store and a carrier pass it; every other caller keeps strict M9. */
   absentRequires?: boolean;
-  /**
-   * M1 under a root past `expires` (D39). "held": the release a host keeps, if issued before the root expired; a
-   * later one is refused `root_expired`. "ignore": disables, which a lapsed root never drops. Default "enforce".
-   */
-  rootExpiry?: "enforce" | "held" | "ignore";
+  /** M1 and the signing key's window for the release a host keeps (D39, `rootExpiryFor`). Default "enforce". */
+  rootExpiry?: RootExpiry;
 }
 
-/** D39: whether M1 is lifted. The one seam for any further bound on a held release (AIR-2673, owner decision). */
-function rootExpiryLifted(input: VerifyManifestInput): boolean {
-  if (input.rootExpiry === "ignore") return true;
-  const issuedAt = Date.parse(input.manifest.payload.issuedAt);
-  return input.rootExpiry === "held" && issuedAt < instant(input.root.signed.expires);
+/**
+ * D39: "enforce" reads M1 and the signing key's window at `now`; "held" reads them when the release was issued, so a
+ * host keeps the release in hand past its root's `expires` and its key's `notAfter`, and a release issued at or after
+ * either is still refused.
+ */
+export type RootExpiry = "enforce" | "held";
+
+/**
+ * D39, the one definition of "holds nothing" (AIR-2673): "held" while a host holds no release, active or staged, so
+ * what it loads is the release in hand; "enforce" once it holds one, so what arrives is an update. No argument: a
+ * store's own slot, or a bundle loaded on its own (`BundleRelease`).
+ */
+export function rootExpiryFor(holding: { active?: unknown; staged?: unknown } = {}): RootExpiry {
+  return holding.active == null && holding.staged == null ? "held" : "enforce";
+}
+
+const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
+
+/** A strict RFC 3339 instant as the Python SDK's `instant` reads one, else null: no date alone, space, extended year or missing offset. */
+function strictInstant(text: unknown): number | null {
+  const match = typeof text === "string" ? RFC_3339.exec(text.trim()) : null;
+  if (!match) return null;
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, Number(`${match[7] ?? ""}000`.slice(0, 3)));
+  if (year < 1 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || date.getUTCHours() !== hour || date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second) return null;
+  return date.getTime() - (match[8] ? (match[8] === "+" ? 1 : -1) * (Number(match[9]) * 3600 + Number(match[10]) * 60) * 1000 : 0);
+}
+
+/**
+ * D39: the instant M1 and the signing key's window are read at. The one seam for any bound on a held release (AIR-2673,
+ * owner decision): `issuedAt` is signed by the same key, so a key stolen before its root's `expires` or its own
+ * `notAfter` can backdate it. A malformed or future `issuedAt` reads at now.
+ */
+function checkedAt(input: VerifyManifestInput): number {
+  const now = instant(input.now);
+  const issuedAt = input.rootExpiry === "held" ? strictInstant(input.manifest.payload.issuedAt) : null;
+  return issuedAt === null ? now : Math.min(issuedAt, now);
 }
 
 /** M1–M14. */
 export function verifyManifest(input: VerifyManifestInput): Verdict<{ signingKeyId: string; generation: number }> {
   const { manifest, root } = input;
   const payload = manifest.payload;
-  if (!(instant(root.signed.expires) > instant(input.now)) && !rootExpiryLifted(input)) return { ok: false, reason: "root_expired" };
+  const at = checkedAt(input);
+  if (!(instant(root.signed.expires) > at)) return { ok: false, reason: "root_expired" };
   const version = typeof payload.protocol === "string" ? PROTOCOL_SHAPE.exec(payload.protocol) : null;
   if (!version || !SUPPORTED_PROTOCOL_MAJORS.has(Number(version[1]))) return { ok: false, reason: "protocol_unsupported" };
   if (payload.requiredCapabilities !== undefined && !Array.isArray(payload.requiredCapabilities)) return { ok: false, reason: "protocol_unsupported" };
@@ -270,7 +301,7 @@ export function verifyManifest(input: VerifyManifestInput): Verdict<{ signingKey
   const targets = root.signed.roles.targets;
   const named = manifest.signatures.filter((signature) => targets.keyIds.includes(signature.keyId) && root.signed.keys[signature.keyId]);
   if (named.length === 0) return { ok: false, reason: "unknown_signing_key" };
-  const usable = named.filter((signature) => keyUsableAt(root.signed.keys[signature.keyId]!, input.now));
+  const usable = named.filter((signature) => keyUsableAt(root.signed.keys[signature.keyId]!, at));
   if (usable.length === 0) return { ok: false, reason: "signing_key_expired" };
   const valid = countValidSignatures(canonicalBytes(payload), usable, targets.keyIds, root.signed.keys);
   if (valid === 0) return { ok: false, reason: "signature_invalid" };

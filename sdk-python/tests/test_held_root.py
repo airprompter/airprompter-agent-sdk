@@ -1,8 +1,9 @@
 """AIR-2673: one rule for the root a host keeps (D39, "Expiry degrades, it never bricks"), whatever loaded the release:
 store.json (AIR-2002), the customer's datastore or a vendored bundle. A root whose only failure is its own ``expires`` is
-kept over the pinned key alone or another expired root, never over a live one, and lifts M1 alone, only for a release
-issued before that expiry: a later release, a key its root does not list, a key past its ``notAfter``, a tampered
-payload, another scope or a missing countersignature is refused as before. The host says so: healthz ``root_expired``,
+kept over the pinned key alone or another expired root, never over a live one. "held" reads M1 and the signing key's
+window when the release was issued (a strict RFC 3339 ``issuedAt``), for the release in hand and for disables: a later
+release, a key its root does not list, a key past its ``notAfter`` at issuance, a tampered payload, another scope or a
+missing countersignature is refused as before, and an update is strict. The host says so: healthz ``root_expired``,
 ``status().root_days_left``, and ``root_expiring_soon`` / ``root_past_expires`` once per start. Parity with
 ``sdk-typescript/test/heldRoot.test.ts``; the restarts themselves are the no-stranding vector's."""
 from __future__ import annotations
@@ -17,8 +18,10 @@ from airprompter_agent import AirPrompterAgent
 from airprompter_agent.core._util import b64url_encode, instant, iso_ms, now_ms
 from airprompter_agent.core.bundle.apbundle import create_plaintext_bundle
 from airprompter_agent.core.protocol.canonical_json import canonical_bytes
-from airprompter_agent.core.protocol.trust import key_thumbprint, public_jwk_of, root_days_left, sign_bytes, trusted_root_from_pinned_key, verify_held_root, verify_manifest
-from airprompter_agent.sync import MemoryReleaseDatastore, ReleaseKey, StoredReleaseRow
+from airprompter_agent.core.protocol.trust import key_thumbprint, public_jwk_of, root_days_left, root_expiry_for, sign_bytes, trusted_root_from_pinned_key, verify_held_root, verify_manifest
+from airprompter_agent.sync import MemoryReleaseDatastore, ReleaseKey, StoredReleaseRow, rollback_datastore
+from airprompter_agent.sync.store.key_provider import file_key
+from airprompter_agent.sync.store.slot_store import SlotStore
 
 from .control_plane import FakeControlPlane, new_key, root_document
 
@@ -58,11 +61,11 @@ def reissued(manifest: dict, at_ms: float, key: dict) -> dict:
 
 
 class Host:
-    def __init__(self, plane: FakeControlPlane, *, now: float = AFTER, state_dir: Optional[str] = None, **options: Any) -> None:
+    def __init__(self, plane: FakeControlPlane, *, now: Any = AFTER, state_dir: Optional[str] = None, **options: Any) -> None:
         self.dir = state_dir or tempfile.mkdtemp(prefix="ap-held-root-")
         self.events: list[dict[str, Any]] = []
         options.setdefault("root", {"pinned": public_jwk_of(plane.root_key)})
-        self.ap = AirPrompterAgent.start(**KW, state_dir=self.dir, now=lambda: now, logger=self.events.append, telemetry={"sink": "memory"}, **options)
+        self.ap = AirPrompterAgent.start(**KW, state_dir=self.dir, now=now if callable(now) else (lambda: now), logger=self.events.append, telemetry={"sink": "memory"}, **options)
 
     def root_events(self) -> list[dict[str, Any]]:
         return [{k: e[k] for k in ("event", "rootVersion", "expires", "daysLeft")} for e in self.events if e.get("event") in ("root_expiring_soon", "root_past_expires")]
@@ -104,12 +107,24 @@ def test_verify_manifest_root_expiry_held_lifts_m1_only_for_a_release_issued_bef
     assert verify_manifest(**{**held, "manifest": reissued(manifest, instant(EXPIRES), plane.signing_key)}).reason == "root_expired", "issued as it expired: a new release"
     assert verify_manifest(**{**held, "manifest": reissued(manifest, AFTER, plane.signing_key)}).reason == "root_expired"
     assert verify_manifest(**{**held, "manifest": {**manifest, "payload": {**manifest["payload"], "issuedAt": "yesterday"}}}).reason == "root_expired", "an unreadable issuedAt lifts nothing"
-    assert verify_manifest(**{**base, "manifest": reissued(manifest, AFTER, plane.signing_key), "root_expiry": "ignore"}).ok, "disables only"
+    # M3: issuedAt is read as strict RFC 3339, as the TypeScript SDK reads it; anything looser lifts nothing.
+    issued = manifest["payload"]["issuedAt"]
+    for loose in (issued[:10], issued.replace("T", " "), f"+00{issued}", issued[:-1] if issued.endswith("Z") else issued):
+        assert verify_manifest(**{**held, "manifest": signed(manifest, {**manifest["payload"], "issuedAt": loose}, plane.signing_key)}).reason == "root_expired", loose
+    offset = iso_ms(instant(issued) + 3_600_000)[:-5] + "+01:00"
+    assert verify_manifest(**{**held, "manifest": signed(manifest, {**manifest["payload"], "issuedAt": offset}, plane.signing_key)}).ok, offset
     assert verify_manifest(**{**held, "manifest": resigned(manifest)}).reason == "unknown_signing_key"
     lapsed = copy.deepcopy(root)
     lapsed["signed"]["keys"][key_thumbprint(plane.signing_key)]["notAfter"] = iso_ms(T0 - DAY)
     lapsed["signatures"] = [{"keyId": key_thumbprint(plane.root_key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(lapsed["signed"]), plane.root_key)}]
-    assert verify_manifest(**{**held, "root": lapsed}).reason == "signing_key_expired"
+    assert verify_manifest(**{**held, "root": lapsed}).reason == "signing_key_expired", "past its notAfter when it signed"
+    # L2: a key whose notAfter fell after the release was issued still holds it; an update reads the window now.
+    rotated = copy.deepcopy(root)
+    rotated["signed"]["keys"][key_thumbprint(plane.signing_key)]["notAfter"] = iso_ms(T0 + DAY)
+    rotated["signatures"] = [{"keyId": key_thumbprint(plane.root_key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(rotated["signed"]), plane.root_key)}]
+    assert verify_manifest(**{**held, "root": rotated}).ok
+    assert verify_manifest(**{**base, "root": rotated, "now": iso_ms(T0 + 2 * DAY)}).reason == "signing_key_expired"
+    assert verify_manifest(**{**held, "root": rotated, "manifest": reissued(manifest, T0 + DAY, plane.signing_key)}).reason == "signing_key_expired", "issued as the key lapsed"
     content_hash = next(iter(payloads))
     assert verify_manifest(**{**held, "payloads": {content_hash: b"tampered"}}).reason == "payload_hash_mismatch"
     assert verify_manifest(**{**held, "scope": {**SCOPE, "agentId": "agt_other"}}).reason == "scope_mismatch"
@@ -264,3 +279,80 @@ def test_root_expiring_soon_once_at_start_inside_the_30_day_window_29_days_not_a
         assert outside.root_events() == []
     finally:
         outside.done()
+
+
+def test_root_expiry_for_held_while_the_host_holds_nothing_and_for_a_stores_slot_or_a_bundle_on_its_own():
+    assert root_expiry_for() == "held"
+    assert root_expiry_for(active=None, staged=None) == "held"
+    assert root_expiry_for(active="A", staged=None) == "enforce"
+    assert root_expiry_for(active=None, staged="B") == "enforce"
+
+
+def test_store_accept_root_never_writes_a_lower_version_nor_an_expired_root_over_a_live_one():
+    plane, _root, _manifest, _pinned = setup()
+    state_dir = tempfile.mkdtemp(prefix="ap-held-root-")
+    try:
+        store = SlotStore.open(state_dir=state_dir, agent_id=SCOPE["agentId"], target=SCOPE["target"], key_provider=file_key(f"{state_dir}/store.key"))
+        now = iso_ms(AFTER)
+        doc = lambda version, expires: root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=version, expires=expires)  # noqa: E731
+        v3, v5, v6, v7 = doc(3, EXPIRES), doc(5, iso_ms(AFTER + DAY)), doc(6, EXPIRES), doc(7, iso_ms(AFTER + 2 * DAY))
+        assert store.accept_root(v3, now), "an expired root over none"
+        assert store.accept_root(v5, now)
+        assert not store.accept_root(v3, now), "a lower version"
+        assert not store.accept_root(v6, now), "an expired root over a live one"
+        assert store.state["root"]["signed"]["version"] == 5
+        assert store.accept_root(v7, now)
+        assert not store.accept_root(v6, iso_ms(AFTER + 3 * DAY)), "a lower version, both expired"
+        assert store.state["root"]["signed"]["version"] == 7
+    finally:
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
+def test_disables_under_an_expired_root_stand_from_a_newer_expired_key_set_when_issued_before_it_expired_and_are_refused_after():
+    plane, root, _manifest, _pinned = setup()
+    clock = {"ms": T0}
+    host = Host(plane, now=lambda: clock["ms"], vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        ap = host.ap
+        assert ap.generation == 1
+        clock["ms"] = AFTER
+        key6 = new_key()
+        v6 = root_document(root_key=plane.root_key, signing_keys=[key6], environment="prod", version=6, expires=iso_ms(instant(EXPIRES) + 3_600_000))
+        plane.promote([plane.slot(tag="support.reply", text="Reply from generation 2")], sign_with=key6, directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": iso_ms(T0)}])
+        refused = ap.apply_bundle(bundle_of(plane, v6))
+        assert (refused["outcome"], refused.get("reason")) == ("refused", "root_expired"), "an update reads R5 now"
+        assert ap.generation == 1
+        assert ap.status().disabled["slots"] == ["support.reply"], "signed by v6's key, issued before v6 expired"
+        assert ap.status().root_days_left == -1, "root v1 kept; v6 verified the disables only"
+        later = plane.promote([plane.slot(tag="support.reply", text="Reply from generation 3")], sign_with=key6, directives=[{"kind": "disable", "scope": "agent", "issuedAt": iso_ms(AFTER)}])
+        assert ap.apply_bundle(bundle_of(plane, v6, reissued(later, AFTER - 60_000, key6)))["outcome"] == "refused"
+        assert ap.status().disabled["agent"] is False, "issued after its root expired: refused"
+        host.stop()
+        again = Host(plane, now=lambda: clock["ms"], state_dir=host.dir)
+        assert again.ap.status().root_days_left == -1, "store.json kept root v1"
+        again.stop()
+    finally:
+        host.done()
+
+
+def test_a_datastore_rollback_under_an_expired_root_is_an_update_refused_root_expired_and_its_root_not_taken():
+    plane, root, manifest, _pinned = setup()
+    store = MemoryReleaseDatastore()
+    key = ReleaseKey(SCOPE["organizationId"], SCOPE["agentId"], SCOPE["target"], None)
+    rollout = {"applyPolicy": "auto", "experiments": [], "disabled": {"agent": False, "slots": [], "arms": []}}
+    v2 = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires=iso_ms(instant(EXPIRES) - DAY))
+    store.put_release(key, StoredReleaseRow(generation=1, release_digest=manifest["payload"]["releaseDigest"], bundle=json.dumps(bundle_of(plane, v2)), created_at=iso_ms(T0), not_after=NOT_AFTER, rollout=rollout))
+    second = plane.promote([plane.slot(tag="support.reply", text="Reply from generation 2")])
+    store.put_release(key, StoredReleaseRow(generation=2, release_digest=second["payload"]["releaseDigest"], bundle=json.dumps(bundle_of(plane, root)), created_at=iso_ms(T0), not_after=NOT_AFTER, rollout=rollout))
+    clock = {"ms": T0}
+    host = Host(plane, now=lambda: clock["ms"], datastore={"store": store})
+    try:
+        ap = host.ap
+        assert ap.generation == 2
+        clock["ms"] = AFTER
+        assert rollback_datastore(datastore=store, key=key, to_generation=1).ok
+        assert ap.hydrate() == {"outcome": "refused", "generation": 1, "reason": "root_expired"}
+        assert ap.generation == 2
+        assert ap.status().root_days_left == -1, "root v1, not the rollback's expired v2"
+    finally:
+        host.done()

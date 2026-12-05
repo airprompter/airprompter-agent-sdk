@@ -43,12 +43,13 @@ const c = (name, events, expected, from = verified, extra = {}) => ({ name, veri
 const open = (name, events, expected, why) => c(name, events, expected, verified, { open: why });
 /**
  * Fixed in the SDK release after 1.0.0-rc.8: an earlier build (the cross-version test's) is held to the bug, not to this.
- * AIR-2673: a new host from the fleet's copy after the root expired, and healthz `root_expired` (the AIR-2002 restart
- * case, rc.8's own, gained it too).
+ * AIR-2673: a new host from the fleet's copy after the root expired, healthz `root_expired` (the AIR-2002 restart case,
+ * rc.8's own, gained it too), a strict RFC 3339 `issuedAt`, and a key's `notAfter` read when the release was issued.
  */
 const SINCE_RC9 = { sdkSince: "1.0.0-rc.9" };
 const TWO_ROTATIONS = "AIR-2002 owner question: the store keeps only the latest root, so a root two root-key moves on no longer chains to the pinned key; the fix persists the accepted root chain and re-walks it from the pinned key at start (store-format.md change)";
-const LOAD_REVERIFY = "AIR-2002 owner question: the store re-verifies its release against today's root at start, so a signing key retired or past its notAfter strands the release it signed; the fix keeps what the release verified under (store-format.md and trust-chain.md change)";
+const LOAD_REVERIFY = "AIR-2002 owner question: the store re-verifies its release against today's root at start, so a signing key retired from that root strands the release it signed; the fix keeps what the release verified under (store-format.md and trust-chain.md change)";
+const BACKDATED = "AIR-2673 H1 owner decision: issuedAt is signed by the same key, so a key stolen before its root expired backdates a release a fresh host holds; the bound (a grace window from the root's expiry, a minimum root version in the SDK, or none) lands at the one seam (checkedAt, _checked_at), and its refusal code follows that decision";
 
 const down = { kind: "control_plane", status: 503, failures: 1 };
 const fromDatastore = { kind: "restart", from: "datastore", failures: 1 };
@@ -85,6 +86,8 @@ const cases = [
   // SDK that re-fetches the whole manifest would refuse it `unknown_signing_key` and keep serving: also within the guarantee.
   c("root rotated and the old signing key retired, in this process: still serving the release it verified", [{ kind: "root_rotated", retireOldKey: true }], serving(1)),
   c("root rotated with the old signing key's notAfter an hour away, and the hour passes, in this process: still serving", [{ kind: "root_rotated", notAfterSeconds: 3600 }, { kind: "lease_lapsed", seconds: 7200 }], serving(1, ["lease_expired"])),
+  // A held release reads its key's window when it was issued (D39, AIR-2673): the restart keeps it.
+  c("restart while the service is down after the release's signing key passed its notAfter: the store serves the release it verified", [{ kind: "root_rotated", notAfterSeconds: 3600 }, { kind: "control_plane", status: 503, failures: 1 }, { kind: "lease_lapsed", seconds: 7200 }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired"]), verified, SINCE_RC9),
 
   // The root document's own expiry degrades, it never bricks (trust-chain.md, D39).
   c("the root expires while the service is down, in this process: still serving, degraded lease_expired and root_expired", [{ kind: "control_plane", status: 503, failures: 1 }, { kind: "root_expired" }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
@@ -110,6 +113,10 @@ const cases = [
   c("the root expires, and the vendored bundle is re-signed by a key its root does not list: a new host takes no release", [down, { kind: "root_expired" }, { kind: "fleet_copy_resigned" }, fromBundle], passingThrough(undefined, { refusal: "unknown_signing_key" })),
   c("a release issued after its root expired, on a fresh host from a vendored bundle, signed by a key that root lists: refused root_expired", [down, { kind: "root_expired" }, { kind: "fleet_copy_reissued" }, fromBundle], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_RC9),
   c("a release issued after its root expired, on a fresh host from the fleet's datastore, signed by a key that root lists: refused root_expired", [down, { kind: "root_expired" }, { kind: "fleet_copy_reissued" }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_RC9),
+  // `issuedAt` is read as strict RFC 3339 (both SDKs alike): written any looser, it lifts nothing.
+  ...["date_only", "space_separator", "extended_year", "no_offset"].map((form) =>
+    c(`the fleet's copy after its root expired, its own issuedAt written loosely (${form}): a new host refuses it root_expired`, [down, { kind: "root_expired" }, { kind: "fleet_copy_issued_at", form }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_RC9),
+  ),
 
   // Combined sequences.
   // A refused release is not contact (the loop counts it as a failed pass), so the lease does not renew on it.
@@ -120,7 +127,7 @@ const cases = [
   // Open: restarts the SDKs do not survive yet (both PRs and docs/threat-model.md name them).
   open("open: restart after a rotation retired the release's signing key, the service up: should keep serving and refuse the old manifest", [{ kind: "root_rotated", retireOldKey: true }, { kind: "restart", failures: 1 }], serving(1, [], { refusal: "unknown_signing_key" }), LOAD_REVERIFY),
   open("open: restart while the service is down after a rotation retired the release's signing key: should keep serving", [{ kind: "root_rotated", retireOldKey: true }, { kind: "control_plane", status: 503, failures: 1 }, { kind: "restart", failures: 1 }], serving(1), LOAD_REVERIFY),
-  open("open: restart while the service is down after the release's signing key passed its notAfter: should keep serving", [{ kind: "root_rotated", notAfterSeconds: 3600 }, { kind: "control_plane", status: 503, failures: 1 }, { kind: "lease_lapsed", seconds: 7200 }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired"]), LOAD_REVERIFY),
+  open("open: a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: a new host should refuse it", [{ kind: "root_rotated", retireOldKey: true }, down, { kind: "root_expired" }, { kind: "fleet_copy_backdated" }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), BACKDATED),
   open("open: two root-key rotations, a restart, then a new release: should serve it (today the host never recovers until re-pinned)", [{ kind: "root_rotated", newRootKey: true }, { kind: "next_manifest", text: text(2) }, { kind: "root_rotated", newRootKey: true }, { kind: "next_manifest", text: text(3) }, { kind: "restart", failures: 1 }, { kind: "next_manifest", text: text(4) }], serving(4), TWO_ROTATIONS),
 
   // A new host with nothing verified: it starts and passes through, degraded, never refused.

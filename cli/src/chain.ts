@@ -13,7 +13,7 @@
  */
 
 import { openBundle, bundlePayloadBytes, type DistributionKey } from "../../sdk-typescript/packages/sdk/src/core/bundle/apbundle.js";
-import { carriedPayloads, instant, referencedPayloads, rootDaysLeft, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { carriedPayloads, instant, isPinnedKeyOnly, referencedPayloads, rootDaysLeft, verifyHeldRoot, verifyManifest, verifyRootMetadata, type RootExpiry } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import type { Bundle, BundleContents, Manifest, RootMetadata, Target } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { refused } from "./io.js";
 import type { RootSource } from "./keys.js";
@@ -70,9 +70,13 @@ export function summarizeManifest(manifest: Manifest, options: { carrying?: bool
   };
 }
 
-/** Root first: a candidate key-set document is accepted only against what `--root` already trusts. */
-export function resolveRoot(source: RootSource, candidate: RootMetadata | null, now: string, rootExpiry: "enforce" | "held" = "enforce"): { trusted: RootMetadata; report: ChainReport["root"] } {
-  const base = source.kind === "pinned" ? source.trusted : source.document;
+/**
+ * Root first: a candidate key-set document is accepted only against what `--root` already trusts, or against a store's
+ * root that chains to it (`stored`, R1–R4, expired or not, as the runtime reads store.json at start).
+ */
+export function resolveRoot(source: RootSource, candidate: RootMetadata | null, now: string, rootExpiry: RootExpiry = "enforce", stored: RootMetadata | null = null): { trusted: RootMetadata; report: ChainReport["root"] } {
+  const pinned = source.kind === "pinned" ? source.trusted : source.document;
+  const base = stored && verifyHeldRoot({ candidate: stored, trusted: pinned, now }).ok ? stored : pinned;
   const describe = (document: RootMetadata, accepted: boolean, reason: string | null): ChainReport["root"] => ({
     trusted: source.kind === "pinned" ? "pinned_key" : "document",
     accepted,
@@ -83,7 +87,7 @@ export function resolveRoot(source: RootSource, candidate: RootMetadata | null, 
     reason,
   });
   if (!candidate) {
-    if (source.kind === "pinned") throw refused("a pinned key alone names no signing keys; pass a root document (--root root.json) or --root-url", { reason: "root_document_required" });
+    if (isPinnedKeyOnly(base)) throw refused("a pinned key alone names no signing keys; pass a root document (--root root.json) or --root-url", { reason: "root_document_required" });
     return { trusted: base, report: describe(base, true, null) };
   }
   const verdict = (rootExpiry === "held" ? verifyHeldRoot : verifyRootMetadata)({ candidate, trusted: base, now });
@@ -108,12 +112,14 @@ export interface VerifyInput {
    * them. A slot stored before this SDK gained its capability is absent, not corrupt; the next sync fetches it.
    */
   absentRequires?: boolean;
-  /** M1 as the runtime reads it here: "held" for a release a host keeps (a store's slot, a bundle on an empty host). */
-  rootExpiry?: "enforce" | "held";
+  /** M1 as the runtime reads it here (`rootExpiryFor`): "held" for a release a host keeps (a store's slot, a bundle on an empty host). */
+  rootExpiry?: RootExpiry;
+  /** The store's own root (store.json): trusted over `root` when it chains to it, as the runtime does at start. */
+  storedRoot?: RootMetadata | null;
 }
 
 export function verifyChain(input: VerifyInput): ChainReport & { trustedRoot: RootMetadata } {
-  const { trusted, report: rootReport } = resolveRoot(input.root, input.keySet, input.now, input.rootExpiry);
+  const { trusted, report: rootReport } = resolveRoot(input.root, input.keySet, input.now, input.rootExpiry, input.storedRoot ?? null);
   const base: ChainReport & { trustedRoot: RootMetadata } = { ok: false, step: "root", reason: null, root: rootReport, manifest: summarizeManifest(input.manifest, { carrying: input.carrying === true }), signingKeyId: null, storedGeneration: input.storedGeneration, trustedRoot: trusted };
   if (!rootReport.accepted) return { ...base, reason: rootReport.reason };
   const envelope = verifyManifest({ manifest: input.manifest, root: trusted, now: input.now, scope: input.scope, storedGeneration: input.storedGeneration, rootExpiry: input.rootExpiry ?? "enforce", payloads: null, carrying: input.carrying === true, absentRequires: input.carrying === true || input.absentRequires === true, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });

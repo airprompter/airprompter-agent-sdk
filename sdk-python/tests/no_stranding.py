@@ -34,7 +34,9 @@ SCOPE = {"organizationId": "org_ns", "agentId": "agt_no_stranding", "target": "p
 KW = {"organization_id": "org_ns", "agent_id": "agt_no_stranding", "target": "prod"}
 ROOT_URL = "https://edge.test/roots/prod/root.json"
 #: Events that only move the clock, the service's state or the fleet's copy: no sync pass follows them.
-_CLOCK_ONLY = ("lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued")
+_CLOCK_ONLY = ("lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued", "fleet_copy_issued_at", "fleet_copy_backdated")
+#: ``fleet_copy_issued_at``: the copy's own ``issuedAt``, written looser than RFC 3339 (a date alone, a space, an extended year, no offset).
+_LOOSE = {"date_only": lambda t: t[:10], "space_separator": lambda t: t.replace("T", " ", 1), "extended_year": lambda t: f"+00{t}", "no_offset": lambda t: t[:-1] if t.endswith("Z") else t}
 
 
 def serve_after(args: dict[str, Any]) -> dict[str, Any]:
@@ -55,7 +57,8 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
     first_root = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", expires=root_expires())
     # ``fleet_copy``: the fleet's copy of the release this host verified, taken when it was sealed: what a puller writes to the
     # customer's datastore, or a bundle committed beside the code. Its notAfter is two years on, past the root's own expiry.
-    state: dict[str, Any] = {"outage": None, "revoked": False, "root": first_root, "root_key": plane.root_key, "signer": plane.signing_key, "fleet_copy": None}
+    # ``fleet_signer``: the key that sealed that copy; a rotation may retire it, and a thief may still hold it.
+    state: dict[str, Any] = {"outage": None, "revoked": False, "root": first_root, "root_key": plane.root_key, "signer": plane.signing_key, "fleet_copy": None, "fleet_signer": None}
     served = plane.transport()
 
     def transport(request: HttpRequest) -> HttpResponse:
@@ -143,6 +146,14 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
             payload = {**copy["manifest"]["payload"], "issuedAt": iso_ms(clock["ms"])}
             signer = state["signer"]
             state["fleet_copy"] = {**copy, "manifest": {**copy["manifest"], "payload": payload, "signatures": [{"keyId": key_thumbprint(signer), "alg": "ES256", "sig": sign_bytes(canonical_bytes(payload), signer)}]}}
+        elif kind in ("fleet_copy_issued_at", "fleet_copy_backdated"):
+            # Re-signed by the key that sealed the copy: its own issuedAt written loosely, or, that key retired since,
+            # backdated to an hour before its own root's expiry.
+            copy = state["fleet_copy"]
+            issued_at = _LOOSE[event["form"]](copy["manifest"]["payload"]["issuedAt"]) if kind == "fleet_copy_issued_at" else iso_ms(instant(copy["keySet"]["signed"]["expires"]) - 3_600_000)
+            payload = {**copy["manifest"]["payload"], "issuedAt": issued_at}
+            signer = state["fleet_signer"]
+            state["fleet_copy"] = {**copy, "manifest": {**copy["manifest"], "payload": payload, "signatures": [{"keyId": key_thumbprint(signer), "alg": "ES256", "sig": sign_bytes(canonical_bytes(payload), signer)}]}}
         elif kind == "root_untrusted":
             # A root document the host cannot follow (not signed by a key it trusts), and releases signed under it.
             nxt = new_key()
@@ -157,6 +168,7 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
         if verified:
             promote(verified["text"], lease_seconds=verified.get("leaseSeconds", 3600))
             payloads = [{"contentHash": content_hash, "byteLength": len(data), "bytes": base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")} for content_hash, data in plane.payloads.items()]
+            state["fleet_signer"] = state["signer"]
             state["fleet_copy"] = {"createdAt": iso_ms(clock["ms"]), "notAfter": iso_ms(clock["ms"] + 2 * 365 * 86_400_000), "manifest": plane.manifest, "keySet": state["root"], "payloads": payloads}
         else:
             for event in events:

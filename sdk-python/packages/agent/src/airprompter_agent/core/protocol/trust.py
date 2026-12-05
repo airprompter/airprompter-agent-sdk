@@ -313,8 +313,7 @@ def experiment_conflict(payload: Mapping[str, Any]) -> str | None:
     return None if all(d["experimentId"] in ids for d in disables) else "experiment_conflict"
 
 
-def _key_usable_at(key: Mapping[str, Any], now: str) -> bool:
-    at = instant(now)
+def _key_usable_at(key: Mapping[str, Any], at: int) -> bool:
     if key.get("notBefore") and not instant(key["notBefore"]) <= at:
         return False
     if key.get("notAfter") and not at < instant(key["notAfter"]):
@@ -322,14 +321,30 @@ def _key_usable_at(key: Mapping[str, Any], now: str) -> bool:
     return True
 
 
-def _root_expiry_lifted(root_expiry: str, payload: Mapping[str, Any], root_signed: Mapping[str, Any]) -> bool:
-    """D39: whether M1 is lifted. The one seam for any further bound on a held release (AIR-2673, owner decision)."""
-    if root_expiry == "ignore":
-        return True
+RootExpiry = Literal["enforce", "held"]
+"""D39: "enforce" reads M1 and the signing key's window at ``now``; "held" reads them when the release was issued, so a
+host keeps the release in hand past its root's ``expires`` and its key's ``notAfter``, and a release issued at or after
+either is still refused."""
+
+
+def root_expiry_for(*, active: object = None, staged: object = None) -> RootExpiry:
+    """D39, the one definition of "holds nothing" (AIR-2673): "held" while a host holds no release, active or staged, so
+    what it loads is the release in hand; "enforce" once it holds one, so what arrives is an update. No argument: a
+    store's own slot, or a bundle loaded on its own (``BundleRelease``)."""
+    return "held" if active is None and staged is None else "enforce"
+
+
+def _checked_at(root_expiry: RootExpiry, payload: Mapping[str, Any], now: str) -> int:
+    """D39: the instant M1 and the signing key's window are read at. The one seam for any bound on a held release
+    (AIR-2673, owner decision): ``issuedAt`` is signed by the same key, so a key stolen before its root's ``expires`` or
+    its own ``notAfter`` can backdate it. A malformed or future ``issuedAt`` reads at now."""
+    at = instant(now)
+    if root_expiry != "held":
+        return at
     try:
-        return root_expiry == "held" and instant(payload["issuedAt"]) < instant(root_signed["expires"])
-    except (AttributeError, KeyError, TypeError, ValueError):
-        return False
+        return min(instant(payload["issuedAt"]), at)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return at
 
 
 def verify_manifest(
@@ -344,19 +359,20 @@ def verify_manifest(
     require_countersign: Optional[bool] = None,
     carrying: bool = False,
     absent_requires: bool = False,
-    root_expiry: Literal["enforce", "held", "ignore"] = "enforce",
+    root_expiry: RootExpiry = "enforce",
 ) -> Verdict:
     """M1–M15. ``payloads=None`` skips M9/M10 (verify the envelope before fetching). ``carrying`` is a pull path's check: no
     capability refusal and no servable filter, so a puller carries a release it cannot read itself. M9 and M10 run over
     ``carried_payloads``. The runtime that opens the bundle verifies it again, in full. ``absent_requires`` lets M9 pass
     over ``optional_payloads``: only a store load and a carrying path say so. ``root_expiry`` is M1 under a root past
-    ``expires`` (D39): "held" keeps a release issued before the root expired (the one a host keeps), "ignore" is for
-    disables only, which never lift. Numbers are read as JavaScript reads them
+    ``expires`` and the signing key's window (D39, ``root_expiry_for``): "held" reads them when the release was issued.
+    Numbers are read as JavaScript reads them
     (``js_numbers``), so a manifest a caller parsed with ``json.loads`` gets the TypeScript verdict: 5.0 is 5."""
     manifest = js_numbers(manifest)
     payload = manifest["payload"]
     root_signed = root["signed"]
-    if not instant(root_signed["expires"]) > instant(now) and not _root_expiry_lifted(root_expiry, payload, root_signed):
+    at = _checked_at(root_expiry, payload, now)
+    if not instant(root_signed["expires"]) > at:
         return Verdict(False, "root_expired")
     protocol = payload.get("protocol")
     version = _PROTOCOL_SHAPE.fullmatch(protocol) if isinstance(protocol, str) else None
@@ -378,7 +394,7 @@ def verify_manifest(
     named = [s for s in manifest.get("signatures", []) if isinstance(s, Mapping) and isinstance(s.get("keyId"), str) and s["keyId"] in targets["keyIds"] and s["keyId"] in keys]
     if not named:
         return Verdict(False, "unknown_signing_key")
-    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], now)]
+    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], at)]
     if not usable:
         return Verdict(False, "signing_key_expired")
     valid = _count_valid_signatures(canonical_bytes(payload), usable, list(targets["keyIds"]), keys)

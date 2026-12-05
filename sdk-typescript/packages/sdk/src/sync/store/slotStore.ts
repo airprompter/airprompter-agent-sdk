@@ -33,7 +33,7 @@ import { join } from "node:path";
 
 import { sha256Prefixed } from "../../core/index.js";
 import { SDK_VERSION } from "../../core/index.js";
-import { optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
+import { instant, optionalPayloads, referencedPayloads, rootExpiryFor, verifyManifest, type Verdict } from "../../core/index.js";
 import type { ApplyPolicy, Manifest, RefusalCode, RootMetadata, Target } from "../../core/index.js";
 import type { KeyProvider, StorageProtection } from "./keyProvider.js";
 import { decryptPayload, encryptPayload, isPayloadDecryptError, payloadAad } from "./payloadCrypto.js";
@@ -292,9 +292,15 @@ export class SlotStore {
     this.write({ ...this.file, wrappedDek: Buffer.from(wrapped).toString("base64url"), storageProtection: provider.storageProtection });
   }
 
-  /** Persist a newly accepted root document (the caller verified it). */
-  acceptRoot(root: RootMetadata): void {
+  /**
+   * Persist a newly accepted root document (the caller verified it). Never over a higher version, and never an expired
+   * root over a live one at `now` (D39): the store keeps the newest root it can still use. Returns whether it was written.
+   */
+  acceptRoot(root: RootMetadata, now: string = new Date().toISOString()): boolean {
+    const held = this.file.root;
+    if (held && (root.signed.version < held.signed.version || (instant(held.signed.expires) > instant(now) && !(instant(root.signed.expires) > instant(now))))) return false;
     this.write({ ...this.file, root });
+    return true;
   }
 
   /**
@@ -445,8 +451,8 @@ export class SlotStore {
       storedGeneration: 0,
       payloads,
       absentRequires: true,
-      // D39: an expired root still loads the release it verified, every other check in full.
-      rootExpiry: "held",
+      // D39: a store's own slot is the release in hand; an expired root still loads it, every other check in full.
+      rootExpiry: rootExpiryFor(),
       countersignRoot: input.countersignRoot ?? null,
       ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}),
     });

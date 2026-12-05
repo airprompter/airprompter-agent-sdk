@@ -173,7 +173,7 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
         const verdict = verifiedRoot(candidate, trustedRoot, now);
         if (verdict.ok) {
           trustedRoot = candidate;
-          input.store.acceptRoot(candidate);
+          input.store.acceptRoot(candidate, now);
           input.onRootAccepted?.();
         } else {
           input.onRootRefusal?.(verdict.reason);

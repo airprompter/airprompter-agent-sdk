@@ -18,7 +18,7 @@
  */
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "../bundle/apbundle.js";
-import { verifyHeldRoot, verifyManifest } from "../protocol/trust.js";
+import { rootExpiryFor, verifyHeldRoot, verifyManifest } from "../protocol/trust.js";
 import type { Bundle, BundleContents, RefusalCode, RootMetadata, Target } from "../protocol/types.js";
 import type { LoadedRelease, ReleaseReader } from "./reader.js";
 
@@ -65,7 +65,7 @@ export class BundleRelease implements ReleaseReader {
       scope: input.scope,
       storedGeneration: 0,
       payloads,
-      rootExpiry: "held",
+      rootExpiry: rootExpiryFor(),
       countersignRoot: input.countersignRoot ?? null,
       ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}),
     });

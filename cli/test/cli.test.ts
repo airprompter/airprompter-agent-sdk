@@ -568,3 +568,36 @@ test("verify and apply hold an expired root for a release issued before it (D39)
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("apply on a host that holds a release is an update: an expired root it carries is refused against the store's live root, active or staged only", async () => {
+  const day = 86_400_000;
+  const t0 = Date.now();
+  for (const holding of ["active", "staged"] as const) {
+    const { work, plane, rootPath, stateDir } = setup();
+    const v5 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 5, expires: new Date(t0 + 400 * day).toISOString() });
+    const v3 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 3, expires: new Date(t0 + 60 * day).toISOString() });
+    const write = (name: string, manifest: Manifest, keySet: typeof v5) => {
+      const payloads = [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") }));
+      const path = join(work, name);
+      writeFileSync(path, JSON.stringify(createPlaintextBundle({ createdAt: new Date(t0).toISOString(), notAfter: new Date(t0 + 730 * day).toISOString(), manifest, keySet, payloads })));
+      return path;
+    };
+    const first = write("first.apbundle", plane.promote([plane.slot({ tag: "a.b", text: "first" })]), v5);
+    const second = write("second.apbundle", plane.promote([plane.slot({ tag: "a.b", text: "second" })]), v3);
+    const h = harness(null, work);
+    const storeRoot = () => (JSON.parse(readFileSync(join(stateDir, "airprompter", scope.agentId, scope.target, "store.json"), "utf8")) as { root: { signed: { version: number } } }).root.signed.version;
+    try {
+      h.ctx.now = () => t0;
+      assert.equal(await run(["apply", first, ...scopeArgs, "--root", rootPath, "--state-dir", stateDir, ...(holding === "staged" ? ["--stage-only"] : []), "--json"], h.ctx), EXIT.ok, h.all());
+      assert.equal(h.json().outcome, holding === "staged" ? "staged" : "activated");
+      assert.equal(storeRoot(), 5);
+      h.reset();
+      h.ctx.now = () => t0 + 60 * day + 3_600_000;
+      assert.equal(await run(["apply", second, ...scopeArgs, "--root", rootPath, "--state-dir", stateDir, "--json"], h.ctx), EXIT.refused, `${holding}: ${h.all()}`);
+      assert.deepEqual([h.json().step, h.json().reason], ["root", "root_rollback"], holding);
+      assert.equal(storeRoot(), 5, `${holding}: the live v5 stays`);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+});

@@ -34,7 +34,7 @@ export default {
       }
       // The guarantee before the details: a host that verified a release renders it, and nothing is ever refused by healthz.
       // A new host from a forged fleet copy verified nothing.
-      const forged = c.events.some((e) => e.kind === "fleet_copy_resigned" || e.kind === "fleet_copy_reissued");
+      const forged = c.events.some((e) => String(e.kind).startsWith("fleet_copy_"));
       if (c.verified && !forged && answer.result.renders !== true) fail(label, `a host that verified a release stopped serving it: ${short(answer.result)}`);
       else if (sameJson(answer.result, c.expected)) ok(label);
       else fail(label, `got ${short(answer.result)}, expected ${short(c.expected)}`);

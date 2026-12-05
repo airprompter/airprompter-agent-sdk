@@ -34,7 +34,7 @@ import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
-import { EXPIRY_WARNING_DAYS, hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, trustedRootFromPinnedKey, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
+import { EXPIRY_WARNING_DAYS, hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
@@ -819,7 +819,8 @@ export class AirPrompterAgent implements AgentRuntime {
     const daysLeft = Math.floor((instant(contents.notAfter) - instant(now)) / 86_400_000);
     // A first release staged under unlock_required (nothing active, something staged) is a HELD generation: a bundle
     // at or below it is not a fallback to activate around the unlock, it is the update path with its rules.
-    const updating = this.active !== null || this.stagedManifest !== null;
+    const rootExpiry = rootExpiryFor({ active: this.active, staged: this.stagedManifest });
+    const updating = rootExpiry === "enforce";
     if (updating) {
       const held = Math.max(store.state.generation, this.stagedManifest?.payload.generation ?? 0);
       if (generation === held) return { outcome: "unchanged", generation };
@@ -853,17 +854,17 @@ export class AirPrompterAgent implements AgentRuntime {
         // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
         if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet);
+        store.acceptRoot(contents.keySet, now);
       }
       const payloads = bundlePayloadBytes(contents);
       // The same chain as OTA — signatures, scope, anti-rollback, every payload's hash — BEFORE a byte is staged, in
       // both branches. Staging first and letting `load` refuse left store.json advanced to a forged generation, and a
       // fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
       // An update is a new release: refused `root_expired`.
-      const verdict = verifyManifest({ manifest: contents.manifest, root: held ? contents.keySet : this.trustedRoot, rootExpiry: updating ? "enforce" : "held", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: updating ? store.state.generation : 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+      const verdict = verifyManifest({ manifest: contents.manifest, root: held ? contents.keySet : this.trustedRoot, rootExpiry, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: updating ? store.state.generation : 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
       if (!verdict.ok) {
         // AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
-        if (verdict.directivesStand || (updating && this.envelopeRefusal(contents.manifest, now, store.state.generation) === null)) this.takeDisables(contents.manifest.payload, contents.manifest);
+        if (verdict.directivesStand || (updating && this.envelopeRefusal(contents.manifest, now, store.state.generation, this.disablesRoot(contents.keySet, now)) === null)) this.takeDisables(contents.manifest.payload, contents.manifest);
         this.log({ event: `${source}_refused`, reason: verdict.reason, bundleGeneration: generation });
         this.lastRefusal = verdict.reason;
         return { outcome: "refused", generation, reason: verdict.reason };
@@ -880,7 +881,7 @@ export class AirPrompterAgent implements AgentRuntime {
       }
       if (held) {
         this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet);
+        store.acceptRoot(contents.keySet, now);
       }
       if (updating) {
         this.takeApplyPolicy(contents.manifest.payload);
@@ -1214,7 +1215,7 @@ export class AirPrompterAgent implements AgentRuntime {
         // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
         if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
         this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet);
+        store.acceptRoot(contents.keySet, now);
       }
       const payloads = bundlePayloadBytes(contents);
       // An older release is still a SIGNED release for this scope: everything but the counter is checked.
@@ -1824,8 +1825,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private takeVerifiedDisables(manifest: Manifest, now: string, keySet?: RootMetadata): void {
     const generation = typeof manifest?.payload?.generation === "number" ? manifest.payload.generation : null;
     try {
-      const root = keySet && verifyRootMetadata({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
-      const refusal = this.envelopeRefusal(manifest, now, this.store?.state.generation ?? 0, root);
+      const refusal = this.envelopeRefusal(manifest, now, this.store?.state.generation ?? 0, this.disablesRoot(keySet, now));
       if (refusal === null) this.takeDisables(manifest.payload, manifest);
       else this.log({ event: "refused_disables_unverified", generation, reason: refusal });
     } catch (error) {
@@ -1833,9 +1833,17 @@ export class AirPrompterAgent implements AgentRuntime {
     }
   }
 
-  /** Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable. */
+  /** The root a refused manifest's disables verify under: a carried `keySet` that chains, expired too (D39); never persisted. */
+  private disablesRoot(keySet: RootMetadata | undefined, now: string): RootMetadata {
+    return keySet && verifyHeldRoot({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
+  }
+
+  /**
+   * Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed
+   * root never drops a disable issued before it expired (D39, "held"); one issued at or after that is refused.
+   */
   private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number, trusted: RootMetadata = this.trustedRoot): string | null {
-    const verdict = verifyManifest({ manifest, root: trusted, rootExpiry: "ignore", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+    const verdict = verifyManifest({ manifest, root: trusted, rootExpiry: "held", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
     return verdict.ok || verdict.directivesStand ? null : verdict.reason;
   }
 

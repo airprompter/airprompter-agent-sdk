@@ -66,25 +66,36 @@ runtime holds it turns into `root_expired` on the next manifest.
 
 **Expiry degrades, it never bricks.** `root_expired` and every other
 refusal below apply to *new* manifests. The active release keeps serving;
-the runtime reports the refusal on heartbeat and on evidence. An air-gapped
-host past root expiry runs indefinitely on what it verified before.
-The release in hand is also the one a host with nothing held loads from
-the customer's datastore or a vendored bundle. Every runtime, third-party
-ones included, follows these rules (AIR-2673):
+the runtime reports the refusal on heartbeat and on evidence. A host
+restarted past its root's expiry, or past its release's signing key's
+`notAfter`, keeps serving the release it verified; one whose signing key a
+later root removed does not yet (an open no-stranding case).
+The release in hand is the one in a host's own store, or the first one a
+host that holds no release, active or staged, loads from the customer's
+datastore or a vendored bundle. Every runtime, third-party ones included,
+follows these rules (AIR-2673; `rootExpiryFor` in both SDKs):
 
 * The root a host keeps (its store's, or the key set a bundle carries) is
   kept when R5 is its only failure, over the pinned key alone or another
   expired root, never over an unexpired one. An expired root is written to
-  the store only once a release verified under it; an update or a rollback
-  checks R5 in full and moves no root when it fails.
-* Under that root, M1 is lifted for a release issued before the root's
-  `expires` (`issuedAt` < `expires`), every other check in full: a key the
-  root does not list is still `unknown_signing_key`. A release issued at or
-  after it is `root_expired`, so a compromised signing key still ages out
-  with the root that lists it. Open (owner decision): `issuedAt` is signed
-  by that same key, so a key stolen before the expiry can backdate a
-  release; any bound on that (a grace window from the expiry, a minimum
-  root version shipped in the SDK) applies at this one check.
+  the store only once a release verified under it, and a store never
+  writes a lower root version nor an expired root over an unexpired one.
+  A host that holds a release reads anything new as an update: R5 in full,
+  for a bundle, a datastore rollback or an operator's apply, and no root
+  moves when it fails.
+* For the release in hand, M1 and M4 are read at its `issuedAt` (a strict
+  RFC 3339 instant: no date alone, space separator, extended year or
+  missing offset; anything else, or one later than `now`, reads at `now`),
+  every other check in full: a key the root does not list is still
+  `unknown_signing_key`. A release issued at or after its root's `expires`
+  is `root_expired`, and one issued at or after its key's `notAfter` is
+  `signing_key_expired`, so a compromised signing key still ages out. The
+  disables of a refused manifest stand by the same reading.
+* Open (owner decision): `issuedAt` is signed by that same key, so a key
+  stolen before its root's `expires` or its own `notAfter` can backdate a
+  release that a host holding nothing then accepts. Any bound on that (a
+  grace window from the expiry, a minimum root version shipped in the
+  SDK) applies at this one reading (`checkedAt`, `_checked_at`).
 * The lease is unchanged. healthz adds `root_expired` while the trusted
   root is past its `expires`.
 * A runtime warns 30 days before a root or an update file expires
@@ -98,10 +109,10 @@ this order:
 
 | # | Check | Refusal |
 |---|---|---|
-| M1 | root document not expired at `now` | `root_expired` |
+| M1 | root document not expired at `now` (for the release in hand: at its `issuedAt`, "Expiry degrades" below) | `root_expired` |
 | M2 | `payload.protocol` is `major.minor.patch` and the major is one the runtime speaks. Minors are never compared | `protocol_unsupported` |
 | M3 | at least one signature names a key in the root's `targets` role | `unknown_signing_key` |
-| M4 | each such key is within its `notBefore`/`notAfter` at `now` (absent means unbounded) | `signing_key_expired` |
+| M4 | each such key is within its `notBefore`/`notAfter` at `now` (for the release in hand: at its `issuedAt`) (absent means unbounded) | `signing_key_expired` |
 | M5 | signatures from those keys verify over the canonical `payload` bytes; at least one | `signature_invalid` |
 | M6 | …and at least `targets.threshold` of them | `signature_threshold` |
 | M7 | `organizationId`, `agentId`, `target` equal the runtime's configuration | `scope_mismatch` |

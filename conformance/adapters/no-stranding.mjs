@@ -28,7 +28,10 @@ const SCOPE = { organizationId: "org_ns", agentId: "agt_no_stranding", target: "
 const ROOT_URL = "https://edge.test/roots/prod/root.json";
 
 /** Events that only move the clock, the service's state or the fleet's copy: no sync pass follows them. */
-const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued"]);
+const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued", "fleet_copy_issued_at", "fleet_copy_backdated"]);
+
+/** `fleet_copy_issued_at`: the copy's own `issuedAt`, written looser than RFC 3339 (a date alone, a space, an extended year, no offset). */
+const LOOSE = { date_only: (t) => t.slice(0, 10), space_separator: (t) => t.replace("T", " "), extended_year: (t) => `+00${t}`, no_offset: (t) => t.replace(/Z$/, "") };
 
 /** A response the SDK's `fetch` port takes. */
 function respond(status, body = "") {
@@ -60,6 +63,8 @@ export function noStrandingOps({ agent, plane: kit, core, sync, restartAgent = n
     // The fleet's copy of the release this host verified, taken when it was sealed: what a puller writes to the customer's
     // datastore, or a bundle committed beside the code. Its notAfter is two years on, past the root's own expiry.
     let fleetCopy = null;
+    // The key that sealed that copy: a rotation may retire it, and a thief may still hold it (`fleet_copy_backdated`).
+    let fleetSigner = null;
     const served = plane.fetch();
     const fetch = async (url, init) => {
       if (outage === "timeout") throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
@@ -97,6 +102,7 @@ export function noStrandingOps({ agent, plane: kit, core, sync, restartAgent = n
         promote(verified.text, { leaseSeconds: verified.leaseSeconds ?? 3600 });
         const manifest = plane.manifest;
         const payloads = [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash, byteLength: bytes.length, bytes: Buffer.from(bytes).toString("base64url") }));
+        fleetSigner = signer;
         fleetCopy = { createdAt: new Date(clock.ms).toISOString(), notAfter: new Date(clock.ms + 2 * 365 * 86_400_000).toISOString(), manifest, keySet: rootDocument, payloads };
       } else for (const event of events) apply(event);
       try {
@@ -178,6 +184,18 @@ export function noStrandingOps({ agent, plane: kit, core, sync, restartAgent = n
           // The fleet's copy issued now, after its root expired, by a key that root lists: a new release, not the one in hand.
           const payload = { ...fleetCopy.manifest.payload, issuedAt: new Date(clock.ms).toISOString() };
           fleetCopy = { ...fleetCopy, manifest: { ...fleetCopy.manifest, payload, signatures: [{ keyId: core.keyThumbprint(signer), alg: "ES256", sig: core.signBytes(core.canonicalBytes(payload), signer) }] } };
+          return;
+        }
+        case "fleet_copy_issued_at": {
+          // The fleet's copy with its own issuedAt written loosely, re-signed by the key that sealed it.
+          const payload = { ...fleetCopy.manifest.payload, issuedAt: LOOSE[event.form](fleetCopy.manifest.payload.issuedAt) };
+          fleetCopy = { ...fleetCopy, manifest: { ...fleetCopy.manifest, payload, signatures: [{ keyId: core.keyThumbprint(fleetSigner), alg: "ES256", sig: core.signBytes(core.canonicalBytes(payload), fleetSigner) }] } };
+          return;
+        }
+        case "fleet_copy_backdated": {
+          // The key that sealed the copy, retired since, re-signs it with issuedAt an hour before its own root's expiry.
+          const payload = { ...fleetCopy.manifest.payload, issuedAt: new Date(Date.parse(fleetCopy.keySet.signed.expires) - 3_600_000).toISOString() };
+          fleetCopy = { ...fleetCopy, manifest: { ...fleetCopy.manifest, payload, signatures: [{ keyId: core.keyThumbprint(fleetSigner), alg: "ES256", sig: core.signBytes(core.canonicalBytes(payload), fleetSigner) }] } };
           return;
         }
         case "root_untrusted": {

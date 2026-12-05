@@ -214,6 +214,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "RenderInput",
       "ResolvedVariant",
       "RolloutHold",
+      "RootExpiry",
       "RootKeyEntry",
       "RootMetadata",
       "RootMetadataSigned",

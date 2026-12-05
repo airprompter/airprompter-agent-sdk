@@ -50,7 +50,7 @@ from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
-from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, root_days_left, trusted_root_from_pinned_key, verify_held_root, verify_manifest, verify_root_metadata
+from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
 from airprompter_agent.core import FORCED_RUN_MARK, RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
@@ -882,7 +882,8 @@ class AirPrompterAgent:
         days_left = (instant(contents["notAfter"]) - instant(now)) // 86_400_000
         # A first release staged under unlock_required (nothing active, something staged) is a HELD generation: a bundle
         # at or below it is not a fallback to activate around the unlock, it is the update path with its rules.
-        updating = self._active is not None or self._staged_manifest is not None
+        root_expiry = root_expiry_for(active=self._active, staged=self._staged_manifest)
+        updating = root_expiry == "enforce"
         if updating:
             held = max(int(store.state.get("generation", 0)), int(self._staged_manifest["payload"]["generation"]) if self._staged_manifest else 0)
             if generation == held:
@@ -915,17 +916,17 @@ class AirPrompterAgent:
                 if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
                     self._root_refusal = None
                 self._trusted_root = contents["keySet"]
-                store.accept_root(contents["keySet"])
+                store.accept_root(contents["keySet"], now)
             payloads = bundle_payload_bytes(contents)
             # The same chain as OTA — signatures, scope, anti-rollback, every payload's hash — BEFORE a byte is staged, in
             # both branches. Staging first and letting load refuse left store.json advanced to a forged generation, and a
             # fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
             scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
             # An update is a new release: refused ``root_expired``.
-            full = verify_manifest(manifest=contents["manifest"], root=contents["keySet"] if held else self._trusted_root, root_expiry="enforce" if updating else "held", now=now, scope=scope, stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+            full = verify_manifest(manifest=contents["manifest"], root=contents["keySet"] if held else self._trusted_root, root_expiry=root_expiry, now=now, scope=scope, stored_generation=int(store.state.get("generation", 0)) if updating else 0, payloads=payloads, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
             if not full.ok:
                 # AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
-                if full.directives_stand or (updating and self._envelope_refusal(contents["manifest"], now, int(store.state.get("generation", 0))) is None):
+                if full.directives_stand or (updating and self._envelope_refusal(contents["manifest"], now, int(store.state.get("generation", 0)), self._disables_root(contents["keySet"], now)) is None):
                     self._take_disables(contents["manifest"]["payload"], contents["manifest"])
                 self._log({"event": f"{source}_refused", "reason": full.reason, "bundleGeneration": generation})
                 self._last_refusal = full.reason
@@ -942,7 +943,7 @@ class AirPrompterAgent:
                 return {"outcome": "refused", "generation": generation, "reason": "model_unavailable", "detail": ", ".join(missing)}
             if held:
                 self._trusted_root = contents["keySet"]
-                store.accept_root(contents["keySet"])
+                store.accept_root(contents["keySet"], now)
             if updating:
                 # AIR-2610 (owner ruling a1): its disables stand now; its lifts only once the release is staged.
                 self._take_verified(contents["manifest"]["payload"], reduce_only=True, pending=True, manifest=contents["manifest"])
@@ -1289,7 +1290,7 @@ class AirPrompterAgent:
                 if contents["keySet"]["signed"]["version"] > self._trusted_root["signed"]["version"]:
                     self._root_refusal = None
                 self._trusted_root = contents["keySet"]
-                store.accept_root(contents["keySet"])
+                store.accept_root(contents["keySet"], now)
             payloads = bundle_payload_bytes(contents)
             scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
             # An older release is still a SIGNED release for this scope: everything but the counter is checked.
@@ -1928,9 +1929,8 @@ class AirPrompterAgent:
         payload = manifest.get("payload") if isinstance(manifest, Mapping) else None
         generation = payload.get("generation") if isinstance(payload, Mapping) and isinstance(payload.get("generation"), int) else None
         try:
-            root = key_set if key_set is not None and verify_root_metadata(candidate=key_set, trusted=self._trusted_root, now=now).ok else self._trusted_root
             stored = int(self._store.state.get("generation", 0)) if self._store else 0
-            refusal = self._envelope_refusal(manifest, now, stored, root)
+            refusal = self._envelope_refusal(manifest, now, stored, self._disables_root(key_set, now))
             if refusal is None:
                 self._take_disables(manifest["payload"], manifest)
             else:
@@ -1938,11 +1938,16 @@ class AirPrompterAgent:
         except Exception as error:  # noqa: BLE001
             self._log({"event": "refused_disables_unusable", "generation": generation, "reason": str(error)})
 
+    def _disables_root(self, key_set: Optional[Mapping[str, Any]], now: str) -> Mapping[str, Any]:
+        """The root a refused manifest's disables verify under: a carried ``key_set`` that chains, expired too (D39); never persisted."""
+        return key_set if key_set is not None and verify_held_root(candidate=key_set, trusted=self._trusted_root, now=now).ok else self._trusted_root
+
     def _envelope_refusal(self, manifest: Mapping[str, Any], now: str, stored_generation: int, trusted: Optional[Mapping[str, Any]] = None) -> Optional[str]:
-        """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable."""
+        """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed
+        root never drops a disable issued before it expired (D39, "held"); one issued at or after that is refused."""
         scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
         trusted = self._trusted_root if trusted is None else trusted
-        verdict = verify_manifest(manifest=manifest, root=trusted, root_expiry="ignore", now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+        verdict = verify_manifest(manifest=manifest, root=trusted, root_expiry="held", now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
         return None if verdict.ok or verdict.directives_stand else verdict.reason or "signature_invalid"
 
     def _ramp_statuses(self, manifest: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:

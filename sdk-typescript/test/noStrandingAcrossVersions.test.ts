@@ -11,7 +11,8 @@
  *
  * The vector's own minor cases (a later and an earlier minor) hold the same rule in both languages on every SDK; this
  * file proves it once on code that shipped. When the dev dependency moves, keep it one protocol minor behind (1.0.0-rc.8
- * misses what `sdkSince: 1.0.0-rc.9` names: a new host from the fleet's copy after the root expired, healthz `root_expired`).
+ * misses what `sdkSince: 1.0.0-rc.9` names: a new host from the fleet's copy after the root expired, healthz `root_expired`,
+ * a strict `issuedAt`, and a signing key's `notAfter` read when the release was issued).
  */
 
 import assert from "node:assert/strict";

@@ -62,7 +62,7 @@ export { errorNamed } from "./index.js";
 
 // The trust chain.
 export { keyThumbprint, publicJwkOf, releaseDigest, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./index.js";
-export type { Verdict, VerifyManifestInput } from "./index.js";
+export type { RootExpiry, Verdict, VerifyManifestInput } from "./index.js";
 // AirPrompter's own roots, for comparison with the key a customer pins (and the environment a pinned key belongs to).
 export { HOSTED_ROOTS, hostedEnvironmentOfRoot } from "./index.js";
 

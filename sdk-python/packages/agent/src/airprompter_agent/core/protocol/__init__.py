@@ -29,6 +29,7 @@ from .trust import (
     referenced_payloads,
     release_digest,
     root_days_left,
+    root_expiry_for,
     release_digest_input,
     optional_payloads,
     slot_hashes,

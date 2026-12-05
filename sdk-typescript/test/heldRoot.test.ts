@@ -1,9 +1,10 @@
 /**
  * AIR-2673: one rule for the root a host keeps (D39, "Expiry degrades, it never bricks"), whatever loaded the release:
  * store.json (AIR-2002), the customer's datastore or a vendored bundle. A root whose only failure is its own `expires`
- * is kept over the pinned key alone or another expired root, never over a live one, and lifts M1 alone, only for a
- * release issued before that expiry: a later release, a key its root does not list, a key past its `notAfter`, a
- * tampered payload, another scope or a missing countersignature is refused as before. The host says so: healthz
+ * is kept over the pinned key alone or another expired root, never over a live one. "held" reads M1 and the signing
+ * key's window when the release was issued (a strict RFC 3339 `issuedAt`), for the release in hand and for disables:
+ * a later release, a key its root does not list, a key past its `notAfter` at issuance, a tampered payload, another
+ * scope or a missing countersignature is refused as before, and an update is strict. The host says so: healthz
  * `root_expired`, `status().rootDaysLeft`, and `root_expiring_soon` / `root_past_expires` once per start. Parity with
  * `sdk-python/tests/test_held_root.py`; the restarts themselves are the no-stranding vector's.
  */
@@ -16,10 +17,12 @@ import test from "node:test";
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { createPlaintextBundle } from "../packages/sdk/src/core/bundle/apbundle.js";
 import { canonicalBytes } from "../packages/sdk/src/core/protocol/canonicalJson.js";
-import { keyThumbprint, publicJwkOf, rootDaysLeft, signBytes, trustedRootFromPinnedKey, verifyHeldRoot, verifyManifest, type VerifyManifestInput } from "../packages/sdk/src/core/protocol/trust.js";
+import { keyThumbprint, publicJwkOf, rootDaysLeft, rootExpiryFor, signBytes, trustedRootFromPinnedKey, verifyHeldRoot, verifyManifest, type VerifyManifestInput } from "../packages/sdk/src/core/protocol/trust.js";
 import type { Bundle, Manifest, P256PrivateJwk, RootMetadata } from "../packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane, newKey, rootDocument } from "../packages/sdk/src/core/testing/index.js";
-import { MemoryReleaseDatastore } from "../packages/sdk/src/sync/index.js";
+import { MemoryReleaseDatastore, rollbackDatastore } from "../packages/sdk/src/sync/index.js";
+import { fileKey } from "../packages/sdk/src/sync/store/keyProvider.js";
+import { SlotStore } from "../packages/sdk/src/sync/store/slotStore.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_held_root", target: "prod" as const };
 const DAY = 86_400_000;
@@ -88,12 +91,25 @@ test('verifyManifest rootExpiry "held" lifts M1 only for a release issued before
   assert.equal(reason(verifyManifest({ ...held, manifest: reissued(manifest, Date.parse(EXPIRES), plane.signingKey) })), "root_expired", "issued as it expired: a new release");
   assert.equal(reason(verifyManifest({ ...held, manifest: reissued(manifest, AFTER, plane.signingKey) })), "root_expired");
   assert.equal(reason(verifyManifest({ ...held, manifest: { ...manifest, payload: { ...manifest.payload, issuedAt: "yesterday" } } })), "root_expired", "an unreadable issuedAt lifts nothing");
-  assert.equal(verifyManifest({ ...input, manifest: reissued(manifest, AFTER, plane.signingKey), rootExpiry: "ignore" }).ok, true, "disables only");
+  // M3: issuedAt is read as strict RFC 3339, as the Python SDK reads it; anything looser lifts nothing.
+  const issued = manifest.payload.issuedAt;
+  for (const loose of [issued.slice(0, 10), issued.replace("T", " "), `+00${issued}`, issued.replace(/Z$/, "")]) {
+    assert.equal(reason(verifyManifest({ ...held, manifest: signed(manifest, { ...manifest.payload, issuedAt: loose }, plane.signingKey) })), "root_expired", loose);
+  }
+  const offset = new Date(Date.parse(issued) + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "+01:00");
+  assert.equal(verifyManifest({ ...held, manifest: signed(manifest, { ...manifest.payload, issuedAt: offset }, plane.signingKey) }).ok, true, offset);
   assert.equal(reason(verifyManifest({ ...held, manifest: resigned(manifest) })), "unknown_signing_key");
   const lapsed = structuredClone(root);
   lapsed.signed.keys[keyThumbprint(plane.signingKey)]!.notAfter = iso(T0 - DAY);
   lapsed.signatures = [{ keyId: keyThumbprint(plane.rootKey), alg: "ES256", sig: signBytes(canonicalBytes(lapsed.signed), plane.rootKey) }];
-  assert.equal(reason(verifyManifest({ ...held, root: lapsed })), "signing_key_expired");
+  assert.equal(reason(verifyManifest({ ...held, root: lapsed })), "signing_key_expired", "past its notAfter when it signed");
+  // L2: a key whose notAfter fell after the release was issued still holds it; an update reads the window now.
+  const rotated = structuredClone(root);
+  rotated.signed.keys[keyThumbprint(plane.signingKey)]!.notAfter = iso(T0 + DAY);
+  rotated.signatures = [{ keyId: keyThumbprint(plane.rootKey), alg: "ES256", sig: signBytes(canonicalBytes(rotated.signed), plane.rootKey) }];
+  assert.equal(verifyManifest({ ...held, root: rotated }).ok, true);
+  assert.equal(reason(verifyManifest({ ...input, root: rotated, now: iso(T0 + 2 * DAY) })), "signing_key_expired");
+  assert.equal(reason(verifyManifest({ ...held, root: rotated, manifest: reissued(manifest, T0 + DAY, plane.signingKey) })), "signing_key_expired", "issued as the key lapsed");
   const [hash] = [...payloads.keys()];
   assert.equal(reason(verifyManifest({ ...held, payloads: new Map([[hash!, new TextEncoder().encode("tampered")]]) })), "payload_hash_mismatch");
   assert.equal(reason(verifyManifest({ ...held, scope: { ...scope, agentId: "agt_other" } })), "scope_mismatch");
@@ -259,5 +275,82 @@ test("root_expiring_soon: once at start inside the 30-day window (29 days), not 
     assert.deepEqual(outside.rootEvents(), []);
   } finally {
     await outside.ap.stop();
+  }
+});
+
+test("rootExpiryFor: held while the host holds nothing, active or staged, and for a store's slot or a bundle on its own", () => {
+  assert.equal(rootExpiryFor(), "held");
+  assert.equal(rootExpiryFor({ active: null, staged: null }), "held");
+  assert.equal(rootExpiryFor({ active: "A", staged: null }), "enforce");
+  assert.equal(rootExpiryFor({ active: null, staged: "B" }), "enforce");
+});
+
+test("store.acceptRoot never writes a lower version, nor an expired root over a live one", async () => {
+  const { plane } = setup();
+  const dir = mkdtempSync(join(tmpdir(), "ap-held-root-"));
+  dirs.push(dir);
+  const store = await SlotStore.open({ stateDir: dir, agentId: scope.agentId, target: scope.target, keyProvider: fileKey(join(dir, "store.key")) });
+  const now = iso(AFTER);
+  const v3 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 3, expires: EXPIRES });
+  const v5 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 5, expires: iso(AFTER + DAY) });
+  const v6 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 6, expires: EXPIRES });
+  const v7 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 7, expires: iso(AFTER + 2 * DAY) });
+  assert.equal(store.acceptRoot(v3, now), true, "an expired root over none");
+  assert.equal(store.acceptRoot(v5, now), true);
+  assert.equal(store.acceptRoot(v3, now), false, "a lower version");
+  assert.equal(store.acceptRoot(v6, now), false, "an expired root over a live one");
+  assert.equal(store.state.root!.signed.version, 5);
+  assert.equal(store.acceptRoot(v7, now), true);
+  assert.equal(store.acceptRoot(v6, iso(AFTER + 3 * DAY)), false, "a lower version, both expired");
+  assert.equal(store.state.root!.signed.version, 7);
+});
+
+test("disables under an expired root: a newer expired key set's disables stand when issued before it expired (never persisted); one issued after is refused", async () => {
+  const { plane, root } = setup();
+  const clock = { ms: T0 };
+  const { ap, dir } = await start(plane, { now: () => clock.ms, vendoredBundle: { bundle: bundleOf(plane, root) } });
+  try {
+    assert.equal(ap.generation, 1);
+    clock.ms = AFTER;
+    const key6 = newKey();
+    const v6 = rootDocument({ rootKey: plane.rootKey, signingKeys: [key6], environment: "prod", version: 6, expires: iso(Date.parse(EXPIRES) + 3_600_000) });
+    plane.promote([plane.slot({ tag: "support.reply", text: "Reply from generation 2" })], { signWith: key6, directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: iso(T0) }] });
+    const refused = await ap.applyBundle(bundleOf(plane, v6));
+    assert.deepEqual([refused.outcome, (refused as { reason?: string }).reason], ["refused", "root_expired"], "an update reads R5 now");
+    assert.equal(ap.generation, 1);
+    assert.deepEqual(ap.status().disabled.slots, ["support.reply"], "signed by v6's key, issued before v6 expired");
+    assert.equal(ap.status().rootDaysLeft, -1, "root v1 kept; v6 verified the disables only");
+    const later = plane.promote([plane.slot({ tag: "support.reply", text: "Reply from generation 3" })], { signWith: key6, directives: [{ kind: "disable", scope: "agent", issuedAt: iso(AFTER) }] });
+    assert.equal((await ap.applyBundle(bundleOf(plane, v6, reissued(later, AFTER - 60_000, key6)))).outcome, "refused");
+    assert.equal(ap.status().disabled.agent, false, "issued after its root expired: refused");
+    await ap.stop();
+    const again = await start(plane, { now: () => clock.ms }, dir);
+    assert.equal(again.ap.status().rootDaysLeft, -1, "store.json kept root v1");
+    await again.ap.stop();
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("a datastore rollback under an expired root is an update: refused root_expired, the root it carries not taken", async () => {
+  const { plane, root, manifest } = setup();
+  const store = new MemoryReleaseDatastore();
+  const key = { ...scope, region: null };
+  const rollout = { applyPolicy: "auto" as const, experiments: [], disabled: { agent: false, slots: [], arms: [] } };
+  const v2 = rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", version: 2, expires: iso(Date.parse(EXPIRES) - DAY) });
+  await store.putRelease(key, { generation: 1, releaseDigest: manifest.payload.releaseDigest, bundle: JSON.stringify(bundleOf(plane, v2)), createdAt: iso(T0), notAfter: NOT_AFTER, rollout });
+  const second = plane.promote([plane.slot({ tag: "support.reply", text: "Reply from generation 2" })]);
+  await store.putRelease(key, { generation: 2, releaseDigest: second.payload.releaseDigest, bundle: JSON.stringify(bundleOf(plane, root)), createdAt: iso(T0), notAfter: NOT_AFTER, rollout });
+  const clock = { ms: T0 };
+  const { ap } = await start(plane, { now: () => clock.ms, datastore: { store } });
+  try {
+    assert.equal(ap.generation, 2);
+    clock.ms = AFTER;
+    assert.equal((await rollbackDatastore({ datastore: store, key, toGeneration: 1 })).ok, true);
+    assert.deepEqual(await ap.hydrate(), { outcome: "refused", generation: 1, reason: "root_expired" });
+    assert.equal(ap.generation, 2);
+    assert.equal(ap.status().rootDaysLeft, -1, "root v1, not the rollback's expired v2");
+  } finally {
+    await ap.stop();
   }
 });

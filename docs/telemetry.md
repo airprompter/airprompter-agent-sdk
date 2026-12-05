@@ -363,6 +363,29 @@ spool for a daemon or for `airprompter export-telemetry`; the budget still
 holds and the loss is still counted. The daemon holds one grant per writer
 whose segments it ships, each obtained with that writer's own report.
 
+**At `stop()`** the uploader drains the spool, within
+`telemetry.stopUploadTimeoutMs` (`stop_upload_timeout_ms`; default 2000 ms,
+`0` skips it): it waits for a pass in flight, lists the folder again, and
+offers every closed segment once, oldest first, whatever a failed upload's
+backoff. Two failures in a row end the drain (the receiver is down), and so
+does a hold or a hold's retry-after still running (the receiver asked for
+nothing). At the bound TypeScript aborts the request in flight; Python
+returns and the abandoned drain ships nothing more. `airprompterd` drains the
+same way at SIGTERM, bounded at 2 s. What does not go stays beside its
+manifest and goes at the next start on the same state directory. Your
+logger gets one line for each of these (`event`):
+
+| Event | Means |
+| --- | --- |
+| `stop_upload_held` | The drain left a segment behind: the receiver held, a segment failed, or the drain ended early. The memory sink's flush logs it when its buffer stays held. |
+| `stop_upload_left` | `segments` closed segments are still in the spool once `stop()` is done, counted after the drain settled or was given up at the bound. |
+| `stop_upload_bounded` | The bound (`boundMs`) passed before the drain ended. |
+
+These are the lines to alert on. A host that stops often and logs
+`stop_upload_left` on most stops, an ephemeral or short-lived one above all,
+has telemetry waiting for a start it may never have; `stop_upload_held` on
+most stops means the receiver or the network fails at exit.
+
 Serverless (`on_invoke`) hosts keep no spool: the invocation's rows sit in
 a memory buffer and `invoke()` POSTs them as one segment under the
 runtime's own grant **before it returns** — a platform that freezes the

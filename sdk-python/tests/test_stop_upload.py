@@ -230,13 +230,25 @@ def test_stop_upload_vector(state_dir, case):
     labels = {s["latencyMs"]: s["label"] for s in case["segments"]}
     label = lambda latency: labels.get(latency, f"?{latency}")  # noqa: E731
     attempts: dict[str, int] = {}
+    # A hold is answered to the grant request, only ever to the first segment: its attempts are the runtime's ``upload_held``.
+    events: list = []
+    first = case["segments"][0]["label"]
+
+    def attempts_at(segment: str) -> int:
+        return attempts.get(segment, 0) + (sum(1 for e in events if e.get("event") == "upload_held") if segment == first else 0)
+
+    def hold_if_scripted() -> None:
+        scripted = case["receiver"].get(first, [])
+        attempt = attempts_at(first)
+        p.grant_hold = {"retryAfterSeconds": 60} if attempt < len(scripted) and scripted[attempt] == "hold" else None
+
     gate = threading.Event()
     posts = []
 
     def bucket(request: httpx.Request, real: httpx.BaseTransport) -> httpx.Response:
         segment = label(latency_in(request.content))
-        attempt = attempts.get(segment, 0)
-        attempts[segment] = attempt + 1
+        attempt = attempts_at(segment)
+        attempts[segment] = attempts.get(segment, 0) + 1
         posts.append(1)
         if case["inFlight"] and len(posts) == 1:
             gate.wait(5)  # the pass in flight waits at the receiver until stop() has begun
@@ -249,18 +261,20 @@ def test_stop_upload_vector(state_dir, case):
             raise httpx.RemoteProtocolError("connection dropped before the answer")
         return response
 
-    ap = start(p, state_dir, transport=BucketTransport(p, bucket))
+    ap = start(p, state_dir, transport=BucketTransport(p, bucket), events=events)
     for s in (s for s in case["segments"] if s["closes"] == "before"):
         serve_one(ap, s["latencyMs"])
         ap.spool.close_windows(T0)  # one minute throughout: the segments are -0, -1, … as in QA's runtime
+    hold_if_scripted()
     in_flight = threading.Thread(target=ap.upload_now) if case["inFlight"] else None
     if in_flight is not None:
         in_flight.start()
         deadline = time.time() + 5
-        while not attempts and time.time() < deadline:
+        while not attempts_at(first) and time.time() < deadline:
             time.sleep(0.005)
     for s in (s for s in case["segments"] if s["closes"] == "atStop"):
         serve_one(ap, s["latencyMs"])
+    hold_if_scripted()
     stopping = threading.Thread(target=ap.stop)
     stopping.start()
     time.sleep(0.05)
@@ -276,6 +290,7 @@ def test_stop_upload_vector(state_dir, case):
         assert os.path.exists(os.path.join(spool_dir(state_dir), name[: -len(".ndjson")] + ".manifest.json")), f"{name} kept beside its manifest"
 
     # The next start, with a receiver that takes everything, sends what this one kept.
+    p.grant_hold = None
     nxt = start(p, state_dir)
     nxt.stop()
     assert delivered() == case["expected"]["delivered"] + case["expected"]["afterRestart"], "after a restart"

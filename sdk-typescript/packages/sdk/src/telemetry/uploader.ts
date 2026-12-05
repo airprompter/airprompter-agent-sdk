@@ -421,8 +421,18 @@ export interface PassResult {
   uploaded: string[];
   quarantined: string[];
   dropped: number;
+  /** The pass left a segment for a hold, a failure, a backoff, or its signal; `left` names them. */
   held: boolean;
+  /**
+   * The closed segments the pass listed and left in the spool, each with its manifest, for a later pass: the ones a hold,
+   * a failure, a backoff or the signal kept from going, and the ones still waiting for a manifest. Another pair's are not
+   * here once read (see `scope`).
+   */
+  left: string[];
 }
+
+/** AIR-2677: a drain ends at this many failed segments in a row: the receiver is down, not one segment wrong. */
+const DRAIN_FAILURES_IN_A_ROW = 2;
 
 /**
  * AirPrompter's sink: one grant per writer prefix (the daemon's heartbeat carrying that writer's instance id), a PUT of
@@ -470,9 +480,11 @@ export class SpoolUploader {
   private lastUploadMs: number | null = null;
   private lastError: string | null = null;
   private backoffUntilMs: number | null = null;
+  /** Whether `backoffUntilMs` is the receiver's own hold (a refused grant, a Retry-After), which even a drain honours. */
+  private backoffFromHold = false;
   private attempt = 0;
   private inFlight: Promise<PassResult> | null = null;
-  /** Aborts the pass in flight: `stop({ signal })` and a final pass pull it at their caller's bound. */
+  /** Aborts the pass in flight: `stop({ signal })` and `drain({ signal })` pull it at their caller's bound. */
   private inFlightAbort: AbortController | null = null;
   private intervalSeconds: number;
   private nextPassMs: number | null = null;
@@ -723,23 +735,33 @@ export class SpoolUploader {
    * One pass: sweep, budget, then each closed segment oldest first — validate, grant, POST, move — until the spool is
    * empty, a hold, or a failure. Never throws. `signal` (a new pass only; one in flight is returned as it is) ends the
    * pass at the next segment and aborts the POST in flight: what was not sent stays in the spool.
-   *
-   * `final` is the last pass at a stop (AIR-2677). It waits for a pass in flight rather than returning it, so it lists
-   * the folder itself and sees the segments closed since; and it offers every segment once whatever the backoff, so a
-   * segment that failed (or failed again) never keeps the ones after it from going. A hold still ends it: the receiver
-   * asked for none. What does not go stays in the spool with its manifest, for the next start. `signal` aborts the pass
-   * it waits for too.
    */
-  runOnce(options: { signal?: AbortSignal; final?: boolean } = {}): Promise<PassResult> {
-    if (this.inFlight) {
-      if (!options.final) return this.inFlight;
-      this.abortInFlightOn(options.signal);
-      return this.inFlight.then(() => this.runOnce(options));
+  runOnce(options: { signal?: AbortSignal } = {}): Promise<PassResult> {
+    return this.inFlight ?? this.begin(options.signal, false);
+  }
+
+  /**
+   * AIR-2677: the last pass before the process goes (`stop()`, the daemon's SIGTERM). It waits for a pass in flight
+   * rather than returning it, so it lists the folder itself and sees the segments closed since; `signal` aborts that pass
+   * too. It offers every segment once whatever a failure's backoff, so one failed segment never keeps the ones after it
+   * from going; two failures in a row end it, and so does a hold, or a backoff a hold set: the receiver asked for none.
+   * What does not go stays in the spool with its manifest, for the next start, and is named in `left`. Never throws.
+   */
+  async drain(options: { signal?: AbortSignal } = {}): Promise<PassResult> {
+    while (this.inFlight) {
+      const unlink = this.abortInFlightOn(options.signal);
+      await this.inFlight;
+      unlink();
     }
+    return this.begin(options.signal, true);
+  }
+
+  private begin(signal: AbortSignal | undefined, drain: boolean): Promise<PassResult> {
     const controller = new AbortController();
     this.inFlightAbort = controller;
-    this.abortInFlightOn(options.signal);
-    this.inFlight = this.pass(controller.signal, options.final === true).finally(() => {
+    const unlink = this.abortInFlightOn(signal);
+    this.inFlight = this.pass(controller.signal, drain).finally(() => {
+      unlink();
       this.inFlight = null;
       this.inFlightAbort = null;
     });
@@ -753,21 +775,24 @@ export class SpoolUploader {
     return this.inFlight;
   }
 
-  private async pass(signal: AbortSignal, final: boolean): Promise<PassResult> {
-    const result: PassResult = { uploaded: [], quarantined: [], dropped: 0, held: false };
+  private async pass(signal: AbortSignal, drain: boolean): Promise<PassResult> {
+    const result: PassResult = { uploaded: [], quarantined: [], dropped: 0, held: false, left: [] };
     try {
       this.sweep();
       result.dropped = this.enforceBudget();
-      // A final pass is the last chance before the process goes, bounded by its signal: the backoff waits for no one then.
-      if (!final && this.backoffUntilMs !== null && this.now() < this.backoffUntilMs) {
+      const names = this.closedSegments();
+      const leave = (from: number): PassResult => {
+        result.left.push(...names.slice(from));
         result.held = true;
         return result;
-      }
-      for (const name of this.closedSegments()) {
-        if (signal.aborted) {
-          result.held = true;
-          return result;
-        }
+      };
+      // A drain is the last chance before the process goes, bounded by its signal: a failure's backoff waits for no one
+      // then. A hold's does: the receiver asked for nothing until then, and a short-lived host would otherwise defeat it.
+      if (this.backoffUntilMs !== null && this.now() < this.backoffUntilMs && (!drain || this.backoffFromHold)) return leave(0);
+      let failures = 0;
+      for (let index = 0; index < names.length; index += 1) {
+        const name = names[index]!;
+        if (signal.aborted) return leave(index);
         const path = join(this.options.dir, name);
         const instanceId = SEGMENT_NAME.exec(name)![1]!;
         const read = this.readSegment(path);
@@ -781,7 +806,10 @@ export class SpoolUploader {
         const found = manifest as ReturnType<typeof readSegmentManifest>;
         if (found === null) {
           // Its writer may be about to add one: wait out the grace before shipping it under this uploader's own scope.
-          if (!this.waited(name)) continue;
+          if (!this.waited(name)) {
+            result.left.push(name);
+            continue;
+          }
         } else if (!found.ok) {
           this.quarantine(name, found.reason);
           result.quarantined.push(name);
@@ -821,11 +849,12 @@ export class SpoolUploader {
         const outcome = await this.sink.ship({ instanceId, segment: name, rows: inspection.rows, bytes: inspection.payload, ...(report ? { report } : {}), signal });
         if (outcome.status === "hold") {
           this.backoffUntilMs = this.now() + outcome.retryAfterMs;
+          this.backoffFromHold = true;
           this.lastError = `hold:${outcome.reason ?? "retry_after"}`;
           this.log({ event: "upload_held", retryAfterSeconds: Math.round(outcome.retryAfterMs / 1000), reason: outcome.reason ?? null });
-          result.held = true;
-          return result;
+          return leave(index);
         }
+        if (outcome.status !== "failed") failures = 0;
         if (outcome.status === "dropped") {
           // S13: the sink gave this segment up for good (the exporter's drop-and-count): deleted, counted, never silent.
           if (this.guard("drop_segment", () => this.fs.unlink(path))) this.removeManifest(name);
@@ -844,6 +873,7 @@ export class SpoolUploader {
           this.lastError = null;
           this.attempt = 0;
           this.backoffUntilMs = null;
+          this.backoffFromHold = false;
           result.uploaded.push(name);
           continue;
         }
@@ -853,10 +883,14 @@ export class SpoolUploader {
           continue;
         }
         this.fail(outcome.reason);
-        result.held = true;
-        // AIR-2677: at a stop, one segment's failure is that segment's; the next is still offered. It stays for the next start.
-        if (final) continue;
-        return result;
+        // AIR-2677: in a drain one segment's failure is that segment's, and the next is still offered; two in a row end it.
+        failures += 1;
+        if (drain && failures < DRAIN_FAILURES_IN_A_ROW) {
+          result.left.push(name);
+          result.held = true;
+          continue;
+        }
+        return leave(index);
       }
       return result;
     } catch (error) {
@@ -870,6 +904,7 @@ export class SpoolUploader {
     const delay = backoffDelayMs(this.attempt, this.options.random);
     this.attempt += 1;
     this.backoffUntilMs = this.now() + delay;
+    this.backoffFromHold = false;
     this.lastError = reason;
     this.log({ event: "upload_failed", reason, attempt: this.attempt, backoffMs: delay });
   }
@@ -899,16 +934,26 @@ export class SpoolUploader {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.nextPassMs = null;
-    this.abortInFlightOn(options.signal);
+    const unlink = this.abortInFlightOn(options.signal);
     if (this.inFlight) await this.inFlight;
+    unlink();
   }
 
-  /** Every pass has its own controller, which a caller's signal (the pass's own, a stop's) aborts: the timer's passes have none. */
-  private abortInFlightOn(signal: AbortSignal | undefined): void {
+  /**
+   * Every pass has its own controller, which a caller's signal (the pass's own, a stop's, a drain's) aborts: the timer's
+   * passes have none. The returned function takes the listener off again once the pass has settled, so a long-lived
+   * signal (`closing`) keeps none per pass.
+   */
+  private abortInFlightOn(signal: AbortSignal | undefined): () => void {
     const pass = this.inFlightAbort;
-    if (!signal || !pass) return;
-    if (signal.aborted) pass.abort();
-    else signal.addEventListener("abort", () => pass.abort(), { once: true });
+    if (!signal || !pass) return () => {};
+    if (signal.aborted) {
+      pass.abort();
+      return () => {};
+    }
+    const abort = () => pass.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    return () => signal.removeEventListener("abort", abort);
   }
 
   status(): UploaderStatus {

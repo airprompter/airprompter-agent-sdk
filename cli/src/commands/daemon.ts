@@ -35,6 +35,8 @@ import { EXIT, refused, usage, type Context } from "../io.js";
 import { CLI_VERSION, PROTOCOL_VERSION } from "../version.js";
 
 /** Flags of the release-serving daemon that 0.3.0 removed: refused by name, so a stale unit file says what changed. */
+/** AIR-2677: how long the daemon's last drain may take at SIGTERM: the SDKs' default `telemetry.stopUploadTimeoutMs`. */
+const STOP_UPLOAD_TIMEOUT_MS = 2000;
 const REMOVED_FLAGS = ["root", "hosted-environment", "root-url", "edge-pointer-url", "poll-seconds", "socket", "apply-policy"] as const;
 
 export const DAEMON_OPTIONS: OptionSpec = {
@@ -250,11 +252,30 @@ export async function daemon(argv: string[], ctx: Context): Promise<number> {
   clearInterval(refresh);
   log({ event: "stopping" });
   if (uploader) {
-    await uploader.stop();
-    // One last pass carries whatever writers closed since the last one.
-    await uploader.runOnce();
-    const s = uploader.status();
-    log({ event: "final_upload", sent: s.sentSegments, quarantined: s.quarantinedSegments, depth: s.depth.segments });
+    // AIR-2677: the drain carries whatever writers closed since the last pass, bounded as an SDK's stop() is: at the bound
+    // the request in flight is aborted, and what did not go stays beside its manifest for the next start.
+    const closing = new AbortController();
+    let bound: ReturnType<typeof setTimeout> | undefined;
+    const atBound = new Promise<"bound">((resolve) => {
+      bound = setTimeout(() => {
+        closing.abort();
+        log({ event: "stop_upload_bounded", boundMs: STOP_UPLOAD_TIMEOUT_MS });
+        resolve("bound");
+      }, STOP_UPLOAD_TIMEOUT_MS);
+    });
+    const drained = uploader.stop({ signal: closing.signal }).then(() => uploader.drain({ signal: closing.signal }));
+    const result = await Promise.race([drained, atBound]);
+    clearTimeout(bound);
+    if (result !== "bound" && result.held) log({ event: "stop_upload_held" });
+    // Counted once the drain has settled, or at the bound once it is aborted: a segment leaves only on its ack, so the
+    // count never misses one. A spool the daemon cannot list counts none; the stop goes on.
+    try {
+      const s = uploader.status();
+      log({ event: "final_upload", sent: s.sentSegments, quarantined: s.quarantinedSegments, depth: s.depth.segments });
+      if (s.depth.segments > 0) log({ event: "stop_upload_left", segments: s.depth.segments });
+    } catch (error) {
+      log({ event: "final_upload_failed", reason: (error as Error).message });
+    }
   }
   stopped = true;
   // A clean stop takes the file with it: SDKs that can upload take it back on their next minute.

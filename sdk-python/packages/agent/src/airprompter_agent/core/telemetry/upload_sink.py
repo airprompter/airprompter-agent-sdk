@@ -40,6 +40,9 @@ class UploadSegment:
     #: The writer's heartbeat report from the segment's manifest (``protocol/daemon.md``), without ``spool``; ``None`` for a
     #: segment with no manifest. AirPrompter's sink sends it to obtain that writer's grant.
     report: Optional[dict[str, Any]] = None
+    #: Seconds left before a stop's bound (``SpoolUploader.drain``), the twin of the TypeScript ``signal``. A sink bounds
+    #: its own request by it so the socket does not outlive the bound; ``None``: its own default.
+    timeout: Optional[float] = None
 
 
 @dataclass

@@ -6,8 +6,8 @@
 
 Vectors and reference prose only: no schema, wire, capability or store-format change, so `VERSION` stays 4.7.0.
 
-- `spool-format.md` › Upload: the last pass at a runtime's stop waits for a pass in flight, lists the folder again, and offers every closed segment once whatever the backoff; a failed segment does not end it, a hold does; what does not go stays beside its manifest for the next start.
-- NEW `vectors/stop-upload.json` (6 cases, `tools/gen_stop_upload_vectors.mjs`, every answer written by hand): segments closed before and at the stop, a pass in flight at the stop, and a receiver that loses an answer, refuses once or refuses every attempt; what is delivered (a re-sent segment twice, one object key), what is kept, and what a restart delivers. Both SDKs' stop-upload tests run it; it has no harness section.
+- `spool-format.md` › Upload: at its stop an uploader (an SDK runtime's, or the daemon's at SIGTERM) drains the spool within a bound: it waits for a pass in flight, lists the folder again, and offers every closed segment once whatever a failure's backoff. One failed segment does not end it; two failures in a row do, and so does a hold or a hold's retry-after still running. What does not go stays beside its manifest for the next start.
+- NEW `vectors/stop-upload.json` (9 cases, `tools/gen_stop_upload_vectors.mjs`, every answer written by hand): segments closed before and at the stop, a pass in flight at the stop, and a receiver that loses an answer, refuses once, refuses twice in a row, refuses every attempt, or holds (before the stop or at it); what is delivered (a re-sent segment twice, one object key), what is kept, and what a restart delivers. Both SDKs' stop-upload tests run it. Conformance harness coverage deferred: there is no `stop-upload` harness section yet, so a third-party runtime is not checked against it (the `no-stranding` section is the pattern to copy).
 
 ## 4.7.0 · The judge-rubric slot, and scenario repeats and whole-agent scenarios (AIR-2177, AIR-2227)
 

@@ -161,6 +161,57 @@ test("the telemetry daemon: publishes daemon.json and no store; ships two writer
   }
 });
 
+test("the daemon's last drain at stop (AIR-2677): it goes past one failed segment, is bounded like an SDK's stop(), aborts the request in flight there, and says what it left", async () => {
+  const work = mkdtempSync(join(tmpdir(), "ap-daemon-drain-"));
+  const signals = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
+  try {
+    const plane = new FakeControlPlane(scope);
+    const bucket = "https://bucket.test";
+    plane.grantBaseUrl = bucket;
+    const stateDir = join(work, "state");
+    const spoolDir = join(SlotStore.path({ stateDir, ...scope }), "spool", "telemetry");
+    mkdirSync(spoolDir, { recursive: true });
+    const instanceId = "i-drainDDDDDDDDDD";
+    const now = Date.now();
+    const segments = [0, 1].map((n) => {
+      const name = segmentName(instanceId, epochMinute(now), n);
+      writeFileSync(join(spoolDir, name), windowLine(instanceId, now));
+      writeSegmentManifest(nodeFs, spoolDir, name, { organizationId: scope.organizationId, agentId: scope.agentId, target: scope.target, report: minimalReport(instanceId, now), closedAtMs: now });
+      return name;
+    });
+    // The first POST is refused; the second never answers until it is aborted.
+    let posts = 0;
+    let aborted = 0;
+    const planeFetch = plane.fetch();
+    const fetch: Context["fetch"] = (url, init) => {
+      if (!url.startsWith(bucket)) return planeFetch(url, init);
+      if (posts++ === 0) return Promise.resolve({ status: 503, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" });
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          aborted += 1;
+          reject(new Error("aborted"));
+        });
+      });
+    };
+    const out = capture(work, { AIRPROMPTER_AGENT_KEY: plane.apiKey });
+    const began = Date.now();
+    // No timer pass in the run (an hour's interval): the stop's drain is the only one.
+    const code = await run(["daemon", "--org", scope.organizationId, "--agent", scope.agentId, "--environment", scope.target, "--state-dir", stateDir, "--base-url", "https://api.test", "--upload-interval-seconds", "3600", "--exit-after", "0.05", "--json"], { ...out.ctx, fetch });
+    const took = Date.now() - began;
+    assert.equal(code, EXIT.ok);
+    assert.ok(took >= 1900 && took < 5000, `the drain took ${took} ms: the SDKs' default stop bound`);
+    assert.equal(posts, 2, "the failed segment did not keep the next from being offered");
+    assert.equal(aborted, 1, "the request in flight at the bound was aborted");
+    const said = jsonLines(out.errors);
+    assert.ok(said.some((e) => e.event === "stop_upload_bounded"), JSON.stringify(said.map((e) => e.event)));
+    assert.ok(said.some((e) => e.event === "stop_upload_left" && e.segments === 2));
+    for (const name of segments) assert.ok(existsSync(join(spoolDir, name)) && existsSync(join(spoolDir, manifestNameOf(name))), `${name} kept beside its manifest`);
+  } finally {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) for (const listener of process.listeners(signal)) if (!signals[signal].includes(listener)) process.off(signal, listener);
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test("airprompter status: no store and no daemon is fine; --require-daemon makes it the probe; a stale daemon.json exits 1", async () => {
   const work = mkdtempSync(join(tmpdir(), "ap-daemon-status-"));
   try {

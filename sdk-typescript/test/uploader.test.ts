@@ -12,6 +12,7 @@
  */
 
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -252,10 +253,11 @@ test("a hold is honoured until retryAfter; an expired grant is refreshed once; a
   }
 });
 
-test("a final pass (AIR-2677) waits for the pass in flight, lists the folder itself, ignores its backoff, and a hold still ends it", async () => {
+test("drain (AIR-2677) waits for the pass in flight, lists the folder itself, ignores a failure's backoff, ends at a hold or two failures in a row, and honours a hold's backoff", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ap-uploader-"));
   try {
     const row = (minute: string) => [JSON.stringify(windowRow(WRITER_A, minute))];
+    const segments = (): string[] => readdirSync(dir).filter((n) => SEGMENT_NAME.test(n));
     const shipped: string[] = [];
     let concurrent = 0;
     let release!: () => void;
@@ -277,19 +279,71 @@ test("a final pass (AIR-2677) waits for the pass in flight, lists the folder its
     const inFlight = uploader.runOnce(); // lists the folder now, then waits at the sink
     await new Promise((resolve) => setTimeout(resolve, 10));
     const second = writeSegment(dir, WRITER_A, T0, 1, row("2026-09-12T14:03:00Z")); // closed at the stop
-    const last = uploader.runOnce({ final: true });
+    assert.equal(uploader.runOnce(), inFlight, "runOnce returns the pass in flight");
+    const last = uploader.drain();
     release();
-    assert.deepEqual(await inFlight, { uploaded: [], quarantined: [], dropped: 0, held: true }, "the first attempt failed: backoff");
-    assert.deepEqual((await last).uploaded, [first, second], "the final pass did not return the pass in flight, nor wait out its backoff");
+    assert.deepEqual(await inFlight, { uploaded: [], quarantined: [], dropped: 0, held: true, left: [first] }, "the first attempt failed: backoff");
+    assert.deepEqual(await last, { uploaded: [first, second], quarantined: [], dropped: 0, held: false, left: [] }, "the drain did not return the pass in flight, nor wait out its backoff");
     assert.deepEqual(shipped, [first, first, second]);
 
-    // A hold is the receiver asking for none: the final pass ends there, and both segments wait for the next start.
+    // Two failures in a row: the receiver is down, the drain ends there; the third is not offered, and all three wait.
+    answer = () => ({ status: "failed", reason: "http_503" });
+    const down = [0, 1, 2].map((n) => writeSegment(dir, WRITER_A, T0 + 60_000, n, row("2026-09-12T14:04:00Z")));
+    assert.deepEqual(await uploader.drain(), { uploaded: [], quarantined: [], dropped: 0, held: true, left: down });
+    assert.deepEqual(shipped.slice(3), down.slice(0, 2));
+    assert.deepEqual(segments(), down);
+
+    // A hold is the receiver asking for none: the drain ends there, and every segment waits for the next start.
     answer = () => ({ status: "hold", retryAfterMs: 60_000 });
-    const held = [writeSegment(dir, WRITER_A, T0 + 60_000, 0, row("2026-09-12T14:04:00Z")), writeSegment(dir, WRITER_A, T0 + 60_000, 1, row("2026-09-12T14:04:00Z"))];
-    const result = await uploader.runOnce({ final: true });
-    assert.equal(result.held, true);
-    assert.deepEqual(shipped.slice(3), [held[0]], "nothing offered after the hold");
-    assert.deepEqual(readdirSync(dir).filter((n) => SEGMENT_NAME.test(n)), held);
+    assert.deepEqual(await uploader.drain(), { uploaded: [], quarantined: [], dropped: 0, held: true, left: down });
+    assert.deepEqual(shipped.slice(5), [down[0]], "nothing offered after the hold");
+    // And its backoff holds the next drain too (a short-lived host stopping again inside Retry-After): nothing offered.
+    answer = () => ({ status: "ok" });
+    assert.deepEqual(await uploader.drain(), { uploaded: [], quarantined: [], dropped: 0, held: true, left: down });
+    assert.deepEqual(shipped.slice(6), [], "the hold's backoff is honoured");
+    assert.deepEqual(segments(), down);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("drain({ signal }) aborts the pass in flight it waits for, through the signal the uploader hands the sink, and leaves no listener on the caller's signal", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ap-uploader-"));
+  try {
+    let aborted = 0;
+    let shipping = 0;
+    // A customer's sink: the uploader's signal is the only one it hears. Its first request hangs until that signal aborts it.
+    const sink: UploadSink = {
+      kind: "customer",
+      ship: (segment) => {
+        shipping += 1;
+        if (shipping > 1) return Promise.resolve({ status: "ok" });
+        return new Promise((resolve) => {
+          segment.signal?.addEventListener("abort", () => {
+            aborted += 1;
+            resolve({ status: "failed", reason: "network:aborted" });
+          });
+        });
+      },
+    };
+    const uploader = new SpoolUploader({ dir, instanceId: "i-daemon00000000", sink, now: () => T0, random: () => 0.5 });
+    const name = writeSegment(dir, WRITER_A, T0, 0, [JSON.stringify(windowRow(WRITER_A, "2026-09-12T14:03:00Z"))]);
+    const inFlight = uploader.runOnce(); // as the timer's: no signal of its own
+    while (shipping === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const closing = new AbortController();
+    const drained = uploader.drain({ signal: closing.signal });
+    assert.equal(getEventListeners(closing.signal, "abort").length, 1, "the drain listens for the pass in flight");
+    closing.abort();
+    assert.deepEqual(await inFlight, { uploaded: [], quarantined: [], dropped: 0, held: true, left: [name] });
+    assert.equal(aborted, 1, "the pass in flight's request was aborted through the uploader's own signal");
+    assert.deepEqual(await drained, { uploaded: [], quarantined: [], dropped: 0, held: true, left: [name] }, "an aborted drain offers nothing");
+    assert.equal(shipping, 1);
+
+    // A drain that settles takes its listener off a long-lived signal, and so does a pass.
+    const lasting = new AbortController();
+    assert.deepEqual((await uploader.drain({ signal: lasting.signal })).uploaded, [name]);
+    await uploader.runOnce({ signal: lasting.signal });
+    assert.equal(getEventListeners(lasting.signal, "abort").length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

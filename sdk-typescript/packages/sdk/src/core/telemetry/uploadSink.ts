@@ -39,7 +39,7 @@ export interface UploadSegment {
    */
   report?: Record<string, unknown>;
   /**
-   * Aborted when the caller stops waiting (a stop's bound: the last pass at `stop()`, or a pass still in flight then). A
+   * Aborted when the caller stops waiting (a stop's bound: the drain at `stop()`, or a pass still in flight then). A
    * sink passes it to its own request so the socket does not hold the process past the bound; a sink that ignores it is
    * still bounded, only not released.
    */

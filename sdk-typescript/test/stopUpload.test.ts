@@ -20,7 +20,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
-import type { FetchLike } from "../packages/sdk/src/core/index.js";
+import type { FetchLike, UploadSink } from "../packages/sdk/src/core/index.js";
 import { publicJwkOf } from "../packages/sdk/src/core/protocol/trust.js";
 import { FakeControlPlane } from "../packages/sdk/src/core/testing/index.js";
 import { SlotStore } from "../packages/sdk/src/sync/store/slotStore.js";
@@ -30,7 +30,7 @@ const scope = { organizationId: "org_1", agentId: "agt_stop", target: "prod" as 
 const T0 = Date.parse("2026-11-16T12:00:00Z");
 const BUCKET = "https://bucket.test";
 
-type Telemetry = { upload?: boolean; sink?: "memory" | "directory"; stopUploadTimeoutMs?: number };
+type Telemetry = { upload?: boolean; sink?: "memory" | "directory"; stopUploadTimeoutMs?: number; uploadSink?: UploadSink };
 
 function plane(): FakeControlPlane {
   const p = new FakeControlPlane(scope);
@@ -196,19 +196,26 @@ test("a pass in flight that hangs at stop(): stop() returns at the bound, that r
   const p = plane();
   const events: Record<string, unknown>[] = [];
   let aborted = 0;
-  const ap = await start(p, stateDir, {
-    telemetry: { stopUploadTimeoutMs: 150 },
-    events,
-    fetch: withBucket(p, (_url, init) => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => {
-        aborted += 1;
-        reject(new Error("aborted"));
+  let shipping = 0;
+  // A customer's sink: it knows no signal but the one the uploader hands it (the built-in sink's fetch also hears the
+  // agent's own, which hid a timer pass that had none).
+  const uploadSink: UploadSink = {
+    kind: "customer",
+    ship: (segment) => {
+      shipping += 1;
+      return new Promise((resolve) => {
+        segment.signal?.addEventListener("abort", () => {
+          aborted += 1;
+          resolve({ status: "failed", reason: "network:aborted" });
+        });
       });
-    })),
-  });
+    },
+  };
+  const ap = await start(p, stateDir, { telemetry: { stopUploadTimeoutMs: 150, uploadSink }, events });
   serveOne(ap, 11);
   ap.spool.closeWindows(T0);
   const inFlight = ap.uploadNow(); // as the timer would: no signal of the caller's
+  while (shipping === 0) await new Promise((resolve) => setTimeout(resolve, 5));
   serveOne(ap, 22);
   const began = Date.now();
   await ap.stop();
@@ -225,7 +232,7 @@ type StopCase = {
   name: string;
   segments: Array<{ label: string; latencyMs: number; closes: "before" | "atStop" }>;
   inFlight: boolean;
-  receiver: Record<string, Array<"ok" | "lost_response" | "failed">>;
+  receiver: Record<string, Array<"ok" | "lost_response" | "failed" | "hold">>;
   expected: { delivered: string[]; kept: string[]; afterRestart: string[] };
 };
 const stopVector = JSON.parse(readFileSync(new URL("../../protocol/vectors/stop-upload.json", import.meta.url), "utf8")) as { cases: StopCase[] };
@@ -238,14 +245,20 @@ for (const c of stopVector.cases) {
     const p = plane();
     const label = (latencyMs: number) => c.segments.find((s) => s.latencyMs === latencyMs)?.label ?? `?${latencyMs}`;
     const attempts = new Map<string, number>();
+    // A hold is answered to the grant request, only ever to the first segment: its attempts are the runtime's `upload_held`.
+    const events: Record<string, unknown>[] = [];
+    const first = c.segments[0]!.label;
+    const attemptsAt = (segment: string) => (attempts.get(segment) ?? 0) + (segment === first ? events.filter((e) => e.event === "upload_held").length : 0);
+    const holdIfScripted = () => void (p.grantHold = c.receiver[first]?.[attemptsAt(first)] === "hold" ? { retryAfterSeconds: 60 } : null);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let posts = 0;
     const ap = await start(p, stateDir, {
+      events,
       fetch: withBucket(p, async (url, init, real) => {
         const segment = label(latencyIn(Buffer.from(init!.body as Uint8Array).toString("utf8")));
-        const attempt = attempts.get(segment) ?? 0;
-        attempts.set(segment, attempt + 1);
+        const attempt = attemptsAt(segment);
+        attempts.set(segment, (attempts.get(segment) ?? 0) + 1);
         if (c.inFlight && posts++ === 0) await gate; // the pass in flight waits at the receiver until stop() has begun
         const answer = c.receiver[segment]?.[attempt] ?? "ok";
         if (answer === "failed") return { status: 503, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" };
@@ -258,9 +271,11 @@ for (const c of stopVector.cases) {
       serveOne(ap, s.latencyMs);
       ap.spool.closeWindows(T0); // one minute throughout: the segments are -0, -1, … as in QA's runtime
     }
+    holdIfScripted();
     const inFlight = c.inFlight ? ap.uploadNow() : null;
-    while (c.inFlight && attempts.size === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    while (c.inFlight && attemptsAt(first) === 0) await new Promise((resolve) => setTimeout(resolve, 5));
     for (const s of c.segments.filter((s) => s.closes === "atStop")) serveOne(ap, s.latencyMs);
+    holdIfScripted();
     const stopping = ap.stop();
     await new Promise((resolve) => setTimeout(resolve, 20));
     release();
@@ -273,6 +288,7 @@ for (const c of stopVector.cases) {
     for (const name of kept) assert.ok(existsSync(join(spoolDir(stateDir), name.replace(/\.ndjson$/, ".manifest.json"))), `${name} kept beside its manifest`);
 
     // The next start, with a receiver that takes everything, sends what this one kept.
+    p.grantHold = null;
     const next = await start(p, stateDir);
     await next.stop();
     assert.deepEqual(delivered(), [...c.expected.delivered, ...c.expected.afterRestart], "after a restart");

@@ -2896,20 +2896,28 @@ export class AirPrompterAgent implements AgentRuntime {
     } finally {
       if (boundTimer) clearTimeout(boundTimer);
     }
-    // AIR-2677: never silent. What stop() could not send waits in the spool, each segment beside its manifest.
-    const left = uploader?.depth().segments ?? 0;
+    // AIR-2677: never silent. What stop() could not send waits in the spool, each segment beside its manifest. Counted once
+    // the drain has settled, or at the bound once it is aborted: a segment leaves the spool only on its ack, so a POST the
+    // abort cut short is counted (an overcount at worst, never an undercount). stop() never throws: a spool it cannot list
+    // counts none.
+    let left = 0;
+    try {
+      left = uploader?.depth().segments ?? 0;
+    } catch {
+      // The listing failed; the segments, if any, are still on disk for the next start.
+    }
     if (left > 0) this.log({ event: "stop_upload_left", segments: left });
   }
 
   /**
-   * AIR-2261: one upload pass at `stop()`, until the bound. Never throws. AIR-2677: a final pass, so a backoff from a
-   * failed upload before the stop, or one segment failing in it, never keeps the others from going.
+   * AIR-2261: one upload pass at `stop()`, until the bound. Never throws. AIR-2677: the uploader's drain, so a backoff from
+   * a failed upload before the stop, or one segment failing in it, never keeps the others from going.
    */
   private async lastUpload(uploader: SpoolUploader | null, atBound: Promise<"bound">): Promise<void> {
     const signal = this.closing.signal;
     let pass: Promise<boolean> | null = null;
     // A directory sink with no uploader of its own (a daemon's folder, or an on_invoke host's) is not this process's to ship.
-    if (uploader) pass = uploader.runOnce({ signal, final: true }).then((r) => r.held);
+    if (uploader) pass = uploader.drain({ signal }).then((r) => r.held);
     else if (!this.directorySink && this.client && typeof this.sink.drain === "function") pass = (this.stopFlush = this.flushOnce({ signal })).then((r) => r.status === "held");
     if (!pass) return;
     if ((await Promise.race([pass.catch(() => true), atBound])) === true) this.log({ event: "stop_upload_held" });

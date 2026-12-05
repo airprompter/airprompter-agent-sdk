@@ -283,13 +283,15 @@ start. `0` skips the pass; so do `upload: false` and a directory spool this
 process does not upload (a daemon's folder, or an `on_invoke` host that
 writes one: use the memory sink there, the `on_invoke` default). The pass
 offers every closed segment once, even while the uploader backs off from an
-earlier failure, so one segment's failure never keeps the others back. A pass
-that does not send everything (a hold, a refused segment) logs
-`stop_upload_held`, and `stop_upload_left` says how many segments wait, each
-beside its manifest, for the next start. `uploadNow()`
+earlier failure, so one segment's failure never keeps the others back; two
+failures in a row end it, and so does a hold or a hold's retry-after still
+running. A pass that does not send everything logs `stop_upload_held`, and
+`stop_upload_left` says how many segments wait, each beside its manifest, for
+the next start ([telemetry](../docs/telemetry.md#telemetry-without-a-daemon-s5)). `uploadNow()`
 before `stop()` sends nothing new: the windows are still open. Python's
 `ap.stop()` (and `with AirPrompterAgent.start(...) as ap:`) does the same,
-on a daemon thread joined for `TelemetryOptions.stop_upload_timeout_ms`.
+on a daemon thread joined for `TelemetryOptions.stop_upload_timeout_ms`, whose
+deadline the drain keeps: abandoned there, it ships nothing more.
 
 A start whose root does not name the manifest's signing key refuses with
 `unknown_signing_key`, keeps serving what it holds, and logs a `hint`: the

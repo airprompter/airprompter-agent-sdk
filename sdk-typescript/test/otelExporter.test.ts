@@ -10,6 +10,7 @@
  */
 
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,6 +81,30 @@ test("the sink: a 2xx ships; 5xx, 4xx and a thrown exporter drop and count; a ne
   assert.deepEqual(await custom.ship(segment), { status: "ok" }, "an exporter that resolves with nothing shipped");
   assert.throws(() => otlpUploadSink({}), /endpoint or an exporter/);
   assert.equal(typeof httpJsonExporter({ endpoint: "x", fetch: c.fetch }).export, "function");
+});
+
+test("the sink honours the uploader's signal (AIR-2677): a stop's bound aborts the request in flight, and the listener goes with it", async () => {
+  let aborted = 0;
+  const hanging = (async (_url: string, init?: { signal?: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted += 1;
+        reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+      });
+    })) as never;
+  const sink = otlpUploadSink({ endpoint: "http://collector.test/v1/metrics", fetch: hanging, timeoutMs: 60_000 });
+  const closing = new AbortController();
+  const segment: UploadSegment = { instanceId: WRITER, segment: "seg-x", rows: [windowRow("2026-09-12T14:03:00Z")], bytes: new Uint8Array(), signal: closing.signal };
+  const began = Date.now();
+  const shipped = sink.ship(segment);
+  closing.abort();
+  assert.deepEqual(await shipped, { status: "failed", reason: "network:timeout" }, "unanswered: kept, never dropped");
+  assert.ok(Date.now() - began < 1000, "at the abort, not at the exporter's own minute-long timeout");
+  assert.equal(aborted, 1);
+  const lasting = new AbortController();
+  const answered = otlpUploadSink({ endpoint: "http://collector.test/v1/metrics", fetch: collector([{ status: 200 }]).fetch });
+  assert.deepEqual(await answered.ship({ ...segment, signal: lasting.signal }), { status: "ok" });
+  assert.equal(getEventListeners(lasting.signal, "abort").length, 0);
 });
 
 test("the uploader over the exporter: shipped segments are deleted, dropped ones deleted and counted, held ones kept; no grant is ever requested", async () => {

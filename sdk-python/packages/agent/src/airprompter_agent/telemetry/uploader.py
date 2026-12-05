@@ -20,8 +20,9 @@ Example::
                              grant_for=lambda instance_id: ap.request_upload_grant(instance_id=instance_id, instance_class="resident"),   # a heartbeat per writer
                              interval_seconds=300)
     uploader.start()                 # a pass every interval, phase-jittered so a fleet does not upload together
-    result = uploader.run_once()     # or one pass now: result.uploaded, result.quarantined, result.dropped, result.held
+    result = uploader.run_once()     # or one pass now: result.uploaded, result.quarantined, result.dropped, result.held, result.left
     uploader.stop()
+    uploader.drain(deadline=time.monotonic() + 2)   # at exit: the last pass, bounded (AIR-2677)
 """
 
 from __future__ import annotations
@@ -460,7 +461,16 @@ class PassResult:
     uploaded: list[str] = field(default_factory=list)
     quarantined: list[str] = field(default_factory=list)
     dropped: int = 0
+    #: The pass left a segment for a hold, a failure, a backoff, or its deadline; ``left`` names them.
     held: bool = False
+    #: The closed segments the pass listed and left in the spool, each with its manifest, for a later pass: the ones a hold,
+    #: a failure, a backoff or the deadline kept from going, and the ones still waiting for a manifest. Another pair's are
+    #: not here once read (see ``scope``).
+    left: list[str] = field(default_factory=list)
+
+
+#: AIR-2677: a drain ends at this many failed segments in a row: the receiver is down, not one segment wrong.
+_DRAIN_FAILURES_IN_A_ROW = 2
 
 
 def _takes_report(grant_for: Callable[..., GrantDecision]) -> bool:
@@ -505,18 +515,33 @@ class AirPrompterUploadSink:
         return decision
 
     def ship(self, segment: UploadSegment) -> UploadOutcome:
+        until = None if segment.timeout is None else time.monotonic() + segment.timeout
+
+        def left() -> float:
+            """Seconds left before a drain's deadline, never below 0; the default POST timeout outside a drain."""
+            return 30.0 if until is None else max(0.0, until - time.monotonic())
+
+        # No request, the grant's heartbeat included, starts once a drain's deadline has passed: the uploader ends the
+        # drain there and counts no failure (the heartbeat is the caller's own call, with its own timeout).
+        out_of_time = UploadOutcome("failed", reason="network:deadline")
+        if left() <= 0:
+            return out_of_time
         decision = self.grant_for(segment.instance_id, segment.report)
         if decision.kind == "hold":
             return UploadOutcome("hold", reason=decision.reason, retry_after_ms=int(decision.retry_after_seconds or 900) * 1000)
         if decision.kind != "grant" or decision.grant is None:
             return UploadOutcome("failed", reason=f"grant:{decision.reason}")
-        outcome = post_segment(grant=decision.grant, segment=segment.segment, data=segment.data, transport=self._transport, now_ms=self._now_ms)
+        timeout = left()
+        if timeout <= 0:
+            return out_of_time
+        outcome = post_segment(grant=decision.grant, segment=segment.segment, data=segment.data, transport=self._transport, now_ms=self._now_ms, timeout=timeout)
         if outcome.status == "refused" and outcome.expired:
             # The grant lapsed between the check and the bucket's clock: one fresh grant, one more try.
             self.grants.pop(segment.instance_id, None)
-            fresh = self.grant_for(segment.instance_id, segment.report)
-            if fresh.kind == "grant" and fresh.grant is not None:
-                outcome = post_segment(grant=fresh.grant, segment=segment.segment, data=segment.data, transport=self._transport, now_ms=self._now_ms)
+            fresh = self.grant_for(segment.instance_id, segment.report) if left() > 0 else None
+            timeout = left()
+            if fresh is not None and fresh.kind == "grant" and fresh.grant is not None and timeout > 0:
+                outcome = post_segment(grant=fresh.grant, segment=segment.segment, data=segment.data, transport=self._transport, now_ms=self._now_ms, timeout=timeout)
         if outcome.status == "ok":
             return UploadOutcome("ok")
         if outcome.status == "too_large":
@@ -587,6 +612,8 @@ class SpoolUploader:
         self._last_upload_ms: Optional[float] = None
         self._last_error: Optional[str] = None
         self._backoff_until_ms: Optional[float] = None
+        #: Whether ``_backoff_until_ms`` is the receiver's own hold (a refused grant, a Retry-After), which even a drain honours.
+        self._backoff_from_hold = False
         self._attempt = 0
         self._in_flight = threading.Lock()
         self._next_pass_ms: Optional[float] = None
@@ -822,7 +849,40 @@ class SpoolUploader:
     def run_once(self) -> PassResult:
         """One pass: sweep, budget, then each closed segment oldest first — validate, grant, POST, move — until the spool is empty, a hold, or a failure. Never raises; one in flight at a time."""
         with self._in_flight:
-            result = self._pass()
+            result = self._pass(drain=False)
+        return self._passed(result)
+
+    def _timer_pass(self) -> None:
+        """The timer's pass. ``_stopped`` is checked again under the lock: a tick that passed the first check as ``stop(wait=False)``
+        ran must not ship after ``stop()`` returned (the agent's client closed, a drain waiting for the lock)."""
+        with self._in_flight:
+            if self._stopped:
+                return
+            result = self._pass(drain=False)
+        self._passed(result)
+
+    def drain(self, *, deadline: Optional[float] = None) -> PassResult:
+        """AIR-2677: the last pass before the process goes (``AirPrompterAgent.stop``). It waits for a pass in flight, then
+        lists the folder itself, so it sees the segments closed since. It offers every segment once whatever a failure's
+        backoff, so one failed segment never keeps the ones after it from going; two failures in a row end it, and so does a
+        hold, or a backoff a hold set: the receiver asked for none. What does not go stays in the spool with its manifest,
+        for the next start, and is named in ``left``. Never raises.
+
+        ``deadline`` is a ``time.monotonic()`` instant: the drain ships nothing once it has passed (checked before each
+        segment, and the sink's request is given what is left), so a caller that stops waiting for it at the deadline
+        never has it shipping behind its back."""
+        if not self._in_flight.acquire(timeout=-1 if deadline is None else max(0.0, deadline - time.monotonic())):
+            # The pass in flight outlasted the deadline: nothing offered, every closed segment still on disk.
+            listed: list[list[str]] = []
+            self._guard("list_segments", lambda: listed.append(self.closed_segments()))
+            return PassResult(held=True, left=listed[0] if listed else [])
+        try:
+            result = self._pass(drain=True, deadline=deadline)
+        finally:
+            self._in_flight.release()
+        return self._passed(result)
+
+    def _passed(self, result: PassResult) -> PassResult:
         if self._on_pass is not None:
             try:
                 self._on_pass(result)
@@ -830,15 +890,30 @@ class SpoolUploader:
                 pass
         return result
 
-    def _pass(self) -> PassResult:
+    def _pass(self, *, drain: bool, deadline: Optional[float] = None) -> PassResult:
         result = PassResult()
         try:
             self.sweep()
             result.dropped = self.enforce_budget()
-            if self._backoff_until_ms is not None and self._now() < self._backoff_until_ms:
+            names = self.closed_segments()
+
+            def leave(start: int) -> PassResult:
+                result.left.extend(names[start:])
                 result.held = True
                 return result
-            for name in self.closed_segments():
+
+            # A drain is the last chance before the process goes, bounded by its deadline: a failure's backoff waits for no
+            # one then. A hold's does: the receiver asked for nothing until then, and a short-lived host would otherwise defeat it.
+            if self._backoff_until_ms is not None and self._now() < self._backoff_until_ms and (not drain or self._backoff_from_hold):
+                return leave(0)
+            failures = 0
+
+            def out_of_time() -> bool:
+                return deadline is not None and time.monotonic() >= deadline
+
+            for index, name in enumerate(names):
+                if out_of_time():
+                    return leave(index)
                 path = os.path.join(self.dir, name)
                 match = SEGMENT_NAME.match(name)
                 assert match is not None
@@ -855,6 +930,7 @@ class SpoolUploader:
                 if manifest is None:
                     # Its writer may be about to add one: wait out the grace before shipping it under this uploader's own scope.
                     if not self._waited(name):
+                        result.left.append(name)
                         continue
                 elif not manifest["ok"]:
                     self._quarantine(name, manifest["reason"])
@@ -888,14 +964,18 @@ class SpoolUploader:
                         self._remove_manifest(name)
                     continue
                 # The partial tail (a crashed writer's last line) is not sent: the bytes shipped are exactly the whole lines, cleaned.
-                outcome = self._sink.ship(UploadSegment(instance_id=instance_id, segment=name, rows=inspection.rows, data=inspection.payload, report=report))
+                outcome = self._sink.ship(UploadSegment(instance_id=instance_id, segment=name, rows=inspection.rows, data=inspection.payload, report=report, timeout=None if deadline is None else max(0.0, deadline - time.monotonic())))
                 if outcome.status == "hold":
                     retry_ms = int(outcome.retry_after_ms or 900_000)
                     self._backoff_until_ms = self._now() + retry_ms
+                    self._backoff_from_hold = True
                     self._last_error = f"hold:{outcome.reason or 'retry_after'}"
                     self._log({"event": "upload_held", "retryAfterSeconds": round(retry_ms / 1000), "reason": outcome.reason})
-                    result.held = True
-                    return result
+                    return leave(index)
+                # Only the sink's answers reset the count: a quarantined, foreign or manifest-less segment between two
+                # failures is not offered, so the two are still in a row.
+                if outcome.status != "failed":
+                    failures = 0
                 if outcome.status == "dropped":
                     # S13: the sink gave this segment up for good (the bridge's drop-and-count): deleted, counted, never silent.
                     if self._guard("drop_segment", lambda: self._fs.unlink(path)):
@@ -915,15 +995,25 @@ class SpoolUploader:
                     self._last_error = None
                     self._attempt = 0
                     self._backoff_until_ms = None
+                    self._backoff_from_hold = False
                     result.uploaded.append(name)
                     continue
                 if outcome.status == "too_large":
                     self._quarantine(name, "oversize", outcome.byte_count)
                     result.quarantined.append(name)
                     continue
+                if out_of_time():
+                    # The deadline ran out under the request: the stop's doing, not the receiver's. No failure is counted
+                    # (no attempt, no backoff, no ``upload_failed``); the drain ends and the segment stays.
+                    return leave(index)
                 self._fail(outcome.reason or "failed")
-                result.held = True
-                return result
+                # AIR-2677: in a drain one segment's failure is that segment's, and the next is still offered; two in a row end it.
+                failures += 1
+                if drain and failures < _DRAIN_FAILURES_IN_A_ROW:
+                    result.left.append(name)
+                    result.held = True
+                    continue
+                return leave(index)
             return result
         except Exception as error:  # noqa: BLE001
             self._fail(f"pass:{error}")
@@ -934,6 +1024,7 @@ class SpoolUploader:
         delay = backoff_delay_ms(self._attempt, self._rand)
         self._attempt += 1
         self._backoff_until_ms = self._now() + delay
+        self._backoff_from_hold = False
         self._last_error = reason
         self._log({"event": "upload_failed", "reason": reason, "attempt": self._attempt, "backoffMs": delay})
 
@@ -953,8 +1044,11 @@ class SpoolUploader:
         self._next_pass_ms = self._now() + delay_ms
 
         def tick() -> None:
+            # A tick that fired as stop() cancelled it: no pass after the stop, and no timer after it either.
+            if self._stopped:
+                return
             try:
-                self.run_once()
+                self._timer_pass()
             finally:
                 wait = (self._backoff_until_ms - self._now()) if self._backoff_until_ms is not None and self._backoff_until_ms > self._now() else self._interval_seconds * 1000
                 self._schedule(max(250.0, wait))
@@ -964,14 +1058,17 @@ class SpoolUploader:
         timer.start()
         self._timer = timer
 
-    def stop(self) -> None:
+    def stop(self, *, wait: bool = True) -> None:
+        """Stops the timer and, with ``wait``, waits for a pass in flight. ``wait=False`` returns at once: ``drain`` waits
+        for that pass itself, up to its deadline (``AirPrompterAgent.stop``)."""
         self._stopped = True
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
         self._next_pass_ms = None
-        with self._in_flight:
-            pass
+        if wait:
+            with self._in_flight:
+                pass
 
     def status(self) -> dict[str, Any]:
         now = self._now()

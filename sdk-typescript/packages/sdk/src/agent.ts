@@ -2878,13 +2878,14 @@ export class AirPrompterAgent implements AgentRuntime {
           })
         : null;
     const wait = (p: Promise<unknown> | null) => (p ? (atBound ? Promise.race([p, atBound]) : p) : undefined);
+    let uploader: SpoolUploader | null = null;
     try {
       await wait(this.heartbeating);
       await wait(this.syncing);
       await wait(this.placing);
-      // The uploader first: a pass in flight cannot see a segment closed after it began.
-      const uploader = this.uploader;
-      if (uploader) await wait(uploader.stop());
+      // The uploader first: a pass in flight cannot see a segment closed after it began. The bound aborts its POST.
+      uploader = this.uploader;
+      if (uploader) await wait(uploader.stop({ signal: this.closing.signal }));
       // an observation settled by an instrumented client's stream helper lands a few microtasks after the customer's own
       // await; one turn of the event loop lets everything in flight reach the spool before the windows close.
       await new Promise<void>((resolve) => setImmediate(resolve));
@@ -2894,14 +2895,22 @@ export class AirPrompterAgent implements AgentRuntime {
     } finally {
       if (boundTimer) clearTimeout(boundTimer);
     }
+    // AIR-2677: what stop() could not send stays spooled; say so. Never throws.
+    let left = 0;
+    try {
+      left = uploader?.depth().segments ?? 0;
+    } catch {
+      /* unlistable: counts none */
+    }
+    if (left > 0) this.log({ event: "stop_upload_left", segments: left });
   }
 
-  /** AIR-2261: one upload pass at `stop()`, until the bound. Never throws. */
+  /** AIR-2261/AIR-2677: the uploader's drain at `stop()`, until the bound. Never throws. */
   private async lastUpload(uploader: SpoolUploader | null, atBound: Promise<"bound">): Promise<void> {
     const signal = this.closing.signal;
     let pass: Promise<boolean> | null = null;
     // A directory sink with no uploader of its own (a daemon's folder, or an on_invoke host's) is not this process's to ship.
-    if (uploader) pass = uploader.runOnce({ signal }).then((r) => r.held);
+    if (uploader) pass = uploader.drain({ signal }).then((r) => r.held);
     else if (!this.directorySink && this.client && typeof this.sink.drain === "function") pass = (this.stopFlush = this.flushOnce({ signal })).then((r) => r.status === "held");
     if (!pass) return;
     if ((await Promise.race([pass.catch(() => true), atBound])) === true) this.log({ event: "stop_upload_held" });

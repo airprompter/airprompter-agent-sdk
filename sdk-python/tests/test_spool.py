@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 
 import pytest
 
@@ -33,7 +35,7 @@ from airprompter_agent.telemetry.spool.writer import (
     segment_name,
 )
 from airprompter_agent.core.telemetry.upload_sink import UploadOutcome, UploadSegment
-from airprompter_agent.telemetry.uploader import SpoolUploader, inspect_segment, validate_spool_row
+from airprompter_agent.telemetry.uploader import GrantDecision, PassResult, SpoolUploader, inspect_segment, validate_spool_row
 
 from .test_protocol_vectors import vector
 
@@ -233,6 +235,179 @@ def test_a_cleaned_segment_ships_its_rows_and_says_so(tmp_path):
     assert [row["type"] for row in rows] == ["window", "dropped"] and "future" not in rows[0]
     assert (rows[1]["segments"], rows[1]["lines"], rows[1]["bytes"], rows[1]["at"]) == (0, 1, len(lines[1]) + 1, iso_seconds(T0))
     assert [(e["segment"], e["skippedRows"], e["strippedFields"]) for e in events if e.get("event") == "segment_cleaned"] == [("seg-i-testinstance-1-0.ndjson", 1, 1)]
+
+
+def test_drain_waits_for_the_pass_in_flight_ignores_a_failures_backoff_ends_at_a_hold_or_two_failures_and_honours_a_holds_backoff(tmp_path):
+    """AIR-2677, parity with uploader.test.ts: the last pass at a stop sees the segments closed since, offers each once."""
+    directory = str(tmp_path)
+
+    def write(minute: int, n: int) -> str:
+        name = f"seg-i-testinstance-{minute}-{n}.ndjson"
+        with open(os.path.join(directory, name), "w", encoding="utf-8") as f:
+            f.write(json.dumps(BASE_ROW, separators=(",", ":")) + "\n")
+        return name
+
+    def segments() -> list[str]:
+        return sorted(n for n in os.listdir(directory) if n.endswith(".ndjson"))
+
+    shipped: list[str] = []
+    gate = threading.Event()
+    # The very first attempt fails (its answer lost), everything after it is taken.
+    answers = {"next": lambda: UploadOutcome("failed", reason="network:connection dropped") if len(shipped) == 1 else UploadOutcome("ok")}
+
+    class Scripted:
+        kind = "scripted"
+
+        def ship(self, segment: UploadSegment) -> UploadOutcome:
+            shipped.append(segment.segment)
+            if len(shipped) == 1:
+                gate.wait(5)
+            return answers["next"]()
+
+    uploader = SpoolUploader(directory=directory, instance_id="i-daemon00000000", sink=Scripted(), now_ms=lambda: T0, rand=lambda: 0.5)
+    first = write(1, 0)
+    in_flight: list = []
+    thread = threading.Thread(target=lambda: in_flight.append(uploader.run_once()))
+    thread.start()
+    while not shipped:
+        time.sleep(0.005)
+    second = write(1, 1)  # closed at the stop
+    last: list = []
+    drain = threading.Thread(target=lambda: last.append(uploader.drain()))
+    drain.start()
+    gate.set()
+    thread.join(5)
+    drain.join(5)
+    assert in_flight[0] == PassResult(held=True, left=[first]), "the first attempt failed: backoff"
+    assert last[0] == PassResult(uploaded=[first, second]), "the drain waited for the pass in flight and not for its backoff"
+    assert shipped == [first, first, second]
+
+    # Two failures in a row: the receiver is down, the drain ends there; the third is not offered, and all three wait.
+    answers["next"] = lambda: UploadOutcome("failed", reason="http_503")
+    down = [write(2, 0), write(2, 1), write(2, 2)]
+    assert uploader.drain() == PassResult(held=True, left=down)
+    assert shipped[3:] == down[:2]
+    assert segments() == down
+
+    # A hold is the receiver asking for none: the drain ends there, and every segment waits for the next start.
+    answers["next"] = lambda: UploadOutcome("hold", retry_after_ms=60_000)
+    assert uploader.drain() == PassResult(held=True, left=down)
+    assert shipped[5:] == [down[0]], "nothing offered after the hold"
+    # And its backoff holds the next drain too (a short-lived host stopping again inside Retry-After): nothing offered.
+    answers["next"] = lambda: UploadOutcome("ok")
+    assert uploader.drain() == PassResult(held=True, left=down)
+    assert shipped[6:] == [], "the hold's backoff is honoured"
+    assert segments() == down
+
+
+def test_a_drain_ships_nothing_once_its_deadline_has_passed_and_gives_the_sink_what_is_left(tmp_path):
+    """AIR-2677: a drain its caller abandoned at the bound never keeps shipping behind it (a new agent on the same state_dir would ship the same segments)."""
+    directory = str(tmp_path)
+    for n in range(3):
+        with open(os.path.join(directory, f"seg-i-testinstance-1-{n}.ndjson"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(BASE_ROW, separators=(",", ":")) + "\n")
+    timeouts: list = []
+
+    class Slow:
+        kind = "slow"
+
+        def ship(self, segment: UploadSegment) -> UploadOutcome:
+            timeouts.append(segment.timeout)
+            time.sleep(0.15)  # a request that ignores the timeout it was given, past the deadline
+            return UploadOutcome("ok")
+
+    uploader = SpoolUploader(directory=directory, instance_id="i-daemon00000000", sink=Slow(), now_ms=lambda: T0)
+    result = uploader.drain(deadline=time.monotonic() + 0.1)
+    assert result.uploaded == ["seg-i-testinstance-1-0.ndjson"] and result.held
+    assert result.left == ["seg-i-testinstance-1-1.ndjson", "seg-i-testinstance-1-2.ndjson"]
+    assert len(timeouts) == 1 and 0 < timeouts[0] <= 0.1, "the sink was given what was left of the bound"
+    # A pass in flight past the deadline (held here by its lock): the drain does not start at all, and names what waits.
+    with uploader._in_flight:
+        assert uploader.drain(deadline=time.monotonic() + 0.05) == PassResult(held=True, left=result.left)
+
+
+def test_a_request_the_deadline_cuts_short_is_no_failure_and_ends_the_drain(tmp_path):
+    """AIR-2677: running out of time is the stop's doing, not the receiver's: no attempt, no backoff, no upload_failed, not one of two in a row."""
+    directory = str(tmp_path)
+    for n in range(2):
+        with open(os.path.join(directory, f"seg-i-testinstance-1-{n}.ndjson"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(BASE_ROW, separators=(",", ":")) + "\n")
+    events: list = []
+    shipped: list = []
+
+    class Cut:
+        kind = "cut"
+
+        def ship(self, segment: UploadSegment) -> UploadOutcome:
+            shipped.append(segment.segment)
+            time.sleep(0.15)  # the request outlives the deadline and fails as it would on a timeout
+            return UploadOutcome("failed", reason="network:timeout")
+
+    uploader = SpoolUploader(directory=directory, instance_id="i-daemon00000000", sink=Cut(), now_ms=lambda: T0, logger=events.append)
+    result = uploader.drain(deadline=time.monotonic() + 0.1)
+    assert result == PassResult(held=True, left=["seg-i-testinstance-1-0.ndjson", "seg-i-testinstance-1-1.ndjson"])
+    assert shipped == ["seg-i-testinstance-1-0.ndjson"]
+    assert [e for e in events if e["event"] == "upload_failed"] == []
+    assert uploader.status()["attempt"] == 0 and uploader.status()["backoffUntil"] is None
+
+
+def test_the_airprompter_sink_starts_no_request_once_the_time_left_is_gone_and_never_passes_a_negative_timeout():
+    """AIR-2677: neither the grant's heartbeat nor the POST starts past a drain's deadline; the POST gets the time left, clamped at 0."""
+    from airprompter_agent.telemetry.uploader import AirPrompterUploadSink
+
+    asked: list = []
+
+    def grant_for(instance_id: str) -> GrantDecision:
+        asked.append(instance_id)
+        return GrantDecision("hold", retry_after_seconds=60)
+
+    sink = AirPrompterUploadSink(grant_for=grant_for, transport=lambda request: None)  # type: ignore[arg-type,return-value]
+    segment = lambda timeout: UploadSegment(instance_id="i-testinstance", segment="seg-i-testinstance-1-0.ndjson", rows=[], data=b"", timeout=timeout)  # noqa: E731
+    assert sink.ship(segment(0.0)) == UploadOutcome("failed", reason="network:deadline")
+    assert asked == [], "no heartbeat once the deadline has passed"
+    assert sink.ship(segment(5.0)).status == "hold" and asked == ["i-testinstance"]
+
+
+def test_a_timer_tick_that_passed_its_check_as_stop_ran_ships_nothing(tmp_path):
+    """AIR-2677: a tick between its ``_stopped`` check and the lock when ``stop(wait=False)`` runs does not ship after ``stop()`` returned."""
+    directory = str(tmp_path)
+    with open(os.path.join(directory, "seg-i-testinstance-1-0.ndjson"), "w", encoding="utf-8") as f:
+        f.write(json.dumps(BASE_ROW, separators=(",", ":")) + "\n")
+    shipped: list = []
+
+    class Taking:
+        kind = "taking"
+
+        def ship(self, segment: UploadSegment) -> UploadOutcome:
+            shipped.append(segment.segment)
+            return UploadOutcome("ok")
+
+    uploader = SpoolUploader(directory=directory, instance_id="i-daemon00000000", sink=Taking(), now_ms=lambda: T0)
+    lock = uploader._in_flight
+    waiting = threading.Event()
+
+    class Gate:
+        """The uploader's lock, saying when the tick reaches it (past its first ``_stopped`` check)."""
+
+        def __enter__(self):
+            waiting.set()
+            return lock.__enter__()
+
+        def __exit__(self, *exc):
+            return lock.__exit__(*exc)
+
+        def __getattr__(self, name):
+            return getattr(lock, name)
+
+    uploader._in_flight = Gate()  # type: ignore[assignment]
+    with lock:  # a pass in flight, as far as the tick knows
+        uploader._schedule(0)
+        timer = uploader._timer
+        assert waiting.wait(5), "the tick reached the lock"
+        uploader.stop(wait=False)
+    timer.join(5)
+    assert shipped == [], "the tick saw the stop under the lock"
+    assert uploader._timer is None, "and scheduled no next pass"
 
 
 def test_outcomes_without_a_run_minute_require_an_open_measured_run_and_an_artifact_id():

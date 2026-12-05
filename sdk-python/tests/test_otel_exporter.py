@@ -113,6 +113,26 @@ def test_sink_exports_with_headers_drops_and_counts_on_failure_holds_on_retry_af
         OtlpUploadSink()
 
 
+def test_the_sinks_own_exporter_waits_no_longer_than_a_drains_time_left():
+    """AIR-2677, the twin of TypeScript's signal: the request gets the lesser of its own timeout and the time left; an
+    exporter the caller brings is called as before."""
+    timeouts: list = []
+
+    def transport(request):
+        timeouts.append(request.timeout)
+        raise TimeoutError("collector silent")
+
+    sink = OtlpUploadSink(endpoint="http://collector.test/v1/metrics", transport=transport, timeout=10.0)
+    bounded = segment()
+    bounded.timeout = 0.25
+    assert sink.ship(bounded) == UploadOutcome("failed", reason="network:timeout")
+    assert sink.ship(segment()) == UploadOutcome("failed", reason="network:timeout")
+    assert timeouts == [0.25, 10.0]
+    calls: list = []
+    custom = OtlpUploadSink(exporter=lambda request: calls.append(request) or None)
+    assert custom.ship(bounded) == UploadOutcome("ok") and len(calls) == 1
+
+
 def test_uploader_deletes_and_counts_a_segment_the_sink_dropped(state_dir):
     directory = os.path.join(state_dir, "spool")
     os.makedirs(directory)

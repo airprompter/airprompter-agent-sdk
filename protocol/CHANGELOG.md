@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Every segment goes at a stop, or stays for the next start: the stop-upload vector (AIR-2677)
+
+Vectors and reference prose only: no schema, wire, capability or store-format change, so `VERSION` stays 4.7.0.
+
+- `spool-format.md` › Upload: at its stop an uploader (an SDK runtime's, or the daemon's at SIGTERM) drains the spool within a bound: it waits for a pass in flight, lists the folder again, and offers every closed segment once whatever a failure's backoff. One failed segment does not end it; two failures in a row do, and so does a hold or a hold's retry-after still running. What does not go stays beside its manifest for the next start.
+- NEW `vectors/stop-upload.json` (9 cases, `tools/gen_stop_upload_vectors.mjs`, every answer written by hand): segments closed before and at the stop, a pass in flight at the stop, and a receiver that loses an answer, refuses once, refuses twice in a row, refuses every attempt, or holds (before the stop or at it); what is delivered (a re-sent segment twice, one object key), what is kept, and what a restart delivers. Both SDKs' stop-upload tests run it. Conformance harness coverage deferred: there is no `stop-upload` harness section yet, so a third-party runtime is not checked against it (the `no-stranding` section is the pattern to copy).
+
 ## 4.7.0 · The judge-rubric slot, and scenario repeats and whole-agent scenarios (AIR-2177, AIR-2227)
 
 Released 2026-12-01. Minor, additive (owner ruling 2026-12-01: one minor carries AIR-2177 and AIR-2227). Three capabilities: `rubric_slots` (slot-scoped) and `scenario_repeats` and `scenario_input` (manifest-level); a new payload schema, `schemas/rubric.schema.json`; a golden set's `repeats` and a case's `input`; and the forced-run mark on a run reference. Every release sealed before 4.7.0 keeps its digest, and the datastore, store.json and window-row formats do not move. It also carries the AIR-2002 no-stranding vector (below). `VERSION`, `openapi.yaml`'s `info.version`, the `protocol` of every vector and example and both SDKs' `PROTOCOL_VERSION` are 4.7.0; the signed vectors (`manifest-verify.json`, `audiences.json`) are re-signed, and their later-minor cases now name 4.8.0. SDK 1.0.0-rc.8 speaks 4.6.0: the SDK release after it is the first published SDK to speak 4.7.0. A forced run's reference is only minted by an SDK that speaks 4.7.0, and an instance on 4.6.0 or older would file it (AIR-2227, below).

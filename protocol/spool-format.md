@@ -347,6 +347,18 @@ to S3 under the grant with exponential backoff and full jitter (1 s → 5 min),
 one in flight per host; acknowledged segments are deleted (S6). A refused
 grant is the throttle. Nothing AirPrompter runs is in the write path.
 
+At its stop, an uploader (an SDK runtime's, or the telemetry daemon's at
+SIGTERM) drains the spool: one last pass, within a bound, that waits for a
+pass in flight, lists the folder again (so it sees the segments the stop
+closed) and offers every closed segment once, oldest first, whatever a
+failure's backoff. One failed segment does not end it; two failures in a
+row do (a segment quarantined, another pair's, or one still waiting for its
+manifest is not offered, so it does not break the row), and so does a hold,
+or a hold's retry-after still running at the stop. A request the bound cuts
+short is not a failure. A segment that does not go stays beside its manifest for the next
+start; a re-sent one lands on the same object key. `vectors/stop-upload.json`
+pins it.
+
 A grant is per **instance prefix**, and the ingest processor quarantines a
 row whose `instanceId` is not the prefix's. A daemon uploading for several
 writers therefore holds one grant per writer, obtained by a heartbeat that

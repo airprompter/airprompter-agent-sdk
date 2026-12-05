@@ -36,8 +36,11 @@ import type { FetchLike, UploadOutcome, UploadSegment, UploadSink } from "@airpr
 import { spoolRowsToOtlp, type ExportMetricsServiceRequest, type MappingOptions } from "./mapping.js";
 
 export interface OtlpExporter {
-  /** Deliver one request; resolve on success, reject (or return `{ ok: false }`) on failure. */
-  export(request: ExportMetricsServiceRequest): Promise<void | { ok: boolean; reason?: string; retryAfterMs?: number }>;
+  /**
+   * Deliver one request; resolve on success, reject (or return `{ ok: false }`) on failure. `signal`, when given, is the
+   * uploader's (a stop's bound): abort the request with it.
+   */
+  export(request: ExportMetricsServiceRequest, options?: { signal?: AbortSignal }): Promise<void | { ok: boolean; reason?: string; retryAfterMs?: number }>;
 }
 
 export interface OtlpSinkOptions extends MappingOptions {
@@ -63,9 +66,13 @@ export interface OtlpSinkStatus {
 /** OTLP/HTTP with the JSON encoding over `fetch`: the exporter that needs no dependency. */
 export function httpJsonExporter(input: { endpoint: string; headers?: Record<string, string>; fetch: FetchLike; timeoutMs?: number }): OtlpExporter {
   return {
-    async export(request) {
+    async export(request, options) {
       const controller = typeof AbortController === "function" ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), input.timeoutMs ?? 10_000) : null;
+      // The uploader's signal (a stop's bound) aborts the request too, whichever comes first.
+      const abort = () => controller?.abort();
+      if (options?.signal?.aborted) abort();
+      else options?.signal?.addEventListener("abort", abort, { once: true });
       try {
         const response = await input.fetch(input.endpoint, {
           method: "POST",
@@ -81,6 +88,7 @@ export function httpJsonExporter(input: { endpoint: string; headers?: Record<str
         return { ok: false, reason: `network:${(error as Error).name === "AbortError" ? "timeout" : ((error as Error).message ?? "error")}` };
       } finally {
         if (timer) clearTimeout(timer);
+        options?.signal?.removeEventListener("abort", abort);
       }
     },
   };
@@ -99,7 +107,7 @@ export function otlpUploadSink(options: OtlpSinkOptions): UploadSink & { status(
       const request = spoolRowsToOtlp(segment.rows, mapping);
       let result: Awaited<ReturnType<OtlpExporter["export"]>>;
       try {
-        result = await exporter.export(request);
+        result = await exporter.export(request, segment.signal ? { signal: segment.signal } : undefined);
       } catch (error) {
         result = { ok: false, reason: `exporter:${(error as Error).message ?? "error"}` };
       }

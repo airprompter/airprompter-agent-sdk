@@ -3,7 +3,8 @@
 A short-lived process that serves a run and calls ``stop()`` has uploaded it before ``stop()`` returns; a pass in flight at
 ``stop()`` does not hide the last segment; a bucket that never answers costs at most ``stop_upload_timeout_ms`` and the
 pass's daemon thread never holds the interpreter's exit, with the row kept for the next start; ``0`` makes no pass; a
-start on an unknown signing key logs what to check.
+start on an unknown signing key logs what to check. AIR-2677: ``protocol/vectors/stop-upload.json``, every closed segment
+offered at ``stop()`` whatever an earlier failure's backoff, and what does not go kept beside its manifest.
 
 Usage::
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -89,9 +91,12 @@ def start(p: FakeControlPlane, state_dir: str, *, telemetry: Optional[TelemetryO
     return ap
 
 
+def spool_dir(state_dir: str) -> str:
+    return os.path.join(SlotStore.path(state_dir=state_dir, agent_id=SCOPE["agentId"], target=SCOPE["target"]), "spool", "telemetry")
+
+
 def unsent(state_dir: str) -> list[str]:
-    folder = os.path.join(SlotStore.path(state_dir=state_dir, agent_id=SCOPE["agentId"], target=SCOPE["target"]), "spool", "telemetry")
-    return [n for n in os.listdir(folder) if n.startswith("seg-") and n.endswith(".ndjson")]
+    return [n for n in os.listdir(spool_dir(state_dir)) if n.startswith("seg-") and n.endswith(".ndjson")]
 
 
 def serve_one(ap: AirPrompterAgent, latency_ms: int = 12) -> None:
@@ -154,6 +159,37 @@ def test_a_pass_in_flight_at_stop_still_lets_the_last_segment_go(state_dir):
     assert unsent(state_dir) == []
 
 
+def test_with_no_drain_at_stop_a_pass_in_flight_finishes_before_stop_returns(state_dir):
+    """AIR-2677, as TypeScript's: with ``stop_upload_timeout_ms=0`` no drain runs, so stop() waits for the pass in flight
+    before it closes the client under it."""
+    p = plane()
+    gate = threading.Event()
+    posts = []
+
+    def bucket(request: httpx.Request, real: httpx.BaseTransport) -> httpx.Response:
+        posts.append(1)
+        gate.wait(5)
+        return real.handle_request(request)
+
+    ap = start(p, state_dir, transport=BucketTransport(p, bucket), telemetry=TelemetryOptions(stop_upload_timeout_ms=0))
+    serve_one(ap, 11)
+    ap.spool.close_windows(T0)
+    first = threading.Thread(target=ap.upload_now)
+    first.start()
+    deadline = time.time() + 5
+    while not posts and time.time() < deadline:
+        time.sleep(0.005)
+    stopping = threading.Thread(target=ap.stop)
+    stopping.start()
+    time.sleep(0.2)
+    assert stopping.is_alive(), "stop() waits for the pass in flight"
+    gate.set()
+    first.join(5)
+    stopping.join(5)
+    assert not stopping.is_alive()
+    assert len(p.uploads) == 1 and unsent(state_dir) == []
+
+
 def test_a_bucket_that_never_answers_returns_at_the_bound_and_keeps_the_row(state_dir):
     p = plane()
     events: list = []
@@ -179,6 +215,116 @@ def test_a_bucket_that_never_answers_returns_at_the_bound_and_keeps_the_row(stat
     nxt = start(p, state_dir)
     nxt.stop()
     assert len(p.uploads) == 1, "the next process sent what the last one kept"
+    assert unsent(state_dir) == []
+
+
+def test_a_pass_in_flight_that_hangs_at_stop_does_not_hold_stop_past_the_bound(state_dir):
+    p = plane()
+    events: list = []
+    release = threading.Event()
+
+    def hang(request: httpx.Request, real: httpx.BaseTransport) -> httpx.Response:
+        release.wait(10)
+        return httpx.Response(503)
+
+    ap = start(p, state_dir, telemetry=TelemetryOptions(stop_upload_timeout_ms=150), transport=BucketTransport(p, hang), events=events)
+    serve_one(ap, 11)
+    ap.spool.close_windows(T0)
+    in_flight = threading.Thread(target=ap.upload_now, daemon=True)  # as the timer would
+    in_flight.start()
+    serve_one(ap, 22)
+    began = time.monotonic()
+    ap.stop()
+    took = time.monotonic() - began
+    assert 0.14 <= took < 1.5, f"stop() took {took:.3f} s: the pass in flight held it"
+    assert any(e.get("event") == "stop_upload_left" and e.get("segments") == 2 for e in events), "both segments stay, and stop() says so"
+    release.set()  # the abandoned passes end with a 503: the segments stay
+    in_flight.join(5)
+    deadline = time.time() + 5
+    while any(t.name == "airprompter-stop-upload" for t in threading.enumerate()) and time.time() < deadline:
+        time.sleep(0.02)
+    assert len(unsent(state_dir)) == 2
+
+
+STOP_VECTOR = json.loads((Path(__file__).resolve().parents[2] / "protocol" / "vectors" / "stop-upload.json").read_text("utf-8"))
+
+
+def latency_in(data: bytes) -> int:
+    """A segment's one run, by the latency the vector gave it: ``"sum":<ms>`` in its window row, in a file or a POST."""
+    found = re.search(rb'"latencyMs":\{"buckets":\[[^\]]*\],"sum":(\d+)\}', data)
+    return int(found.group(1)) if found else -1
+
+
+@pytest.mark.parametrize("case", STOP_VECTOR["cases"], ids=[c["name"] for c in STOP_VECTOR["cases"]])
+def test_stop_upload_vector(state_dir, case):
+    p = plane()
+    labels = {s["latencyMs"]: s["label"] for s in case["segments"]}
+    label = lambda latency: labels.get(latency, f"?{latency}")  # noqa: E731
+    attempts: dict[str, int] = {}
+    # A hold is answered to the grant request, only ever to the first segment: its attempts are the runtime's ``upload_held``.
+    events: list = []
+    first = case["segments"][0]["label"]
+
+    def attempts_at(segment: str) -> int:
+        return attempts.get(segment, 0) + (sum(1 for e in events if e.get("event") == "upload_held") if segment == first else 0)
+
+    def hold_if_scripted() -> None:
+        scripted = case["receiver"].get(first, [])
+        attempt = attempts_at(first)
+        p.grant_hold = {"retryAfterSeconds": 60} if attempt < len(scripted) and scripted[attempt] == "hold" else None
+
+    gate = threading.Event()
+    posts = []
+
+    def bucket(request: httpx.Request, real: httpx.BaseTransport) -> httpx.Response:
+        segment = label(latency_in(request.content))
+        attempt = attempts_at(segment)
+        attempts[segment] = attempts.get(segment, 0) + 1
+        posts.append(1)
+        if case["inFlight"] and len(posts) == 1:
+            gate.wait(5)  # the pass in flight waits at the receiver until stop() has begun
+        scripted = case["receiver"].get(segment, [])
+        answer = scripted[attempt] if attempt < len(scripted) else "ok"
+        if answer == "failed":
+            return httpx.Response(503)
+        response = real.handle_request(request)
+        if answer == "lost_response":
+            raise httpx.RemoteProtocolError("connection dropped before the answer")
+        return response
+
+    ap = start(p, state_dir, transport=BucketTransport(p, bucket), events=events)
+    for s in (s for s in case["segments"] if s["closes"] == "before"):
+        serve_one(ap, s["latencyMs"])
+        ap.spool.close_windows(T0)  # one minute throughout: the segments are -0, -1, … as in QA's runtime
+    hold_if_scripted()
+    in_flight = threading.Thread(target=ap.upload_now) if case["inFlight"] else None
+    if in_flight is not None:
+        in_flight.start()
+        deadline = time.time() + 5
+        while not attempts_at(first) and time.time() < deadline:
+            time.sleep(0.005)
+    for s in (s for s in case["segments"] if s["closes"] == "atStop"):
+        serve_one(ap, s["latencyMs"])
+    hold_if_scripted()
+    stopping = threading.Thread(target=ap.stop)
+    stopping.start()
+    time.sleep(0.05)
+    gate.set()
+    if in_flight is not None:
+        in_flight.join(5)
+    stopping.join(5)
+    delivered = lambda: [label(latency_in(p.objects[key])) for key in p.uploads]  # noqa: E731
+    assert delivered() == case["expected"]["delivered"], "delivered"
+    kept = unsent(state_dir)
+    assert sorted(label(latency_in(Path(spool_dir(state_dir), name).read_bytes())) for name in kept) == sorted(case["expected"]["kept"]), "kept"
+    for name in kept:
+        assert os.path.exists(os.path.join(spool_dir(state_dir), name[: -len(".ndjson")] + ".manifest.json")), f"{name} kept beside its manifest"
+
+    # The next start, with a receiver that takes everything, sends what this one kept.
+    p.grant_hold = None
+    nxt = start(p, state_dir)
+    nxt.stop()
+    assert delivered() == case["expected"]["delivered"] + case["expected"]["afterRestart"], "after a restart"
     assert unsent(state_dir) == []
 
 

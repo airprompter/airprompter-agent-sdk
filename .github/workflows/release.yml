@@ -61,6 +61,19 @@
 # undo the publish: fix the cause and re-run that job. "sync the fork first" means the release tested a version newer
 # than the last fork sync: run the "Sync the agent SDK forks" workflow for that repository, then re-run the job.
 #
+# After the npm job publishes, `prompt-haven-sync` opens a draft pull request that moves the hosted service's pinned
+# SDK (AIR-2668). It waits until the registry serves this version and the channel's dist-tag (`next` for a prerelease,
+# `latest` otherwise) names it or a version published after it, reading the dist-tag rather than trusting it (registry
+# lag left `next` on rc.6 after rc.7 went out, 2026-12-01). It then runs prompt-haven's `protocol-sync.mjs
+# --sdk-release <version>`, which records the release in protocol.lock.json and moves the two pinned constants; it
+# never re-vendors the protocol, and fails, naming the tag to vendor first, when this release speaks a protocol
+# prompt-haven has not vendored. The base branch is the PROMPT_HAVEN_SYNC_BASE repository variable (default main). It
+# needs the PROMPT_HAVEN_SYNC_TOKEN secret (contents and pull requests: write, on lexerio-seth/prompt-haven only);
+# without it the job stays green with a notice. It never force-pushes: when `sdk-sync/<version>` already exists it
+# pushes nothing and only opens the draft pull request from it if none is open, so a re-run after a failed `gh pr
+# create` finishes the job. The npm and pypi jobs first check, with scripts/release-heading.mjs, that this version's
+# CHANGELOG.md heading names the protocol the built SDK speaks.
+#
 # Tags are pushed by hand or by tag-release.yml, which then dispatches this
 # workflow on the tag (a GITHUB_TOKEN tag push starts no workflow); the publish
 # jobs gate on github.ref, so a dispatch on a tag publishes as a push does.
@@ -185,6 +198,9 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#sdk-typescript/v}"
           grep -Eq "^## ${v//./\\.} — " CHANGELOG.md || { echo "CHANGELOG.md has no '## $v — <date>' entry; write one before tagging"; exit 1; }
+      - name: Its CHANGELOG.md heading names the protocol the built SDK speaks
+        # The hosted service reads the protocol a release speaks from this heading alone (AIR-2668).
+        run: node scripts/release-heading.mjs "${GITHUB_REF_NAME#sdk-typescript/v}" sdk-typescript/packages/sdk/src/core/protocol/version.ts
       - name: SBOM
         uses: anchore/sbom-action@v0
         with:
@@ -228,6 +244,135 @@ jobs:
           files: agent-sdk.spdx.json
           generate_release_notes: true
           prerelease: ${{ steps.channel.outputs.prerelease }}
+
+  prompt-haven-sync:
+    name: Open the prompt-haven draft pull request that pins this SDK release
+    needs: [npm]
+    if: ${{ needs.npm.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PROMPT_HAVEN_REPOSITORY: lexerio-seth/prompt-haven
+      PROMPT_HAVEN_BASE: ${{ vars.PROMPT_HAVEN_SYNC_BASE || 'main' }}
+    steps:
+      - name: Is PROMPT_HAVEN_SYNC_TOKEN set?
+        id: gate
+        # Only whether it exists leaves this step; the token itself goes to the prompt-haven checkout and the push step.
+        env:
+          HAS_TOKEN: ${{ secrets.PROMPT_HAVEN_SYNC_TOKEN != '' }}
+        run: |
+          echo "enabled=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_TOKEN" != true ]; then
+            echo "::notice::PROMPT_HAVEN_SYNC_TOKEN is not set, so no prompt-haven pull request. In prompt-haven run node packages/contracts/scripts/protocol-sync.mjs --sdk-release <version> by hand."
+          fi
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: 22
+      - name: The registry serves this version, and its dist-tag has reached it
+        id: published
+        if: steps.gate.outputs.enabled == 'true'
+        # What was published (package.json, as the npm job reads it), never the tag. Each try reads the registry
+        # (--prefer-online) and fails at once on an npm error. The dist-tag is read, not trusted: it passes when it names
+        # this version or one published after it (a back-to-back release), and waits while it names an older one. Ten
+        # tries 30 seconds apart; a re-run picks it up once the registry catches up.
+        run: |
+          version=$(node -p "require('./sdk-typescript/packages/sdk/package.json').version")
+          case "$version" in *-*) channel=next ;; *) channel=latest ;; esac
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            view=$(npm view @airprompter/agent-sdk time dist-tags --json --prefer-online)
+            verdict=$(VIEW="$view" node -e '
+              const [version, channel] = process.argv.slice(1);
+              const { time = {}, "dist-tags": tags = {} } = JSON.parse(process.env.VIEW);
+              const tagged = tags[channel];
+              if (!time[version]) console.log(`wait ${version} is not served yet`);
+              else if (tagged === version) console.log(`ok ${channel} names ${version}`);
+              else if (tagged && time[tagged] && time[tagged] > time[version]) console.log(`ok ${channel} names ${tagged}, published after ${version}`);
+              else console.log(`wait ${channel} still names ${tagged ?? "nothing"}`);
+            ' "$version" "$channel")
+            echo "try $attempt: ${verdict#* }"
+            if [ "${verdict%% *}" = ok ]; then
+              echo "version=$version" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            [ "$attempt" = 10 ] || sleep 30
+          done
+          echo "::error::after 5 minutes: ${verdict#* }. Re-run this job once the registry catches up."
+          exit 1
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          repository: ${{ env.PROMPT_HAVEN_REPOSITORY }}
+          ref: ${{ env.PROMPT_HAVEN_BASE }}
+          token: ${{ secrets.PROMPT_HAVEN_SYNC_TOKEN }}
+          persist-credentials: false
+          path: prompt-haven
+      - name: Pin the release (prompt-haven's protocol-sync --sdk-release; no re-vendor)
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: prompt-haven
+        env:
+          # The sync reads this public repository's tags and CHANGELOG.md; this run's own token is enough for that.
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.published.outputs.version }}
+        # The sync refuses a release that speaks a protocol prompt-haven has not vendored, naming the tag to vendor first.
+        run: node packages/contracts/scripts/protocol-sync.mjs --sdk-release "$VERSION"
+      - name: Push sdk-sync/<version> and open the draft pull request
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: prompt-haven
+        env:
+          PROMPT_HAVEN_SYNC_TOKEN: ${{ secrets.PROMPT_HAVEN_SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.PROMPT_HAVEN_SYNC_TOKEN }}
+          VERSION: ${{ steps.published.outputs.version }}
+        run: |
+          branch="sdk-sync/$VERSION"
+          basic=$(printf 'x-access-token:%s' "$PROMPT_HAVEN_SYNC_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          remote="https://github.com/$PROMPT_HAVEN_REPOSITORY.git"
+          authed() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" "$@"; }
+          open_pr() {
+            gh pr create --draft --repo "$PROMPT_HAVEN_REPOSITORY" --base "$PROMPT_HAVEN_BASE" --head "$branch" \
+              --title "Pin @airprompter/agent-sdk $VERSION" \
+              --body "@airprompter/agent-sdk $VERSION is on npm. \`protocol-sync.mjs --sdk-release $VERSION\` recorded it as \`pinnedSdk\` in protocol.lock.json and moved \`AGENT_SDK_TYPESCRIPT_PINNED_VERSION\` and \`AGENT_SDK_PINNED_PROTOCOL_VERSION\`. The vendored protocol is unchanged.
+
+          The docs prose is a human edit on this branch: the pages \`apps/public/test/docsArchitecture.test.ts\` lists (the facade line, \"speaks protocol\", the evidence labels, the upgrade warnings). Mark the pull request ready once they pass.
+
+          Release run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          }
+          # An existing branch is never pushed again (no force-push). A run whose push landed but whose PR did not
+          # (a flaky gh) opens the PR from it on a re-run.
+          if authed ls-remote --exit-code --heads "$remote" "refs/heads/$branch" >/dev/null; then
+            open=$(gh pr list --repo "$PROMPT_HAVEN_REPOSITORY" --head "$branch" --state open --json url --jq '.[0].url // empty')
+            if [ -n "$open" ]; then
+              echo "::notice::$branch already exists with an open pull request ($open); nothing to do"
+            else
+              echo "::notice::$branch already exists with no open pull request; opening one from it without pushing"
+              open_pr
+            fi
+            exit 0
+          fi
+          git add -A packages/contracts
+          if git diff --cached --quiet; then
+            echo "::notice::prompt-haven's $PROMPT_HAVEN_BASE already pins @airprompter/agent-sdk@$VERSION; no pull request"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -q -F - <<MSG
+          Pin @airprompter/agent-sdk $VERSION
+
+          Opened by the SDK's release workflow after $VERSION went out on npm
+          ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). protocol-sync.mjs --sdk-release
+          recorded it as pinnedSdk in protocol.lock.json and moved both pinned constants.
+          MSG
+          authed push "$remote" "HEAD:refs/heads/$branch"
+          open_pr
 
   n8n:
     # The npm trusted publisher for n8n-nodes-airprompter (saved 2026-11-30) names repository
@@ -339,6 +484,10 @@ jobs:
         run: |
           v=$(printf '%s' "${GITHUB_REF_NAME#sdk-python/v}" | sed -E -e 's/^([0-9.]+)rc([0-9]+)$/\1-rc.\2/' -e 's/^([0-9.]+)b([0-9]+)$/\1-beta.\2/' -e 's/^([0-9.]+)a([0-9]+)$/\1-alpha.\2/')
           grep -Eq "^## ${v//./\\.} — " CHANGELOG.md || { echo "CHANGELOG.md has no '## $v — <date>' entry; write one before tagging"; exit 1; }
+      - name: Its CHANGELOG.md heading names the protocol the built SDK speaks
+        # The hosted service reads the protocol a release speaks from this heading alone (AIR-2668); a PEP 440 tag
+        # looks up the npm-form heading.
+        run: node scripts/release-heading.mjs "${GITHUB_REF_NAME#sdk-python/v}" sdk-python/packages/agent/src/airprompter_agent/core/protocol/_version.py
       - name: Prerelease or not
         id: channel
         # Either tag form carries a letter; a final version has none. The version, not the tag: `sdk-python/` has letters.

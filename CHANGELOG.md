@@ -27,6 +27,10 @@ The next SDK release speaks protocol 4.7.0 (`PROTOCOL_VERSION`; protocol changel
 - **`runGoldenSet` / `run_golden_set` now require the slot's `versionId`** (a manifest pin always has one): TypeScript by its type, Python with `ValueError`.
 - **CLI:** `verify --golden --run <cmd>` runs the command once per case and repeat; the case's JSON on stdin gains `input` (when present), `versionId` and `repeat`, and `--json` reports `repeats`.
 
+### Outside the published packages: a release opens the hosted service's pin pull request (AIR-2668)
+
+- **`release.yml` gains a `prompt-haven-sync` job** after the npm publish, and the npm and pypi jobs now refuse to publish when this version's heading does not name exactly the protocol the built SDK speaks (`scripts/release-heading.mjs`; the hosted service reads it from there). The job waits, ten tries 30 seconds apart, until the registry serves the version and its channel's dist-tag (`next` for a prerelease) names it or a later one, reading the dist-tag rather than trusting it (registry lag left `next` on rc.6 after rc.7 went out). It then runs the hosted service's `protocol-sync.mjs --sdk-release <version>`, which records the pinned release and moves the pinned constants without re-vendoring the protocol, and opens a draft pull request from `sdk-sync/<version>` against the `PROMPT_HAVEN_SYNC_BASE` variable's branch (default `main`). It fails, naming the tag to vendor first, when the release speaks a protocol the service has not vendored; it never force-pushes, and when the branch exists it only opens the draft pull request from it if none is open. Without the `PROMPT_HAVEN_SYNC_TOKEN` secret it stays green with a notice.
+
 ## 1.0.0-rc.8 — 2026-12-01 (protocol 4.6.0)
 
 The eighth release candidate. It ships one runtime fix, in both SDKs (AIR-2002, below).

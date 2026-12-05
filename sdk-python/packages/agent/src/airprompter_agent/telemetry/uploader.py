@@ -819,10 +819,15 @@ class SpoolUploader:
 
     # ------------------------------------------------------------------ the pass
 
-    def run_once(self) -> PassResult:
-        """One pass: sweep, budget, then each closed segment oldest first — validate, grant, POST, move — until the spool is empty, a hold, or a failure. Never raises; one in flight at a time."""
+    def run_once(self, *, final: bool = False) -> PassResult:
+        """One pass: sweep, budget, then each closed segment oldest first — validate, grant, POST, move — until the spool is empty, a hold, or a failure. Never raises; one in flight at a time.
+
+        ``final`` is the last pass at a stop (AIR-2677). Like any pass it waits for one in flight and then lists the folder
+        itself, so it sees the segments closed since; and it offers every segment once whatever the backoff, so a segment
+        that failed (or failed again) never keeps the ones after it from going. A hold still ends it: the receiver asked for
+        none. What does not go stays in the spool with its manifest, for the next start."""
         with self._in_flight:
-            result = self._pass()
+            result = self._pass(final)
         if self._on_pass is not None:
             try:
                 self._on_pass(result)
@@ -830,12 +835,13 @@ class SpoolUploader:
                 pass
         return result
 
-    def _pass(self) -> PassResult:
+    def _pass(self, final: bool) -> PassResult:
         result = PassResult()
         try:
             self.sweep()
             result.dropped = self.enforce_budget()
-            if self._backoff_until_ms is not None and self._now() < self._backoff_until_ms:
+            # A final pass is the last chance before the process goes, bounded by its caller: the backoff waits for no one then.
+            if not final and self._backoff_until_ms is not None and self._now() < self._backoff_until_ms:
                 result.held = True
                 return result
             for name in self.closed_segments():
@@ -923,6 +929,9 @@ class SpoolUploader:
                     continue
                 self._fail(outcome.reason or "failed")
                 result.held = True
+                # AIR-2677: at a stop, one segment's failure is that segment's; the next is still offered. It stays for the next start.
+                if final:
+                    continue
                 return result
             return result
         except Exception as error:  # noqa: BLE001
@@ -964,14 +973,17 @@ class SpoolUploader:
         timer.start()
         self._timer = timer
 
-    def stop(self) -> None:
+    def stop(self, *, wait: bool = True) -> None:
+        """Stops the timer and, with ``wait``, waits for a pass in flight. ``wait=False`` returns at once: a final
+        ``run_once`` waits for that pass itself, on a thread its caller bounds (``AirPrompterAgent.stop``)."""
         self._stopped = True
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
         self._next_pass_ms = None
-        with self._in_flight:
-            pass
+        if wait:
+            with self._in_flight:
+                pass
 
     def status(self) -> dict[str, Any]:
         now = self._now()

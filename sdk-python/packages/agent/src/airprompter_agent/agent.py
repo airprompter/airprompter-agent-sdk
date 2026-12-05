@@ -3094,12 +3094,12 @@ class AirPrompterAgent:
         self._heartbeat_timer.cancel()
         self._datastore_timer.cancel()
         self._datastore_retry_timer.cancel()
-        # AIR-2261: the uploader first. A pass in flight finishes here (it cannot see a segment closed after it listed the
-        # folder), so the last pass below sees every segment.
+        # AIR-2261: the uploader's timer first. A pass in flight cannot see a segment closed after it listed the folder: the
+        # last pass below waits for it and lists the folder again, inside the bound (AIR-2677), so it never holds stop().
         with self._placing:
             uploader = self._uploader
             if uploader is not None:
-                uploader.stop()
+                uploader.stop(wait=False)
         # A pass or a heartbeat in flight finishes first.
         with self._heartbeat_lock:
             pass
@@ -3109,13 +3109,19 @@ class AirPrompterAgent:
         self._runs.end_all()
         self.spool.close_windows(self._now_ms())
         self._last_upload(uploader)
+        # AIR-2677: never silent. What stop() could not send waits in the spool, each segment beside its manifest.
+        left = uploader.depth()["segments"] if uploader is not None else 0
+        if left > 0:
+            self._log({"event": "stop_upload_left", "segments": left})
         if self._client is not None:
             self._client.close()
 
     def _last_upload(self, uploader: Optional[SpoolUploader]) -> None:
         """AIR-2261: a short-lived process's last runs go out before ``stop()`` returns, not at the next start. One pass on a
         daemon thread, joined for at most ``telemetry.stop_upload_timeout_ms`` (default 2000, ``0`` skips): a pass still
-        running then cannot hold the interpreter's exit, and what it did not send stays. Never raises."""
+        running then cannot hold the interpreter's exit, and what it did not send stays. AIR-2677: a final pass, so a
+        backoff from a failed upload before the stop, or one segment failing in it, never keeps the others from going.
+        Never raises."""
         if not self._telemetry.upload:
             return
         bound_ms = 2000.0 if self._telemetry.stop_upload_timeout_ms is None else float(self._telemetry.stop_upload_timeout_ms)
@@ -3124,7 +3130,7 @@ class AirPrompterAgent:
         work: Optional[Callable[[], bool]] = None
         # A directory sink with no uploader of its own (a daemon's folder, or an on_invoke host's) is not this process's to ship.
         if uploader is not None:
-            work = lambda: uploader.run_once().held  # noqa: E731
+            work = lambda: uploader.run_once(final=True).held  # noqa: E731
         elif self._directory_sink is None and self._client is not None and callable(getattr(self._sink, "drain", None)):
             work = lambda: self.flush_telemetry().get("status") == "held"  # noqa: E731
         if work is None:

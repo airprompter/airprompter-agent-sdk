@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 
 import pytest
 
@@ -233,6 +235,57 @@ def test_a_cleaned_segment_ships_its_rows_and_says_so(tmp_path):
     assert [row["type"] for row in rows] == ["window", "dropped"] and "future" not in rows[0]
     assert (rows[1]["segments"], rows[1]["lines"], rows[1]["bytes"], rows[1]["at"]) == (0, 1, len(lines[1]) + 1, iso_seconds(T0))
     assert [(e["segment"], e["skippedRows"], e["strippedFields"]) for e in events if e.get("event") == "segment_cleaned"] == [("seg-i-testinstance-1-0.ndjson", 1, 1)]
+
+
+def test_a_final_pass_waits_for_the_pass_in_flight_ignores_its_backoff_and_a_hold_still_ends_it(tmp_path):
+    """AIR-2677, parity with uploader.test.ts: the last pass at a stop sees the segments closed since, offers each once."""
+    directory = str(tmp_path)
+
+    def write(minute: int, n: int) -> str:
+        name = f"seg-i-testinstance-{minute}-{n}.ndjson"
+        with open(os.path.join(directory, name), "w", encoding="utf-8") as f:
+            f.write(json.dumps(BASE_ROW, separators=(",", ":")) + "\n")
+        return name
+
+    shipped: list[str] = []
+    gate = threading.Event()
+    # The very first attempt fails (its answer lost), everything after it is taken.
+    answers = {"next": lambda: UploadOutcome("failed", reason="network:connection dropped") if len(shipped) == 1 else UploadOutcome("ok")}
+
+    class Scripted:
+        kind = "scripted"
+
+        def ship(self, segment: UploadSegment) -> UploadOutcome:
+            shipped.append(segment.segment)
+            if len(shipped) == 1:
+                gate.wait(5)
+            return answers["next"]()
+
+    uploader = SpoolUploader(directory=directory, instance_id="i-daemon00000000", sink=Scripted(), now_ms=lambda: T0, rand=lambda: 0.5)
+    first = write(1, 0)
+    in_flight: list = []
+    thread = threading.Thread(target=lambda: in_flight.append(uploader.run_once()))
+    thread.start()
+    while not shipped:
+        time.sleep(0.005)
+    second = write(1, 1)  # closed at the stop
+    last: list = []
+    final = threading.Thread(target=lambda: last.append(uploader.run_once(final=True)))
+    final.start()
+    gate.set()
+    thread.join(5)
+    final.join(5)
+    assert in_flight[0].held and in_flight[0].uploaded == [], "the first attempt failed: backoff"
+    assert last[0].uploaded == [first, second], "the final pass waited for the pass in flight and not for its backoff"
+    assert shipped == [first, first, second]
+
+    # A hold is the receiver asking for none: the final pass ends there, and both segments wait for the next start.
+    answers["next"] = lambda: UploadOutcome("hold", retry_after_ms=60_000)
+    held = [write(2, 0), write(2, 1)]
+    result = uploader.run_once(final=True)
+    assert result.held
+    assert shipped[3:] == [held[0]], "nothing offered after the hold"
+    assert sorted(n for n in os.listdir(directory) if n.endswith(".ndjson")) == held
 
 
 def test_outcomes_without_a_run_minute_require_an_open_measured_run_and_an_artifact_id():

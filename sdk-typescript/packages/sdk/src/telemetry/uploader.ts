@@ -472,6 +472,8 @@ export class SpoolUploader {
   private backoffUntilMs: number | null = null;
   private attempt = 0;
   private inFlight: Promise<PassResult> | null = null;
+  /** Aborts the pass in flight: `stop({ signal })` and a final pass pull it at their caller's bound. */
+  private inFlightAbort: AbortController | null = null;
   private intervalSeconds: number;
   private nextPassMs: number | null = null;
   private sentSegments = 0;
@@ -721,11 +723,25 @@ export class SpoolUploader {
    * One pass: sweep, budget, then each closed segment oldest first — validate, grant, POST, move — until the spool is
    * empty, a hold, or a failure. Never throws. `signal` (a new pass only; one in flight is returned as it is) ends the
    * pass at the next segment and aborts the POST in flight: what was not sent stays in the spool.
+   *
+   * `final` is the last pass at a stop (AIR-2677). It waits for a pass in flight rather than returning it, so it lists
+   * the folder itself and sees the segments closed since; and it offers every segment once whatever the backoff, so a
+   * segment that failed (or failed again) never keeps the ones after it from going. A hold still ends it: the receiver
+   * asked for none. What does not go stays in the spool with its manifest, for the next start. `signal` aborts the pass
+   * it waits for too.
    */
-  runOnce(options: { signal?: AbortSignal } = {}): Promise<PassResult> {
-    if (this.inFlight) return this.inFlight;
-    this.inFlight = this.pass(options.signal).finally(() => {
+  runOnce(options: { signal?: AbortSignal; final?: boolean } = {}): Promise<PassResult> {
+    if (this.inFlight) {
+      if (!options.final) return this.inFlight;
+      this.abortInFlightOn(options.signal);
+      return this.inFlight.then(() => this.runOnce(options));
+    }
+    const controller = new AbortController();
+    this.inFlightAbort = controller;
+    this.abortInFlightOn(options.signal);
+    this.inFlight = this.pass(controller.signal, options.final === true).finally(() => {
       this.inFlight = null;
+      this.inFlightAbort = null;
     });
     void this.inFlight.then((result) => {
       try {
@@ -737,17 +753,18 @@ export class SpoolUploader {
     return this.inFlight;
   }
 
-  private async pass(signal?: AbortSignal): Promise<PassResult> {
+  private async pass(signal: AbortSignal, final: boolean): Promise<PassResult> {
     const result: PassResult = { uploaded: [], quarantined: [], dropped: 0, held: false };
     try {
       this.sweep();
       result.dropped = this.enforceBudget();
-      if (this.backoffUntilMs !== null && this.now() < this.backoffUntilMs) {
+      // A final pass is the last chance before the process goes, bounded by its signal: the backoff waits for no one then.
+      if (!final && this.backoffUntilMs !== null && this.now() < this.backoffUntilMs) {
         result.held = true;
         return result;
       }
       for (const name of this.closedSegments()) {
-        if (signal?.aborted) {
+        if (signal.aborted) {
           result.held = true;
           return result;
         }
@@ -801,7 +818,7 @@ export class SpoolUploader {
           continue;
         }
         // The partial tail (a crashed writer's last line) is not sent: the bytes shipped are exactly the whole lines, cleaned.
-        const outcome = await this.sink.ship({ instanceId, segment: name, rows: inspection.rows, bytes: inspection.payload, ...(report ? { report } : {}), ...(signal ? { signal } : {}) });
+        const outcome = await this.sink.ship({ instanceId, segment: name, rows: inspection.rows, bytes: inspection.payload, ...(report ? { report } : {}), signal });
         if (outcome.status === "hold") {
           this.backoffUntilMs = this.now() + outcome.retryAfterMs;
           this.lastError = `hold:${outcome.reason ?? "retry_after"}`;
@@ -837,6 +854,8 @@ export class SpoolUploader {
         }
         this.fail(outcome.reason);
         result.held = true;
+        // AIR-2677: at a stop, one segment's failure is that segment's; the next is still offered. It stays for the next start.
+        if (final) continue;
         return result;
       }
       return result;
@@ -874,12 +893,22 @@ export class SpoolUploader {
     this.timer.unref?.();
   }
 
-  async stop(): Promise<void> {
+  /** Stops the timer and waits for a pass in flight; `signal` aborts that pass's POST, whose segment stays in the spool. */
+  async stop(options: { signal?: AbortSignal } = {}): Promise<void> {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.nextPassMs = null;
+    this.abortInFlightOn(options.signal);
     if (this.inFlight) await this.inFlight;
+  }
+
+  /** Every pass has its own controller, which a caller's signal (the pass's own, a stop's) aborts: the timer's passes have none. */
+  private abortInFlightOn(signal: AbortSignal | undefined): void {
+    const pass = this.inFlightAbort;
+    if (!signal || !pass) return;
+    if (signal.aborted) pass.abort();
+    else signal.addEventListener("abort", () => pass.abort(), { once: true });
   }
 
   status(): UploaderStatus {

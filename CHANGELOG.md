@@ -27,6 +27,11 @@ The next SDK release speaks protocol 4.7.0 (`PROTOCOL_VERSION`; protocol changel
 - **`runGoldenSet` / `run_golden_set` now require the slot's `versionId`** (a manifest pin always has one): TypeScript by its type, Python with `ValueError`.
 - **CLI:** `verify --golden --run <cmd>` runs the command once per case and repeat; the case's JSON on stdin gains `input` (when present), `versionId` and `repeat`, and `--json` reports `repeats`.
 
+### Fixed
+
+- **`stop()` no longer leaves a closed segment behind when an earlier upload failed or was retried** (AIR-2677), in both SDKs. Before, an upload that failed just before or during `stop()` (a lost answer, a 503) put the uploader in backoff, and the pass at `stop()` honoured it and sent nothing: the segment `stop()` had just closed, and every other one, waited in the spool for a next start that a short-lived or ephemeral host never has. In Python a slow upload in flight also held `stop()` past `stop_upload_timeout_ms`; in TypeScript its request was not aborted at the bound. Now the pass at `stop()` waits for the one in flight inside the bound, lists the folder again, and offers every segment once whatever the backoff: a failed segment no longer keeps the next one back, a hold still ends the pass, a re-sent segment lands on the same object key, and what does not go stays beside its manifest for the next start, logged as `stop_upload_left` with the count. `protocol/vectors/stop-upload.json` pins it (protocol changelog › Unreleased).
+- Public shapes: `SpoolUploader.runOnce({ final })` and `SpoolUploader.stop({ signal })` in TypeScript (the signal aborts a pass in flight); `SpoolUploader.run_once(final=...)` and `SpoolUploader.stop(wait=...)` in Python. Both are optional and default to the old behaviour.
+
 ## 1.0.0-rc.8 — 2026-12-01 (protocol 4.6.0)
 
 The eighth release candidate. It ships one runtime fix, in both SDKs (AIR-2002, below).

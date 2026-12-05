@@ -21,6 +21,7 @@ import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { publicJwkOf } from "../packages/sdk/src/core/protocol/trust.js";
 import { epochMinute, segmentName, type SpoolRow } from "../packages/sdk/src/telemetry/spool/writer.js";
 import { backoffDelayMs, inspectSegment, multipartBody, postSegment, SEGMENT_NAME, SpoolUploader, UPLOAD_BACKOFF_CAP_MS, validateSpoolRow, type GrantDecision, type UploadGrant } from "../packages/sdk/src/telemetry/uploader.js";
+import type { UploadOutcome, UploadSink } from "../packages/sdk/src/core/index.js";
 import { FakeControlPlane } from "./helpers/controlPlane.js";
 
 const vector = (name: string) => JSON.parse(readFileSync(new URL(`../../protocol/vectors/${name}`, import.meta.url), "utf8"));
@@ -248,6 +249,49 @@ test("a hold is honoured until retryAfter; an expired grant is refreshed once; a
     assert.deepEqual(readdirSync(join(h.dir, "quarantine")), []);
   } finally {
     rmSync(h.dir, { recursive: true, force: true });
+  }
+});
+
+test("a final pass (AIR-2677) waits for the pass in flight, lists the folder itself, ignores its backoff, and a hold still ends it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ap-uploader-"));
+  try {
+    const row = (minute: string) => [JSON.stringify(windowRow(WRITER_A, minute))];
+    const shipped: string[] = [];
+    let concurrent = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // The very first attempt fails (its answer lost), everything after it is taken.
+    let answer = (): UploadOutcome => (shipped.length === 1 ? { status: "failed", reason: "network:socket hang up" } : { status: "ok" });
+    const sink: UploadSink = {
+      kind: "scripted",
+      async ship(segment) {
+        assert.equal((concurrent += 1), 1, "one segment in flight at a time");
+        shipped.push(segment.segment);
+        if (shipped.length === 1) await gate;
+        concurrent -= 1;
+        return answer();
+      },
+    };
+    const uploader = new SpoolUploader({ dir, instanceId: "i-daemon00000000", sink, now: () => T0, random: () => 0.5 });
+    const first = writeSegment(dir, WRITER_A, T0, 0, row("2026-09-12T14:03:00Z"));
+    const inFlight = uploader.runOnce(); // lists the folder now, then waits at the sink
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = writeSegment(dir, WRITER_A, T0, 1, row("2026-09-12T14:03:00Z")); // closed at the stop
+    const last = uploader.runOnce({ final: true });
+    release();
+    assert.deepEqual(await inFlight, { uploaded: [], quarantined: [], dropped: 0, held: true }, "the first attempt failed: backoff");
+    assert.deepEqual((await last).uploaded, [first, second], "the final pass did not return the pass in flight, nor wait out its backoff");
+    assert.deepEqual(shipped, [first, first, second]);
+
+    // A hold is the receiver asking for none: the final pass ends there, and both segments wait for the next start.
+    answer = () => ({ status: "hold", retryAfterMs: 60_000 });
+    const held = [writeSegment(dir, WRITER_A, T0 + 60_000, 0, row("2026-09-12T14:04:00Z")), writeSegment(dir, WRITER_A, T0 + 60_000, 1, row("2026-09-12T14:04:00Z"))];
+    const result = await uploader.runOnce({ final: true });
+    assert.equal(result.held, true);
+    assert.deepEqual(shipped.slice(3), [held[0]], "nothing offered after the hold");
+    assert.deepEqual(readdirSync(dir).filter((n) => SEGMENT_NAME.test(n)), held);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

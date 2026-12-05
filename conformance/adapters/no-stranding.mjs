@@ -30,8 +30,11 @@ const ROOT_URL = "https://edge.test/roots/prod/root.json";
 /** Events that only move the clock, the service's state or the fleet's copy: no sync pass follows them. */
 const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued", "fleet_copy_issued_at", "fleet_copy_backdated"]);
 
-/** `fleet_copy_issued_at`: the copy's own `issuedAt`, written looser than RFC 3339 (a date alone, a space, an extended year, no offset). */
-const LOOSE = { date_only: (t) => t.slice(0, 10), space_separator: (t) => t.replace("T", " "), extended_year: (t) => `+00${t}`, no_offset: (t) => t.replace(/Z$/, "") };
+/**
+ * `fleet_copy_issued_at`: the copy's own `issuedAt`, written looser than RFC 3339 (a date alone, a space, an extended
+ * year, no offset) or wrapped in what a lenient reader would trim (a byte-order mark, U+0085, a leading space).
+ */
+const LOOSE = { date_only: (t) => t.slice(0, 10), space_separator: (t) => t.replace("T", " "), extended_year: (t) => `+00${t}`, no_offset: (t) => t.replace(/Z$/, ""), bom: (t) => `\ufeff${t}`, next_line: (t) => `${t}\u0085`, leading_space: (t) => ` ${t}` };
 
 /** A response the SDK's `fetch` port takes. */
 function respond(status, body = "") {
@@ -161,12 +164,13 @@ export function noStrandingOps({ agent, plane: kit, core, sync, restartAgent = n
         case "root_rotated": {
           // A ceremony: root version + 1 lists a new signing key that signs from then on, signed by the root key the host
           // trusts. The old signing key stays beside it unless `retireOldKey`; with `notAfterSeconds` it stays with a
-          // `notAfter` that many seconds from now. With `newRootKey` the root key itself moves (R4): the old root key
+          // `notAfter` that many seconds from now, with `notBeforeSeconds` a `notBefore` that many seconds from now. With `newRootKey` the root key itself moves (R4): the old root key
           // signs to authorize the new one, and the new one signs as the next document will need.
           const next = kit.newKey();
           const nextRoot = event.newRootKey ? kit.newKey() : rootKey;
           const document = kit.rootDocument({ rootKey: nextRoot, signingKeys: event.retireOldKey ? [next] : [signer, next], environment: "prod", version: rootDocument.signed.version + 1, expires: rootExpires() });
           if (event.notAfterSeconds !== undefined) document.signed.keys[core.keyThumbprint(signer)].notAfter = new Date(clock.ms + event.notAfterSeconds * 1000).toISOString();
+          if (event.notBeforeSeconds !== undefined) document.signed.keys[core.keyThumbprint(signer)].notBefore = new Date(clock.ms + event.notBeforeSeconds * 1000).toISOString();
           const signers = nextRoot === rootKey ? [rootKey] : [rootKey, nextRoot];
           rootDocument = { signed: document.signed, signatures: signers.map((key) => ({ keyId: core.keyThumbprint(key), alg: "ES256", sig: core.signBytes(core.canonicalBytes(document.signed), key) })) };
           rootKey = nextRoot;

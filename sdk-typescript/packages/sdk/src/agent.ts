@@ -34,7 +34,7 @@ import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
-import { EXPIRY_WARNING_DAYS, HELD_ROOT_GRACE_DAYS, hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
+import { EXPIRY_WARNING_DAYS, heldGraceDaysLeft, hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
@@ -61,6 +61,11 @@ import { jitteredDelayMs, syncOnce, type ApplyPolicyDecision } from "./sync/inde
 import { resolveHydration, type HydrationPlan, type ReleaseDatastore, type ReleaseKey } from "./sync/index.js";
 
 import { PROTOCOL_VERSION, SDK_VERSION } from "./core/index.js";
+
+/** D39: a store slot refused only because it is past its 60-day grace (intact; a renewed root serves it again). */
+function isExpiryRefusal(error: unknown): error is StoreError {
+  return isStoreError(error) && (error.code === "root_expired" || error.code === "signing_key_expired");
+}
 
 export const SDK_NAME = "agent-sdk-ts";
 /** This package's version and the protocol it speaks (`protocol/version.ts`); the heartbeat names both, store.json records the first (S8). */
@@ -327,6 +332,12 @@ export interface AgentStatus {
    * serving; healthz says `root_expired`); null while it trusts only its pinned key. Only a newer root renews it.
    */
   rootDaysLeft: number | null;
+  /**
+   * D39: days left (counted up, negative once past) in the 60-day grace of the release this host holds: the least over
+   * its root's `expires` and its signing key's `notAfter`, each + 60 days. Past it the release is no longer served
+   * (healthz `grace_expired`). Null when this host holds no release.
+   */
+  graceDaysLeft: number | null;
   storageProtection: StorageProtection;
   signingKeyId: string | null;
   /** When the lease runs out: last successful contact + leaseSeconds (a vendored bundle's notAfter when nothing ever synced). */
@@ -446,7 +457,9 @@ export function healthzOf(status: AgentStatus, input: { spoolBudgetBytes?: numbe
   // Generation 0 serves the agent's own prompt.
   if (status.generation <= 0) degraded("no_verified_release");
   if (status.leaseExpired) degraded("lease_expired");
-  if ((status.rootDaysLeft ?? 0) < 0) degraded("root_expired");
+  // D39: within the grace `root_expired`; past it (the root's `expires` or the key's `notAfter` + 60 days) `grace_expired`.
+  if ((status.graceDaysLeft ?? 0) < 0) degraded("grace_expired");
+  else if ((status.rootDaysLeft ?? 0) < 0) degraded("root_expired");
   if (status.consecutiveSyncFailures >= 3) degraded("sync_failing");
   const backoffUntil = status.upload?.backoffUntil ?? null;
   if (backoffUntil && instant(backoffUntil) > input.nowMs) degraded("upload_backing_off");
@@ -579,6 +592,10 @@ export class AirPrompterAgent implements AgentRuntime {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private syncing: Promise<void> | null = null;
   private lastRefusal: string | null = null;
+  /** D39: the release in hand that is past its grace and so no longer served (stopped on a tick, or refused at boot). */
+  private graceHeld: Manifest | null = null;
+  /** D39: the last expiry warning logged (`logExpiryPhase`), so each threshold is logged once. */
+  private expiryPhase: string | null = null;
   /** 4.3.0: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
   private rootRefusal: { reason: RootRefusalCode; at: string } | null = null;
   /** T15: the required models the last `model_unavailable` refusal named; empty once a release activates. */
@@ -819,7 +836,8 @@ export class AirPrompterAgent implements AgentRuntime {
     const daysLeft = Math.floor((instant(contents.notAfter) - instant(now)) / 86_400_000);
     // A first release staged under unlock_required (nothing active, something staged) is a HELD generation: a bundle
     // at or below it is not a fallback to activate around the unlock, it is the update path with its rules.
-    const rootExpiry = rootExpiryFor({ active: this.active, staged: this.stagedManifest });
+    // A release kept past its grace is still the one in hand: what arrives is an update.
+    const rootExpiry = rootExpiryFor({ active: this.active ?? this.graceHeld, staged: this.stagedManifest });
     const updating = rootExpiry === "enforce";
     if (updating) {
       const held = Math.max(store.state.generation, this.stagedManifest?.payload.generation ?? 0);
@@ -853,8 +871,7 @@ export class AirPrompterAgent implements AgentRuntime {
       if (rootVerdict.ok && !held) {
         // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
         if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
-        this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet, now);
+        if (store.acceptRoot(contents.keySet, now)) this.trustedRoot = contents.keySet;
       }
       const payloads = bundlePayloadBytes(contents);
       // The same chain as OTA — signatures, scope, anti-rollback, every payload's hash — BEFORE a byte is staged, in
@@ -879,10 +896,7 @@ export class AirPrompterAgent implements AgentRuntime {
         this.lastRefusal = "model_unavailable";
         return { outcome: "refused", generation, reason: "model_unavailable", detail: missing.join(", ") };
       }
-      if (held) {
-        this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet, now);
-      }
+      if (held && store.acceptRoot(contents.keySet, now)) this.trustedRoot = contents.keySet;
       if (updating) {
         this.takeApplyPolicy(contents.manifest.payload);
         // AIR-2610 (owner ruling a1): its disables stand now; its lifts only once the release is staged.
@@ -973,6 +987,11 @@ export class AirPrompterAgent implements AgentRuntime {
         break;
       } catch (error) {
         this.log({ event: "slot_unusable", slot, reason: (error as Error).message });
+        // D39: the release in hand past its grace is still the one this host holds (status, healthz `grace_expired`).
+        if (slot === state.active && isExpiryRefusal(error)) {
+          this.graceHeld = store.slotManifest(slot);
+          this.lastRefusal = error.code;
+        }
       }
     }
     // A staged slot left by an unanswered unlock (or a crash after staging) is still staged: report it, keep it verifiable.
@@ -984,7 +1003,8 @@ export class AirPrompterAgent implements AgentRuntime {
         // AIR-2610: a stage that failed part-way leaves the slot's signed manifest; its disables stand if it verifies.
         const manifest = store.slotManifest(state.staged);
         if (manifest) this.takeVerifiedDisables(manifest, now);
-        store.discardStaged();
+        // D39: a staged release past its grace is not corrupt; it stays staged for a renewed root to activate.
+        if (!isExpiryRefusal(error)) store.discardStaged();
       }
     }
     // AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
@@ -1027,10 +1047,8 @@ export class AirPrompterAgent implements AgentRuntime {
       if (this.stagedManifest) this.log({ event: "awaiting_first_unlock", generation: this.stagedManifest.payload.generation });
       else this.log({ event: "started_without_release", reason: `no verified release in the store, no usable vendored bundle, and ${this.describeFetchFailure()}` });
     }
-    // Once per start, after the first sync.
-    const daysLeft = rootDaysLeft(this.trustedRoot, this.nowIso());
-    // D39: past `expires`, a held release is served `HELD_ROOT_GRACE_DAYS` more; `graceDaysLeft` counts them down.
-    if (daysLeft !== null && daysLeft < EXPIRY_WARNING_DAYS) this.log({ event: daysLeft < 0 ? "root_past_expires" : "root_expiring_soon", rootVersion: this.trustedRoot.signed.version, expires: this.trustedRoot.signed.expires, daysLeft, ...(daysLeft < 0 ? { graceDaysLeft: daysLeft + HELD_ROOT_GRACE_DAYS } : {}) });
+    // At start, after the first sync; then on every tick that crosses a threshold (`checkGrace`).
+    this.logExpiryPhase(this.nowIso());
     if (this.client && (this.options.sync?.mode ?? "resident") === "resident") {
       this.schedule();
       // The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -1063,7 +1081,10 @@ export class AirPrompterAgent implements AgentRuntime {
     const verifyOptions = { now, root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) };
     const previous = this.syncing ?? Promise.resolve();
     let outcome!: HydrateOutcome;
-    const pass = previous.catch(() => undefined).then(async () => { outcome = await this.takeDatastore(now, verifyOptions); });
+    const pass = previous.catch(() => undefined).then(async () => {
+      outcome = await this.takeDatastore(now, verifyOptions);
+      this.checkGrace();
+    });
     const guarded: Promise<void> = pass.finally(() => { if (this.syncing === guarded) this.syncing = null; });
     this.syncing = guarded;
     await guarded;
@@ -1215,8 +1236,7 @@ export class AirPrompterAgent implements AgentRuntime {
       if (rootVerdict.ok) {
         // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
         if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
-        this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet, now);
+        if (store.acceptRoot(contents.keySet, now)) this.trustedRoot = contents.keySet;
       }
       const payloads = bundlePayloadBytes(contents);
       // An older release is still a SIGNED release for this scope: everything but the counter is checked.
@@ -1261,6 +1281,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private startSpoolTimer(): void {
     if (this.spoolTimer || (this.options.sync?.mode ?? "resident") === "on_invoke") return;
     this.spoolTimer = setInterval(() => {
+      this.checkGrace();
       this.runs.sweep();
       this.spool.closeStaleWindows(this.nowMs());
       void this.checkTelemetryDaemon();
@@ -1554,7 +1575,7 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /** One sync pass now (resident timers call this; on_invoke hosts call it from `invoke`). Never throws. */
   async syncNow(): Promise<void> {
-    if (!this.client || !this.store) return;
+    if (!this.client || !this.store) return this.checkGrace();
     // One pass over the store at a time. A pass already in flight — a sync, or an `applyBundle` — is the answer: this
     // call resolves when it ends and runs no sync of its own (the resident timer's next tick catches up).
     if (this.syncing) return this.syncing;
@@ -1630,6 +1651,7 @@ export class AirPrompterAgent implements AgentRuntime {
         this.log({ event: "release_staged", generation: result.generation });
         this.emitChange();
       }
+      this.checkGrace();
     })();
     // Cleared only by the pass that set it: an `applyBundle` chained behind this sync replaces the guard with its own
     // promise, and this sync's end must not drop it while the apply is still over the store.
@@ -1834,6 +1856,62 @@ export class AirPrompterAgent implements AgentRuntime {
     }
   }
 
+  /** D39: the grace days of the release in hand (served, or kept past its grace); null when this host holds none. */
+  private graceDaysLeft(now: string): number | null {
+    const held = this.active?.manifest ?? this.graceHeld;
+    return held ? heldGraceDaysLeft(this.trustedRoot, now, held) : null;
+  }
+
+  /**
+   * D39, on every tick (a sync pass, a datastore read, the spool minute): past its grace, the release in hand is
+   * re-checked at the one seam (`checkedAt` at now) and, refused `root_expired` or `signing_key_expired`, no longer
+   * served: the host passes through from here, and its disables stand. A renewed root (or key) brings it back: the
+   * first tick that finds it within its grace again reloads it from the store. Never throws.
+   */
+  private checkGrace(): void {
+    try {
+      const now = this.nowIso();
+      const kept = this.graceHeld;
+      const slot = this.store?.state.active;
+      if (!this.active && kept && slot && (heldGraceDaysLeft(this.trustedRoot, now, kept) ?? 0) >= 0) {
+        try {
+          this.active = this.store!.load(slot, { now, root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+          this.graceHeld = null;
+          this.lastRefusal = null;
+          this.log({ event: "release_served_again", generation: this.active.generation });
+          this.emitChange();
+        } catch (error) {
+          if (!isExpiryRefusal(error)) throw error;
+        }
+      }
+      const active = this.active;
+      const graceDaysLeft = active ? heldGraceDaysLeft(this.trustedRoot, now, active.manifest) : null;
+      if (active && graceDaysLeft !== null && graceDaysLeft < 0) {
+        const verdict = verifyManifest({ manifest: active.manifest, root: this.trustedRoot, rootExpiry: "held", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: 0, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+        if (!verdict.ok && (verdict.reason === "root_expired" || verdict.reason === "signing_key_expired")) {
+          this.active = null;
+          this.graceHeld = active.manifest;
+          this.lastRefusal = verdict.reason;
+          this.log({ event: "release_past_grace", generation: active.generation, reason: verdict.reason, graceDaysLeft, message: "the release in hand is past its 60-day grace and is no longer served; renew the root (or the signing key) to serve again" });
+          this.emitChange();
+        }
+      }
+      this.logExpiryPhase(now);
+    } catch (error) {
+      this.log({ event: "grace_check_failed", reason: (error as Error).message });
+    }
+  }
+
+  /** The expiry warnings (`EXPIRY_WARNING_DAYS`), logged once each time a threshold is crossed: at start or on a tick. */
+  private logExpiryPhase(now: string): void {
+    const daysLeft = rootDaysLeft(this.trustedRoot, now);
+    const graceDaysLeft = this.graceDaysLeft(now);
+    const phase = graceDaysLeft !== null && graceDaysLeft < EXPIRY_WARNING_DAYS ? (graceDaysLeft < 0 ? "grace_expired" : "grace_ending_soon") : daysLeft !== null && daysLeft < EXPIRY_WARNING_DAYS ? (daysLeft < 0 ? "root_past_expires" : "root_expiring_soon") : null;
+    if (phase === this.expiryPhase) return;
+    this.expiryPhase = phase;
+    if (phase) this.log({ event: phase, rootVersion: this.trustedRoot.signed.version, expires: this.trustedRoot.signed.expires, daysLeft, graceDaysLeft });
+  }
+
   /** The root a refused manifest's disables verify under: a carried `keySet` that chains, expired too (D39); never persisted. */
   private disablesRoot(keySet: RootMetadata | undefined, now: string): RootMetadata {
     return keySet && verifyHeldRoot({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
@@ -1841,8 +1919,9 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /**
    * Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed
-   * root never drops a disable issued before it expired (D39, "held"), past the grace too: a running host serves what
-   * it holds until it restarts, so its disables stand as long. One issued at or after expiry is refused.
+   * root never drops a disable issued before it expired (D39, "held"), past the root's grace too (availability only);
+   * a key's `notAfter` + 60 days still bounds it, so a retired key cannot backdate disables. One issued at or after
+   * expiry is refused.
    */
   private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number, trusted: RootMetadata = this.trustedRoot): string | null {
     const verdict = verifyDisablesManifest({ manifest, root: trusted, rootExpiry: "held", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
@@ -2824,6 +2903,7 @@ export class AirPrompterAgent implements AgentRuntime {
       lastRefusal: this.lastRefusal,
       rootRefusal: this.rootRefusal ? { ...this.rootRefusal } : null,
       rootDaysLeft: rootDaysLeft(this.trustedRoot, this.nowIso()),
+      graceDaysLeft: this.graceDaysLeft(this.nowIso()),
       storageProtection: this.store?.storageProtection ?? "custom",
       signingKeyId: this.active?.signingKeyId ?? null,
       leaseExpiresAt,

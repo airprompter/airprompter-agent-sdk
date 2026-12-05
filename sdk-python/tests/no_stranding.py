@@ -35,8 +35,9 @@ KW = {"organization_id": "org_ns", "agent_id": "agt_no_stranding", "target": "pr
 ROOT_URL = "https://edge.test/roots/prod/root.json"
 #: Events that only move the clock, the service's state or the fleet's copy: no sync pass follows them.
 _CLOCK_ONLY = ("lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned", "fleet_copy_reissued", "fleet_copy_issued_at", "fleet_copy_backdated")
-#: ``fleet_copy_issued_at``: the copy's own ``issuedAt``, written looser than RFC 3339 (a date alone, a space, an extended year, no offset).
-_LOOSE = {"date_only": lambda t: t[:10], "space_separator": lambda t: t.replace("T", " ", 1), "extended_year": lambda t: f"+00{t}", "no_offset": lambda t: t[:-1] if t.endswith("Z") else t}
+#: ``fleet_copy_issued_at``: the copy's own ``issuedAt``, written looser than RFC 3339 (a date alone, a space, an extended
+#: year, no offset) or wrapped in what a lenient reader would trim (a byte-order mark, U+0085, a leading space).
+_LOOSE = {"date_only": lambda t: t[:10], "space_separator": lambda t: t.replace("T", " ", 1), "extended_year": lambda t: f"+00{t}", "no_offset": lambda t: t[:-1] if t.endswith("Z") else t, "bom": lambda t: f"\ufeff{t}", "next_line": lambda t: f"{t}\u0085", "leading_space": lambda t: f" {t}"}
 
 
 def serve_after(args: dict[str, Any]) -> dict[str, Any]:
@@ -123,13 +124,15 @@ def serve_after(args: dict[str, Any]) -> dict[str, Any]:
         elif kind == "root_rotated":
             # A ceremony: root version + 1 lists a new signing key that signs from then on, signed by the root key the host
             # trusts. The old signing key stays beside it unless ``retireOldKey``; with ``notAfterSeconds`` it stays with a
-            # ``notAfter`` that many seconds from now. With ``newRootKey`` the root key itself moves (R4): the old root key
+            # ``notAfter`` that many seconds from now, with ``notBeforeSeconds`` a ``notBefore``. With ``newRootKey`` the root key itself moves (R4): the old root key
             # signs to authorize the new one, and the new one signs as the next document will need.
             nxt = new_key()
             next_root = new_key() if event.get("newRootKey") else state["root_key"]
             document = root_document(root_key=next_root, signing_keys=[nxt] if event.get("retireOldKey") else [state["signer"], nxt], environment="prod", version=state["root"]["signed"]["version"] + 1, expires=root_expires())
             if event.get("notAfterSeconds") is not None:
                 document["signed"]["keys"][key_thumbprint(state["signer"])]["notAfter"] = iso_ms(clock["ms"] + event["notAfterSeconds"] * 1000)
+            if event.get("notBeforeSeconds") is not None:
+                document["signed"]["keys"][key_thumbprint(state["signer"])]["notBefore"] = iso_ms(clock["ms"] + event["notBeforeSeconds"] * 1000)
             signers = [state["root_key"]] if next_root is state["root_key"] else [state["root_key"], next_root]
             state["root"] = {"signed": document["signed"], "signatures": [{"keyId": key_thumbprint(key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(document["signed"]), key)} for key in signers]}
             state["root_key"] = next_root

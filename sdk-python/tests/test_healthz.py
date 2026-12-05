@@ -84,6 +84,9 @@ def test_every_rule_in_order(state_dir):
     assert at(None, spool={"depth_segments": 80, "depth_bytes": 80 * MIB})["reasons"] == [], "no budget known (a memory sink): no rule"
     assert at(root_days_left=-1)["reasons"] == ["root_expired"], "the root it trusts is past its expires (D39: still serving)"
     assert at(root_days_left=0)["reasons"] == [], "the root's last day"
+    assert at(root_days_left=-61, grace_days_left=-1)["reasons"] == ["grace_expired"], "past the 60-day grace: day 61 is not day 1"
+    assert at(root_days_left=200, grace_days_left=-1)["reasons"] == ["grace_expired"], "past a signing key's notAfter + 60 days"
+    assert at(root_days_left=-60, grace_days_left=0)["reasons"] == ["root_expired"], "the grace's last moment"
     both = at(lease_expired=True, root_days_left=-3, forced_downgrade=True, consecutive_sync_failures=5)
     assert (both["ok"], both["status"], both["reasons"]) == (True, "degraded", ["lease_expired", "root_expired", "sync_failing", "forced_downgrade"]), "every reason is listed in rule order"
     assert healthz_response(both)[0] == 200, "a stale agent keeps serving, so a probe keeps it"

@@ -33,7 +33,7 @@ import { join } from "node:path";
 
 import { sha256Prefixed } from "../../core/index.js";
 import { SDK_VERSION } from "../../core/index.js";
-import { instant, optionalPayloads, referencedPayloads, rootExpiryFor, verifyManifest, type Verdict } from "../../core/index.js";
+import { instant, optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
 import type { ApplyPolicy, Manifest, RefusalCode, RootMetadata, Target } from "../../core/index.js";
 import type { KeyProvider, StorageProtection } from "./keyProvider.js";
 import { decryptPayload, encryptPayload, isPayloadDecryptError, payloadAad } from "./payloadCrypto.js";
@@ -115,7 +115,8 @@ export interface LoadedSlot {
   payloads: Map<string, Buffer>;
 }
 
-export type StoreErrorCode = "kek_unavailable" | "store_corrupt" | "store_newer" | "slot_corrupt" | "generation_rollback" | "no_release" | "not_staged" | "release_staged" | "no_previous_release";
+/** `root_expired` and `signing_key_expired` (4.7.0, D39): a slot past its 60-day grace; intact, it loads again under a renewed root. */
+export type StoreErrorCode = "kek_unavailable" | "store_corrupt" | "store_newer" | "slot_corrupt" | "root_expired" | "signing_key_expired" | "generation_rollback" | "no_release" | "not_staged" | "release_staged" | "no_previous_release";
 
 export class StoreError extends Error {
   constructor(
@@ -452,10 +453,13 @@ export class SlotStore {
       payloads,
       absentRequires: true,
       // D39: a store's own slot is the release in hand; an expired root still loads it, every other check in full.
-      rootExpiry: rootExpiryFor(),
+      rootExpiry: "held",
       countersignRoot: input.countersignRoot ?? null,
       ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}),
     });
+    // D39: past its grace a slot is refused with the expiry code, not `slot_corrupt`: it is intact, and a renewed root
+    // serves it again (the agent keeps a staged slot so refused rather than discarding it).
+    if (!verdict.ok && (verdict.reason === "root_expired" || verdict.reason === "signing_key_expired")) throw new StoreError(verdict.reason, `slot ${slot} is past its 60-day grace: ${verdict.reason}`);
     if (!verdict.ok) throw new StoreError("slot_corrupt", `slot ${slot} failed verification: ${verdict.reason}`, verdict.reason);
     return { slot, manifest, generation, signingKeyId: verdict.signingKeyId, payloads };
   }

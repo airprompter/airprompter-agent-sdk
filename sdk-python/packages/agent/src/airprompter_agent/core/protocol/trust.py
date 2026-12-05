@@ -16,6 +16,7 @@ Example::
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Optional, overload
@@ -25,7 +26,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
-from .._util import b64url_decode, b64url_encode, instant, js_numbers
+from .._util import b64url_decode, b64url_encode, instant, js_numbers, strict_instant
 from .assignment import AssignmentError, capabilities_implemented, names_unplaceable_slot, overrides_conflict, servable_experiments, servable_overrides, servable_pins, servable_rubric_overrides, servable_rubrics, valid_audience_manifest, validate_ramp
 from ._version import PROTOCOL_VERSION
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
@@ -113,14 +114,33 @@ def is_pinned_key_only(root: Mapping[str, Any]) -> bool:
 
 
 def root_days_left(root: Mapping[str, Any], now: str) -> Optional[int]:
-    """Whole days to a root's ``expires``, negative once past; None for the pinned key alone."""
-    return None if is_pinned_key_only(root) else int((instant(root["signed"]["expires"]) - instant(now)) // 86_400_000)
+    """Whole days to a root's ``expires``, negative once past; None for the pinned key alone. At ``expires`` itself the
+    root has expired (R5, M1), so it reads -1, never 0."""
+    if is_pinned_key_only(root):
+        return None
+    left = instant(root["signed"]["expires"]) - instant(now)
+    days = int(left // 86_400_000)
+    return days if left > 0 else min(-1, days)
 
 
-def held_grace_days_left(root: Mapping[str, Any], now: str) -> Optional[int]:
-    """Whole days left in the held-root grace (D39), negative once past it; None for the pinned key alone."""
-    days_left = root_days_left(root, now)
-    return None if days_left is None else days_left + HELD_ROOT_GRACE_DAYS
+def held_grace_days_left(root: Mapping[str, Any], now: str, manifest: Optional[Mapping[str, Any]] = None) -> Optional[int]:
+    """D39: the days left in the grace of the release in hand, the one place its day math lives: the least over its root's
+    ``expires`` and, given the release, the ``notAfter`` its signatures stop meeting the threshold at, each + 60 days.
+    Counted up (the last day reads 1, the last instant 0) and negative once past. None with no bound: the pinned key alone
+    and no key ``notAfter``."""
+    bounds = [] if is_pinned_key_only(root) else [instant(root["signed"]["expires"])]
+    if manifest is not None:
+        targets = root["signed"]["roles"]["targets"]
+        keys = root["signed"]["keys"]
+        named = {s.get("keyId") for s in manifest.get("signatures", []) if isinstance(s, Mapping)}
+        ends = sorted((instant(keys[k]["notAfter"]) if keys[k].get("notAfter") else math.inf for k in named if isinstance(k, str) and k in targets["keyIds"] and k in keys), reverse=True)
+        threshold = max(1, int(targets["threshold"]))
+        if len(ends) >= threshold and ends[threshold - 1] != math.inf:
+            bounds.append(int(ends[threshold - 1]))
+    if not bounds:
+        return None
+    left = min(bounds) + _HELD_ROOT_GRACE_MS - instant(now)
+    return int(left // 86_400_000) if left < 0 else -int(-left // 86_400_000)
 
 
 @overload
@@ -324,8 +344,9 @@ def experiment_conflict(payload: Mapping[str, Any]) -> str | None:
     return None if all(d["experimentId"] in ids for d in disables) else "experiment_conflict"
 
 
-def _key_usable_at(key: Mapping[str, Any], at: int) -> bool:
-    if key.get("notBefore") and not instant(key["notBefore"]) <= at:
+def _key_usable_at(key: Mapping[str, Any], at: int, now: int) -> bool:
+    """M4: ``notBefore`` is read at now, always; ``notAfter`` at ``at`` (``_checked_at``: issuedAt for a held release)."""
+    if key.get("notBefore") and not instant(key["notBefore"]) <= now:
         return False
     if key.get("notAfter") and not at < instant(key["notAfter"]):
         return False
@@ -338,10 +359,10 @@ host keeps the release in hand past its root's ``expires`` and its key's ``notAf
 either, and a release issued at or after either is still refused."""
 
 
-def root_expiry_for(*, active: object = None, staged: object = None) -> RootExpiry:
+def root_expiry_for(*, active: object, staged: object) -> RootExpiry:
     """D39, the one definition of "holds nothing" (AIR-2673): "held" while a host holds no release, active or staged, so
-    what it loads is the release in hand; "enforce" once it holds one, so what arrives is an update. No argument: a
-    store's own slot, or a bundle loaded on its own (``BundleRelease``)."""
+    what it loads is the release in hand; "enforce" once it holds one, so what arrives is an update. A store's own slot
+    and a bundle loaded on its own (``BundleRelease``) pass "held" directly."""
     return "held" if active is None and staged is None else "enforce"
 
 
@@ -350,12 +371,14 @@ def _checked_at(root_expiry: RootExpiry, payload: Mapping[str, Any], now: str, b
     held release (AIR-2673, owner decisions): under "held" it is read when the release was issued, ``min(issuedAt, now)``,
     until ``HELD_ROOT_GRACE_DAYS`` past the bound, then at now, so the release is refused. ``issuedAt`` is signed by the
     same key, so a key stolen before the bound can backdate it; the grace caps how long that works. A malformed or future
-    ``issuedAt`` reads at now. ``graceless``: disables only, which stand for as long as a host serves anything."""
+    ``issuedAt`` reads at now. Only these upper bounds are relaxed: a key's ``notBefore`` is read at now
+    (``_key_usable_at``). ``graceless``: the root's ``expires`` for disables only, which stand as long as the host holds
+    the release; a key's ``notAfter`` keeps its grace for disables too, so a retired key cannot backdate them past it."""
     at = instant(now)
     if root_expiry != "held" or (not graceless and bound is not None and at > bound + _HELD_ROOT_GRACE_MS):
         return at
     try:
-        return min(instant(payload["issuedAt"]), at)
+        return min(strict_instant(payload["issuedAt"]), at)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return at
 
@@ -373,7 +396,6 @@ def verify_manifest(
     carrying: bool = False,
     absent_requires: bool = False,
     root_expiry: RootExpiry = "enforce",
-    _graceless: bool = False,
 ) -> Verdict:
     """M1–M15. ``payloads=None`` skips M9/M10 (verify the envelope before fetching). ``carrying`` is a pull path's check: no
     capability refusal and no servable filter, so a puller carries a release it cannot read itself. M9 and M10 run over
@@ -382,11 +404,36 @@ def verify_manifest(
     ``expires`` and the signing key's window (D39, ``root_expiry_for``): "held" reads them when the release was issued.
     Numbers are read as JavaScript reads them
     (``js_numbers``), so a manifest a caller parsed with ``json.loads`` gets the TypeScript verdict: 5.0 is 5."""
+    return _verify_manifest(False, manifest=manifest, root=root, now=now, scope=scope, stored_generation=stored_generation, payloads=payloads, countersign_root=countersign_root, require_countersign=require_countersign, carrying=carrying, absent_requires=absent_requires, root_expiry=root_expiry)
+
+
+def verify_disables_manifest(**kwargs: Any) -> Verdict:
+    """The envelope check a disable stands on (internal, not in ``airprompter_agent.core``'s ``__all__``): "held", with no
+    cut-off at the root's ``expires`` + 60 days, so a root running out never lifts a disable (availability only). A key's
+    ``notAfter`` + 60 days still holds."""
+    return _verify_manifest(True, **kwargs)
+
+
+def _verify_manifest(
+    graceless: bool,
+    *,
+    manifest: Mapping[str, Any],
+    root: Mapping[str, Any],
+    now: str,
+    scope: Mapping[str, str],
+    stored_generation: int,
+    payloads: Optional[Mapping[str, bytes]] = None,
+    countersign_root: Optional[Mapping[str, Any]] = None,
+    require_countersign: Optional[bool] = None,
+    carrying: bool = False,
+    absent_requires: bool = False,
+    root_expiry: RootExpiry = "enforce",
+) -> Verdict:
     manifest = js_numbers(manifest)
     payload = manifest["payload"]
     root_signed = root["signed"]
     expires = instant(root_signed["expires"])
-    if not expires > _checked_at(root_expiry, payload, now, expires, _graceless):
+    if not expires > _checked_at(root_expiry, payload, now, expires, graceless):
         return Verdict(False, "root_expired")
     protocol = payload.get("protocol")
     version = _PROTOCOL_SHAPE.fullmatch(protocol) if isinstance(protocol, str) else None
@@ -409,9 +456,9 @@ def verify_manifest(
     if not named:
         return Verdict(False, "unknown_signing_key")
     def held_at(key: Mapping[str, Any]) -> int:
-        return _checked_at(root_expiry, payload, now, instant(key["notAfter"]) if key.get("notAfter") else None, _graceless)
+        return _checked_at(root_expiry, payload, now, instant(key["notAfter"]) if key.get("notAfter") else None, False)
 
-    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], held_at(keys[s["keyId"]]))]
+    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], held_at(keys[s["keyId"]]), instant(now))]
     if not usable:
         return Verdict(False, "signing_key_expired")
     valid = _count_valid_signatures(canonical_bytes(payload), usable, list(targets["keyIds"]), keys)
@@ -474,13 +521,6 @@ def verify_manifest(
         if any(not isinstance(digest, str) for digest in digests):
             return Verdict(False, "countersign_missing")
     return Verdict(True, signing_key_id=usable[0]["keyId"], generation=payload["generation"])
-
-
-def verify_disables_manifest(**kwargs: Any) -> Verdict:
-    """The envelope check a disable stands on (internal, not on ``airprompter_agent.core``): "held" with no grace
-    cut-off. A running host keeps serving what it holds until it restarts, so a disable is never dropped while anything
-    is served."""
-    return verify_manifest(**kwargs, _graceless=True)
 
 
 INFERENCE_DIGEST_KEYS = ("maxOutputTokens", "reasoningEffort", "stopSequences", "temperatureMilli", "topPBps")

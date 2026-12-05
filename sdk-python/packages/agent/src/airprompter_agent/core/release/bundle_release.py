@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 from ..bundle.apbundle import BundleError, DistributionKey, bundle_payload_bytes, open_bundle
-from ..protocol.trust import root_expiry_for, verify_held_root, verify_manifest
+from ..protocol.trust import verify_held_root, verify_manifest
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,7 @@ class BundleRelease:
             scope=scope,
             stored_generation=0,
             payloads=payloads,
-            root_expiry=root_expiry_for(),
+            root_expiry="held",
             countersign_root=countersign_root,
             require_countersign=require_countersign,
         )

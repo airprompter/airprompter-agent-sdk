@@ -524,7 +524,7 @@ test("S6: telemetry verify --budget --sink-absent is the customer's proof — th
   rmSync(work, { recursive: true, force: true });
 });
 
-test("verify and apply hold an expired root for a release issued before it (D39), as the runtime does; a release issued after it is refused", async () => {
+test("verify judges a bundle as an update and says whether an empty host would hold it (D39); apply and a store hold an expired root for a release issued before it, as the runtime does", async () => {
   const { work, plane, rootPath, stateDir } = setup();
   const day = 86_400_000;
   const t0 = Date.now();
@@ -543,11 +543,16 @@ test("verify and apply hold an expired root for a release issued before it (D39)
   const h = harness(null, work);
   h.ctx.now = () => t0 + 60 * day + 3_600_000;
   try {
-    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok);
-    assert.match(h.all(), /root: pinned_key, expired root, held \(59 days of grace left\), version 1/);
+    // The verdict is an update's: the bundle's root is expired. An empty host would still hold it, for the grace left.
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused);
+    assert.match(h.all(), /root: pinned_key, refused \(root_expired\), version 1/);
+    assert.match(h.all(), /an empty host would hold it \(60 days of grace left\)/);
     h.reset();
-    assert.equal(await run(["verify", later, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.refused);
-    assert.deepEqual([h.json().step, h.json().reason], ["manifest", "root_expired"]);
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.refused);
+    assert.deepEqual([h.json().ok, h.json().step, h.json().reason], [false, "root", "root_expired"]);
+    h.reset();
+    assert.equal(await run(["verify", later, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused);
+    assert.match(h.all(), /an empty host would not hold it: past grace/, "issued after its root expired: no grace to hold it for");
     h.reset();
     assert.equal(await run(["apply", held, ...scopeArgs, "--root", rootPath, "--state-dir", stateDir, "--json"], h.ctx), EXIT.ok, h.all());
     h.reset();
@@ -555,18 +560,25 @@ test("verify and apply hold an expired root for a release issued before it (D39)
     h.reset();
     // D39's grace: exactly 60 days past expires still held; a second later past grace, refused for verify and apply.
     h.ctx.now = () => Date.parse(expires) + 60 * day;
-    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok, h.all());
-    assert.match(h.all(), /root: pinned_key, expired root, held \(0 days of grace left\), version 1/);
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
+    assert.match(h.all(), /an empty host would hold it \(0 days of grace left\)/);
+    h.reset();
+    h.ctx.now = () => Date.parse(expires) + 60 * day - 1000;
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok, h.all());
+    assert.match(h.all(), /root: expired root, held \(1 day of grace left\), version 1/, "the last day reads 1");
+    h.reset();
+    h.ctx.now = () => Date.parse(expires) + 60 * day;
     h.reset();
     assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok, h.all());
     assert.match(h.all(), /root: expired root, held \(0 days of grace left\), version 1/);
     h.reset();
     h.ctx.now = () => Date.parse(expires) + 60 * day + 1000;
     assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
-    assert.match(h.all(), /root: pinned_key, expired root, past grace, version 1/);
+    assert.match(h.all(), /an empty host would not hold it: past grace/);
     h.reset();
     assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
     assert.match(h.all(), /root: expired root, past grace, version 1/);
+    assert.match(h.all(), /active slot A: REFUSED \(root_expired\)/, "the expiry code, not slot_corrupt/root_expired");
     h.reset();
     assert.equal(await run(["apply", held, ...scopeArgs, "--root", rootPath, "--state-dir", join(work, "fresh-state"), "--json"], h.ctx), EXIT.refused, h.all());
     assert.deepEqual([h.json().step, h.json().reason], ["manifest", "root_expired"]);

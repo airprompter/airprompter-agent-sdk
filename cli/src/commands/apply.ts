@@ -84,7 +84,7 @@ export async function apply(argv: string[], ctx: Context): Promise<number> {
 
   // The root the bundle carried was accepted against --root (or the store's own); the store remembers it for the runtime's
   // next start, never over a newer or a live one.
-  store.acceptRoot(report.trustedRoot, now);
+  if (!store.acceptRoot(report.trustedRoot, now)) out.line(`note: the store keeps its own root (version ${store.state.root?.signed.version}); the update file's is older, or expired over a live one`);
   const slot = store.stage({ manifest: opened.contents.manifest, payloads, force });
   // S4: the policy is the host's — the bundle's value pins on first use or tightens the pin, never loosens it.
   const said = opened.contents.manifest.payload.applyPolicy;

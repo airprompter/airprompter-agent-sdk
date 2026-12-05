@@ -71,15 +71,37 @@ export function isPinnedKeyOnly(root: RootMetadata): boolean {
   return root.signed.version === 0;
 }
 
-/** Whole days to a root's `expires`, negative once past; null for the pinned key alone. */
+/**
+ * Whole days to a root's `expires`, negative once past; null for the pinned key alone. At `expires` itself the root
+ * has expired (R5, M1), so it reads -1, never 0.
+ */
 export function rootDaysLeft(root: RootMetadata, now: string): number | null {
-  return isPinnedKeyOnly(root) ? null : Math.floor((instant(root.signed.expires) - instant(now)) / 86_400_000);
+  if (isPinnedKeyOnly(root)) return null;
+  const days = Math.floor((instant(root.signed.expires) - instant(now)) / 86_400_000);
+  return instant(root.signed.expires) > instant(now) ? days : Math.min(-1, days);
 }
 
-/** Whole days left in the held-root grace (D39), negative once past it; null for the pinned key alone. */
-export function heldGraceDaysLeft(root: RootMetadata, now: string): number | null {
-  const daysLeft = rootDaysLeft(root, now);
-  return daysLeft === null ? null : daysLeft + HELD_ROOT_GRACE_DAYS;
+/**
+ * D39: the days left in the grace of the release in hand, the one place its day math lives: the least over its root's
+ * `expires` and, given the release, the `notAfter` its signatures stop meeting the threshold at, each + 60 days. Counted
+ * up (the last day reads 1, the last instant 0) and negative once past. Null with no bound: the pinned key alone and no
+ * key `notAfter`.
+ */
+export function heldGraceDaysLeft(root: RootMetadata, now: string, manifest?: Manifest | null): number | null {
+  const bounds = isPinnedKeyOnly(root) ? [] : [instant(root.signed.expires)];
+  if (manifest) {
+    const targets = root.signed.roles.targets;
+    const ends = [...new Set(manifest.signatures.map((signature) => signature.keyId))]
+      .filter((keyId) => targets.keyIds.includes(keyId) && root.signed.keys[keyId])
+      .map((keyId) => root.signed.keys[keyId]!.notAfter)
+      .map((notAfter) => (notAfter ? instant(notAfter) : Infinity))
+      .sort((a, b) => b - a);
+    const end = ends[Math.max(1, targets.threshold) - 1];
+    if (end !== undefined && end !== Infinity) bounds.push(end);
+  }
+  if (bounds.length === 0) return null;
+  const left = Math.min(...bounds) + HELD_ROOT_GRACE_MS - instant(now);
+  return left < 0 ? Math.floor(left / 86_400_000) : Math.ceil(left / 86_400_000);
 }
 
 /**
@@ -229,8 +251,9 @@ export function optionalPayloads(payload: ManifestPayload): Set<string> {
   return new Set([...underRequires].filter((hash) => !plain.has(hash)));
 }
 
-function keyUsableAt(key: RootMetadataSigned["keys"][string], at: number): boolean {
-  if (key.notBefore && !(instant(key.notBefore) <= at)) return false;
+/** M4: `notBefore` is read at now, always; `notAfter` at `at` (`checkedAt`: issuedAt for a held release). */
+function keyUsableAt(key: RootMetadataSigned["keys"][string], at: number, now: number): boolean {
+  if (key.notBefore && !(instant(key.notBefore) <= now)) return false;
   if (key.notAfter && !(at < instant(key.notAfter))) return false;
   return true;
 }
@@ -266,18 +289,19 @@ export type RootExpiry = "enforce" | "held";
 
 /**
  * D39, the one definition of "holds nothing" (AIR-2673): "held" while a host holds no release, active or staged, so
- * what it loads is the release in hand; "enforce" once it holds one, so what arrives is an update. No argument: a
- * store's own slot, or a bundle loaded on its own (`BundleRelease`).
+ * what it loads is the release in hand; "enforce" once it holds one, so what arrives is an update. A store's own slot
+ * and a bundle loaded on its own (`BundleRelease`) pass "held" directly.
  */
-export function rootExpiryFor(holding: { active?: unknown; staged?: unknown } = {}): RootExpiry {
+export function rootExpiryFor(holding: { active?: unknown; staged?: unknown }): RootExpiry {
   return holding.active == null && holding.staged == null ? "held" : "enforce";
 }
 
 const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
 
-/** A strict RFC 3339 instant as the Python SDK's `instant` reads one, else null: no date alone, space, extended year or missing offset. */
+/** A strict RFC 3339 instant as the Python SDK's `strict_instant` reads one, else null: no date alone, space, extended year, missing offset or surrounding whitespace. */
 function strictInstant(text: unknown): number | null {
-  const match = typeof text === "string" ? RFC_3339.exec(text.trim()) : null;
+  // Exactly as signed: surrounding whitespace of any kind makes it invalid, in both SDKs alike.
+  const match = typeof text === "string" ? RFC_3339.exec(text) : null;
   if (!match) return null;
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [number, number, number, number, number, number];
   const date = new Date(0);
@@ -292,7 +316,9 @@ function strictInstant(text: unknown): number | null {
  * release (AIR-2673, owner decisions): under "held" it is read when the release was issued, `min(issuedAt, now)`, until
  * `HELD_ROOT_GRACE_DAYS` past the bound, then at now, so the release is refused. `issuedAt` is signed by the same key,
  * so a key stolen before the bound can backdate it; the grace caps how long that works. A malformed or future
- * `issuedAt` reads at now. `graceless`: disables only, which stand for as long as a host serves anything.
+ * `issuedAt` reads at now. Only these upper bounds are relaxed: a key's `notBefore` is read at now (`keyUsableAt`).
+ * `graceless`: the root's `expires` for disables only, which stand as long as the host holds the release; a key's
+ * `notAfter` keeps its grace for disables too, so a retired key cannot backdate them past it.
  */
 function checkedAt(input: VerifyManifestInput, bound: number | null, graceless: boolean): number {
   const now = instant(input.now);
@@ -307,8 +333,8 @@ export function verifyManifest(input: VerifyManifestInput): Verdict<{ signingKey
 }
 
 /**
- * The envelope check a disable stands on (internal, not on `/core`): "held" with no grace cut-off. A running host
- * keeps serving what it holds until it restarts, so a disable is never dropped while anything is served.
+ * The envelope check a disable stands on (internal, not on `/core`): "held", with no cut-off at the root's `expires` +
+ * 60 days, so a root running out never lifts a disable (availability only). A key's `notAfter` + 60 days still holds.
  */
 export function verifyDisablesManifest(input: VerifyManifestInput): Verdict<{ signingKeyId: string; generation: number }> {
   return verifyManifestWith(input, true);
@@ -331,7 +357,7 @@ function verifyManifestWith(input: VerifyManifestInput, graceless: boolean): Ver
   if (named.length === 0) return { ok: false, reason: "unknown_signing_key" };
   const usable = named.filter((signature) => {
     const key = root.signed.keys[signature.keyId]!;
-    return keyUsableAt(key, checkedAt(input, key.notAfter ? instant(key.notAfter) : null, graceless));
+    return keyUsableAt(key, checkedAt(input, key.notAfter ? instant(key.notAfter) : null, false), instant(input.now));
   });
   if (usable.length === 0) return { ok: false, reason: "signing_key_expired" };
   const valid = countValidSignatures(canonicalBytes(payload), usable, targets.keyIds, root.signed.keys);

@@ -13,7 +13,7 @@
  */
 
 import { openBundle, bundlePayloadBytes, type DistributionKey } from "../../sdk-typescript/packages/sdk/src/core/bundle/apbundle.js";
-import { carriedPayloads, HELD_ROOT_GRACE_DAYS, instant, isPinnedKeyOnly, referencedPayloads, rootDaysLeft, verifyHeldRoot, verifyManifest, verifyRootMetadata, type RootExpiry } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { carriedPayloads, heldGraceDaysLeft, instant, isPinnedKeyOnly, referencedPayloads, rootDaysLeft, verifyHeldRoot, verifyManifest, verifyRootMetadata, type RootExpiry } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import type { Bundle, BundleContents, Manifest, RootMetadata, Target } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { refused } from "./io.js";
 import type { RootSource } from "./keys.js";
@@ -98,10 +98,20 @@ export function resolveRoot(source: RootSource, candidate: RootMetadata | null, 
   return { trusted: base, report: describe(candidate, false, verdict.reason) };
 }
 
-/** D39: how `verify` names an expired root a host holds: the whole days left in its 60-day grace, or past it. */
-export function heldRootText(expires: string, now: string): string {
-  const graceDaysLeft = Math.floor((instant(expires) - instant(now)) / 86_400_000) + HELD_ROOT_GRACE_DAYS;
-  return graceDaysLeft >= 0 ? `expired root, held (${graceDaysLeft} day${graceDaysLeft === 1 ? "" : "s"} of grace left)` : "expired root, past grace";
+/**
+ * D39: the grace a host would hold a release for (`heldGraceDaysLeft`: the least of its root's `expires` and its
+ * signing key's `notAfter`, + 60 days, the last day reading 1), as `verify` says it; null once past it.
+ */
+export function heldGraceText(root: RootMetadata, now: string, manifest?: Manifest | null): string | null {
+  const left = heldGraceDaysLeft(root, now, manifest);
+  if (left === null) return "no grace bound";
+  return left < 0 ? null : `${left} day${left === 1 ? "" : "s"} of grace left`;
+}
+
+/** D39: how `verify` names an expired root a store holds: held, with the days left in its grace, or past it. */
+export function heldRootText(root: RootMetadata, now: string, manifest?: Manifest | null): string {
+  const grace = heldGraceText(root, now, manifest);
+  return grace === null ? "expired root, past grace" : `expired root, held (${grace})`;
 }
 
 export interface VerifyInput {

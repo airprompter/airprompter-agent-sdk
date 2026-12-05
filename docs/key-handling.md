@@ -15,6 +15,24 @@ that never leave AirPrompter.
 | **Store KEK** | Your host, obtained at boot from a `KeyProvider` | Wraps the DEK under which every payload in the local store is AES-256-GCM encrypted (AAD `agentId target generation contentHash`) | A host attacker who also holds the KEK reads the store. That is the boundary, and it is stated | `SlotStore.rotateKey(provider)` re-wraps the DEK under a new provider without re-encrypting a payload |
 | **Countersign key** (P-256, customer root → customer signing keys) | You, entirely; AirPrompter holds only the public root | On a `requireCountersign` target the runtime refuses any release digest your key did not sign — including every rollout arm's | A stolen countersign key lets a hostile publisher's release be countersigned; it never lets AirPrompter sign for you | Your own ceremony, the same TUF shape as the platform root |
 
+## Rotation: renewing the root before the grace ends
+
+A host keeps the release it holds for 60 days past its root's `expires`
+or its signing key's `notAfter`, then stops serving it and passes your own
+prompt through (healthz `grace_expired`; [trust chain](../protocol/trust-chain.md)
+› Expiry degrades). The prod root expires **2027-02-25T20:19:21Z**, so its
+grace ends about **2027-04-26**. Before then:
+
+1. The renewed root keeps the held release's signing key, with its
+   `notAfter` extended; or AirPrompter ships that release re-signed by a key
+   the renewed root lists. Either way the release a host holds verifies
+   under the new root.
+2. The copy in your datastore is republished, and every vendored bundle is
+   rebuilt, so that a host starting from either carries the renewed root.
+3. Check a host: `status().graceDaysLeft` (Python `grace_days_left`) counts
+   the days left, and `airprompter verify <state-dir>` prints the root's
+   grace.
+
 ## Where each secret must never be
 
 - **The Agent key** never inside a bundle, a manifest, a spool row or a

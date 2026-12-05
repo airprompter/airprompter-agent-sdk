@@ -100,7 +100,13 @@ def now_ms() -> int:
 
 def instant(text: str) -> int:
     """An RFC 3339 timestamp as epoch milliseconds. Timestamps compare as instants, never as strings."""
-    match = _RFC3339.match(text.strip())
+    return strict_instant(text.strip())
+
+
+def strict_instant(text: str) -> int:
+    """``instant`` exactly as written: surrounding whitespace of any kind is invalid. A signed ``issuedAt`` is read this
+    way (D39), as TypeScript's ``strictInstant`` reads it."""
+    match = _RFC3339.fullmatch(text)
     if not match:
         raise ValueError(f"not an RFC 3339 timestamp: {text}")
     year, month, day, hour, minute, second = (int(match.group(i)) for i in range(1, 7))

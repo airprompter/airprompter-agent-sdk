@@ -48,6 +48,9 @@ test("healthzOf: every rule, in order; reasons name each rule that fired", async
   assert.deepEqual({ ok: degrade.ok, status: degrade.status, reasons: degrade.reasons }, { ok: true, status: "degraded", reasons: ["lease_expired"] });
   assert.deepEqual(at({ rootDaysLeft: -1 }).reasons, ["root_expired"], "the root it trusts is past its expires (D39: still serving)");
   assert.deepEqual(at({ rootDaysLeft: 0 }).reasons, [], "the root's last day");
+  assert.deepEqual(at({ rootDaysLeft: -61, graceDaysLeft: -1 }).reasons, ["grace_expired"], "past the 60-day grace: day 61 is not day 1");
+  assert.deepEqual(at({ rootDaysLeft: 200, graceDaysLeft: -1 }).reasons, ["grace_expired"], "past a signing key's notAfter + 60 days");
+  assert.deepEqual(at({ rootDaysLeft: -60, graceDaysLeft: 0 }).reasons, ["root_expired"], "the grace's last moment");
   assert.deepEqual(at({ consecutiveSyncFailures: 2 }).reasons, [], "two failures is a bad minute, not a rule");
   assert.deepEqual(at({ consecutiveSyncFailures: 3 }).reasons, ["sync_failing"]);
   assert.deepEqual(at({ upload: { ...(base.upload ?? ({} as NonNullable<AgentStatus["upload"]>)), backoffUntil: new Date(T0 + 60_000).toISOString(), lastUploadAt: null } as AgentStatus["upload"] }).reasons, ["upload_backing_off"]);

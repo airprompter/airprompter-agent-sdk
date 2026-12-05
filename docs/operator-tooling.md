@@ -58,7 +58,9 @@ and `status` as the one degraded middle:
   so the agent runs its own prompt and a liveness probe must not restart it;
   the lease lapsed (`lease_expired`: stale, serving the last verified release);
   the trusted root is past its `expires` (`root_expired`: new manifests are
-  refused, the release in hand keeps serving);
+  refused, the release in hand keeps serving for its 60-day grace); the
+  release in hand is past that grace (`grace_expired`, in place of
+  `root_expired`: the host has stopped serving it);
   three or more consecutive sync failures; the uploader is backing off; a
   forced downgrade is in force; the telemetry daemon that shipped this
   process's spool has gone stale and nothing here uploads instead
@@ -79,13 +81,18 @@ state: `live` / `stale` / `null`), `spool` (with `budgetBytes`),
 missing or stale).
 How long the trusted root has left is on `status()` (`rootDaysLeft`, Python
 `root_days_left`: whole days, negative once expired, null for the pinned key
-alone) and in `airprompter status` (`root days left`); a start inside the
-last 30 days logs `root_expiring_soon` once, and a start past them
-`root_past_expires` with `graceDaysLeft`: a host keeps the release it holds
-60 days past the root's expiry, and a host that starts after that comes up
-with no verified release (`root_expired`). Renew the root, and get it to
-every host, before `expires` + 60 days (`../protocol/trust-chain.md` ›
-Rotation).
+alone) and in `airprompter status` (`root days left`). How long the release
+in hand has left is `status().graceDaysLeft` (Python `grace_days_left`): a
+host keeps it 60 days past its root's `expires` or its signing key's
+`notAfter`, whichever comes first; the count reads 1 on the last day, is
+negative once past, and null while the host holds no release. Past it the
+host stops serving that release, running or restarted (`grace_expired`).
+Each threshold is logged once, at start and on any sync pass or timer tick
+that crosses it: `root_expiring_soon` (the root's last 30 days),
+`root_past_expires`, `grace_ending_soon` (the grace's last 30 days) and
+`grace_expired`, each with `daysLeft` and `graceDaysLeft`. Renew the root,
+and get it to every host, before `expires` + 60 days
+(`key-handling.md` › Rotation).
 `Cache-Control: no-store`; `HEAD` is answered; other methods get 405.
 Vectors: `sdk-typescript/test/healthz.test.ts`,
 `sdk-python/tests/test_healthz.py`.

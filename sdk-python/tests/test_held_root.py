@@ -1,12 +1,14 @@
 """AIR-2673: one rule for the root a host keeps (D39, "Expiry degrades, it never bricks"), whatever loaded the release:
 store.json (AIR-2002), the customer's datastore or a vendored bundle. A root whose only failure is its own ``expires`` is
 kept over the pinned key alone or another expired root, never over a live one. "held" reads M1 and the signing key's
-window when the release was issued (a strict RFC 3339 ``issuedAt``), for the release in hand and for disables: a later
-release, a key its root does not list, a key past its ``notAfter`` at issuance, a tampered payload, another scope or a
-missing countersignature is refused as before, and an update is strict. The host says so: healthz ``root_expired``,
-``status().root_days_left``, and ``root_expiring_soon`` / ``root_past_expires`` once per start. The hold lasts
-``HELD_ROOT_GRACE_DAYS`` (60) past the root's ``expires`` or the key's ``notAfter``; disables are not cut. Parity with
-``sdk-typescript/test/heldRoot.test.ts``; the restarts themselves are the no-stranding vector's."""
+``notAfter`` when the release was issued (a strict RFC 3339 ``issuedAt``), and a key's ``notBefore`` now, for the
+release in hand and for disables: a later release, a key its root does not list, a key past its ``notAfter`` at
+issuance, a tampered payload, another scope or a missing countersignature is refused as before, and an update is strict.
+The hold lasts ``HELD_ROOT_GRACE_DAYS`` (60) past the root's ``expires`` or the key's ``notAfter``; a running host stops
+serving on its next tick past it. Disables waive only the root's grace. The host says so: healthz ``root_expired``
+within the grace and ``grace_expired`` past it, ``status().root_days_left`` and ``grace_days_left``, and the expiry
+warnings each time a threshold is crossed. Parity with ``sdk-typescript/test/heldRoot.test.ts``; the restarts themselves
+are the no-stranding vector's."""
 from __future__ import annotations
 
 import copy
@@ -22,7 +24,7 @@ from airprompter_agent.core.protocol.canonical_json import canonical_bytes
 from airprompter_agent.core.protocol.trust import HELD_ROOT_GRACE_DAYS, held_grace_days_left, key_thumbprint, public_jwk_of, root_days_left, root_expiry_for, sign_bytes, trusted_root_from_pinned_key, verify_disables_manifest, verify_held_root, verify_manifest
 from airprompter_agent.sync import MemoryReleaseDatastore, ReleaseKey, StoredReleaseRow, rollback_datastore
 from airprompter_agent.sync.store.key_provider import file_key
-from airprompter_agent.sync.store.slot_store import SlotStore
+from airprompter_agent.sync.store.slot_store import SlotStore, StoreError
 
 from .control_plane import FakeControlPlane, new_key, root_document
 
@@ -134,67 +136,160 @@ def test_verify_manifest_root_expiry_held_lifts_m1_only_for_a_release_issued_bef
     assert verify_manifest(**held, countersign_root=countersign_root, require_countersign=True).reason == "countersign_missing"
 
 
-def test_the_held_grace_60_days_past_the_roots_expires_or_the_keys_not_after_then_refused_disables_not_cut():
+def _resigned_root(root: dict, signer: dict, **fields: Any) -> dict:
+    out = copy.deepcopy(root)
+    out["signed"]["keys"][key_thumbprint(signer)].update(fields)
+    return out
+
+
+def _sign_root(root: dict, root_key: dict) -> dict:
+    root["signatures"] = [{"keyId": key_thumbprint(root_key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(root["signed"]), root_key)}]
+    return root
+
+
+def test_the_held_grace_60_days_past_the_roots_expires_or_the_keys_not_after_then_refused_disables_keep_the_keys_cut_off():
     assert HELD_ROOT_GRACE_DAYS == 60
     plane, root, manifest, _pinned = setup()
     held = {"manifest": manifest, "root": root, "now": iso_ms(AFTER), "scope": SCOPE, "stored_generation": 0, "payloads": dict(plane.payloads), "root_expiry": "held"}
     edge = instant(EXPIRES) + 60 * DAY
     assert verify_manifest(**{**held, "now": iso_ms(edge)}).ok, "exactly 60 days: still held"
     assert verify_manifest(**{**held, "now": iso_ms(edge + 1000)}).reason == "root_expired", "60 days and a second: refused"
-    assert verify_disables_manifest(**{**held, "now": iso_ms(edge + 365 * DAY)}).ok, "disables: no cut-off"
+    # The root's grace is waived for disables (availability only: a disable only takes away).
+    assert verify_disables_manifest(**{**held, "now": iso_ms(edge + 365 * DAY)}).ok, "disables: no root cut-off"
     assert verify_disables_manifest(**{**held, "now": iso_ms(edge + DAY), "manifest": reissued(manifest, instant(EXPIRES), plane.signing_key)}).reason == "root_expired", "disables: issued at expiry still refused"
-    rotated = copy.deepcopy(root)
     not_after = T0 + DAY
-    rotated["signed"]["keys"][key_thumbprint(plane.signing_key)]["notAfter"] = iso_ms(not_after)
-    rotated["signatures"] = [{"keyId": key_thumbprint(plane.root_key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(rotated["signed"]), plane.root_key)}]
+    rotated = _sign_root(_resigned_root(root, plane.signing_key, notAfter=iso_ms(not_after)), plane.root_key)
     assert verify_manifest(**{**held, "root": rotated, "now": iso_ms(not_after + 60 * DAY)}).ok, "key: exactly 60 days past notAfter"
     assert verify_manifest(**{**held, "root": rotated, "now": iso_ms(not_after + 60 * DAY + 1000)}).reason == "signing_key_expired", "key: 60 days and a second"
-    assert verify_disables_manifest(**{**held, "root": rotated, "now": iso_ms(not_after + 60 * DAY + 1000)}).ok
+    # A retired key cannot backdate disables forever: its notAfter + 60 days bounds them too.
+    assert verify_disables_manifest(**{**held, "root": rotated, "now": iso_ms(not_after + 60 * DAY)}).ok, "disables: key exactly 60 days past notAfter"
+    assert verify_disables_manifest(**{**held, "root": rotated, "now": iso_ms(not_after + 60 * DAY + 1000)}).reason == "signing_key_expired", "disables: key 60 days and a second"
+
+
+def test_held_grace_days_left_the_least_bound_plus_60_days_counted_up_so_the_last_day_reads_1():
+    plane, root, manifest, pinned = setup()
+    edge = instant(EXPIRES) + 60 * DAY
+    assert held_grace_days_left(root, EXPIRES) == 60
     assert held_grace_days_left(root, iso_ms(instant(EXPIRES) + DAY)) == 59
+    assert held_grace_days_left(root, iso_ms(instant(EXPIRES) + DAY + 1000)) == 59
+    assert held_grace_days_left(root, iso_ms(edge - 1000)) == 1, "the last day reads 1"
+    assert held_grace_days_left(root, iso_ms(edge)) == 0
     assert held_grace_days_left(root, iso_ms(edge + 1000)) == -1
+    assert held_grace_days_left(pinned, iso_ms(edge)) is None, "the pinned key alone: no bound"
+    rotated = _resigned_root(root, plane.signing_key, notAfter=iso_ms(T0 + DAY))
+    assert held_grace_days_left(rotated, iso_ms(T0 + 2 * DAY), manifest) == 59, "the key's notAfter is the nearer bound"
+    assert held_grace_days_left(rotated, iso_ms(T0 + 2 * DAY)) == held_grace_days_left(root, iso_ms(T0 + 2 * DAY)), "no release: the root's bound alone"
 
 
-def test_a_host_restarting_on_store_json_under_an_expired_root_is_served_within_the_grace_and_refused_past_it():
+def test_held_reads_a_keys_not_before_now_so_a_key_valid_from_after_the_release_was_issued_does_not_strand_it():
+    plane, root, manifest, _pinned = setup()
+    held = {"manifest": manifest, "root": root, "now": iso_ms(AFTER), "scope": SCOPE, "stored_generation": 0, "payloads": dict(plane.payloads), "root_expiry": "held"}
+    later = _sign_root(_resigned_root(root, plane.signing_key, notBefore=iso_ms(instant(manifest["payload"]["issuedAt"]) + DAY)), plane.root_key)
+    assert verify_manifest(**{**held, "root": later}).ok, "notBefore after issuedAt, before now: held"
+    assert verify_disables_manifest(**{**held, "root": later}).ok
+    future = _sign_root(_resigned_root(root, plane.signing_key, notBefore=iso_ms(AFTER + DAY)), plane.root_key)
+    assert verify_manifest(**{**held, "root": future}).reason == "signing_key_expired", "notBefore after now: not yet valid"
+
+
+def test_a_strict_issued_at_surrounding_whitespace_lifts_nothing():
+    plane, root, manifest, _pinned = setup()
+    held = {"manifest": manifest, "root": root, "now": iso_ms(AFTER), "scope": SCOPE, "stored_generation": 0, "payloads": dict(plane.payloads), "root_expiry": "held"}
+    issued = manifest["payload"]["issuedAt"]
+    for loose in (f"\ufeff{issued}", f"{issued}\u0085", f" {issued}"):
+        assert verify_manifest(**{**held, "manifest": signed(manifest, {**manifest["payload"], "issuedAt": loose}, plane.signing_key)}).reason == "root_expired", repr(loose)
+
+
+def test_a_host_restarting_on_store_json_under_an_expired_root_is_served_within_the_grace_and_refused_past_it_with_grace_expired():
     plane, root, _manifest, _pinned = setup()
     first = Host(plane, now=T0, vendored_bundle={"bundle": bundle_of(plane, root)})
     try:
         assert first.ap.generation == 1
         first.stop()
         edge = instant(EXPIRES) + 60 * DAY
-        within = Host(plane, now=edge, state_dir=first.dir)
-        assert within.ap.generation == 1, "exactly 60 days: still served"
-        assert [(e["daysLeft"], e["graceDaysLeft"]) for e in within.events if e.get("event") == "root_past_expires"] == [(-60, 0)]
+        within = Host(plane, now=edge - 1000, state_dir=first.dir)
+        assert within.ap.generation == 1, "the last second of the grace: still served"
+        assert within.ap.status().grace_days_left == 1, "the last day reads 1"
+        assert [r for r in within.ap.healthz()["reasons"] if r != "lease_expired"] == ["root_expired"]
+        assert [(e["daysLeft"], e["graceDaysLeft"]) for e in within.events if e.get("event") == "grace_ending_soon"] == [(-60, 1)]
         within.stop()
         past = Host(plane, now=edge + 1000, state_dir=first.dir)
         assert past.ap.generation == 0, "60 days and a second: no verified release"
-        assert "root_expired" in past.ap.healthz()["reasons"], past.ap.healthz()["reasons"]
-        assert [e["graceDaysLeft"] for e in past.events if e.get("event") == "root_past_expires"] == [-1]
+        assert [r for r in past.ap.healthz()["reasons"] if r != "lease_expired"] == ["no_verified_release", "grace_expired"]
+        assert past.ap.status().grace_days_left == -1
+        assert past.ap.status().last_refusal == "root_expired"
+        assert [e["graceDaysLeft"] for e in past.events if e.get("event") == "grace_expired"] == [-1]
         past.stop()
     finally:
         first.done()
 
 
-def test_a_running_host_past_the_grace_keeps_serving_until_it_restarts_and_its_disables_stand():
+def test_a_running_host_past_the_grace_stops_serving_on_its_next_tick_its_disables_stand_and_a_renewed_root_serves_it_again():
     plane, root, _manifest, _pinned = setup()
     clock = {"ms": T0}
     host = Host(plane, now=lambda: clock["ms"], vendored_bundle={"bundle": bundle_of(plane, root)})
     try:
         ap = host.ap
-        clock["ms"] = instant(EXPIRES) + 60 * DAY + 1000
-        assert ap.prompt("support.reply").render().text == "Reply from generation 1"
-        assert "root_expired" in ap.healthz()["reasons"]
+        clock["ms"] = instant(EXPIRES) + DAY
+        ap.sync_now()
+        assert ap.generation == 1, "within the grace: served"
+        assert ap.healthz()["reasons"] == ["root_expired"], "day 1"
+        assert [e["graceDaysLeft"] for e in host.events if e.get("event") == "root_past_expires"] == [59], "crossing a threshold on a tick logs it"
         plane.promote([plane.slot(tag="support.reply", text="Reply from generation 2")], directives=[{"kind": "disable", "scope": "slot", "tag": "support.reply", "issuedAt": iso_ms(T0)}])
         refused = ap.apply_bundle(bundle_of(plane, root, reissued(plane.manifest, T0 + DAY, plane.signing_key)))
         assert (refused["outcome"], refused.get("reason")) == ("refused", "root_expired")
+        assert ap.status().disabled["slots"] == ["support.reply"]
+        clock["ms"] = instant(EXPIRES) + 60 * DAY + 1000
+        ap.sync_now()
+        ap.sync_now()
+        assert ap.generation == 0, "past the grace: no longer served"
+        assert ap.status().grace_days_left == -1
+        assert ap.healthz()["reasons"] == ["no_verified_release", "grace_expired"], "day 61"
+        assert [(e["generation"], e["reason"]) for e in host.events if e.get("event") == "release_past_grace"] == [(1, "root_expired")], "logged once"
         assert ap.status().disabled["slots"] == ["support.reply"], "issued before expiry: stands past the grace"
+        # A renewed root (a later version, live) arrives in a bundle whose release is refused; the next tick serves the release in hand again.
+        renewed = root_document(root_key=plane.root_key, signing_keys=[plane.signing_key], environment="prod", version=2, expires=iso_ms(clock["ms"] + 365 * DAY))
+        plane.promote([plane.slot(tag="support.reply", text="Reply from generation 3")])
+        forged = ap.apply_bundle(bundle_of(plane, renewed, resigned(plane.manifest)))
+        assert (forged["outcome"], forged.get("reason")) == ("refused", "unknown_signing_key")
+        assert ap.status().root_days_left == 365, "the renewed root is kept"
+        ap.sync_now()
+        assert ap.generation == 1, "served again"
+        assert [e["generation"] for e in host.events if e.get("event") == "release_served_again"] == [1]
+        assert ap.healthz()["reasons"] == []
     finally:
         host.done()
+
+
+def test_past_the_grace_a_stores_slot_is_refused_with_its_expiry_code_and_a_staged_one_is_kept():
+    plane, root, _manifest, _pinned = setup()
+    first = Host(plane, now=T0, vendored_bundle={"bundle": bundle_of(plane, root)})
+    try:
+        plane.promote([plane.slot(tag="support.reply", text="Reply from generation 2")], apply_policy="unlock_required")
+        assert first.ap.apply_bundle(bundle_of(plane, root))["outcome"] == "staged"
+        first.stop()
+        past = instant(EXPIRES) + 60 * DAY + 1000
+        again = Host(plane, now=past, state_dir=first.dir)
+        again.stop()
+        assert any(e.get("event") == "staged_slot_unusable" for e in again.events)
+        store = SlotStore.open(state_dir=first.dir, agent_id=SCOPE["agentId"], target=SCOPE["target"], key_provider=file_key(f"{SlotStore.path(state_dir=first.dir, agent_id=SCOPE['agentId'], target=SCOPE['target'])}/store.key"))
+        assert store.state.get("staged"), "the staged slot is kept"
+        for slot in (store.state["active"], store.state["staged"]):
+            try:
+                store.load(slot, now=iso_ms(past), root=root)
+                raise AssertionError(f"{slot} loaded past the grace")
+            except StoreError as error:
+                assert (error.code, error.detail) == ("root_expired", None), slot
+        assert store.load(store.state["active"], now=iso_ms(past - 2000), root=root).generation == 1, "within the grace it loads"
+    finally:
+        first.done()
 
 
 def test_root_days_left_whole_days_negative_once_past_none_for_the_pinned_key_30_and_29_either_side_of_the_window():
     _plane, root, _manifest, pinned = setup("2027-02-25T20:19:21Z")
     assert root_days_left(pinned, "2027-02-26T00:00:00Z") is None
     assert root_days_left(root, "2027-02-26T00:00:00Z") == -1
+    assert root_days_left(root, "2027-02-25T20:19:21Z") == -1, "at expires the root counts as expired"
+    assert root_days_left(root, "2027-02-25T20:19:20Z") == 0, "the root's last second"
     assert root_days_left(root, "2027-01-26T20:19:21Z") == 30
     assert root_days_left(root, "2027-01-26T20:19:22Z") == 29
 
@@ -339,8 +434,7 @@ def test_root_expiring_soon_once_at_start_inside_the_30_day_window_29_days_not_a
         outside.done()
 
 
-def test_root_expiry_for_held_while_the_host_holds_nothing_and_for_a_stores_slot_or_a_bundle_on_its_own():
-    assert root_expiry_for() == "held"
+def test_root_expiry_for_held_while_the_host_holds_nothing_active_or_staged():
     assert root_expiry_for(active=None, staged=None) == "held"
     assert root_expiry_for(active="A", staged=None) == "enforce"
     assert root_expiry_for(active=None, staged="B") == "enforce"

@@ -13,7 +13,7 @@
  */
 
 import { openBundle, bundlePayloadBytes, type DistributionKey } from "../../sdk-typescript/packages/sdk/src/core/bundle/apbundle.js";
-import { carriedPayloads, instant, isPinnedKeyOnly, referencedPayloads, rootDaysLeft, verifyHeldRoot, verifyManifest, verifyRootMetadata, type RootExpiry } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+import { carriedPayloads, HELD_ROOT_GRACE_DAYS, instant, isPinnedKeyOnly, referencedPayloads, rootDaysLeft, verifyHeldRoot, verifyManifest, verifyRootMetadata, type RootExpiry } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import type { Bundle, BundleContents, Manifest, RootMetadata, Target } from "../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { refused } from "./io.js";
 import type { RootSource } from "./keys.js";
@@ -44,7 +44,10 @@ export interface ChainReport {
   ok: boolean;
   step: "root" | "manifest" | "payloads" | "complete";
   reason: string | null;
-  /** `held`: accepted past its own expiry, for a release issued before it (D39, `rootExpiry: "held"`). */
+  /**
+   * `held`: accepted past its own expiry, for a release issued before it (D39, `rootExpiry: "held"`). Past the
+   * `HELD_ROOT_GRACE_DAYS` grace the release itself is refused `root_expired` (`heldRootText`).
+   */
   root: { trusted: "pinned_key" | "document"; accepted: boolean; held: boolean; version: number | null; expires: string | null; keys: string[]; reason: string | null };
   manifest: ManifestSummary | null;
   signingKeyId: string | null;
@@ -95,6 +98,12 @@ export function resolveRoot(source: RootSource, candidate: RootMetadata | null, 
   return { trusted: base, report: describe(candidate, false, verdict.reason) };
 }
 
+/** D39: how `verify` names an expired root a host holds: the whole days left in its 60-day grace, or past it. */
+export function heldRootText(expires: string, now: string): string {
+  const graceDaysLeft = Math.floor((instant(expires) - instant(now)) / 86_400_000) + HELD_ROOT_GRACE_DAYS;
+  return graceDaysLeft >= 0 ? `expired root, held (${graceDaysLeft} day${graceDaysLeft === 1 ? "" : "s"} of grace left)` : "expired root, past grace";
+}
+
 export interface VerifyInput {
   manifest: Manifest;
   keySet: RootMetadata | null;
@@ -140,7 +149,7 @@ export interface OpenedBundle {
 }
 
 /** The platform warns this many days before an update file's `notAfter`; `verify` / `apply` say the same thing. */
-export { EXPIRY_WARNING_DAYS } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
+export { EXPIRY_WARNING_DAYS, HELD_ROOT_GRACE_DAYS } from "../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 
 export function openBundleFile(bundle: Bundle, scope: { agentId: string; target: string }, key: DistributionKey | undefined, now: string): OpenedBundle {
   const contents = openBundle(bundle, scope, key);

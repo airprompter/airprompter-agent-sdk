@@ -18,6 +18,7 @@ interface Case {
   name: string;
   /** Not met yet: `expected` is the answer the SDK should give (see the generator). */
   open?: string;
+  pastGrace?: string;
   verified: { text: string; leaseSeconds?: number } | null;
   events: Array<Record<string, unknown>>;
   expected: Record<string, unknown>;
@@ -50,8 +51,8 @@ for (const c of vector.cases) {
     }
     assert.deepEqual(got, c.expected);
     // The guarantee itself, whatever the vector says: a host that verified a release renders; healthz never refuses. A
-    // new host from a forged fleet copy verified nothing (AIR-2673).
-    if (c.verified && !c.events.some((e) => String(e.kind).startsWith("fleet_copy_"))) assert.equal(got.renders, true);
+    // new host from a forged fleet copy verified nothing (AIR-2673); past D39's grace a host stops serving by design.
+    if (c.verified && !c.pastGrace && !c.events.some((e) => String(e.kind).startsWith("fleet_copy_"))) assert.equal(got.renders, true);
     assert.equal(got.started, true);
     assert.ok(got.healthz === "ok" || got.healthz === "degraded");
   });

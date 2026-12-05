@@ -59,6 +59,13 @@ export function instant(text: string): number {
 /** A host warns this many days before a root or an update file expires (trust-chain.md, "Expiry degrades"). */
 export const EXPIRY_WARNING_DAYS = 30;
 
+/**
+ * D39 (AIR-2673, owner decision): a host keeps a release it holds this many days past its root's `expires` or its
+ * signing key's `notAfter`, then stops serving it (trust-chain.md, "Expiry degrades").
+ */
+export const HELD_ROOT_GRACE_DAYS = 60;
+const HELD_ROOT_GRACE_MS = HELD_ROOT_GRACE_DAYS * 86_400_000;
+
 /** The synthetic root `trustedRootFromPinnedKey` builds (version 0): no root document trusted yet. */
 export function isPinnedKeyOnly(root: RootMetadata): boolean {
   return root.signed.version === 0;
@@ -67,6 +74,12 @@ export function isPinnedKeyOnly(root: RootMetadata): boolean {
 /** Whole days to a root's `expires`, negative once past; null for the pinned key alone. */
 export function rootDaysLeft(root: RootMetadata, now: string): number | null {
   return isPinnedKeyOnly(root) ? null : Math.floor((instant(root.signed.expires) - instant(now)) / 86_400_000);
+}
+
+/** Whole days left in the held-root grace (D39), negative once past it; null for the pinned key alone. */
+export function heldGraceDaysLeft(root: RootMetadata, now: string): number | null {
+  const daysLeft = rootDaysLeft(root, now);
+  return daysLeft === null ? null : daysLeft + HELD_ROOT_GRACE_DAYS;
 }
 
 /**
@@ -246,8 +259,8 @@ export interface VerifyManifestInput {
 
 /**
  * D39: "enforce" reads M1 and the signing key's window at `now`; "held" reads them when the release was issued, so a
- * host keeps the release in hand past its root's `expires` and its key's `notAfter`, and a release issued at or after
- * either is still refused.
+ * host keeps the release in hand past its root's `expires` and its key's `notAfter`, for `HELD_ROOT_GRACE_DAYS` past
+ * either, and a release issued at or after either is still refused.
  */
 export type RootExpiry = "enforce" | "held";
 
@@ -275,22 +288,37 @@ function strictInstant(text: unknown): number | null {
 }
 
 /**
- * D39: the instant M1 and the signing key's window are read at. The one seam for any bound on a held release (AIR-2673,
- * owner decision): `issuedAt` is signed by the same key, so a key stolen before its root's `expires` or its own
- * `notAfter` can backdate it. A malformed or future `issuedAt` reads at now.
+ * D39: the instant one bound (the root's `expires`, a signing key's `notAfter`) is read at. The one seam for a held
+ * release (AIR-2673, owner decisions): under "held" it is read when the release was issued, `min(issuedAt, now)`, until
+ * `HELD_ROOT_GRACE_DAYS` past the bound, then at now, so the release is refused. `issuedAt` is signed by the same key,
+ * so a key stolen before the bound can backdate it; the grace caps how long that works. A malformed or future
+ * `issuedAt` reads at now. `graceless`: disables only, which stand for as long as a host serves anything.
  */
-function checkedAt(input: VerifyManifestInput): number {
+function checkedAt(input: VerifyManifestInput, bound: number | null, graceless: boolean): number {
   const now = instant(input.now);
-  const issuedAt = input.rootExpiry === "held" ? strictInstant(input.manifest.payload.issuedAt) : null;
+  if (input.rootExpiry !== "held" || (!graceless && bound !== null && now > bound + HELD_ROOT_GRACE_MS)) return now;
+  const issuedAt = strictInstant(input.manifest.payload.issuedAt);
   return issuedAt === null ? now : Math.min(issuedAt, now);
 }
 
 /** M1–M14. */
 export function verifyManifest(input: VerifyManifestInput): Verdict<{ signingKeyId: string; generation: number }> {
+  return verifyManifestWith(input, false);
+}
+
+/**
+ * The envelope check a disable stands on (internal, not on `/core`): "held" with no grace cut-off. A running host
+ * keeps serving what it holds until it restarts, so a disable is never dropped while anything is served.
+ */
+export function verifyDisablesManifest(input: VerifyManifestInput): Verdict<{ signingKeyId: string; generation: number }> {
+  return verifyManifestWith(input, true);
+}
+
+function verifyManifestWith(input: VerifyManifestInput, graceless: boolean): Verdict<{ signingKeyId: string; generation: number }> {
   const { manifest, root } = input;
   const payload = manifest.payload;
-  const at = checkedAt(input);
-  if (!(instant(root.signed.expires) > at)) return { ok: false, reason: "root_expired" };
+  const expires = instant(root.signed.expires);
+  if (!(expires > checkedAt(input, expires, graceless))) return { ok: false, reason: "root_expired" };
   const version = typeof payload.protocol === "string" ? PROTOCOL_SHAPE.exec(payload.protocol) : null;
   if (!version || !SUPPORTED_PROTOCOL_MAJORS.has(Number(version[1]))) return { ok: false, reason: "protocol_unsupported" };
   if (payload.requiredCapabilities !== undefined && !Array.isArray(payload.requiredCapabilities)) return { ok: false, reason: "protocol_unsupported" };
@@ -301,7 +329,10 @@ export function verifyManifest(input: VerifyManifestInput): Verdict<{ signingKey
   const targets = root.signed.roles.targets;
   const named = manifest.signatures.filter((signature) => targets.keyIds.includes(signature.keyId) && root.signed.keys[signature.keyId]);
   if (named.length === 0) return { ok: false, reason: "unknown_signing_key" };
-  const usable = named.filter((signature) => keyUsableAt(root.signed.keys[signature.keyId]!, at));
+  const usable = named.filter((signature) => {
+    const key = root.signed.keys[signature.keyId]!;
+    return keyUsableAt(key, checkedAt(input, key.notAfter ? instant(key.notAfter) : null, graceless));
+  });
   if (usable.length === 0) return { ok: false, reason: "signing_key_expired" };
   const valid = countValidSignatures(canonicalBytes(payload), usable, targets.keyIds, root.signed.keys);
   if (valid === 0) return { ok: false, reason: "signature_invalid" };

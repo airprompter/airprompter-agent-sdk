@@ -33,9 +33,9 @@ export default {
         continue;
       }
       // The guarantee before the details: a host that verified a release renders it, and nothing is ever refused by healthz.
-      // A new host from a forged fleet copy verified nothing.
+      // A new host from a forged fleet copy verified nothing; past D39's grace (`pastGrace`) a host stops serving by design.
       const forged = c.events.some((e) => String(e.kind).startsWith("fleet_copy_"));
-      if (c.verified && !forged && answer.result.renders !== true) fail(label, `a host that verified a release stopped serving it: ${short(answer.result)}`);
+      if (c.verified && !forged && !c.pastGrace && answer.result.renders !== true) fail(label, `a host that verified a release stopped serving it: ${short(answer.result)}`);
       else if (sameJson(answer.result, c.expected)) ok(label);
       else fail(label, `got ${short(answer.result)}, expected ${short(c.expected)}`);
     }

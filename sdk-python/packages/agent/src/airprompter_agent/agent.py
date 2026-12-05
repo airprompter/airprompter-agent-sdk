@@ -50,7 +50,7 @@ from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
-from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_held_root, verify_manifest, verify_root_metadata
+from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, HELD_ROOT_GRACE_DAYS, TARGET_SLUG, hosted_environment_of_root, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_disables_manifest, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
 from airprompter_agent.core import FORCED_RUN_MARK, RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
@@ -1082,7 +1082,8 @@ class AirPrompterAgent:
         # Once per start, after the first sync.
         root_days = root_days_left(self._trusted_root, self._now_iso())
         if root_days is not None and root_days < EXPIRY_WARNING_DAYS:
-            self._log({"event": "root_past_expires" if root_days < 0 else "root_expiring_soon", "rootVersion": self._trusted_root["signed"]["version"], "expires": self._trusted_root["signed"]["expires"], "daysLeft": root_days})
+            # D39: past ``expires``, a held release is served ``HELD_ROOT_GRACE_DAYS`` more; ``graceDaysLeft`` counts them down.
+            self._log({"event": "root_past_expires" if root_days < 0 else "root_expiring_soon", "rootVersion": self._trusted_root["signed"]["version"], "expires": self._trusted_root["signed"]["expires"], "daysLeft": root_days, **({"graceDaysLeft": root_days + HELD_ROOT_GRACE_DAYS} if root_days < 0 else {})})
         if self._client is not None and self._sync_options.mode == "resident":
             self._schedule()
             # The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -1944,10 +1945,11 @@ class AirPrompterAgent:
 
     def _envelope_refusal(self, manifest: Mapping[str, Any], now: str, stored_generation: int, trusted: Optional[Mapping[str, Any]] = None) -> Optional[str]:
         """None when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed
-        root never drops a disable issued before it expired (D39, "held"); one issued at or after that is refused."""
+        root never drops a disable issued before it expired (D39, "held"), past the grace too: a running host serves what it
+        holds until it restarts, so its disables stand as long. One issued at or after expiry is refused."""
         scope = {"organizationId": self._o["organization_id"], "agentId": self._o["agent_id"], "target": self._o["target"]}
         trusted = self._trusted_root if trusted is None else trusted
-        verdict = verify_manifest(manifest=manifest, root=trusted, root_expiry="held", now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
+        verdict = verify_disables_manifest(manifest=manifest, root=trusted, root_expiry="held", now=now, scope=scope, stored_generation=stored_generation, payloads=None, countersign_root=self._o.get("countersign_root"), require_countersign=self._o.get("require_countersign"))
         return None if verdict.ok or verdict.directives_stand else verdict.reason or "signature_invalid"
 
     def _ramp_statuses(self, manifest: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:

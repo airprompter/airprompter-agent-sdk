@@ -19,6 +19,7 @@ from .canonical_json import UNDEFINED, CanonicalJsonError, canonical_bytes, cano
 from .trust import (
     AGENT_ID,
     EXPIRY_WARNING_DAYS,
+    HELD_ROOT_GRACE_DAYS,
     SUPPORTED_PROTOCOL_MAJORS,
     TARGET_SLUG,
     Verdict,
@@ -29,6 +30,7 @@ from .trust import (
     referenced_payloads,
     release_digest,
     root_days_left,
+    held_grace_days_left,
     root_expiry_for,
     release_digest_input,
     optional_payloads,
@@ -37,6 +39,7 @@ from .trust import (
     trusted_root_from_pinned_key,
     verify_bytes,
     verify_held_root,
+    verify_disables_manifest,
     verify_manifest,
     verify_root_metadata,
 )

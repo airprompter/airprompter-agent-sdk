@@ -5,7 +5,8 @@
  * key's window when the release was issued (a strict RFC 3339 `issuedAt`), for the release in hand and for disables:
  * a later release, a key its root does not list, a key past its `notAfter` at issuance, a tampered payload, another
  * scope or a missing countersignature is refused as before, and an update is strict. The host says so: healthz
- * `root_expired`, `status().rootDaysLeft`, and `root_expiring_soon` / `root_past_expires` once per start. Parity with
+ * `root_expired`, `status().rootDaysLeft`, and `root_expiring_soon` / `root_past_expires` once per start. The hold
+ * lasts `HELD_ROOT_GRACE_DAYS` (60) past the root's `expires` or the key's `notAfter`; disables are not cut. Parity with
  * `sdk-python/tests/test_held_root.py`; the restarts themselves are the no-stranding vector's.
  */
 import assert from "node:assert/strict";
@@ -17,7 +18,7 @@ import test from "node:test";
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { createPlaintextBundle } from "../packages/sdk/src/core/bundle/apbundle.js";
 import { canonicalBytes } from "../packages/sdk/src/core/protocol/canonicalJson.js";
-import { keyThumbprint, publicJwkOf, rootDaysLeft, rootExpiryFor, signBytes, trustedRootFromPinnedKey, verifyHeldRoot, verifyManifest, type VerifyManifestInput } from "../packages/sdk/src/core/protocol/trust.js";
+import { HELD_ROOT_GRACE_DAYS, heldGraceDaysLeft, keyThumbprint, publicJwkOf, rootDaysLeft, rootExpiryFor, signBytes, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, type VerifyManifestInput } from "../packages/sdk/src/core/protocol/trust.js";
 import type { Bundle, Manifest, P256PrivateJwk, RootMetadata } from "../packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane, newKey, rootDocument } from "../packages/sdk/src/core/testing/index.js";
 import { MemoryReleaseDatastore, rollbackDatastore } from "../packages/sdk/src/sync/index.js";
@@ -116,6 +117,67 @@ test('verifyManifest rootExpiry "held" lifts M1 only for a release issued before
   const countersignKey = newKey();
   const countersignRoot = rootDocument({ rootKey: countersignKey, signingKeys: [countersignKey], environment: "prod", purpose: "countersign" });
   assert.equal(reason(verifyManifest({ ...held, countersignRoot, requireCountersign: true })), "countersign_missing");
+});
+
+test("the held grace: 60 days past the root's expires or the key's notAfter, then refused; disables are not cut", () => {
+  assert.equal(HELD_ROOT_GRACE_DAYS, 60);
+  const { plane, root, manifest } = setup();
+  const payloads = new Map([...plane.payloads].map(([hash, bytes]) => [hash, new Uint8Array(bytes)]));
+  const held: VerifyManifestInput = { manifest, root, now: iso(AFTER), scope, storedGeneration: 0, payloads, countersignRoot: null, rootExpiry: "held" };
+  const edge = Date.parse(EXPIRES) + 60 * DAY;
+  assert.equal(verifyManifest({ ...held, now: iso(edge) }).ok, true, "exactly 60 days: still held");
+  assert.equal(reason(verifyManifest({ ...held, now: iso(edge + 1000) })), "root_expired", "60 days and a second: refused");
+  assert.equal(verifyDisablesManifest({ ...held, now: iso(edge + 365 * DAY) }).ok, true, "disables: no cut-off");
+  assert.equal(reason(verifyDisablesManifest({ ...held, now: iso(edge + DAY), manifest: reissued(manifest, Date.parse(EXPIRES), plane.signingKey) })), "root_expired", "disables: issued at expiry still refused");
+  const rotated = structuredClone(root);
+  const notAfter = T0 + DAY;
+  rotated.signed.keys[keyThumbprint(plane.signingKey)]!.notAfter = iso(notAfter);
+  rotated.signatures = [{ keyId: keyThumbprint(plane.rootKey), alg: "ES256", sig: signBytes(canonicalBytes(rotated.signed), plane.rootKey) }];
+  assert.equal(verifyManifest({ ...held, root: rotated, now: iso(notAfter + 60 * DAY) }).ok, true, "key: exactly 60 days past notAfter");
+  assert.equal(reason(verifyManifest({ ...held, root: rotated, now: iso(notAfter + 60 * DAY + 1000) })), "signing_key_expired", "key: 60 days and a second");
+  assert.equal(verifyDisablesManifest({ ...held, root: rotated, now: iso(notAfter + 60 * DAY + 1000) }).ok, true);
+  assert.equal(heldGraceDaysLeft(root, iso(Date.parse(EXPIRES) + DAY)), 59);
+  assert.equal(heldGraceDaysLeft(root, iso(edge + 1000)), -1);
+});
+
+test("a host restarting on store.json under an expired root: served within the grace (graceDaysLeft), refused past it with healthz root_expired", async () => {
+  const { plane, root } = setup();
+  const first = await start(plane, { nowMs: T0, vendoredBundle: { bundle: bundleOf(plane, root) } });
+  assert.equal(first.ap.generation, 1);
+  await first.ap.stop();
+  const edge = Date.parse(EXPIRES) + 60 * DAY;
+  const within = await start(plane, { nowMs: edge }, first.dir);
+  try {
+    assert.equal(within.ap.generation, 1, "exactly 60 days: still served");
+    assert.deepEqual(within.events.filter((e) => e.event === "root_past_expires").map((e) => [e.daysLeft, e.graceDaysLeft]), [[-60, 0]]);
+  } finally {
+    await within.ap.stop();
+  }
+  const past = await start(plane, { nowMs: edge + 1000 }, first.dir);
+  try {
+    assert.equal(past.ap.generation, 0, "60 days and a second: no verified release");
+    assert.ok(past.ap.healthz().reasons.includes("root_expired"), JSON.stringify(past.ap.healthz().reasons));
+    assert.deepEqual(past.events.filter((e) => e.event === "root_past_expires").map((e) => e.graceDaysLeft), [-1]);
+  } finally {
+    await past.ap.stop();
+  }
+});
+
+test("a running host past the grace keeps serving until it restarts (no periodic re-check), and its disables stand", async () => {
+  const { plane, root } = setup();
+  const clock = { ms: T0 };
+  const { ap } = await start(plane, { now: () => clock.ms, vendoredBundle: { bundle: bundleOf(plane, root) } });
+  try {
+    clock.ms = Date.parse(EXPIRES) + 60 * DAY + 1000;
+    assert.equal(ap.prompt("support.reply").render().text, "Reply from generation 1");
+    assert.ok(ap.healthz().reasons.includes("root_expired"));
+    plane.promote([plane.slot({ tag: "support.reply", text: "Reply from generation 2" })], { directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: iso(T0) }] });
+    const refused = await ap.applyBundle(bundleOf(plane, root, reissued(plane.manifest!, T0 + DAY, plane.signingKey)));
+    assert.deepEqual([refused.outcome, (refused as { reason?: string }).reason], ["refused", "root_expired"]);
+    assert.deepEqual(ap.status().disabled.slots, ["support.reply"], "issued before expiry: stands past the grace");
+  } finally {
+    await ap.stop();
+  }
 });
 
 test("rootDaysLeft: whole days to expires, negative once past, null for the pinned key alone; 30 and 29 either side of the window", () => {

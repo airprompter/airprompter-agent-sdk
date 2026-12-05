@@ -91,16 +91,30 @@ follows these rules (AIR-2673; `rootExpiryFor` in both SDKs):
   is `root_expired`, and one issued at or after its key's `notAfter` is
   `signing_key_expired`, so a compromised signing key still ages out. The
   disables of a refused manifest stand by the same reading.
-* Open (owner decision): `issuedAt` is signed by that same key, so a key
-  stolen before its root's `expires` or its own `notAfter` can backdate a
-  release that a host holding nothing then accepts. Any bound on that (a
-  grace window from the expiry, a minimum root version shipped in the
-  SDK) applies at this one reading (`checkedAt`, `_checked_at`).
+* The grace (owner decision, AIR-2673): a host keeps the release in hand
+  for 60 days past its root's `expires` (`HELD_ROOT_GRACE_DAYS` in both
+  SDKs), and for 60 days past its signing key's `notAfter`. Exactly 60 days
+  past either still holds; a moment later M1 and M4 read at `now` again, so
+  the release is `root_expired` or `signing_key_expired`. Both bounds live
+  at the one reading (`checkedAt`, `_checked_at`).
+* What stops after the grace: a host that starts (store.json, the fleet's
+  datastore or a vendored bundle) loads no release under that root and
+  passes through, healthz `no_verified_release` and `root_expired`. A host
+  already running keeps serving what it holds until it restarts: no
+  runtime re-verifies its active release on a timer. Disables are not cut
+  by the grace: a disable issued before its root's `expires` stands for as
+  long as the host serves anything.
+* Residual exposure: `issuedAt` is signed by the same key, so a key stolen
+  before its root's `expires` or its own `notAfter` can backdate a release,
+  and a host holding nothing accepts it if it starts within 60 days of that
+  expiry. After the grace the backdated release is refused like any other.
 * The lease is unchanged. healthz adds `root_expired` while the trusted
   root is past its `expires`.
 * A runtime warns 30 days before a root or an update file expires
   (`EXPIRY_WARNING_DAYS` in both SDKs): the SDKs log `root_expiring_soon`
-  once per start inside that window and `root_past_expires` once past it.
+  once per start inside that window and `root_past_expires` once past it,
+  with `graceDaysLeft`, the whole days left of the 60-day grace (negative
+  once past it).
 
 ## Manifest
 
@@ -109,10 +123,10 @@ this order:
 
 | # | Check | Refusal |
 |---|---|---|
-| M1 | root document not expired at `now` (for the release in hand: at its `issuedAt`, "Expiry degrades" below) | `root_expired` |
+| M1 | root document not expired at `now` (for the release in hand: at its `issuedAt` until 60 days past `expires`, "Expiry degrades" below) | `root_expired` |
 | M2 | `payload.protocol` is `major.minor.patch` and the major is one the runtime speaks. Minors are never compared | `protocol_unsupported` |
 | M3 | at least one signature names a key in the root's `targets` role | `unknown_signing_key` |
-| M4 | each such key is within its `notBefore`/`notAfter` at `now` (for the release in hand: at its `issuedAt`) (absent means unbounded) | `signing_key_expired` |
+| M4 | each such key is within its `notBefore`/`notAfter` at `now` (for the release in hand: at its `issuedAt` until 60 days past `notAfter`) (absent means unbounded) | `signing_key_expired` |
 | M5 | signatures from those keys verify over the canonical `payload` bytes; at least one | `signature_invalid` |
 | M6 | …and at least `targets.threshold` of them | `signature_threshold` |
 | M7 | `organizationId`, `agentId`, `target` equal the runtime's configuration | `scope_mismatch` |
@@ -176,10 +190,14 @@ A pull path runs a carrier's check instead: signatures, scope and M9 and M10 ove
    either until `notAfter`.
 4. A later ceremony removes the old key. Manifests still signed by it are
    `unknown_signing_key` — `vectors/manifest-verify.json` has this case.
+5. A root document is renewed (`version + 1`, a later `expires`) before
+   its `expires`, and it must reach every host before `expires` + 60 days:
+   past the grace a host that restarts with only the expired root loads
+   nothing and goes dark until it fetches the renewed root and a release.
 
 Evidence carries `signingKeyId`, so rotation progress is visible per fleet.
 A compromised signing key ages out with the root document that lists it
-(but see the open backdating case under "Expiry degrades");
+(within the 60-day grace it can still backdate a release: see "Expiry degrades");
 it can never sign its own successor into trust.
 
 ## Vectors

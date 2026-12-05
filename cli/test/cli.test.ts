@@ -544,7 +544,7 @@ test("verify and apply hold an expired root for a release issued before it (D39)
   h.ctx.now = () => t0 + 60 * day + 3_600_000;
   try {
     assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok);
-    assert.match(h.all(), /root: pinned_key, expired root, held, version 1/);
+    assert.match(h.all(), /root: pinned_key, expired root, held \(59 days of grace left\), version 1/);
     h.reset();
     assert.equal(await run(["verify", later, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.refused);
     assert.deepEqual([h.json().step, h.json().reason], ["manifest", "root_expired"]);
@@ -553,6 +553,25 @@ test("verify and apply hold an expired root for a release issued before it (D39)
     h.reset();
     assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.ok, h.all());
     h.reset();
+    // D39's grace: exactly 60 days past expires still held; a second later past grace, refused for verify and apply.
+    h.ctx.now = () => Date.parse(expires) + 60 * day;
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok, h.all());
+    assert.match(h.all(), /root: pinned_key, expired root, held \(0 days of grace left\), version 1/);
+    h.reset();
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.ok, h.all());
+    assert.match(h.all(), /root: expired root, held \(0 days of grace left\), version 1/);
+    h.reset();
+    h.ctx.now = () => Date.parse(expires) + 60 * day + 1000;
+    assert.equal(await run(["verify", held, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
+    assert.match(h.all(), /root: pinned_key, expired root, past grace, version 1/);
+    h.reset();
+    assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath], h.ctx), EXIT.refused, h.all());
+    assert.match(h.all(), /root: expired root, past grace, version 1/);
+    h.reset();
+    assert.equal(await run(["apply", held, ...scopeArgs, "--root", rootPath, "--state-dir", join(work, "fresh-state"), "--json"], h.ctx), EXIT.refused, h.all());
+    assert.deepEqual([h.json().step, h.json().reason], ["manifest", "root_expired"]);
+    h.reset();
+    h.ctx.now = () => t0 + 60 * day + 3_600_000;
     const statusArgs = ["status", "--agent", scope.agentId, "--environment", scope.target, "--state-dir", stateDir, "--json"];
     assert.equal(await run(statusArgs, h.ctx), EXIT.ok);
     assert.equal(h.json().rootDaysLeft, -1);

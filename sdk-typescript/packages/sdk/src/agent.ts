@@ -34,7 +34,7 @@ import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
-import { EXPIRY_WARNING_DAYS, hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
+import { EXPIRY_WARNING_DAYS, HELD_ROOT_GRACE_DAYS, hostedEnvironmentOfRoot, instant, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
@@ -1029,7 +1029,8 @@ export class AirPrompterAgent implements AgentRuntime {
     }
     // Once per start, after the first sync.
     const daysLeft = rootDaysLeft(this.trustedRoot, this.nowIso());
-    if (daysLeft !== null && daysLeft < EXPIRY_WARNING_DAYS) this.log({ event: daysLeft < 0 ? "root_past_expires" : "root_expiring_soon", rootVersion: this.trustedRoot.signed.version, expires: this.trustedRoot.signed.expires, daysLeft });
+    // D39: past `expires`, a held release is served `HELD_ROOT_GRACE_DAYS` more; `graceDaysLeft` counts them down.
+    if (daysLeft !== null && daysLeft < EXPIRY_WARNING_DAYS) this.log({ event: daysLeft < 0 ? "root_past_expires" : "root_expiring_soon", rootVersion: this.trustedRoot.signed.version, expires: this.trustedRoot.signed.expires, daysLeft, ...(daysLeft < 0 ? { graceDaysLeft: daysLeft + HELD_ROOT_GRACE_DAYS } : {}) });
     if (this.client && (this.options.sync?.mode ?? "resident") === "resident") {
       this.schedule();
       // The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -1840,10 +1841,11 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /**
    * Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed
-   * root never drops a disable issued before it expired (D39, "held"); one issued at or after that is refused.
+   * root never drops a disable issued before it expired (D39, "held"), past the grace too: a running host serves what
+   * it holds until it restarts, so its disables stand as long. One issued at or after expiry is refused.
    */
   private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number, trusted: RootMetadata = this.trustedRoot): string | null {
-    const verdict = verifyManifest({ manifest, root: trusted, rootExpiry: "held", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+    const verdict = verifyDisablesManifest({ manifest, root: trusted, rootExpiry: "held", now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
     return verdict.ok || verdict.directivesStand ? null : verdict.reason;
   }
 

@@ -101,6 +101,11 @@ def verify_bytes(data: bytes, signature: str, public_jwk: Mapping[str, Any]) -> 
 #: A host warns this many days before a root or an update file expires (trust-chain.md, "Expiry degrades").
 EXPIRY_WARNING_DAYS = 30
 
+#: D39 (AIR-2673, owner decision): a host keeps a release it holds this many days past its root's ``expires`` or its
+#: signing key's ``notAfter``, then stops serving it (trust-chain.md, "Expiry degrades").
+HELD_ROOT_GRACE_DAYS = 60
+_HELD_ROOT_GRACE_MS = HELD_ROOT_GRACE_DAYS * 86_400_000
+
 
 def is_pinned_key_only(root: Mapping[str, Any]) -> bool:
     """The synthetic root ``trusted_root_from_pinned_key`` builds (version 0): no root document trusted yet."""
@@ -110,6 +115,12 @@ def is_pinned_key_only(root: Mapping[str, Any]) -> bool:
 def root_days_left(root: Mapping[str, Any], now: str) -> Optional[int]:
     """Whole days to a root's ``expires``, negative once past; None for the pinned key alone."""
     return None if is_pinned_key_only(root) else int((instant(root["signed"]["expires"]) - instant(now)) // 86_400_000)
+
+
+def held_grace_days_left(root: Mapping[str, Any], now: str) -> Optional[int]:
+    """Whole days left in the held-root grace (D39), negative once past it; None for the pinned key alone."""
+    days_left = root_days_left(root, now)
+    return None if days_left is None else days_left + HELD_ROOT_GRACE_DAYS
 
 
 @overload
@@ -323,8 +334,8 @@ def _key_usable_at(key: Mapping[str, Any], at: int) -> bool:
 
 RootExpiry = Literal["enforce", "held"]
 """D39: "enforce" reads M1 and the signing key's window at ``now``; "held" reads them when the release was issued, so a
-host keeps the release in hand past its root's ``expires`` and its key's ``notAfter``, and a release issued at or after
-either is still refused."""
+host keeps the release in hand past its root's ``expires`` and its key's ``notAfter``, for ``HELD_ROOT_GRACE_DAYS`` past
+either, and a release issued at or after either is still refused."""
 
 
 def root_expiry_for(*, active: object = None, staged: object = None) -> RootExpiry:
@@ -334,12 +345,14 @@ def root_expiry_for(*, active: object = None, staged: object = None) -> RootExpi
     return "held" if active is None and staged is None else "enforce"
 
 
-def _checked_at(root_expiry: RootExpiry, payload: Mapping[str, Any], now: str) -> int:
-    """D39: the instant M1 and the signing key's window are read at. The one seam for any bound on a held release
-    (AIR-2673, owner decision): ``issuedAt`` is signed by the same key, so a key stolen before its root's ``expires`` or
-    its own ``notAfter`` can backdate it. A malformed or future ``issuedAt`` reads at now."""
+def _checked_at(root_expiry: RootExpiry, payload: Mapping[str, Any], now: str, bound: Optional[int], graceless: bool) -> int:
+    """D39: the instant one bound (the root's ``expires``, a signing key's ``notAfter``) is read at. The one seam for a
+    held release (AIR-2673, owner decisions): under "held" it is read when the release was issued, ``min(issuedAt, now)``,
+    until ``HELD_ROOT_GRACE_DAYS`` past the bound, then at now, so the release is refused. ``issuedAt`` is signed by the
+    same key, so a key stolen before the bound can backdate it; the grace caps how long that works. A malformed or future
+    ``issuedAt`` reads at now. ``graceless``: disables only, which stand for as long as a host serves anything."""
     at = instant(now)
-    if root_expiry != "held":
+    if root_expiry != "held" or (not graceless and bound is not None and at > bound + _HELD_ROOT_GRACE_MS):
         return at
     try:
         return min(instant(payload["issuedAt"]), at)
@@ -360,6 +373,7 @@ def verify_manifest(
     carrying: bool = False,
     absent_requires: bool = False,
     root_expiry: RootExpiry = "enforce",
+    _graceless: bool = False,
 ) -> Verdict:
     """M1–M15. ``payloads=None`` skips M9/M10 (verify the envelope before fetching). ``carrying`` is a pull path's check: no
     capability refusal and no servable filter, so a puller carries a release it cannot read itself. M9 and M10 run over
@@ -371,8 +385,8 @@ def verify_manifest(
     manifest = js_numbers(manifest)
     payload = manifest["payload"]
     root_signed = root["signed"]
-    at = _checked_at(root_expiry, payload, now)
-    if not instant(root_signed["expires"]) > at:
+    expires = instant(root_signed["expires"])
+    if not expires > _checked_at(root_expiry, payload, now, expires, _graceless):
         return Verdict(False, "root_expired")
     protocol = payload.get("protocol")
     version = _PROTOCOL_SHAPE.fullmatch(protocol) if isinstance(protocol, str) else None
@@ -394,7 +408,10 @@ def verify_manifest(
     named = [s for s in manifest.get("signatures", []) if isinstance(s, Mapping) and isinstance(s.get("keyId"), str) and s["keyId"] in targets["keyIds"] and s["keyId"] in keys]
     if not named:
         return Verdict(False, "unknown_signing_key")
-    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], at)]
+    def held_at(key: Mapping[str, Any]) -> int:
+        return _checked_at(root_expiry, payload, now, instant(key["notAfter"]) if key.get("notAfter") else None, _graceless)
+
+    usable = [s for s in named if _key_usable_at(keys[s["keyId"]], held_at(keys[s["keyId"]]))]
     if not usable:
         return Verdict(False, "signing_key_expired")
     valid = _count_valid_signatures(canonical_bytes(payload), usable, list(targets["keyIds"]), keys)
@@ -457,6 +474,13 @@ def verify_manifest(
         if any(not isinstance(digest, str) for digest in digests):
             return Verdict(False, "countersign_missing")
     return Verdict(True, signing_key_id=usable[0]["keyId"], generation=payload["generation"])
+
+
+def verify_disables_manifest(**kwargs: Any) -> Verdict:
+    """The envelope check a disable stands on (internal, not on ``airprompter_agent.core``): "held" with no grace
+    cut-off. A running host keeps serving what it holds until it restarts, so a disable is never dropped while anything
+    is served."""
+    return verify_manifest(**kwargs, _graceless=True)
 
 
 INFERENCE_DIGEST_KEYS = ("maxOutputTokens", "reasoningEffort", "stopSequences", "temperatureMilli", "topPBps")

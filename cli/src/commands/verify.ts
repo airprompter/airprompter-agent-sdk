@@ -20,7 +20,7 @@ import { SlotStore, isStoreError } from "../../../sdk-typescript/packages/sdk/sr
 import { fileKey } from "../../../sdk-typescript/packages/sdk/src/sync/store/keyProvider.js";
 import { join } from "node:path";
 import { COMMON_OPTIONS, ROOT_OPTIONS, SCOPE_OPTIONS, flag, helpFor, parse, rootOf, scopeOf, str, type OptionSpec } from "../args.js";
-import { EXPIRY_WARNING_DAYS, openBundleFile, payloadsOf, summarizeManifest, verifyChain, type ChainReport } from "../chain.js";
+import { EXPIRY_WARNING_DAYS, heldRootText, openBundleFile, payloadsOf, summarizeManifest, verifyChain, type ChainReport } from "../chain.js";
 import { GOLDEN_OPTIONS, goldenInvokeOf, runGoldenSets } from "../golden.js";
 import { EXIT, Output, refused, usage, type Context } from "../io.js";
 import { loadDistributionPrivateKey } from "../keys.js";
@@ -39,12 +39,12 @@ function goldenConcurrency(parsed: ReturnType<typeof parse>): number {
   return value;
 }
 
-function printReport(out: Output, report: ChainReport): void {
+function printReport(out: Output, report: ChainReport, now: string): void {
   out.field("ok", report.ok);
   out.field("step", report.step);
   out.field("reason", report.reason);
   out.set("root", report.root);
-  out.line(`root: ${report.root.trusted}, ${report.root.held ? "expired root, held" : report.root.accepted ? "accepted" : `refused (${report.root.reason})`}${report.root.version !== null ? `, version ${report.root.version}, expires ${report.root.expires}` : ""}`);
+  out.line(`root: ${report.root.trusted}, ${report.root.held && report.root.expires ? heldRootText(report.root.expires, now) : report.root.accepted ? "accepted" : `refused (${report.root.reason})`}${report.root.version !== null ? `, version ${report.root.version}, expires ${report.root.expires}` : ""}`);
   if (report.manifest) {
     out.set("manifest", report.manifest);
     const m = report.manifest;
@@ -118,6 +118,8 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
       }
     }
     if (!state.active) out.line("no active release");
+    // D39: a store's slots are a release the host holds; past its root's expiry, the grace it has left (or not).
+    if (state.root && state.root.signed.version > 0 && Date.parse(state.root.signed.expires) < Date.parse(now)) out.line(`root: ${heldRootText(state.root.signed.expires, now)}, version ${state.root.signed.version}`);
     out.set("slots", results);
     out.field("generation", state.generation);
     out.field("forcedDowngrade", state.forcedDowngrade === true, "forced downgrade");
@@ -148,7 +150,7 @@ export async function verify(argv: string[], ctx: Context): Promise<number> {
   out.set("expired", opened.expired);
   out.set("daysLeft", opened.daysLeft);
   out.set("expiringSoon", !opened.expired && opened.daysLeft < EXPIRY_WARNING_DAYS);
-  printReport(out, { ...report, manifest: summarizeManifest(opened.contents.manifest) });
+  printReport(out, { ...report, manifest: summarizeManifest(opened.contents.manifest) }, now);
   // T34: with --golden, a verified bundle's cases run here, offline, exactly as a runtime would run them before activation.
   let goldenMet = true;
   if (report.ok && flag(parsed, "golden")) {

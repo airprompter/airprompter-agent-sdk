@@ -1037,6 +1037,426 @@
       "sdkSince": "1.0.0-rc.9"
     },
     {
+      "name": "an offline host restarted exactly 60 days past its root's expiry: the store still serves the release it verified",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097600
+        },
+        {
+          "kind": "restart",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": true,
+        "placement": "approved",
+        "text": "Reply from generation 1",
+        "generation": 1,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "lease_expired",
+          "root_expired"
+        ],
+        "refusal": null,
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9"
+    },
+    {
+      "name": "an offline host restarted 60 days and a second past its root's expiry: no verified release, healthz root_expired",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097601
+        },
+        {
+          "kind": "restart",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": false,
+        "placement": "passthrough",
+        "reason": "no_verified_release",
+        "generation": 0,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "no_verified_release",
+          "root_expired"
+        ],
+        "refusal": null,
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9",
+      "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
+    },
+    {
+      "name": "a new host from the fleet's datastore exactly 60 days past its root's expiry: it serves the release",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097600
+        },
+        {
+          "kind": "restart",
+          "from": "datastore",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": true,
+        "placement": "approved",
+        "text": "Reply from generation 1",
+        "generation": 1,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "lease_expired",
+          "root_expired"
+        ],
+        "refusal": null,
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9"
+    },
+    {
+      "name": "a new host from the fleet's datastore 60 days and a second past its root's expiry: refused root_expired",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097601
+        },
+        {
+          "kind": "restart",
+          "from": "datastore",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": false,
+        "placement": "passthrough",
+        "reason": "no_verified_release",
+        "generation": 0,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "no_verified_release"
+        ],
+        "refusal": "root_expired",
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9",
+      "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
+    },
+    {
+      "name": "a new host from a vendored bundle exactly 60 days past its root's expiry: it serves the release",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097600
+        },
+        {
+          "kind": "restart",
+          "from": "vendored_bundle",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": true,
+        "placement": "approved",
+        "text": "Reply from generation 1",
+        "generation": 1,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "root_expired"
+        ],
+        "refusal": null,
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9"
+    },
+    {
+      "name": "a new host from a vendored bundle 60 days and a second past its root's expiry: refused root_expired",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097601
+        },
+        {
+          "kind": "restart",
+          "from": "vendored_bundle",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": false,
+        "placement": "passthrough",
+        "reason": "no_verified_release",
+        "generation": 0,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "no_verified_release"
+        ],
+        "refusal": "root_expired",
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9",
+      "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
+    },
+    {
+      "name": "restart while the service is down exactly 60 days past the release's signing key's notAfter: the store still serves it",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "root_rotated",
+          "notAfterSeconds": 3600
+        },
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5187600
+        },
+        {
+          "kind": "restart",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": true,
+        "placement": "approved",
+        "text": "Reply from generation 1",
+        "generation": 1,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "lease_expired"
+        ],
+        "refusal": null,
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9"
+    },
+    {
+      "name": "restart while the service is down 60 days and a second past the release's signing key's notAfter: no verified release",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "root_rotated",
+          "notAfterSeconds": 3600
+        },
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5187601
+        },
+        {
+          "kind": "restart",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": false,
+        "placement": "passthrough",
+        "reason": "no_verified_release",
+        "generation": 0,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "no_verified_release"
+        ],
+        "refusal": null,
+        "rootRefusal": null
+      },
+      "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
+    },
+    {
+      "name": "a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: within the 60-day grace a new host serves it",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "root_rotated",
+          "retireOldKey": true
+        },
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097600
+        },
+        {
+          "kind": "fleet_copy_backdated"
+        },
+        {
+          "kind": "restart",
+          "from": "datastore",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": true,
+        "placement": "approved",
+        "text": "Reply from generation 1",
+        "generation": 1,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "lease_expired",
+          "root_expired"
+        ],
+        "refusal": null,
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9"
+    },
+    {
+      "name": "a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: past the 60-day grace a new host refuses it root_expired",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "root_rotated",
+          "retireOldKey": true
+        },
+        {
+          "kind": "control_plane",
+          "status": 503,
+          "failures": 1
+        },
+        {
+          "kind": "root_expired"
+        },
+        {
+          "kind": "lease_lapsed",
+          "seconds": 5097601
+        },
+        {
+          "kind": "fleet_copy_backdated"
+        },
+        {
+          "kind": "restart",
+          "from": "datastore",
+          "failures": 1
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": false,
+        "placement": "passthrough",
+        "reason": "no_verified_release",
+        "generation": 0,
+        "healthz": "degraded",
+        "healthzReasons": [
+          "no_verified_release"
+        ],
+        "refusal": "root_expired",
+        "rootRefusal": null
+      },
+      "sdkSince": "1.0.0-rc.9",
+      "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
+    },
+    {
       "name": "the fleet's copy after its root expired, its own issuedAt written loosely (date_only): a new host refuses it root_expired",
       "verified": {
         "text": "Reply from generation 1",
@@ -1368,49 +1788,6 @@
         "rootRefusal": null
       },
       "open": "AIR-2002 owner question: the store re-verifies its release against today's root at start, so a signing key retired from that root strands the release it signed; the fix keeps what the release verified under (store-format.md and trust-chain.md change)"
-    },
-    {
-      "name": "open: a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: a new host should refuse it",
-      "verified": {
-        "text": "Reply from generation 1",
-        "leaseSeconds": 3600
-      },
-      "events": [
-        {
-          "kind": "root_rotated",
-          "retireOldKey": true
-        },
-        {
-          "kind": "control_plane",
-          "status": 503,
-          "failures": 1
-        },
-        {
-          "kind": "root_expired"
-        },
-        {
-          "kind": "fleet_copy_backdated"
-        },
-        {
-          "kind": "restart",
-          "from": "datastore",
-          "failures": 1
-        }
-      ],
-      "expected": {
-        "started": true,
-        "renders": false,
-        "placement": "passthrough",
-        "reason": "no_verified_release",
-        "generation": 0,
-        "healthz": "degraded",
-        "healthzReasons": [
-          "no_verified_release"
-        ],
-        "refusal": "root_expired",
-        "rootRefusal": null
-      },
-      "open": "AIR-2673 H1 owner decision: issuedAt is signed by the same key, so a key stolen before its root expired backdates a release a fresh host holds; the bound (a grace window from the root's expiry, a minimum root version in the SDK, or none) lands at the one seam (checkedAt, _checked_at), and its refusal code follows that decision"
     },
     {
       "name": "open: two root-key rotations, a restart, then a new release: should serve it (today the host never recovers until re-pinned)",

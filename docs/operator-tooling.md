@@ -81,7 +81,11 @@ How long the trusted root has left is on `status()` (`rootDaysLeft`, Python
 `root_days_left`: whole days, negative once expired, null for the pinned key
 alone) and in `airprompter status` (`root days left`); a start inside the
 last 30 days logs `root_expiring_soon` once, and a start past them
-`root_past_expires`.
+`root_past_expires` with `graceDaysLeft`: a host keeps the release it holds
+60 days past the root's expiry, and a host that starts after that comes up
+with no verified release (`root_expired`). Renew the root, and get it to
+every host, before `expires` + 60 days (`../protocol/trust-chain.md` ›
+Rotation).
 `Cache-Control: no-store`; `HEAD` is answered; other methods get 405.
 Vectors: `sdk-typescript/test/healthz.test.ts`,
 `sdk-python/tests/test_healthz.py`.

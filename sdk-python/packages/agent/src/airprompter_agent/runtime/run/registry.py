@@ -45,8 +45,10 @@ def _as_forced(session: Optional[Session]) -> Optional[ForcedSession]:
 
 
 class _Hooks:
-    """The registry's side of a session. Lock order: a session's lock, then the registry's, never the reverse; the
-    registry never takes a session's lock while it holds its own (``sweep`` checks ``idle()`` after letting go)."""
+    """The registry's side of a session. Lock order: a session's lock, then the registry's, never the reverse. The
+    registry never takes a published session's lock while it holds its own (``sweep`` checks ``idle()`` after letting
+    go). ``open`` and ``_open_forced`` build a new session under the registry's lock, and its constructor may take the
+    session's own lock (``set_tags``); that is safe because no other thread has the session yet."""
 
     def __init__(self, registry: "RunRegistry", recorder: RunRecorder):
         self._registry = registry
@@ -286,8 +288,8 @@ class RunRegistry:
         return run.resolve_through(slot, lambda run_subject, run_tags: resolve(run_subject, run_tags), entry=entry), run
 
     def sweep(self) -> None:
-        """Ends the runs idle past the timeout. In last-activity order, it stops at the first run that is neither held nor
-        idle; each one it ends is checked again under its own lock."""
+        """Ends the runs idle past the timeout. In touch order, it stops at the first run that is neither held nor idle;
+        each one it ends is checked again under its own lock."""
         now_ms = self._host.now()
         timeout_ms = self._host.idle_timeout_ms
         sessions: list[Session] = []

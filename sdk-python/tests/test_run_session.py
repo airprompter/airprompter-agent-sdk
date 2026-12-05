@@ -1560,13 +1560,14 @@ def test_air_2618_at_the_cap_the_run_idle_longest_goes_and_a_held_run_stays(fx):
     fx.plane.promote([fx.slot_of("Version A", "ver_a")])
     ap = fx.start()
     registry = ap._runs
-    a = ap.open_run()
-    b = ap.open_run()
-    ap.open_run(resume=a.run_ref)  # the same millisecond: a and b tie, and a's activity came last
-    fx.advance(1)
     held = ap.open_run()
     with ap.with_run(held):
         fx.advance(1)
+        a = ap.open_run()
+        b = ap.open_run()
+        ap.open_run(resume=a.run_ref)  # the same millisecond: a and b tie, and a's activity came last
+        fx.advance(1)
+        # In line: held (first, and held), b, a, then the rest.
         while registry.open_runs < MAX_OPEN_RUNS:
             ap.open_run()
         ap.open_run()
@@ -1574,4 +1575,44 @@ def test_air_2618_at_the_cap_the_run_idle_longest_goes_and_a_held_run_stays(fx):
         ap.open_run()
         assert [a.is_ended, held.is_ended] == [True, False], "then a; the held run is never the one"
         assert registry.open_runs == MAX_OPEN_RUNS
+    ap.stop()
+
+
+def test_air_2618_with_run_moves_a_run_to_the_end_so_the_sweep_does_not_step_over_it(fx):
+    """Twin of runSession.test.ts › AIR-2618: withRun moves a run to the end."""
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    held = ap.open_run()
+    fx.advance(1)
+    fresh = [ap.open_run() for _ in range(1000)]
+    with ap.with_run(held):
+        fx.advance(MINUTE)
+        assert _examined(registry, registry.sweep) == 1, "the first fresh run is live: held is behind it, not in front"
+        assert [held.is_ended, any(run.is_ended for run in fresh)] == [False, False]
+    ap.stop()
+
+
+def test_air_2618_at_the_cap_with_every_run_held_the_one_active_longest_ago_goes(fx):
+    """Wherever it stands in line. Twin of runSession.test.ts › AIR-2618: at the cap with every run held."""
+    from airprompter_agent.runtime.run.registry import MAX_OPEN_RUNS
+
+    fx.plane.promote([fx.slot_of("Version A", "ver_a")])
+    ap = fx.start()
+    registry = ap._runs
+    oldest = ap.open_run()
+    fx.advance(1)
+    others = []
+    while registry.open_runs < MAX_OPEN_RUNS:
+        others.append(ap.open_run())
+    scopes = [ap.with_run(run) for run in others]
+    scopes.append(ap.with_run(oldest))  # entered last, so last in line; its last activity is still the oldest
+    for scope in scopes:
+        scope.__enter__()
+    try:
+        ap.open_run()
+        assert [oldest.is_ended, others[0].is_ended] == [True, False], "the oldest by last activity goes, not the first in line"
+    finally:
+        for scope in reversed(scopes):
+            scope.__exit__(None, None, None)
     ap.stop()

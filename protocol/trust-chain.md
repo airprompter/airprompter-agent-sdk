@@ -68,6 +68,13 @@ runtime holds it turns into `root_expired` on the next manifest.
 refusal below apply to *new* manifests. The active release keeps serving;
 the runtime reports the refusal on heartbeat and on evidence. An air-gapped
 host past root expiry runs indefinitely on what it verified before.
+The release in hand is also the one a host with nothing held loads from
+the customer's datastore or a vendored bundle: the root that bundle
+carries is kept when its only failure is R5, and M1 alone is lifted for
+that release, every other check in full (a signing key the root does not
+list is still `unknown_signing_key`). An expired root is never kept over
+an unexpired one. From the trusted root's `expires` on, the lease has
+lapsed whatever renewed it: healthz says `lease_expired`.
 
 ## Manifest
 

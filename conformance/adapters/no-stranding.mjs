@@ -3,8 +3,9 @@
  * protocol/vectors/no-stranding.json on a real agent. A fake control plane seals the release the host verifies, then
  * the case's events happen to it — the API key revoked, the service refusing or gone, a payload it no longer stores,
  * a release at a protocol major or with a capability this SDK does not speak, a later or earlier minor, the root
- * rotated, the lease lapsing, a restart — and the answer says what the host serves afterwards and what its healthz
- * reports. Nothing AirPrompter does may make a host that verified a release stop serving it.
+ * rotated, the lease lapsing, a restart (on the same state directory, or a new host from the fleet's datastore or a
+ * vendored bundle) — and the answer says what the host serves afterwards and what its healthz reports. Nothing
+ * AirPrompter does may make a host that verified a release stop serving it.
  *
  * The SDK comes in as a parameter, so the same driver runs the built dist (agent-sdk.mjs), the source
  * (sdk-typescript/test/noStranding.test.ts) and an earlier published SDK against this one's control plane
@@ -13,7 +14,7 @@
  * @example
  * ```js
  * import { noStrandingOps } from "./no-stranding.mjs";
- * const { serveAfter } = noStrandingOps({ agent: sdk, plane: testing, core });
+ * const { serveAfter } = noStrandingOps({ agent: sdk, plane: testing, core, sync });
  * const answer = await serveAfter({ slot: "support.reply", verified: { text: "Reply" }, events: [{ kind: "control_plane", status: 503, failures: 3 }] });
  * // { started: true, renders: true, placement: "approved", text: "Reply", generation: 1, healthz: "degraded", healthzReasons: ["sync_failing"], … }
  * ```
@@ -26,8 +27,8 @@ import { join } from "node:path";
 const SCOPE = { organizationId: "org_ns", agentId: "agt_no_stranding", target: "prod" };
 const ROOT_URL = "https://edge.test/roots/prod/root.json";
 
-/** Events that only move the clock or the service's state: no sync pass follows them. */
-const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered"]);
+/** Events that only move the clock, the service's state or the fleet's copy: no sync pass follows them. */
+const CLOCK_ONLY = new Set(["lease_lapsed", "root_expired", "recovered", "fleet_copy_resigned"]);
 
 /** A response the SDK's `fetch` port takes. */
 function respond(status, body = "") {
@@ -37,12 +38,13 @@ function respond(status, body = "") {
 
 /**
  * The driver over one SDK. `agent` names `AirPrompterAgent`; `plane` the testing kit (`FakeControlPlane`, `newKey`,
- * `rootDocument`); `core` the signing primitives (`publicJwkOf`, `keyThumbprint`, `signBytes`, `canonicalBytes`).
+ * `rootDocument`); `core` the signing primitives (`publicJwkOf`, `keyThumbprint`, `signBytes`, `canonicalBytes`) and
+ * `createPlaintextBundle`; `sync` the `MemoryReleaseDatastore` a `restart` `from: "datastore"` reads (AIR-2673).
  * `restartAgent`, when given, is the `AirPrompterAgent` a `restart` event starts (another SDK version on the same store).
  */
-export function noStrandingOps({ agent, plane: kit, core, restartAgent = null }) {
+export function noStrandingOps({ agent, plane: kit, core, sync, restartAgent = null }) {
   async function serveAfter({ slot, verified, events }) {
-    const work = mkdtempSync(join(tmpdir(), "ap-no-stranding-"));
+    const dirs = [mkdtempSync(join(tmpdir(), "ap-no-stranding-"))];
     const plane = new kit.FakeControlPlane(SCOPE);
     // The agent's clock starts at the wall's (the fake seals `issuedAt` from the wall) and moves only by the case's events.
     const clock = { ms: Date.now() };
@@ -55,6 +57,9 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
     let rootDocument = kit.rootDocument({ rootKey: plane.rootKey, signingKeys: [plane.signingKey], environment: "prod", expires: rootExpires() });
     let rootKey = plane.rootKey;
     let signer = plane.signingKey;
+    // The fleet's copy of the release this host verified, taken when it was sealed: what a puller writes to the customer's
+    // datastore, or a bundle committed beside the code. Its notAfter is two years on, past the root's own expiry.
+    let fleetCopy = null;
     const served = plane.fetch();
     const fetch = async (url, init) => {
       if (outage === "timeout") throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
@@ -69,8 +74,18 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
       if (options.dropPayload) plane.payloads.delete(sealed.contentHash);
       return plane.promote([sealed], { signWith: signer, ...(options.protocol ? { protocol: options.protocol } : {}), ...(options.requiredCapabilities ? { requiredCapabilities: options.requiredCapabilities } : {}), ...(options.leaseSeconds ? { leaseSeconds: options.leaseSeconds } : {}) });
     };
-    const start = (AgentClass) =>
-      AgentClass.start({ ...SCOPE, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: work, root: { pinned: core.publicJwkOf(plane.rootKey) }, sync: { mode: "on_invoke", rootUrl: ROOT_URL }, fetch, now: () => clock.ms, random: () => 0.5, telemetry: { upload: false }, logger: () => {} });
+    const start = (AgentClass, from = null) =>
+      AgentClass.start({ ...SCOPE, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: dirs.at(-1), root: { pinned: core.publicJwkOf(plane.rootKey) }, sync: { mode: "on_invoke", rootUrl: ROOT_URL }, fetch, now: () => clock.ms, random: () => 0.5, telemetry: { upload: false }, logger: () => {}, ...from });
+    /** A new host on an empty disk, its release from the fleet's copy: a datastore row, or a vendored bundle. */
+    const fromFleetCopy = async (from) => {
+      dirs.push(mkdtempSync(join(tmpdir(), "ap-no-stranding-")));
+      const bundle = core.createPlaintextBundle(fleetCopy);
+      if (from === "vendored_bundle") return { vendoredBundle: { bundle } };
+      const store = new sync.MemoryReleaseDatastore();
+      const { manifest, createdAt, notAfter } = fleetCopy;
+      await store.putRelease({ ...SCOPE, region: null }, { generation: manifest.payload.generation, releaseDigest: manifest.payload.releaseDigest, bundle: JSON.stringify(bundle), createdAt, notAfter, rollout: { applyPolicy: "auto", experiments: [], disabled: { agent: false, slots: [], arms: [] } } });
+      return { datastore: { store } };
+    };
     const passes = async (ap, n) => {
       for (let i = 0; i < n; i += 1) await ap.syncNow();
     };
@@ -78,8 +93,12 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
     let ap = null;
     try {
       // A cold start (`verified: null`): the events are in force from the first request, the start's own pass included.
-      if (verified) promote(verified.text, { leaseSeconds: verified.leaseSeconds ?? 3600 });
-      else for (const event of events) apply(event);
+      if (verified) {
+        promote(verified.text, { leaseSeconds: verified.leaseSeconds ?? 3600 });
+        const manifest = plane.manifest;
+        const payloads = [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash, byteLength: bytes.length, bytes: Buffer.from(bytes).toString("base64url") }));
+        fleetCopy = { createdAt: new Date(clock.ms).toISOString(), notAfter: new Date(clock.ms + 2 * 365 * 86_400_000).toISOString(), manifest, keySet: rootDocument, payloads };
+      } else for (const event of events) apply(event);
       try {
         ap = await start(agent.AirPrompterAgent);
       } catch (error) {
@@ -89,7 +108,7 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
         if (event.kind === "restart") {
           await ap.stop();
           ap = null;
-          ap = await start((restartAgent ?? agent).AirPrompterAgent);
+          ap = await start((restartAgent ?? agent).AirPrompterAgent, event.from ? await fromFleetCopy(event.from) : null);
           await passes(ap, event.failures ?? 0);
           continue;
         }
@@ -99,7 +118,7 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
       return await answer(ap, slot);
     } finally {
       if (ap) await ap.stop();
-      rmSync(work, { recursive: true, force: true });
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
     }
 
     function apply(event) {
@@ -146,6 +165,13 @@ export function noStrandingOps({ agent, plane: kit, core, restartAgent = null })
           rootDocument = { signed: document.signed, signatures: signers.map((key) => ({ keyId: core.keyThumbprint(key), alg: "ES256", sig: core.signBytes(core.canonicalBytes(document.signed), key) })) };
           rootKey = nextRoot;
           signer = next;
+          return;
+        }
+        case "fleet_copy_resigned": {
+          // The fleet's copy re-signed by a key its own root does not list: no host may take it, expired root or not.
+          const stranger = kit.newKey();
+          const { payload } = fleetCopy.manifest;
+          fleetCopy = { ...fleetCopy, manifest: { ...fleetCopy.manifest, payload, signatures: [{ keyId: core.keyThumbprint(stranger), alg: "ES256", sig: core.signBytes(core.canonicalBytes(payload), stranger) }] } };
           return;
         }
         case "root_untrusted": {

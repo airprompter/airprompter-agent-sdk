@@ -56,7 +56,8 @@ and `status` as the one degraded middle:
 
 - **degraded** (`ok: true`, 200): nothing verified to serve (generation 0),
   so the agent runs its own prompt and a liveness probe must not restart it;
-  the lease lapsed (`lease_expired`: stale, serving the last verified release);
+  the lease lapsed (`lease_expired`: stale, serving the last verified release;
+  also from the trusted root's `expires` on, whatever loaded the release);
   three or more consecutive sync failures; the uploader is backing off; a
   forced downgrade is in force; the telemetry daemon that shipped this
   process's spool has gone stale and nothing here uploads instead
@@ -75,6 +76,10 @@ state: `live` / `stale` / `null`), `spool` (with `budgetBytes`),
 `lastUploadAt`, `backoffUntil`. The telemetry daemon itself is probed with
 `airprompter status --require-daemon` (exit `1` when its `daemon.json` is
 missing or stale).
+How long the trusted root has left is on `status()` (`rootDaysLeft`, Python
+`root_days_left`: whole days, negative once expired, null for the pinned key
+alone) and in `airprompter status` (`root days left`); a start inside the
+last 30 days, or past them, logs `root_expiring_soon` once.
 `Cache-Control: no-store`; `HEAD` is answered; other methods get 405.
 Vectors: `sdk-typescript/test/healthz.test.ts`,
 `sdk-python/tests/test_healthz.py`.

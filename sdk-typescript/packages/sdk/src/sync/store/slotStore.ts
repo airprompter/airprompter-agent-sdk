@@ -33,7 +33,7 @@ import { join } from "node:path";
 
 import { sha256Prefixed } from "../../core/index.js";
 import { SDK_VERSION } from "../../core/index.js";
-import { optionalPayloads, referencedPayloads, verifyManifest, type Verdict } from "../../core/index.js";
+import { optionalPayloads, referencedPayloads, verifyHeldManifest, type Verdict } from "../../core/index.js";
 import type { ApplyPolicy, Manifest, RefusalCode, RootMetadata, Target } from "../../core/index.js";
 import type { KeyProvider, StorageProtection } from "./keyProvider.js";
 import { decryptPayload, encryptPayload, isPayloadDecryptError, payloadAad } from "./payloadCrypto.js";
@@ -436,7 +436,8 @@ export class SlotStore {
         throw error;
       }
     }
-    const verdict: Verdict<{ signingKeyId: string; generation: number }> = verifyManifest({
+    // An expired root still verifies the bytes it verified, every other check in full (D39: `verifyHeldManifest`).
+    const verdict: Verdict<{ signingKeyId: string; generation: number }> = verifyHeldManifest({
       manifest,
       root,
       now: input.now,
@@ -448,14 +449,7 @@ export class SlotStore {
       countersignRoot: input.countersignRoot ?? null,
       ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}),
     });
-    if (!verdict.ok) {
-      // Expired root: the bytes are still the last verified release; report and serve (D39). Everything else is corrupt.
-      if (verdict.reason === "root_expired") {
-        const relaxed = verifyManifest({ manifest, root: { ...root, signed: { ...root.signed, expires: "9999-12-31T23:59:59Z" } }, now: input.now, scope: { organizationId: manifest.payload.organizationId, agentId: this.file.agentId, target: this.file.target }, storedGeneration: 0, payloads, absentRequires: true });
-        if (relaxed.ok) return { slot, manifest, generation, signingKeyId: relaxed.signingKeyId, payloads };
-      }
-      throw new StoreError("slot_corrupt", `slot ${slot} failed verification: ${verdict.reason}`, verdict.reason);
-    }
+    if (!verdict.ok) throw new StoreError("slot_corrupt", `slot ${slot} failed verification: ${verdict.reason}`, verdict.reason);
     return { slot, manifest, generation, signingKeyId: verdict.signingKeyId, payloads };
   }
 

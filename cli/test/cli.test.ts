@@ -145,6 +145,8 @@ test("keygen → pull (encrypted) → verify → apply on a clean host → statu
   assert.equal(status.storageProtection, "file_key");
   assert.equal((status.active as { verified: boolean }).verified, true);
   assert.deepEqual(status.spool, { segments: 0, bytes: 0, openSegments: 0 });
+  // AIR-2673: days to the held root's expiry beside its date (null only while no root was ever accepted).
+  assert.equal(status.rootDaysLeft, status.rootExpires === null ? null : Math.floor((Date.parse(status.rootExpires as string) - h.ctx.now()) / 86_400_000));
   h.reset();
   assert.equal(await run(["verify", stateDir, ...scopeArgs, "--root", rootPath, "--json"], h.ctx), EXIT.ok);
   assert.equal(h.json().ok, true);

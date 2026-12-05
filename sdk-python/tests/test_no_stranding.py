@@ -33,8 +33,9 @@ def test_no_stranding(case):
         assert got != case["expected"], "this SDK now gives the expected answer: remove `open` from the case"
         return
     assert got == case["expected"]
-    # The guarantee itself, whatever the vector says: a host that verified a release renders; healthz never refuses.
-    if case["verified"]:
+    # The guarantee itself, whatever the vector says: a host that verified a release renders; healthz never refuses. A
+    # new host from a forged fleet copy verified nothing (AIR-2673).
+    if case["verified"] and not any(event["kind"] == "fleet_copy_resigned" for event in case["events"]):
         assert got["renders"] is True
     assert got["started"] is True
     assert got["healthz"] in ("ok", "degraded")

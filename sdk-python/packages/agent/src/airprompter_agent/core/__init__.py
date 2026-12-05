@@ -75,6 +75,7 @@ from .protocol import (
     ramp_weights_at,
     referenced_payloads,
     release_digest,
+    root_days_left,
     optional_payloads,
     slot_hashes,
     servable_experiments,
@@ -85,6 +86,8 @@ from .protocol import (
     trusted_root_from_pinned_key,
     validate_arms,
     validate_ramp,
+    verify_held_manifest,
+    verify_held_root,
     verify_manifest,
     verify_root_metadata,
 )
@@ -272,6 +275,7 @@ _FOR_THE_LAYERS_ABOVE = (
     parse_run_ref,
     pass_bps_of,
     referenced_payloads,
+    root_days_left,
     rubric_from_prompt,
     run_ref_key_from,
     sealed_judge_rubric,
@@ -286,4 +290,6 @@ _FOR_THE_LAYERS_ABOVE = (
     valid_audience_minute,
     valid_audience_selector,
     valid_step_name,
+    verify_held_manifest,
+    verify_held_root,
 )

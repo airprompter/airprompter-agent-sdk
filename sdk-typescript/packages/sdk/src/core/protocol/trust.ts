@@ -56,6 +56,14 @@ export function instant(text: string): number {
   return ms;
 }
 
+/** The pinned key's synthetic root, and a held root's lifted expiry (D39). */
+const NEVER_EXPIRES = "9999-12-31T23:59:59Z";
+
+/** AIR-2673: whole days to a root's `expires`, negative once past; null for the pinned key's (version 0). */
+export function rootDaysLeft(root: RootMetadata, now: string): number | null {
+  return root.signed.version === 0 ? null : Math.floor((instant(root.signed.expires) - instant(now)) / 86_400_000);
+}
+
 /**
  * The synthetic trusted document a runtime starts from: the pinned root key alone, in the root role. It says the
  * protocol this SDK speaks (AIR-2607; it said "0.0.0"): no rule reads it, but a document that names a version names a
@@ -69,7 +77,7 @@ export function trustedRootFromPinnedKey(input: ({ purpose: "platform"; environm
       protocol: PROTOCOL_VERSION,
       ...(input.purpose === "platform" ? { purpose: input.purpose, environment: input.environment } : { purpose: input.purpose, environment: input.environment }),
       version: 0,
-      expires: "9999-12-31T23:59:59Z",
+      expires: NEVER_EXPIRES,
       keys: { [keyId]: { keyType: "ecdsa-p256", scheme: "ES256", publicKey: publicJwkOf(input.pinnedRoot) } },
       roles: { root: { keyIds: [keyId], threshold: 1 }, targets: { keyIds: [], threshold: 1 } },
     },
@@ -111,6 +119,23 @@ export function verifyRootMetadata(input: { candidate: RootMetadata; trusted: Ro
   }
   if (!(instant(signed.expires) > instant(input.now))) return { ok: false, reason: "root_expired" };
   return { ok: true };
+}
+
+/**
+ * D39 (AIR-2002, AIR-2673): R1–R5 for the root a host keeps, from store.json, a datastore or a bundle: one whose only
+ * failure is `expires` (R5, checked last) is kept, over the pinned key or an expired root, never over a live one.
+ */
+export function verifyHeldRoot(input: { candidate: RootMetadata; trusted: RootMetadata; now: string }): Verdict {
+  const verdict = verifyRootMetadata(input);
+  if (verdict.ok || verdict.reason !== "root_expired") return verdict;
+  return input.trusted.signed.version === 0 || !(instant(input.trusted.signed.expires) > instant(input.now)) ? { ok: true } : verdict;
+}
+
+/** D39: M1–M15 for the release in hand under a held root; only M1 (root expiry) is lifted. */
+export function verifyHeldManifest(input: VerifyManifestInput): Verdict<{ signingKeyId: string; generation: number }> {
+  const verdict = verifyManifest(input);
+  if (verdict.ok || verdict.reason !== "root_expired") return verdict;
+  return verifyManifest({ ...input, root: { ...input.root, signed: { ...input.root.signed, expires: NEVER_EXPIRES } } });
 }
 
 /** Every hash one slot or override names, with its declared length: main, steps and golden set. */

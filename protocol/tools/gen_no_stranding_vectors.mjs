@@ -1,7 +1,8 @@
 /** The no-stranding vectors (AIR-2002): a host that verified a release keeps serving it whatever AirPrompter does —
  * its API key revoked, the service refusing or gone, a payload it no longer stores, a release at a protocol or
  * capability this SDK does not speak, a later or earlier minor, a root rotation, the lease lapsing, a restart through
- * any of these — and a host with nothing verified starts and passes through. Every expected answer is written here by
+ * any of these, a new host from the fleet's copy of that release (a datastore row or a vendored bundle) — and a host
+ * with nothing verified starts and passes through. Every expected answer is written here by
  * hand, never computed by an implementation under test. Each case is a release the host verified (or `null`: a cold
  * start), the events that happen to it in order, and what the host does afterwards: whether a run's `place` is
  * approved and with which release's text, the generation it serves, its healthz status and reasons in the SDK's own
@@ -31,7 +32,7 @@ const serving = (generation, healthzReasons = [], refusals = {}) => ({
   rootRefusal: refusals.rootRefusal ?? null,
 });
 /** A host with nothing verified: it started, the framework's own prompt and model run, healthz degraded (never a 503). */
-const passingThrough = (healthzReasons = ["no_verified_release"]) => ({ started: true, renders: false, placement: "passthrough", reason: "no_verified_release", generation: 0, healthz: "degraded", healthzReasons, refusal: null, rootRefusal: null });
+const passingThrough = (healthzReasons = ["no_verified_release"], refusals = {}) => ({ started: true, renders: false, placement: "passthrough", reason: "no_verified_release", generation: 0, healthz: "degraded", healthzReasons, refusal: refusals.refusal ?? null, rootRefusal: refusals.rootRefusal ?? null });
 
 const c = (name, events, expected, from = verified, extra = {}) => ({ name, verified: from, events, expected, ...extra });
 /**
@@ -42,8 +43,14 @@ const c = (name, events, expected, from = verified, extra = {}) => ({ name, veri
 const open = (name, events, expected, why) => c(name, events, expected, verified, { open: why });
 /** Fixed in the SDK release after 1.0.0-rc.7: an earlier build (the cross-version test's) is held to the bug, not to this. */
 const SINCE_RC8 = { sdkSince: "1.0.0-rc.8" };
+/** Fixed in the SDK release after 1.0.0-rc.8 (AIR-2673): a new host from the fleet's copy after the root expired. */
+const SINCE_RC9 = { sdkSince: "1.0.0-rc.9" };
 const TWO_ROTATIONS = "AIR-2002 owner question: the store keeps only the latest root, so a root two root-key moves on no longer chains to the pinned key; the fix persists the accepted root chain and re-walks it from the pinned key at start (store-format.md change)";
 const LOAD_REVERIFY = "AIR-2002 owner question: the store re-verifies its release against today's root at start, so a signing key retired or past its notAfter strands the release it signed; the fix keeps what the release verified under (store-format.md and trust-chain.md change)";
+
+const down = { kind: "control_plane", status: 503, failures: 1 };
+const fromDatastore = { kind: "restart", from: "datastore", failures: 1 };
+const fromBundle = { kind: "restart", from: "vendored_bundle", failures: 1 };
 
 const cases = [
   // The API key: revoked between two passes. Fewer than three failed passes is a bad minute; three is `sync_failing`.
@@ -87,6 +94,17 @@ const cases = [
   c("restart while the service is down: the store serves the release it verified", [{ kind: "control_plane", status: 503, failures: 1 }, { kind: "restart", failures: 1 }], serving(1)),
   c("restart while the key is revoked and the lease has lapsed: still serving, degraded lease_expired", [{ kind: "key_revoked", failures: 1 }, { kind: "lease_lapsed", seconds: 7200 }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired"])),
   c("root rotated, the next release taken, then a restart while the service is down: the new release serves", [{ kind: "root_rotated" }, { kind: "next_manifest", text: text(2) }, { kind: "control_plane", status: 503, failures: 1 }, { kind: "restart", failures: 1 }], serving(2)),
+
+  // A new host on an empty disk, from the fleet's copy of the release this host verified (AIR-2673): a row a puller wrote
+  // to the customer's datastore, or a bundle committed beside the code (notAfter two years on). Its root's expiry degrades
+  // it as the store's does (D39), and lifts nothing else: a copy signed by a key its root does not list stays refused.
+  c("a new host from the fleet's datastore while the service is down: it serves the release", [down, fromDatastore], serving(1)),
+  c("a new host from a vendored bundle while the service is down: it serves the release", [down, fromBundle], serving(1)),
+  c("the root expires while the service is down, then a new host starts from the fleet's datastore: it serves the release, degraded lease_expired (D39)", [down, { kind: "root_expired" }, fromDatastore], serving(1, ["lease_expired"]), verified, SINCE_RC9),
+  c("the root expires while the service is down, then a new host starts from a vendored bundle: it serves the release, degraded lease_expired (D39), however late the bundle's notAfter", [down, { kind: "root_expired" }, fromBundle], serving(1, ["lease_expired"]), verified, SINCE_RC9),
+  c("a new host from the fleet's datastore after the root expired, then the service renews the root and promotes the next release: it activates", [down, { kind: "root_expired" }, fromDatastore, { kind: "recovered" }, { kind: "root_rotated" }, { kind: "next_manifest", text: text(2) }], serving(2)),
+  c("the root expires, and the fleet's datastore holds a copy re-signed by a key its root does not list: a new host takes no release", [down, { kind: "root_expired" }, { kind: "fleet_copy_resigned" }, fromDatastore], passingThrough(undefined, { refusal: "unknown_signing_key" })),
+  c("the root expires, and the vendored bundle is re-signed by a key its root does not list: a new host takes no release", [down, { kind: "root_expired" }, { kind: "fleet_copy_resigned" }, fromBundle], passingThrough(undefined, { refusal: "unknown_signing_key" })),
 
   // Combined sequences.
   // A refused release is not contact (the loop counts it as a failed pass), so the lease does not renew on it.

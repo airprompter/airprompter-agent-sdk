@@ -22,6 +22,7 @@ import * as agent from "../packages/sdk/src/agent.js";
 import * as core from "../packages/sdk/src/core/index.js";
 import { PROTOCOL_VERSION } from "../packages/sdk/src/core/protocol/version.js";
 import * as kit from "../packages/sdk/src/core/testing/index.js";
+import * as sync from "../packages/sdk/src/sync/index.js";
 
 interface Case {
   name: string;
@@ -32,7 +33,7 @@ interface Case {
   expected: Record<string, unknown>;
 }
 type ServeAfter = (input: { slot: string; verified: Case["verified"]; events: Case["events"] }) => Promise<Record<string, unknown>>;
-type Ops = (sdk: { agent: unknown; plane: unknown; core: unknown; restartAgent?: unknown }) => { serveAfter: ServeAfter };
+type Ops = (sdk: { agent: unknown; plane: unknown; core: unknown; sync: unknown; restartAgent?: unknown }) => { serveAfter: ServeAfter };
 
 const vector = JSON.parse(readFileSync(new URL("../../protocol/vectors/no-stranding.json", import.meta.url), "utf8")) as { slot: string; cases: Case[] };
 const { noStrandingOps } = (await import(new URL("../../conformance/adapters/no-stranding.mjs", import.meta.url).href)) as { noStrandingOps: Ops };
@@ -89,9 +90,9 @@ test("the earlier SDK speaks the protocol minor before this one, on the same maj
 });
 
 // The earlier SDK's agent; this repository's control plane, which seals at this protocol.
-const olderReader = noStrandingOps({ agent: previous, plane: kit, core }).serveAfter;
+const olderReader = noStrandingOps({ agent: previous, plane: kit, core, sync }).serveAfter;
 // This SDK's agent; the earlier SDK's control plane, which seals at its own protocol. Root ceremonies use this kit's helpers.
-const olderService = noStrandingOps({ agent, plane: { ...kit, FakeControlPlane: previousTesting.FakeControlPlane }, core }).serveAfter;
+const olderService = noStrandingOps({ agent, plane: { ...kit, FakeControlPlane: previousTesting.FakeControlPlane }, core, sync }).serveAfter;
 
 /** The vector's rule: an open case is passed while still missed; any other case answers exactly `expected`. */
 function judge(c: Case, got: Record<string, unknown>): void {
@@ -123,13 +124,13 @@ const verified = { text: "Reply from generation 1", leaseSeconds: 3600 };
 const down = [{ kind: "control_plane", status: 503, failures: 1 }];
 
 test(`a host upgraded from ${previous.PROTOCOL_VERSION} to ${PROTOCOL_VERSION} while AirPrompter is down serves what it verified`, async () => {
-  const { serveAfter } = noStrandingOps({ agent: previous, plane: kit, core, restartAgent: agent });
+  const { serveAfter } = noStrandingOps({ agent: previous, plane: kit, core, sync, restartAgent: agent });
   const got = await serveAfter({ slot: vector.slot, verified, events: [...down, { kind: "restart", failures: 1 }] });
   assert.deepEqual({ renders: got.renders, text: got.text, generation: got.generation, healthz: got.healthz }, { renders: true, text: verified.text, generation: 1, healthz: "ok" });
 });
 
 test(`a host rolled back from ${PROTOCOL_VERSION} to ${previous.PROTOCOL_VERSION} while AirPrompter is down serves what it verified`, async () => {
-  const { serveAfter } = noStrandingOps({ agent, plane: kit, core, restartAgent: previous });
+  const { serveAfter } = noStrandingOps({ agent, plane: kit, core, sync, restartAgent: previous });
   const got = await serveAfter({ slot: vector.slot, verified, events: [...down, { kind: "restart", failures: 1 }] });
   assert.deepEqual({ renders: got.renders, text: got.text, generation: got.generation, healthz: got.healthz }, { renders: true, text: verified.text, generation: 1, healthz: "ok" });
 });

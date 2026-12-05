@@ -98,6 +98,16 @@ def verify_bytes(data: bytes, signature: str, public_jwk: Mapping[str, Any]) -> 
         return False
 
 
+#: The pinned key's synthetic root, and a held root's lifted expiry (D39).
+_NEVER_EXPIRES = "9999-12-31T23:59:59Z"
+
+
+def root_days_left(root: Mapping[str, Any], now: str) -> Optional[int]:
+    """AIR-2673: whole days to a root's ``expires``, negative once past; None for the pinned key's (version 0)."""
+    signed = root["signed"]
+    return None if signed["version"] == 0 else (instant(signed["expires"]) - instant(now)) // 86_400_000
+
+
 @overload
 def trusted_root_from_pinned_key(*, purpose: Literal["platform"], environment: HostedEnvironment, pinned_root: Mapping[str, Any]) -> dict[str, Any]: ...
 @overload
@@ -114,7 +124,7 @@ def trusted_root_from_pinned_key(*, purpose: str, environment: str, pinned_root:
             "purpose": purpose,
             "environment": environment,
             "version": 0,
-            "expires": "9999-12-31T23:59:59Z",
+            "expires": _NEVER_EXPIRES,
             "keys": {key_id: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": public_jwk_of(pinned_root)}},
             "roles": {"root": {"keyIds": [key_id], "threshold": 1}, "targets": {"keyIds": [], "threshold": 1}},
         },
@@ -167,6 +177,16 @@ def verify_root_metadata(*, candidate: Mapping[str, Any], trusted: Mapping[str, 
     if not instant(signed["expires"]) > instant(now):
         return Verdict(False, "root_expired")
     return Verdict(True)
+
+
+def verify_held_root(*, candidate: Mapping[str, Any], trusted: Mapping[str, Any], now: str) -> Verdict:
+    """D39 (AIR-2002, AIR-2673): R1–R5 for the root a host keeps, from store.json, a datastore or a bundle: one whose only
+    failure is ``expires`` (R5, checked last) is kept, over the pinned key or an expired root, never over a live one."""
+    verdict = verify_root_metadata(candidate=candidate, trusted=trusted, now=now)
+    if verdict.ok or verdict.reason != "root_expired":
+        return verdict
+    trusted_signed = trusted["signed"]
+    return Verdict(True) if trusted_signed["version"] == 0 or not instant(trusted_signed["expires"]) > instant(now) else verdict
 
 
 def slot_hashes(entry: Mapping[str, Any]) -> dict[str, int]:
@@ -406,6 +426,14 @@ def verify_manifest(
 
 
 INFERENCE_DIGEST_KEYS = ("maxOutputTokens", "reasoningEffort", "stopSequences", "temperatureMilli", "topPBps")
+
+
+def verify_held_manifest(*, root: Mapping[str, Any], **rest: Any) -> Verdict:
+    """D39: M1–M15 for the release in hand under a held root; only M1 (root expiry) is lifted."""
+    verdict = verify_manifest(root=root, **rest)
+    if verdict.ok or verdict.reason != "root_expired":
+        return verdict
+    return verify_manifest(root={**root, "signed": {**root["signed"], "expires": _NEVER_EXPIRES}}, **rest)
 
 
 def inference_digest_input(inference: Mapping[str, Any]) -> dict[str, Any]:

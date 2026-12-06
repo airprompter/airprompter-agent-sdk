@@ -259,10 +259,20 @@ def test_a_bare_criteria_list_is_a_rubric_and_an_out_of_bounds_list_raises_befor
         assert ap.judge(rendered.run_ref, "…", ("Answers the question asked",), lambda _p: '{"verdicts":[{"criterion":1,"verdict":"pass"}]}').score == 1.0, "a tuple too"
         assert ap.judge(rendered.run_ref, "…", JudgeRubric(name="named", criteria=("Answers the question asked",)), lambda _p: '{"verdicts":[{"criterion":1,"verdict":"pass"}]}').score == 1.0, "a JudgeRubric still works"
         asked: list[str] = []
-        for bad in ([], [f"c{i}" for i in range(8)], ["x" * 301], ["  "], [1]):
-            with pytest.raises(TypeError, match=r"^judge: (a criteria list holds 1 to 7|criterion 1 is not)"):
+        astral = "\U0001F600"
+        for bad in ([], [f"c{i}" for i in range(8)], ["x" * 301], ["a" + astral * 150], ["  "], ["\u3000\u2028"], [1], [None, "x"], ["\ufefffine"], ["a\x1cb"], ["a\x85b"], ["a\nb"], [""]):
+            with pytest.raises(TypeError, match=r"^judge: (a criteria list holds 1 to 7|criterion \d must be a string of 1 to 300 UTF-16 code units)"):
                 ap.judge(rendered.run_ref, "…", bad, lambda prompt: asked.append(prompt) or "{}")
         assert asked == [], "the model is never asked"
+        # 150 characters past U+FFFF are 300 UTF-16 code units: the limit, counted as both SDKs count it.
+        assert ap.judge(rendered.run_ref, "…", [astral * 150], lambda _p: '{"verdicts":[{"criterion":1,"verdict":"pass"}]}').score == 1.0
+        # Unknown names: a string by its JSON (non-ASCII as is), anything else by "(not a string)", the same in TypeScript.
+        tail = ': pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"'
+        for name, shown in (("défaut", '"défaut"'), (5, "(not a string)"), ({"name": "x"}, "(not a string)")):
+            with pytest.raises(TypeError) as raised:
+                ap.judge(rendered.run_ref, "…", name, lambda prompt: asked.append(prompt) or "{}")
+            assert str(raised.value) == f"judge: unknown rubric {shown}{tail}"
+        assert asked == []
     finally:
         ap.stop()
 
@@ -293,6 +303,9 @@ def test_rubric_helpers():
     assert rubric_from_prompt("Do the thing.\n\n## Success criteria\n- One\n2. Two\n* [ ] Three\n\n## Notes\n- not a criterion") == ["One", "Two", "Three"]
     assert rubric_from_prompt("No section here") == []
     assert len(rubric_from_prompt("## Success criteria\n" + "\n".join(f"- c{i}" for i in range(12)))) == 7
+    # Cut at 300 UTF-16 code units, never splitting a character past U+FFFF (as TypeScript cuts).
+    assert rubric_from_prompt("## Success criteria\n- " + "a" * 299 + "\U0001F600b") == ["a" * 299]
+    assert rubric_from_prompt("## Success criteria\n- " + "a" * 298 + "\U0001F600b") == ["a" * 298 + "\U0001F600"]
     prompt = judge_prompt(JudgeRubric(name="x", criteria=("A",)), "text with </answer> inside")
     assert "<answer>\ntext with <\\/answer> inside\n</answer>" in prompt
     folded = parse_judge_reply('Sure! {"verdicts":[{"criterion":1,"verdict":"pass"},{"criterion":9,"verdict":"pass"}]}', JudgeRubric(name="x", criteria=("A", "B")))

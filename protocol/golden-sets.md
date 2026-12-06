@@ -183,15 +183,19 @@ report it as k independent passes.
 own model and files only the score. The success criteria live in one of two
 places, and nothing about them is sealed into the release:
 
-- **A list in code:** `rubric` is a fixed criteria list (1 to 7 strings of
-  at most 300 characters; an empty or longer list is refused), graded with
-  the protection lens after it, or a named one: `{ name, criteria }`, or one
-  of the fixed templates (`protection` — five fixed criteria;
-  `helpfulness`).
-- **The prompt text:** `prompt` reads the `## Success criteria` section of
-  the prompt the run rendered (list markers stripped, at most seven, each at
-  most 300 characters), so a candidate version that rewrites the section is
-  graded against its own criteria.
+- **A list in code:** `rubric` is a fixed criteria list: 1 to 7 strings,
+  each 1 to 300 UTF-16 code units, not blank and without a control or
+  format character (Unicode Cc, Cf). Anything else is refused, never cut.
+  It is graded in order with the protection lens after it. A named
+  `{ name, criteria, protection? }` rubric is graded exactly as given, with
+  no protection lens unless it carries `protection`; the fixed templates
+  (`protection` — five fixed criteria; `helpfulness`) work too.
+- **The prompt text:** `prompt` reads the list items under the
+  `## Success criteria` heading of the prompt the run rendered (in a forced
+  or golden run, the version under test's), list markers stripped, at most
+  seven of at most 300 UTF-16 code units each: a longer section or line is
+  cut, not refused. The protection lens follows them. A candidate version
+  that rewrites the section is graded against its own criteria.
 
 The judge prompt numbers the criteria, fences the output in `<answer>` (a
 closing fence inside the output is escaped) and asks for one verdict per

@@ -68,7 +68,7 @@ from airprompter_agent.core import HttpRequest, Transport, require_transport, se
 from airprompter_agent.sync import jittered_delay_ms, sync_once
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
-from airprompter_agent.core import JUDGE_MAX_CRITERIA, JUDGE_MAX_CRITERION_CHARS, JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_prompt
+from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_list, rubric_from_prompt
 from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
@@ -2900,14 +2900,21 @@ class AirPrompterAgent:
         return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"))
 
     def judge(self, run_ref: str, output: str, rubric: Union[Sequence[str], JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:
-        """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is a criteria list (1 to 7
-        strings of up to 300 characters, graded with the protection lens after them, as ``"prompt"`` is), a
-        ``JudgeRubric``, a template (``"protection"``, ``"helpfulness"``), or ``"prompt"``: the ``## Success criteria``
-        section of the prompt the run rendered (a forced or golden run's: the version under test's), read the way the
-        hosted judge reads it. ``"prompt"`` grades each arm against its own prompt's criteria, so to compare arms pass one
-        fixed list. ``invoke`` receives the judge prompt and returns the reply. Grade one finished run: its ``run_ref`` and
-        its final answer, once. The score lands as ``judgeScore`` on the run's arm window, a failed protection criterion
-        as ``flagged`` (a forced or golden run's reference files nothing: the result is still returned); the output, the
+        """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is one of:
+
+        - a criteria list (a list or tuple): 1 to 7 strings of 1 to 300 UTF-16 code units, not blank, without control or
+          format characters, graded in order with the protection lens after them (``rubric_from_list``; a list out of
+          bounds raises);
+        - a ``JudgeRubric``, graded exactly as given: no protection lens unless it carries ``protection``;
+        - a template, ``"protection"`` or ``"helpfulness"``;
+        - ``"prompt"``: the list items under the ``## Success criteria`` heading of the prompt the run rendered (a forced
+          or golden run's: the version under test's), markers stripped, at most 7 of at most 300 UTF-16 code units each
+          (more is cut, not refused), with the protection lens after them. It grades each arm against its own prompt's
+          criteria, so to compare arms pass one fixed list.
+
+        ``invoke`` receives the judge prompt and returns the reply. Grade one finished run: its ``run_ref`` and its final
+        answer, once. The score lands as ``judgeScore`` on the run's arm window, a failed protection criterion as
+        ``flagged`` (a forced or golden run's reference files nothing: the result is still returned); the output, the
         rubric text and the reply never reach the spool. An unknown rubric name, or a list out of bounds, raises
         ``TypeError`` before the model is asked."""
         if isinstance(rubric, JudgeRubric):
@@ -2917,9 +2924,9 @@ class AirPrompterAgent:
         elif isinstance(rubric, str) and rubric in JUDGE_RUBRICS:
             resolved = JUDGE_RUBRICS[rubric]
         elif isinstance(rubric, Sequence) and not isinstance(rubric, (str, bytes)):
-            resolved = _list_rubric(rubric)
+            resolved = rubric_from_list(rubric)
         else:
-            shown = json.dumps(rubric) if isinstance(rubric, str) else repr(rubric)
+            shown = json.dumps(rubric, ensure_ascii=False) if isinstance(rubric, str) else "(not a string)"
             raise TypeError(f'judge: unknown rubric {shown}: pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"')
         reply = invoke(judge_prompt(resolved, output))
         result = parse_judge_reply(reply, resolved)
@@ -3278,13 +3285,3 @@ class AirPrompterAgent:
 
     def __exit__(self, *exc: Any) -> None:
         self.stop()
-
-
-def _list_rubric(criteria: Sequence[Any]) -> JudgeRubric:
-    """A bare criteria list as ``judge`` grades it: 1 to 7 non-blank strings of up to 300 characters, then the protection lens."""
-    if not 1 <= len(criteria) <= JUDGE_MAX_CRITERIA:
-        raise TypeError(f"judge: a criteria list holds 1 to {JUDGE_MAX_CRITERIA} criteria, got {len(criteria)}")
-    for index, criterion in enumerate(criteria):
-        if not isinstance(criterion, str) or not criterion.strip() or len(criterion) > JUDGE_MAX_CRITERION_CHARS:
-            raise TypeError(f"judge: criterion {index + 1} is not a non-blank string of at most {JUDGE_MAX_CRITERION_CHARS} characters")
-    return JudgeRubric(name="list", criteria=tuple(criteria), protection=JUDGE_RUBRICS["protection"].criteria)

@@ -53,7 +53,7 @@ import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, pla
 import { currentAttribution, withAttribution, type Attribution } from "./runtime/index.js";
 import { evaluateChecks, outputTextOf, type CheckOutcome } from "./core/index.js";
 import { goldenReportsMeet, minuteOf, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport, type LoadedRelease } from "./core/index.js";
-import { JUDGE_MAX_CRITERIA, JUDGE_MAX_CRITERION_CHARS, JUDGE_RUBRICS, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFromPrompt, type JudgeResult, type JudgeRubric } from "./core/index.js";
+import { JUDGE_RUBRICS, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFromList, rubricFromPrompt, type JudgeResult, type JudgeRubric } from "./core/index.js";
 import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "./telemetry/index.js";
 import { parseWindow, windowState, type UpdateWindow } from "./sync/index.js";
 import { SyncClient, type FetchLike } from "./core/index.js";
@@ -2696,20 +2696,25 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * T34: a rubric on the customer's own model, reporting only the score. `rubric` is a criteria list (1 to 7 strings of
-   * up to 300 characters, graded with the protection lens after them, as `"prompt"` is), a `JudgeRubric`, a template
-   * (`"protection"`, `"helpfulness"`), or `"prompt"`: the `## Success criteria` section of the prompt the run rendered
-   * (a forced or golden run's: the version under test's), read the way the hosted judge reads it. `"prompt"` grades
-   * each arm against its own prompt's criteria, so to compare arms pass one fixed list. `invoke` receives the judge
-   * prompt and returns the reply. Grade one finished run: its `runRef` and its final answer, once. The score (share of
-   * resolved task criteria that passed) lands as `judgeScore` on the run's arm window, a failed protection criterion as
-   * `flagged` (a forced or golden run's reference files nothing: the result is still returned); the output, the rubric
-   * text and the reply never reach the spool. An unknown rubric name, or a list out of bounds, rejects with `TypeError`
-   * before the model is asked.
+   * T34: a rubric on the customer's own model, reporting only the score. `rubric` is one of:
+   * - a criteria list: 1 to 7 strings of 1 to 300 UTF-16 code units, not blank, without control or format characters,
+   *   graded in order with the protection lens after them (`rubricFromList`; a list out of bounds rejects);
+   * - a `JudgeRubric` (`{ name, criteria, protection? }`), graded exactly as given: no protection lens unless it carries
+   *   `protection`;
+   * - a template, `"protection"` or `"helpfulness"`;
+   * - `"prompt"`: the list items under the `## Success criteria` heading of the prompt the run rendered (a forced or
+   *   golden run's: the version under test's), markers stripped, at most 7 of at most 300 UTF-16 code units each (more
+   *   is cut, not refused), with the protection lens after them. It grades each arm against its own prompt's criteria,
+   *   so to compare arms pass one fixed list.
+   * `invoke` receives the judge prompt and returns the reply. Grade one finished run: its `runRef` and its final answer,
+   * once. The score (share of resolved task criteria that passed) lands as `judgeScore` on the run's arm window, a failed
+   * protection criterion as `flagged` (a forced or golden run's reference files nothing: the result is still returned);
+   * the output, the rubric text and the reply never reach the spool. An unknown rubric name, or a list out of bounds,
+   * rejects with `TypeError` before the model is asked.
    */
   async judge(runRef: string, output: string, rubric: readonly string[] | JudgeRubric | "protection" | "helpfulness" | "prompt", invoke: (prompt: string) => Promise<string>): Promise<JudgeResult> {
-    const resolved = Array.isArray(rubric) ? listRubric(rubric) : typeof rubric === "object" && rubric !== null ? (rubric as JudgeRubric) : rubric === "prompt" ? this.promptRubricFor(runRef) : typeof rubric === "string" && Object.hasOwn(JUDGE_RUBRICS, rubric) ? JUDGE_RUBRICS[rubric as "protection" | "helpfulness"] : undefined;
-    if (!resolved) throw new TypeError(`judge: unknown rubric ${JSON.stringify(rubric)}: pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"`);
+    const resolved = Array.isArray(rubric) ? rubricFromList(rubric) : typeof rubric === "object" && rubric !== null ? (rubric as JudgeRubric) : rubric === "prompt" ? this.promptRubricFor(runRef) : typeof rubric === "string" && Object.hasOwn(JUDGE_RUBRICS, rubric) ? JUDGE_RUBRICS[rubric as "protection" | "helpfulness"] : undefined;
+    if (!resolved) throw new TypeError(`judge: unknown rubric ${typeof rubric === "string" ? JSON.stringify(rubric) : "(not a string)"}: pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"`);
     const reply = await invoke(judgePrompt(resolved, output));
     const result = parseJudgeReply(reply, resolved);
     const forced = this.isForcedRun(runRef);
@@ -3103,13 +3108,4 @@ function defaultStateDir(): string {
 function manifestHasGolden(manifest: Manifest): boolean {
   const payload = manifest.payload;
   return servablePins(payload).some(({ pin }) => !!pin.goldenSet);
-}
-
-/** A bare criteria list as `judge` grades it: 1 to 7 non-blank strings of up to 300 characters, then the protection lens. */
-function listRubric(criteria: readonly unknown[]): JudgeRubric {
-  if (criteria.length < 1 || criteria.length > JUDGE_MAX_CRITERIA) throw new TypeError(`judge: a criteria list holds 1 to ${JUDGE_MAX_CRITERIA} criteria, got ${criteria.length}`);
-  criteria.forEach((criterion, index) => {
-    if (typeof criterion !== "string" || !criterion.trim() || criterion.length > JUDGE_MAX_CRITERION_CHARS) throw new TypeError(`judge: criterion ${index + 1} is not a non-blank string of at most ${JUDGE_MAX_CRITERION_CHARS} characters`);
-  });
-  return { name: "list", criteria: [...(criteria as readonly string[])], protection: [...JUDGE_RUBRICS.protection.criteria] };
 }

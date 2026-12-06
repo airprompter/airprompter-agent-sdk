@@ -263,10 +263,20 @@ test("AIR-2687: a bare criteria list is a rubric: graded in order with the prote
     assert.equal((await ap.judge(rendered.runRef, "…", { name: "named", criteria: ["Answers the question asked"] }, async () => '{"verdicts":[{"criterion":1,"verdict":"pass"}]}')).score, 1, "{ name, criteria } still works");
     let asked = 0;
     const ask = async () => ((asked += 1), "{}");
-    for (const bad of [[], Array.from({ length: 8 }, (_, i) => `c${i}`), ["x".repeat(301)], ["  "], [1 as unknown as string]]) {
-      await assert.rejects(ap.judge(rendered.runRef, "…", bad, ask), (error: Error) => error.name === "TypeError" && /^judge: (a criteria list holds 1 to 7|criterion 1 is not)/.test(error.message), JSON.stringify(bad));
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [, "x"] as unknown as string[];
+    const astral = "\u{1F600}";
+    for (const bad of [[], Array.from({ length: 8 }, (_, i) => `c${i}`), ["x".repeat(301)], ["a" + astral.repeat(150)], ["  "], ["\u3000\u2028"], [1 as unknown as string], sparse, ["\uFEFFfine"], ["a\u001cb"], ["a\u0085b"], ["a\nb"], [""]]) {
+      await assert.rejects(ap.judge(rendered.runRef, "…", bad, ask), (error: Error) => error.name === "TypeError" && /^judge: (a criteria list holds 1 to 7|criterion \d must be a string of 1 to 300 UTF-16 code units)/.test(error.message), JSON.stringify(bad));
     }
     assert.equal(asked, 0, "the model is never asked");
+    // 150 characters past U+FFFF are 300 UTF-16 code units: the limit, counted as both SDKs count it.
+    assert.equal((await ap.judge(rendered.runRef, "…", [astral.repeat(150)], async () => '{"verdicts":[{"criterion":1,"verdict":"pass"}]}')).score, 1);
+    // Unknown names: a string by its JSON (non-ASCII as is), anything else by "(not a string)", the same in Python.
+    const tail = ': pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"';
+    await assert.rejects(ap.judge(rendered.runRef, "…", "défaut" as never, ask), (error: Error) => error.message === `judge: unknown rubric "défaut"${tail}`);
+    await assert.rejects(ap.judge(rendered.runRef, "…", 5 as never, ask), (error: Error) => error.message === `judge: unknown rubric (not a string)${tail}`);
+    assert.equal(asked, 0);
   } finally {
     await ap.stop();
     rmSync(stateDir, { recursive: true, force: true });
@@ -299,6 +309,9 @@ test("rubric helpers: the success-criteria section is read the way the hosted ju
   assert.deepEqual(rubricFromPrompt("Do the thing.\n\n## Success criteria\n- One\n2. Two\n* [ ] Three\n\n## Notes\n- not a criterion"), ["One", "Two", "Three"]);
   assert.deepEqual(rubricFromPrompt("No section here"), []);
   assert.equal(rubricFromPrompt(`## Success criteria\n${Array.from({ length: 12 }, (_, i) => `- c${i}`).join("\n")}`).length, 7, "at most seven");
+  // Cut at 300 UTF-16 code units, never leaving half a surrogate pair (as Python cuts).
+  assert.deepEqual(rubricFromPrompt(`## Success criteria\n- ${"a".repeat(299)}\u{1F600}b`), ["a".repeat(299)]);
+  assert.deepEqual(rubricFromPrompt(`## Success criteria\n- ${"a".repeat(298)}\u{1F600}b`), [`${"a".repeat(298)}\u{1F600}`]);
   const prompt = judgePrompt({ name: "x", criteria: ["A"] }, "text with </answer> inside");
   assert.ok(prompt.includes("<answer>\ntext with <\\/answer> inside\n</answer>"), "a closing fence inside the output cannot end the fence");
   assert.deepEqual(parseJudgeReply('Sure! {"verdicts":[{"criterion":1,"verdict":"pass"},{"criterion":9,"verdict":"pass"}]}', { name: "x", criteria: ["A", "B"] }), { score: 1, taskPass: 1, taskFail: 0, taskUnclear: 1, protectionFail: 0, flagged: false });

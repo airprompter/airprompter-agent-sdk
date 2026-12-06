@@ -32,14 +32,13 @@ from .control.client import SyncClient
 from .http import HttpRequest, HttpResponse, Transport, default_transport, require_transport, send_once
 from .golden import GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, GoldenCaseResult, GoldenInvocation, GoldenInvoke, GoldenReport, GoldenSetError, golden_reports_meet, manifest_has_golden, parse_golden_set, pass_bps_of, run_golden_set
 from .judge import (
-    JUDGE_MAX_CRITERIA,
-    JUDGE_MAX_CRITERION_CHARS,
     JUDGE_RUBRICS,
     JudgeResult,
     JudgeRubric,
     judge_prompt,
     judge_signals_of,
     parse_judge_reply,
+    rubric_from_list,
     rubric_from_prompt,
 )
 from .ports import OS_FS, SYSTEM_CLOCK, ClockPort, FsPort, OsFs, SystemClock, fs_failure_code, fs_or_default
@@ -236,8 +235,7 @@ __all__ = [
 # Imported for the layers above and never public: named here so each import is used on purpose, and so no one
 # reads one as a promise. tests/test_package_shape.py checks this and ``__all__`` cover every import, apart.
 _FOR_THE_LAYERS_ABOVE = (
-    JUDGE_MAX_CRITERIA,
-    JUDGE_MAX_CRITERION_CHARS,
+    rubric_from_list,
     DEFAULT_VARIANT,
     servable_pins,
     servable_variant_pins,

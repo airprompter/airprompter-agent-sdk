@@ -19,8 +19,11 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
+
+from ..telemetry.rows import utf16_length
 
 JUDGE_MAX_CRITERIA = 7
 JUDGE_MAX_CRITERION_CHARS = 300
@@ -65,9 +68,42 @@ _MARKDOWN_HEADING = re.compile(r"^#{1,6}\s")
 _LIST_MARKER = re.compile(r"^(?:(?:[-*•]|\d{1,3}[.)])\s+)?(?:\[[ xX]\]\s+)?")
 
 
+def _control_or_format(text: str) -> bool:
+    """A control or format character (Unicode Cc, Cf): never in a listed criterion, so a newline cannot smuggle in another numbered one."""
+    return any(unicodedata.category(ch) in ("Cc", "Cf") for ch in text)
+
+
+def _blank(text: str) -> bool:
+    """White space only, as both SDKs count it: space, line and paragraph separators (Unicode Zs, Zl, Zp)."""
+    return all(unicodedata.category(ch) in ("Zs", "Zl", "Zp") for ch in text)
+
+
+def _cut_utf16(text: str, units: int) -> str:
+    """``text`` cut to at most ``units`` UTF-16 code units, never splitting a character past U+FFFF."""
+    used = 0
+    for index, ch in enumerate(text):
+        used += 2 if ord(ch) > 0xFFFF else 1
+        if used > units:
+            return text[:index]
+    return text
+
+
+def rubric_from_list(criteria: Sequence[Any]) -> JudgeRubric:
+    """A criteria list given to ``ap.judge`` as a rubric: 1 to 7 strings, each 1 to 300 UTF-16 code units, not blank (white
+    space only) and without a control or format character, graded in order with the protection lens after them, as the
+    prompt's own criteria are. Anything else raises ``TypeError``, never cut."""
+    if not 1 <= len(criteria) <= JUDGE_MAX_CRITERIA:
+        raise TypeError(f"judge: a criteria list holds 1 to {JUDGE_MAX_CRITERIA} criteria, got {len(criteria)}")
+    for index, criterion in enumerate(criteria):
+        if not isinstance(criterion, str) or utf16_length(criterion) > JUDGE_MAX_CRITERION_CHARS or _blank(criterion) or _control_or_format(criterion):
+            raise TypeError(f"judge: criterion {index + 1} must be a string of 1 to {JUDGE_MAX_CRITERION_CHARS} UTF-16 code units, not blank, without control or format characters")
+    return JudgeRubric(name="list", criteria=tuple(criteria), protection=PROTECTION_CRITERIA)
+
+
 def rubric_from_prompt(text: str) -> list[str]:
-    """The prompt's own rubric: the lines under its trailing ``## Success criteria`` heading (list markers stripped, at most
-    seven, each at most 300 characters) — exactly what the hosted judge reads off a sampled run. Empty without the section."""
+    """The prompt's own rubric: the lines under its trailing ``## Success criteria`` heading, list markers stripped, at most
+    seven, each cut to at most 300 UTF-16 code units (a longer section or line is cut, never refused). Empty without the
+    section."""
     lines = re.split(r"\r?\n", text)
     heading_at = -1
     for index, line in enumerate(lines):
@@ -82,7 +118,7 @@ def rubric_from_prompt(text: str) -> list[str]:
         criterion = _LIST_MARKER.sub("", line.strip(), count=1).strip()
         if not criterion:
             continue
-        criteria.append(criterion[:JUDGE_MAX_CRITERION_CHARS])
+        criteria.append(_cut_utf16(criterion, JUDGE_MAX_CRITERION_CHARS))
         if len(criteria) >= JUDGE_MAX_CRITERIA:
             break
     return criteria

@@ -249,6 +249,28 @@ test("ap.judge() asks the customer's model with the rubric and files only the sc
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2687: \"sealed\" is no rubric (typed out, refused before the model is asked); a leftover 4.7.0 rubric slot is an open slot with an unmet capability, skipped", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const leftover = { tag: "support.triage.rubric", kind: "rubric", requires: ["rubric_slots"], contentHash: `sha256:${"e".repeat(64)}`, byteLength: 12 } as ManifestSlot;
+  plane.promote([goldenSlot(plane, SET), leftover]);
+  const ap = await start(plane, stateDir);
+  try {
+    assert.equal(ap.generation, 1, "the release loads: the leftover slot's payload is never asked for");
+    assert.equal((ap.heartbeatBody().capabilities as string[]).includes("rubric_slots"), false);
+    assert.throws(() => ap.prompt("support.triage.rubric").render({}), /no slot support\.triage\.rubric/, "as a slot the release does not have");
+    const rendered = ap.prompt("support.triage").render({ ticket_body: "Order 1234 has not arrived" });
+    let asked = false;
+    // @ts-expect-error "sealed" is not a rubric
+    const sealed = ap.judge(rendered.runRef, "an answer", "sealed", async () => ((asked = true), "{}"));
+    await assert.rejects(sealed, (error: Error) => error.name === "TypeError" && /unknown rubric "sealed"/.test(error.message));
+    assert.equal(asked, false, "the model is never asked");
+  } finally {
+    await ap.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 test("rubric helpers: the success-criteria section is read the way the hosted judge reads it; the judge prompt fences the answer; replies fold to numbers", () => {
   assert.deepEqual(rubricFromPrompt("Do the thing.\n\n## Success criteria\n- One\n2. Two\n* [ ] Three\n\n## Notes\n- not a criterion"), ["One", "Two", "Three"]);
   assert.deepEqual(rubricFromPrompt("No section here"), []);

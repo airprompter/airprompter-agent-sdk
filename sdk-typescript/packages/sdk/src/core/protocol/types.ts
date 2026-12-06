@@ -12,7 +12,7 @@
  * ```
  */
 
-import { namesUnplaceableSlot, overridesConflict, servableOverrides } from "./assignment.js";
+import { servableOverrides } from "./assignment.js";
 
 /** An agent's stage: an immutable lowercase slug (`^[a-z][a-z0-9-]{0,31}$`). An SDK never branches on it, except that a plaintext bundle stays `dev` only. */
 export type Target = string;
@@ -70,11 +70,7 @@ export interface SlotInference {
 
 export interface ManifestSlot {
   tag: string;
-  /**
-   * Any string on a slot with `requires`; a placed slot is any kind but a read-only one (`READ_ONLY_KINDS`). 4.7.0: a `rubric`
-   * slot (`requires: ["rubric_slots"]`) carries only `tag`, `kind`, `requires`, `contentHash` and `byteLength`, and is
-   * read by the judge, never placed (`servableRubrics`, `rubricFor`).
-   */
+  /** Any string on a slot with `requires`; a servable slot is `prompt` or `workflow`. */
   kind: "prompt" | "workflow" | (string & {});
   artifactId: string;
   versionId: string;
@@ -201,9 +197,8 @@ export interface ManifestPayload {
 }
 
 /**
- * M15 (S16): the per-prompt shape is consistent: every `experiments[]` entry names a slot of the release that is placed
- * (never a rubric, 4.7.0), no slot twice; each arm's overrides name that slot, plus at most its rubric `<tag>.rubric`
- * (4.7.0); an arm-scoped disable names one of the experiments. Null when it holds.
+ * M15 (S16): the per-prompt shape is consistent: every `experiments[]` entry names a slot of the release, no slot twice; each arm's overrides name that slot only; an arm-scoped disable names one of the
+ * experiments. Null when it holds.
  */
 export function experimentConflict(payload: Pick<ManifestPayload, "experiments" | "slots" | "directives">): "experiment_conflict" | null {
   const disables = (payload.directives ?? []).filter((directive) => directive && directive.kind === "disable" && directive.scope === "arm") as Array<Extract<Directive, { kind: "disable" }>>;
@@ -217,13 +212,10 @@ export function experimentConflict(payload: Pick<ManifestPayload, "experiments" 
   for (const experiment of list) {
     if (!experiment || typeof experiment !== "object" || typeof experiment.tag !== "string") return "experiment_conflict";
     if (!slotTags.has(experiment.tag) || seen.has(experiment.tag)) return "experiment_conflict";
-    // 4.7.0: a slot this SDK reads and never places (a rubric) does not vary in experiments.
-    if (namesUnplaceableSlot(payload, experiment.tag)) return "experiment_conflict";
     seen.add(experiment.tag);
     ids.add(experiment.experimentId);
-    // An override this SDK cannot serve is dropped before the check: a reader without `rubric_slots` drops a rubric
-    // override whatever its tag. One it reads names the experiment's tag, or is that tag's rubric (4.7.0).
-    for (const arm of Array.isArray(experiment.arms) ? experiment.arms : []) if (overridesConflict(experiment, servableOverrides(arm ?? {}))) return "experiment_conflict";
+    // An override this SDK cannot serve is dropped before the check: an unmet override of another tag must not refuse the manifest.
+    for (const arm of Array.isArray(experiment.arms) ? experiment.arms : []) for (const override of servableOverrides(arm ?? {})) if (override.tag !== experiment.tag) return "experiment_conflict";
   }
   return disables.every((directive) => ids.has(directive.experimentId!)) ? null : "experiment_conflict";
 }

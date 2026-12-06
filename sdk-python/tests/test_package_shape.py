@@ -44,7 +44,7 @@ SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-red
 PACKAGES = ["agent", *SATELLITES]
 SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
 #: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this on purpose.
-AGENT_PY_LINES = 3313
+AGENT_PY_LINES = 3270
 #: Modules that import but promise nothing (docs/stability.md, "Outside the promise").
 OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph", "airprompter_agent.frameworks.openai_agents", "airprompter_agent.frameworks.pydantic_ai"}
 #: The 1.0 promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
@@ -108,7 +108,6 @@ PROMISE = {
         "HoldObservation",
         "HttpRequest",
         "HttpResponse",
-        "JudgeError",
         "JudgeResult",
         "JudgeRubric",
         "LATENCY_BUCKET_EDGES_MS",
@@ -119,14 +118,11 @@ PROMISE = {
         "Observation",
         "OsFs",
         "PROTOCOL_VERSION",
-        "RUBRIC_ID",
         "ReleaseReader",
         "ReleaseSlot",
         "ResolvedVariant",
         "RolloutHold",
         "RootExpiry",
-        "RubricCheck",
-        "RubricRelease",
         "RunDimensions",
         "RunRating",
         "RunTotals",
@@ -134,7 +130,6 @@ PROMISE = {
         "STEP_BOUNDS",
         "SUPPORTED_CAPABILITIES",
         "SYSTEM_CLOCK",
-        "SealedRubric",
         "SpoolRow",
         "StepTotals",
         "SyncClient",
@@ -172,21 +167,18 @@ PROMISE = {
         "outcome_totals_fit",
         "parse_golden_set",
         "parse_rollout_holds",
-        "parse_rubric",
         "placeholders_of",
         "public_jwk_of",
         "ramp_weights_at",
         "release_digest",
         "render_template",
         "resolve_variant",
-        "rubric_for",
         "run_golden_set",
         "sha256_prefixed",
         "subject_hash",
         "trusted_root_from_pinned_key",
         "validate_arms",
         "validate_ramp",
-        "validate_rubric",
         "verify_manifest",
         "verify_root_metadata",
         "x25519_private_key_from_raw",

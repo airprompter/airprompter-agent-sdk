@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Proposed 4.8.0 · Rubric slots retired (AIR-2687)
+
+A wire and schema change, so it takes a minor. `VERSION`, `openapi.yaml`'s `info.version` and the vectors' `protocol` stay 4.7.0 until the release-prep change: no published SDK speaks 4.7.0 yet, and the cross-version no-stranding test keeps its published SDK one protocol minor behind. Success criteria live in the prompt text or in a fixed list passed to the customer-side judge; nothing about them is sealed into a release (owner ruling).
+
+- Removed: the capability **`rubric_slots`** (`capabilities.md`), the **`rubric` slot kind** and its constraints in `schemas/manifest.schema.json` (the generic open-slot branch stays), **`schemas/rubric.schema.json`**, **rubric overrides** on an arm and the addition rule for them (`assignment-hash.md`: an arm's digest is again the release with its one override in place), the **`.rubric` tag reservation** and its `experiment_conflict` rules, and **the sealed judge** (`golden-sets.md`: `"sealed"`, `{ slot }`, `rubricFor`, `judge_no_rubric`, `judge_slot_required`, `judge_rubric_invalid`). `canonical-json.md` and `trust-chain.md` lose their rubric paragraphs.
+- A reader treats a leftover rubric slot as what it now is: an open slot with an unmet capability (`requires: ["rubric_slots"]`), skipped, its payload never fetched; a rubric override on an arm is dropped like any unmet override. No special case is needed. No release sealed with a rubric slot exists outside testing.
+- `"prompt"` is no longer deprecated: with a fixed criteria list or template, it is one of the two ways to give the judge its criteria (`golden-sets.md` › The customer-side judge).
+- `vectors/manifest-verify.json`: the rubric cases are gone (84 → 74 manifest cases), with the rubric carrier and digest cases. The `reader: { has | lacks }` case mechanism, which only those cases used, is gone with them, with the adapter's `protocolCapabilities` answer (`conformance/ADAPTER.md`). The case on an unmet override of another tag now uses `later_slots`, the capability no reader implements. Examples: `refused/manifest.rubric-slot-without-capability.json` and `refused/manifest.rubric-slot-with-model.json` are deleted, and `refused/manifest.slot-requires-empty.json` uses `kind: "later_kind"`.
+
 ### Every segment goes at a stop, or stays for the next start: the stop-upload vector (AIR-2677)
 
 Vectors and reference prose only: no schema, wire, capability or store-format change, so `VERSION` stays 4.7.0.

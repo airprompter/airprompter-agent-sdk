@@ -229,45 +229,12 @@ export function copyAudienceTags(tags: Readonly<Record<string,string>>): Readonl
   return Object.freeze(Object.fromEntries(Object.entries(tags)));
 }
 const capabilitiesMet = (entry: { requires?: readonly string[] }) => entry.requires === undefined || (Array.isArray(entry.requires) && entry.requires.every((name) => SUPPORTED_CAPABILITIES.has(name)));
-
-/**
- * The one placement rule: a run places (renders, serves text for, assigns an arm over) every slot this SDK can read
- * except one of a kind it reads and never places. `prompt()`, `place()`, the resolver, the rollout views and the golden
- * walk ask this rule rather than testing kinds one by one. A writer places only `prompt` and `workflow` slots; 4.7.0
- * (AIR-2177) adds the first read-only kind, `rubric`, read by the judge only.
- */
-export const READ_ONLY_KINDS: ReadonlySet<string> = new Set(["rubric"]);
-/** 4.7.0 (`rubric_slots`): the judge-rubric kind, and the tag it takes: `<graded slot's tag>.rubric`, one per graded slot. */
-export const RUBRIC_KIND = "rubric";
-export const RUBRIC_CAPABILITY = "rubric_slots";
-export const rubricTagOf = (tag: string): string => `${tag}.rubric`;
-const placeable = (entry: { kind?: unknown }) => !(typeof entry.kind === "string" && READ_ONLY_KINDS.has(entry.kind));
-/** A rubric entry this SDK reads: kind `rubric`, every `requires` met. Never placed. */
-const readableRubric = (entry: unknown): entry is ManifestSlot => audienceObject(entry) && (entry as { kind?: unknown }).kind === RUBRIC_KIND && capabilitiesMet(entry as { requires?: readonly string[] });
-
 /**
  * A slot whose `requires` this SDK does not fully implement is absent: skipped, not validated, its payload not fetched
- * (`protocol/trust-chain.md` › Slots a reader cannot serve). A slot of a kind that is never placed (a rubric) is not
- * servable either: nothing renders it. Every read of `payload.slots` for serving goes through this.
+ * (`protocol/trust-chain.md` › Slots a reader cannot serve). Every read of `payload.slots` for serving goes through this.
  */
-export function servableSlots<S extends { requires?: readonly string[]; kind?: string }>(payload: { slots: readonly S[] }): readonly S[] {
-  return payload.slots.filter((slot) => audienceObject(slot) && capabilitiesMet(slot) && placeable(slot));
-}
-
-/**
- * 4.7.0: the rubric slots this SDK reads, each with the servable slot it grades: kind `rubric`, `requires` met, and a
- * tag that is `<tag>.rubric` of a servable prompt or workflow slot. Any other rubric slot is ignored (no rubric for
- * anyone), never refused: a malformed rubric must not stop a release from serving.
- */
-export function servableRubrics(payload: Pick<ManifestPayload, "slots">): Array<{ appliesTo: string; slot: ManifestSlot }> {
-  const graded = new Set(servableSlots(payload).map((slot) => slot.tag));
-  const out: Array<{ appliesTo: string; slot: ManifestSlot }> = [];
-  for (const slot of Array.isArray(payload.slots) ? payload.slots : []) {
-    if (!readableRubric(slot) || typeof slot.tag !== "string" || !slot.tag.endsWith(".rubric")) continue;
-    const appliesTo = slot.tag.slice(0, -".rubric".length);
-    if (graded.has(appliesTo)) out.push({ appliesTo, slot });
-  }
-  return out;
+export function servableSlots<S extends { requires?: readonly string[] }>(payload: { slots: readonly S[] }): readonly S[] {
+  return payload.slots.filter((slot) => audienceObject(slot) && capabilitiesMet(slot));
 }
 /** An arm's overrides this SDK can serve. An unmet override of another tag goes alone; one of the experiment's own tag takes the experiment with it (`servableExperiments`). */
 export function servableOverrides<O extends { requires?: readonly string[] }>(arm: { overrides?: readonly O[] }): readonly O[] {
@@ -346,40 +313,8 @@ export function servablePins(payload: Pick<ManifestPayload, "slots" | "experimen
     pins.push({ pin: slot, arm: "none" });
     for (const pin of servableVariantPins(slot)) pins.push({ pin, arm: "none" });
   }
-  // An arm's rubric override (4.7.0) is read by the judge, never placed: `servableRubricOverrides`.
-  for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) if (placeable(override)) pins.push({ pin: override, arm: arm.arm });
+  for (const experiment of servableExperiments(payload)) for (const arm of experiment.arms) for (const override of arm.overrides) pins.push({ pin: override, arm: arm.arm });
   return pins;
-}
-
-/** 4.7.0: every rubric override this SDK reads, with its experiment and arm, in manifest order (arms in their order). */
-export function servableRubricOverrides(payload: Pick<ManifestPayload, "slots" | "experiments">): Array<{ experiment: Experiment; arm: string; override: ManifestSlot }> {
-  const out: Array<{ experiment: Experiment; arm: string; override: ManifestSlot }> = [];
-  for (const experiment of servableExperiments(payload)) {
-    for (const arm of Array.isArray(experiment.arms) ? experiment.arms : []) {
-      for (const override of audienceObject(arm) && Array.isArray(arm.overrides) ? arm.overrides : []) if (readableRubric(override) && override.tag === rubricTagOf(experiment.tag)) out.push({ experiment, arm: arm.arm, override });
-    }
-  }
-  return out;
-}
-
-/**
- * M15 for one experiment's overrides, as this SDK reads them (unmet ones already dropped): each names the experiment's
- * tag, or (4.7.0) is a rubric named `<tag>.rubric`; one of each at most per arm. A reader without `rubric_slots` never
- * sees a rubric override here, so it never refuses one.
- */
-export function overridesConflict(experiment: Pick<Experiment, "tag">, overrides: readonly ManifestSlot[]): boolean {
-  const seen = new Set<string>();
-  for (const override of overrides) {
-    const rubric = override.kind === RUBRIC_KIND;
-    if (override.tag !== (rubric ? rubricTagOf(experiment.tag) : experiment.tag) || seen.has(override.tag)) return true;
-    seen.add(override.tag);
-  }
-  return false;
-}
-
-/** 4.7.0: the experiment names a rubric slot this SDK reads (a rubric does not vary in experiments). */
-export function namesUnplaceableSlot(payload: Pick<ManifestPayload, "slots">, tag: string): boolean {
-  return (Array.isArray(payload.slots) ? payload.slots : []).some((slot) => readableRubric(slot) && slot.tag === tag);
 }
 
 /** A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, pins of the slot's own tag and kind with no rules of their own. A `when` it cannot read is not malformed: `resolveVariant` stops there. */
@@ -400,10 +335,10 @@ function validVariants(slot: ManifestSlot): boolean {
 export function capabilitiesImplemented(payload: Pick<ManifestPayload, "requiredCapabilities">): boolean {
   return (payload.requiredCapabilities ?? []).every((name) => SUPPORTED_CAPABILITIES.has(name));
 }
-/** The arms as this SDK will assign over them: well-formed weights, one control first, one override of the tag at most (and, 4.7.0, one rubric). */
+/** The arms as this SDK will assign over them: well-formed weights, one control first, one override at most. */
 function validArms(e: Experiment, p: ManifestPayload): boolean {
   if (!Array.isArray(e.arms) || e.arms.some(arm => !audienceObject(arm) || !Number.isInteger(arm.weightBps) || arm.weightBps < 0 || arm.weightBps > 10000 || typeof arm.arm !== "string" || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(arm.arm) || arm.arm.length > 32 || !Array.isArray(arm.overrides))) return false;
-  return e.arms.length >= 2 && e.arms.length <= 8 && e.arms.reduce((sum,arm)=>sum+arm.weightBps,0) === 10000 && new Set(e.arms.map(arm=>arm.arm)).size === e.arms.length && e.arms[0]!.releaseDigest === p.releaseDigest && e.arms[0]!.overrides.length === 0 && e.arms.every(arm => arm.overrides.filter((o) => !readableRubric(o)).length <= 1 && arm.overrides.filter(readableRubric).length <= 1);
+  return e.arms.length >= 2 && e.arms.length <= 8 && e.arms.reduce((sum,arm)=>sum+arm.weightBps,0) === 10000 && new Set(e.arms.map(arm=>arm.arm)).size === e.arms.length && e.arms[0]!.releaseDigest === p.releaseDigest && e.arms[0]!.overrides.length === 0 && e.arms.every(arm => arm.overrides.length <= 1);
 }
 /** The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it lacks is refused after the signature instead. */
 export function validAudienceManifest(p: ManifestPayload): boolean {

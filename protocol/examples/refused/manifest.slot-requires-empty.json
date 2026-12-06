@@ -17,7 +17,7 @@
       "slots": [
         {
           "tag": "support.triage",
-          "kind": "rubric",
+          "kind": "later_kind",
           "requires": []
         }
       ],

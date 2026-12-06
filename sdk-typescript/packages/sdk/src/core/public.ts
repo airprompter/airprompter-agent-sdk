@@ -91,9 +91,6 @@ export { GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, GoldenSetError, goldenReportsMee
 export type { GoldenCase, GoldenCaseResult, GoldenInvocation, GoldenInvoke, GoldenReport, GoldenSet } from "./index.js";
 // The rubric `ap.judge` takes and the result it returns.
 export type { JudgeResult, JudgeRubric } from "./index.js";
-// 4.7.0 (`rubric_slots`): the sealed rubric a release carries for a slot, and the `"sealed"` judge's refusal.
-export { JudgeError, RUBRIC_ID, parseRubric, rubricFor, validateRubric } from "./index.js";
-export type { RubricRefusal, RubricRelease, SealedRubric } from "./index.js";
 
 // Bundles (`.apbundle` v1) and the release a bundle becomes.
 export { BundleError, createEncryptedBundle, createPlaintextBundle, distributionKeyId, generateX25519KeyPair, openBundle, x25519PrivateKeyFromRaw, x25519PublicKeyFromRaw } from "./index.js";

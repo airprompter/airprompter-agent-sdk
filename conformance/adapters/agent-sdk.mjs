@@ -47,8 +47,6 @@ const refusing = (fn) => (args) => {
 
 /** The framework sections run this adapter's TypeScript fixtures. */
 export const language = "ts";
-/** The protocol capabilities this SDK implements: a vector case with `reader` runs only when it describes this SDK. */
-export const protocolCapabilities = [...core.SUPPORTED_CAPABILITIES];
 
 export const ops = {
   // AIR-2233: `sessionScenario`, `unavailableReasons`, `driveRun` (agent-sdk-run.mjs).

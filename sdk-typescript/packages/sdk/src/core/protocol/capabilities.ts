@@ -9,4 +9,4 @@
  * const heartbeat = { capabilities: [...SUPPORTED_CAPABILITIES] };
  * ```
  */
-export const SUPPORTED_CAPABILITIES: ReadonlySet<string> = new Set<string>(["rollout_hold", "rubric_slots", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"]);
+export const SUPPORTED_CAPABILITIES: ReadonlySet<string> = new Set<string>(["rollout_hold", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"]);

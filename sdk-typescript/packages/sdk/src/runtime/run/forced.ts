@@ -14,7 +14,8 @@
  *
  * Each forced run's id maps to its release under test in a small bounded
  * registry (`ForcedReleases`), so a judge given the run's reference can grade it
- * against that release (its rubric), not the active one.
+ * against that release (the `"prompt"` judge reads its success criteria), not the
+ * active one.
  *
  * @example
  * ```ts

@@ -245,6 +245,27 @@ def test_judge_files_only_the_score(state_dir):
     assert "shipping" not in json.dumps(windows)
 
 
+def test_sealed_is_no_rubric_and_a_leftover_rubric_slot_is_skipped(state_dir):
+    """AIR-2687: ``"sealed"`` is refused before the model is asked; a leftover 4.7.0 rubric slot is an open slot with an
+    unmet capability, skipped."""
+    plane = FakeControlPlane(SCOPE)
+    leftover = {"tag": "support.triage.rubric", "kind": "rubric", "requires": ["rubric_slots"], "contentHash": "sha256:" + "e" * 64, "byteLength": 12}
+    plane.promote([golden_slot(plane), leftover])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    try:
+        assert ap.generation == 1, "the release loads: the leftover slot's payload is never asked for"
+        assert "rubric_slots" not in ap.heartbeat_body()["capabilities"]
+        with pytest.raises(KeyError, match="no slot support.triage.rubric"):
+            ap.prompt("support.triage.rubric").render()
+        rendered = ap.prompt("support.triage").render(ticket_body="Order 1234 has not arrived")
+        asked: list[str] = []
+        with pytest.raises(TypeError, match="unknown rubric 'sealed'"):
+            ap.judge(rendered.run_ref, "an answer", "sealed", lambda prompt: asked.append(prompt) or "{}")
+        assert asked == [], "the model is never asked"
+    finally:
+        ap.stop()
+
+
 def test_rubric_helpers():
     assert rubric_from_prompt("Do the thing.\n\n## Success criteria\n- One\n2. Two\n* [ ] Three\n\n## Notes\n- not a criterion") == ["One", "Two", "Three"]
     assert rubric_from_prompt("No section here") == []

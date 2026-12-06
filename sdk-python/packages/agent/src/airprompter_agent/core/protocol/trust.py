@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 from .._util import b64url_decode, b64url_encode, instant, js_numbers, strict_instant
-from .assignment import AssignmentError, capabilities_implemented, names_unplaceable_slot, overrides_conflict, servable_experiments, servable_overrides, servable_pins, servable_rubric_overrides, servable_rubrics, valid_audience_manifest, validate_ramp
+from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, valid_audience_manifest, validate_ramp
 from ._version import PROTOCOL_VERSION
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
@@ -243,15 +243,10 @@ def slot_hashes(entry: Mapping[str, Any]) -> dict[str, int]:
 
 def referenced_payloads(payload: Mapping[str, Any]) -> dict[str, int]:
     """Every content hash a manifest references, with the declared length: servable slots, their variant pins (4.4.0),
-    their steps, arm overrides, and (4.7.0) the rubric slots and rubric overrides this SDK reads. A rubric is never
-    placed, but its payload is fetched, verified and staged like any ``requires`` slot's (absent only where M9 allows)."""
+    their steps, arm overrides."""
     hashes: dict[str, int] = {}
     for pin, _arm in servable_pins(payload):
         hashes.update(slot_hashes(pin))
-    for _applies_to, slot in servable_rubrics(payload):
-        hashes.update(slot_hashes(slot))
-    for _experiment, _arm, override in servable_rubric_overrides(payload):
-        hashes.update(slot_hashes(override))
     return hashes
 
 
@@ -334,18 +329,15 @@ def experiment_conflict(payload: Mapping[str, Any]) -> str | None:
         tag = experiment["tag"]
         if tag not in slot_tags or tag in seen:
             return "experiment_conflict"
-        # 4.7.0: a slot this SDK reads and never places (a rubric) does not vary in experiments.
-        if names_unplaceable_slot(payload, tag):
-            return "experiment_conflict"
         seen.add(tag)
         if isinstance(experiment.get("experimentId"), str):
             ids.add(experiment["experimentId"])
         arms = experiment.get("arms")
         for arm in arms if isinstance(arms, list) else []:
-            # An override this SDK cannot serve is dropped before the check: a reader without ``rubric_slots`` drops a
-            # rubric override whatever its tag. One it reads names the experiment's tag, or is that tag's rubric (4.7.0).
-            if overrides_conflict(experiment, servable_overrides(arm)):
-                return "experiment_conflict"
+            # An override this SDK cannot serve is dropped before the check: an unmet override of another tag must not refuse the manifest.
+            for override in servable_overrides(arm):
+                if override.get("tag") != tag:
+                    return "experiment_conflict"
     return None if all(d["experimentId"] in ids for d in disables) else "experiment_conflict"
 
 

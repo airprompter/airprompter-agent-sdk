@@ -44,8 +44,6 @@ A minor adding a member that changes what runs lists it here, only when present.
 
 An open slot (one carrying `requires`, which a reader may not fully understand) projects the listed members it has, each only when present. `variables`, `artifactId` and the rest are simply absent from its projection when the slot has none, and members outside the list are not in it. `tag`, `kind` and `requires` are always there. A reader that cannot serve the slot never recomputes the digest; this is what makes the writer's number reproducible by any tool that does.
 
-A rubric slot (4.7.0, `rubric_slots`) is an open slot whose five members, `tag`, `kind`, `requires`, `contentHash` and `byteLength`, are all on the list, so its projection is the slot itself: a reader of 4.6 and one of 4.7 compute the same digest (`vectors/manifest-verify.json` › digests, "two prompt slots and a rubric slot"). Its criteria are in the payload under `contentHash`, canonical JSON like a golden set's.
-
 `inference` is projected only
 when the pin carries the block, and only its known keys, each only when
 set: a runtime that meets a key it does not know drops it from the

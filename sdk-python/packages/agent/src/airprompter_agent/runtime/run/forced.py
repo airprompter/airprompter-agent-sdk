@@ -10,8 +10,8 @@ that opens a run of its own inside it gets this one. It differs in three ways:
 - only its opener ends it: an ``end()`` from a framework inside does nothing.
 
 Each forced run's id maps to its release under test in a small bounded registry (``ForcedReleases``), so a judge given
-the run's reference can grade it against that release (its rubric), not the active one. The twin of the TypeScript
-``runtime/run/forced.ts``.
+the run's reference can grade it against that release (the ``"prompt"`` judge reads its success criteria), not the
+active one. The twin of the TypeScript ``runtime/run/forced.ts``.
 
 Example::
 

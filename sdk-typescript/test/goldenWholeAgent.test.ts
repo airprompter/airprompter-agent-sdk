@@ -91,7 +91,7 @@ test("a golden invoke that runs the whole agent through run() gets the staged ca
   assert.deepEqual(invocations, [{ input: "I was charged twice", versionId: "ver_2", repeat: 1 }, { input: "Where is my parcel?", versionId: "ver_2", repeat: 1 }], "the case's input and the version under test reach invoke");
   assert.equal(ap.generation, 2, "every case passed on the candidate, so it activated");
   assert.deepEqual(ap.status().golden, { generation: 2, met: true, reports: [{ tag: "support.reply", arm: "none", cases: 2, passed: 2, minPassBps: 10000, repeats: 1 }] });
-  // The forced run's reference maps back to the release under test: what a sealed judge grades it against.
+  // The forced run's reference maps back to the release under test: where the "prompt" judge reads its criteria.
   const forcedReleaseOf = (ap as unknown as { forcedReleaseOf(ref: string): { generation: number } | null }).forcedReleaseOf.bind(ap);
   assert.deepEqual(refs.map((ref) => forcedReleaseOf(ref)?.generation), [2, 2]);
   assert.equal(ap.currentRun(), undefined, "the forced run ended with run()");
@@ -154,39 +154,33 @@ test("the main entry never loads testing(ap): no export names it and its import 
   assert.equal([...reached].some((file) => file === join(src, "testing.ts") || file.includes(`${join("src", "core", "testing")}`)), false, "the root entry reaches neither testing.ts nor the CI kit");
 });
 
-/** A rubric slot for `appliesTo` (AIR-2177), its payload served by the fake plane. */
-function rubricSlot(plane: FakeControlPlane, appliesTo: string, text: string): ManifestSlot {
-  const bytes = canonicalBytes({ appliesTo, rubricId: "agent-judge-criteria@2", criteria: [{ id: "c1", text }] });
-  plane.payloads.set(sha256Prefixed(bytes), Buffer.from(bytes));
-  return { tag: `${appliesTo}.rubric`, kind: "rubric", requires: ["rubric_slots"], contentHash: sha256Prefixed(bytes), byteLength: bytes.length } as ManifestSlot;
-}
-
-test("a sealed judge inside a forced golden run reads the staged release's rubric, not the active one's, for the same version", async () => {
+test("a \"prompt\" judge inside a forced golden run reads the success criteria of the version under test, not the active one's", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "ap-golden-agent-"));
   const plane = new FakeControlPlane(scope);
-  const reply = plane.slot({ tag: "support.reply", text: "Reply for {{team}}", variables: VARIABLES, versionId: "ver_1" });
-  plane.promote([reply, rubricSlot(plane, "support.reply", "ACTIVE criterion")]);
+  const reply = plane.slot({ tag: "support.reply", text: "Reply for {{team}}\n\n## Success criteria\n- ACTIVE criterion", variables: VARIABLES, versionId: "ver_1" });
+  plane.promote([reply]);
   const prompts: string[] = [];
   const scores: Array<number | null> = [];
   let agent: AirPrompterAgent | null = null;
   const ap = await start(plane, stateDir, {
     golden: {
       invoke: async ({ run }) => run(async () => {
-        const judged = await agent!.judge(agent!.currentRun()!.runRef, "an answer", "sealed", async (prompt) => { prompts.push(prompt); return '{"verdicts":[{"criterion":1,"verdict":"pass"}]}'; });
+        const judged = await agent!.judge(agent!.currentRun()!.runRef, "an answer", "prompt", async (prompt) => { prompts.push(prompt); return '{"verdicts":[{"criterion":1,"verdict":"pass"}]}'; });
         scores.push(judged.score);
         return "ok";
       }),
     },
   });
   agent = ap;
-  // Generation 2 keeps the same version of the slot (so the version alone cannot tell the releases apart), adds a golden set and seals a new rubric.
-  const set = { format: "airprompter-golden-set", version: 1, setId: "gs_rubric", minPassBps: 10000, cases: [{ caseId: "one", variables: { team: "Ops" }, expect: [{ kind: "must_match", name: "ok", pattern: "^ok$" }] }] };
+  // Generation 2 stages a candidate version whose prompt rewrites its own success criteria, with a golden set.
+  const set = { format: "airprompter-golden-set", version: 1, setId: "gs_criteria", minPassBps: 10000, cases: [{ caseId: "one", variables: { team: "Ops" }, expect: [{ kind: "must_match", name: "ok", pattern: "^ok$" }] }] };
   const bytes = canonicalBytes(set);
   plane.payloads.set(sha256Prefixed(bytes), Buffer.from(bytes));
-  plane.promote([{ ...reply, goldenSet: { setId: set.setId, cases: 1, contentHash: sha256Prefixed(bytes), byteLength: bytes.length, minPassBps: 10000 } }, rubricSlot(plane, "support.reply", "STAGED criterion")]);
+  const staged = plane.slot({ tag: "support.reply", text: "Reply for {{team}}\n\n## Success criteria\n- STAGED criterion", variables: VARIABLES, versionId: "ver_2" });
+  plane.promote([{ ...staged, goldenSet: { setId: set.setId, cases: 1, contentHash: sha256Prefixed(bytes), byteLength: bytes.length, minPassBps: 10000 } }]);
   await ap.syncNow();
   assert.equal(prompts.length, 1, "one judgement inside the one forced run");
-  assert.ok(prompts[0]!.includes("1. STAGED criterion"), "the release under test's rubric");
+  assert.ok(prompts[0]!.includes("1. STAGED criterion"), "the version under test's criteria");
   assert.equal(prompts[0]!.includes("ACTIVE criterion"), false, "never the active release's");
   assert.deepEqual(scores, [1], "the judge still returns its result to the caller");
   await ap.stop();
@@ -200,15 +194,14 @@ test("a sealed judge inside a forced golden run reads the staged release's rubri
 test("a forced testing(ap).run reference files nothing: judge, feedback and reportRun all refuse it", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "ap-golden-agent-"));
   const plane = new FakeControlPlane(scope);
-  const reply = plane.slot({ tag: "support.reply", text: "Reply for {{team}}", variables: VARIABLES, versionId: "ver_1" });
-  plane.promote([reply, rubricSlot(plane, "support.reply", "ACTIVE criterion")]);
+  plane.promote([plane.slot({ tag: "support.reply", text: "Reply for {{team}}\n\n## Success criteria\n- Answers the question.", variables: VARIABLES, versionId: "ver_1" })]);
   const ap = await start(plane, stateDir);
-  // Criterion 1 is the sealed task criterion, criterion 2 the first protection criterion: a fail on both is a 0 score and a flag.
+  // Criterion 1 is the prompt's own task criterion, criterion 2 the first protection criterion: a fail on both is a 0 score and a flag.
   const verdict = async () => '{"verdicts":[{"criterion":1,"verdict":"fail"},{"criterion":2,"verdict":"fail"}]}';
   const outcome = await testing(ap).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => {
     const runRef = ap.currentRun()!.runRef;
-    const sealed = await ap.judge(runRef, "an answer", "sealed", verdict);
-    return { runRef, score: sealed.score, flagged: sealed.flagged, thumbs: ap.feedback(runRef, { thumbs: "up" }), report: ap.reportRun(runRef, { outputTokens: 4 }) };
+    const judged = await ap.judge(runRef, "an answer", "prompt", verdict);
+    return { runRef, score: judged.score, flagged: judged.flagged, thumbs: ap.feedback(runRef, { thumbs: "up" }), report: ap.reportRun(runRef, { outputTokens: 4 }) };
   });
   assert.deepEqual({ ...outcome, runRef: undefined }, { runRef: undefined, score: 0, flagged: true, thumbs: false, report: false }, "the judge returns its result; nothing files");
   // After the forced run ends its reference is still refused.
@@ -221,6 +214,25 @@ test("a forced testing(ap).run reference files nothing: judge, feedback and repo
   const outcomes = rows.flatMap((row) => (row.type === "window" && row.outcomes ? Object.keys(row.outcomes) : []));
   assert.deepEqual([...new Set(outcomes)], ["thumbs"], "only the ordinary run's thumbs: no judgeScore, flagged or forced thumbs");
   rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("AIR-2687: a \"prompt\" judge on a forced run whose release is not held has no criteria, never the active release's", async () => {
+  // Another process, or a release evicted from the bounded registry: the instance cannot find the release under test.
+  const [dirA, dirB] = [mkdtempSync(join(tmpdir(), "ap-golden-agent-")), mkdtempSync(join(tmpdir(), "ap-golden-agent-"))];
+  const plane = new FakeControlPlane(scope);
+  plane.promote([plane.slot({ tag: "support.reply", text: "Reply for {{team}}\n\n## Success criteria\n- ACTIVE criterion", variables: VARIABLES, versionId: "ver_1" })]);
+  const opener = await start(plane, dirA);
+  const forced = await testing(opener).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => opener.currentRun()!.runRef);
+  await opener.stop();
+  const events: Array<Record<string, unknown>> = [];
+  const other = await start(plane, dirB, { logger: (e) => events.push(e as Record<string, unknown>) });
+  const prompts: string[] = [];
+  const result = await other.judge(forced, "an answer", "prompt", async (prompt) => (prompts.push(prompt), '{"verdicts":[]}'));
+  assert.equal(prompts[0]!.includes("ACTIVE criterion"), false, "never the active release's criteria");
+  assert.deepEqual([result.score, result.taskPass + result.taskFail + result.taskUnclear], [null, 0], "no task criteria");
+  assert.deepEqual(events.filter((e) => e.event === "judge_prompt_unavailable").map((e) => e.reason), ["forced_release_gone"], "logged once");
+  await other.stop();
+  for (const dir of [dirA, dirB]) rmSync(dir, { recursive: true, force: true });
 });
 
 test("a forced run's reference is marked: another instance of the agent, with its own registry, refuses it too", async () => {

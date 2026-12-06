@@ -598,7 +598,7 @@
       }
     },
     "slot": {
-      "description": "One pinned slot. These members, sorted by `tag`, are exactly the release digest input (canonical-json.md); `modelRequired` is part of it only when true, `outputChecks`, `goldenSet` and `inference` only when present. `requires`, when present, is in the digest input too. `variants` (4.4.0), when present, is in the digest input too, each pin projected as a slot. 4.7.0: a `rubric` slot projects its five members (tag, kind, requires, contentHash, byteLength) like any open slot.",
+      "description": "One pinned slot. These members, sorted by `tag`, are exactly the release digest input (canonical-json.md); `modelRequired` is part of it only when true, `outputChecks`, `goldenSet` and `inference` only when present. `requires`, when present, is in the digest input too. `variants` (4.4.0), when present, is in the digest input too, each pin projected as a slot.",
       "oneOf": [
         {
           "type": "object",
@@ -719,7 +719,7 @@
           }
         },
         {
-          "description": "A slot an older reader may not understand: `tag`, any `kind` and a non-empty `requires`, open otherwise. A reader missing any value of `requires` treats the slot as absent and everything else in the manifest still loads (trust-chain.md › Slots a reader cannot serve). 4.7.0: a `rubric` slot (`rubric_slots`, capabilities.md) is exactly `{ tag, kind, requires, contentHash, byteLength }`: no artifact, version, model or variables, so a 4.6 reader's open-slot projection is its whole digest input. Its tag is `<graded slot>.rubric` and its payload a rubric document (rubric.schema.json).",
+          "description": "A slot an older reader may not understand: `tag`, any `kind` and a non-empty `requires`, open otherwise. A reader missing any value of `requires` treats the slot as absent and everything else in the manifest still loads (trust-chain.md › Slots a reader cannot serve).",
           "type": "object",
           "required": [
             "tag",
@@ -742,53 +742,6 @@
               "uniqueItems": true,
               "items": {
                 "$ref": "#/$defs/capability"
-              }
-            }
-          },
-          "if": {
-            "type": "object",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "const": "rubric"
-              }
-            }
-          },
-          "then": {
-            "type": "object",
-            "required": [
-              "contentHash",
-              "byteLength"
-            ],
-            "propertyNames": {
-              "enum": [
-                "tag",
-                "kind",
-                "requires",
-                "contentHash",
-                "byteLength"
-              ]
-            },
-            "properties": {
-              "tag": {
-                "type": "string",
-                "pattern": "\\.rubric$"
-              },
-              "requires": {
-                "type": "array",
-                "contains": {
-                  "const": "rubric_slots"
-                }
-              },
-              "contentHash": {
-                "$ref": "#/$defs/sha256"
-              },
-              "byteLength": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 65536
               }
             }
           }
@@ -862,7 +815,7 @@
           "$ref": "#/$defs/sha256"
         },
         "overrides": {
-          "description": "Slots that differ from the top-level `slots` under this arm, by tag: the experiment's own tag, and (4.7.0, `rubric_slots`) at most one rubric named `<experiment tag>.rubric`, which replaces the control's rubric or, when the control has none, is added to the release this arm activates (assignment-hash.md). The control arm has none.",
+          "description": "Slots that differ from the top-level `slots` under this arm, by tag. The control arm has none.",
           "type": "array",
           "maxItems": 200,
           "items": {

@@ -211,24 +211,12 @@ arm(tag, subject) = assign(experiment(tag).salt, subject, experiment(tag).arms)
   override may carry a **different `artifactId`** (a test against another
   prompt under the same key — D79); the runtime renders whatever the
   override says.
-* 4.7.0 (`rubric_slots`): beside it, an arm may carry **one rubric
-  override** named `<experiment tag>.rubric` (kind `rubric`, the same five
-  members as a rubric slot): the candidate's success criteria, which grade
-  every arm of the experiment (`golden-sets.md` › The sealed rubric). The
-  control arm still has no overrides. An arm's `releaseDigest` is the digest
-  of `slots` with each override **replacing** the slot of its tag, or
-  **added** when `slots` has none (a rubric the control lacks). A reader
-  without `rubric_slots` drops the rubric override before the conflict
-  check, as any unmet override. A rubric does not vary in experiments: an
-  experiment whose `tag` names a rubric slot is `experiment_conflict` for a
-  reader with `rubric_slots`.
 * The ramp plan, the retreat and `disable scope: "arm"` are per experiment;
   an arm-scoped disable names its `experimentId`, since arm names repeat
   across experiments.
 * A slot is never in two experiments, and an override never names another
-  experiment's slot (nor, 4.7.0, a rubric of another tag than
-  `<experiment tag>.rubric`): either is `experiment_conflict` (trust-chain
-  M15), refused whole before a payload is fetched.
+  experiment's slot: either is `experiment_conflict` (trust-chain M15), refused
+  whole before a payload is fetched.
 
 `vectors/assignment.json › perTag` holds the cases: one subject across two
 experiments (each arm from its own salt, a third slot `none`) and the two

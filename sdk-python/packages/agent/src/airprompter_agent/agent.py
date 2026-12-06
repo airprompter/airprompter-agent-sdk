@@ -68,7 +68,7 @@ from airprompter_agent.core import HttpRequest, Transport, require_transport, se
 from airprompter_agent.sync import jittered_delay_ms, sync_once
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
-from airprompter_agent.core import JUDGE_RUBRICS, JudgeError, JudgeResult, JudgeRubric, RubricRelease, SealedRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_for, rubric_from_prompt, sealed_judge_rubric
+from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_list, rubric_from_prompt
 from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
@@ -2745,7 +2745,7 @@ class AirPrompterAgent:
     def _slot_on(self, payload: Mapping[str, Any], tag: str, arm: str, *, variant_id: Optional[str] = None, version_id: Optional[str] = None) -> Optional[Mapping[str, Any]]:
         """A servable slot as an arm serves it: the arm's override when it carries one, or (4.4.0) the variant pin the run
         chose, by ``variant_id``: a variant serves under arm ``none``, so the arm alone cannot tell it from the slot. A run
-        reference carries no variant id, so a reader with only a reference (the judge's rubric) names the version served."""
+        reference carries no variant id, so a reader with only a reference (the ``"prompt"`` judge) names the version served."""
         experiment = next((entry for entry in servable_experiments(payload) if entry["tag"] == tag), None)
         served = next((entry for entry in (experiment or {}).get("arms", []) if entry.get("arm") == arm), None)
         override = next((entry for entry in (served or {}).get("overrides", []) if entry.get("tag") == tag), None)
@@ -2899,75 +2899,41 @@ class AirPrompterAgent:
         """A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags."""
         return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"))
 
-    def judge(self, run_ref: str, output: str, rubric: Union[JudgeRubric, str], invoke: Callable[[str], str], *, slot: Optional[str] = None) -> JudgeResult:
-        """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is a ``JudgeRubric``, one of the
-        templates (``"protection"``, ``"helpfulness"``), ``"sealed"`` (4.7.0, AIR-2177: the success criteria sealed into
-        the release as the slot's rubric, ``rubric_for``), or ``"prompt"`` (deprecated, removed at the next major: the
-        ``## Success criteria`` section of the prompt the run rendered). ``invoke`` receives the judge prompt and returns
-        the reply. Grade one finished run: its ``run_ref`` and its final answer, once. The score lands as ``judgeScore`` on
-        the run's arm window, a failed protection criterion as ``flagged`` (a forced or golden run's reference files
-        nothing: the result is still returned); the output, the rubric text and the reply
-        never reach the spool. ``"sealed"`` reads the release the run was served from; a run that used several
-        rubric-bearing slots names one with ``slot=`` (else ``JudgeError`` ``judge_slot_required``); with no rubric it
-        returns a null score without calling ``invoke`` and files nothing (``judge_no_rubric``)."""
-        rubric_hash: Optional[str] = None
+    def judge(self, run_ref: str, output: str, rubric: Union[Sequence[str], JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:
+        """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is one of:
+
+        - a criteria list (a list or tuple): 1 to 7 strings of 1 to 300 UTF-16 code units, not blank, without control or
+          format characters, graded in order with the protection lens after them (``rubric_from_list``; a list out of
+          bounds raises);
+        - a ``JudgeRubric``, graded exactly as given: no protection lens unless it carries ``protection``;
+        - a template, ``"protection"`` or ``"helpfulness"``;
+        - ``"prompt"``: the list items under the ``## Success criteria`` heading of the prompt the run rendered (a forced
+          or golden run's: the version under test's), markers stripped, at most 7 of at most 300 UTF-16 code units each
+          (more is cut, not refused), with the protection lens after them. It grades each arm against its own prompt's
+          criteria, so to compare arms pass one fixed list.
+
+        ``invoke`` receives the judge prompt and returns the reply. Grade one finished run: its ``run_ref`` and its final
+        answer, once. The score lands as ``judgeScore`` on the run's arm window, a failed protection criterion as
+        ``flagged`` (a forced or golden run's reference files nothing: the result is still returned); the output, the
+        rubric text and the reply never reach the spool. An unknown rubric name, or a list out of bounds, raises
+        ``TypeError`` before the model is asked."""
         if isinstance(rubric, JudgeRubric):
             resolved = rubric
-        elif rubric == "sealed":
-            sealed = self._sealed_rubric_for(run_ref, slot)
-            if sealed is None:
-                self._log({"event": "judge_no_rubric", **({"slot": slot} if slot is not None else {})})
-                return JudgeResult(score=None, task_pass=0, task_fail=0, task_unclear=0, protection_fail=0, flagged=False)
-            slot, resolved, rubric_hash = sealed[0], sealed_judge_rubric(sealed[1]), sealed[1].content_hash
         elif rubric == "prompt":
             resolved = self._prompt_rubric_for(run_ref)
-        else:
+        elif isinstance(rubric, str) and rubric in JUDGE_RUBRICS:
             resolved = JUDGE_RUBRICS[rubric]
+        elif isinstance(rubric, Sequence) and not isinstance(rubric, (str, bytes)):
+            resolved = rubric_from_list(rubric)
+        else:
+            shown = json.dumps(rubric, ensure_ascii=False) if isinstance(rubric, str) else "(not a string)"
+            raise TypeError(f'judge: unknown rubric {shown}: pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"')
         reply = invoke(judge_prompt(resolved, output))
         result = parse_judge_reply(reply, resolved)
         forced = self._is_forced_run(run_ref)
-        filed = not forced and self.feedback(run_ref, judge_signals_of(result), slot=slot)
-        self._log({"event": "judged", "rubric": resolved.name, **({"contentHash": rubric_hash} if rubric_hash else {}), "criteria": len(resolved.criteria), "score": result.score, "flagged": result.flagged, "filed": filed, **({"notFiled": "forced_run"} if forced else {})})
+        filed = not forced and self.feedback(run_ref, judge_signals_of(result))
+        self._log({"event": "judged", "rubric": resolved.name, "criteria": len(resolved.criteria), "score": result.score, "flagged": result.flagged, "filed": filed, **({"notFiled": "forced_run"} if forced else {})})
         return result
-
-    def _sealed_rubric_for(self, run_ref: str, only_slot: Optional[str]) -> Optional[tuple[str, SealedRubric]]:
-        """4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one
-        when only it pins every version the run used; none when neither does. A forced or golden run (AIR-2227) reads its
-        own release under test first. Which slots the run used are its reference's entries; a rubric-bearing one is a slot
-        ``rubric_for`` finds a rubric for."""
-        facts = parse_run_ref(run_ref, self._run_ref_keys)
-        entries = list(facts.entries) if facts else []
-        forced = self._forced_release_of(run_ref)
-        release = RubricRelease(payload=forced.manifest["payload"], payloads=forced.payloads) if forced is not None else self._release_serving(entries)
-        if release is None:
-            return None
-        tags = [tag for tag in dict.fromkeys(entry["tag"] for entry in entries) if only_slot is None or tag == only_slot]
-        bearing: list[tuple[str, SealedRubric]] = []
-        for tag in tags:
-            found = rubric_for(release, tag, lambda rubric_tag, reason: self._log({"event": "judge_rubric_invalid", "tag": rubric_tag, "reason": reason}))
-            if found is not None:
-                bearing.append((tag, found))
-        if len(bearing) > 1:
-            raise JudgeError("judge_slot_required", f"the run used {len(bearing)} slots with a sealed rubric ({', '.join(tag for tag, _ in bearing)}): name one with slot=")
-        return bearing[0] if bearing else None
-
-    def _release_serving(self, entries: list[Mapping[str, Any]]) -> Optional[RubricRelease]:
-        """The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name
-        (one pinning only some is not the run's release); None when neither does."""
-        def pins(payload: Mapping[str, Any]) -> bool:
-            return bool(entries) and all(any(pin.get("tag") == entry["tag"] and (pin.get("versionId") == entry.get("versionId") or any(step.get("promptVersionId") == entry.get("versionId") for step in pin.get("steps") or [])) for pin, _arm in servable_pins(payload)) for entry in entries)
-        active = RubricRelease(payload=self._active.manifest["payload"], payloads=self._active.payloads) if self._active else None
-        if active is not None and pins(active.payload):
-            return active
-        store = self._store
-        if store is not None and store.state.get("staged") and self._staged_manifest is not None and pins(self._staged_manifest["payload"]):
-            try:
-                loaded = store.load(store.state["staged"], **self._verify_options(self._now_iso()))
-                return RubricRelease(payload=loaded.manifest["payload"], payloads=loaded.payloads)
-            except Exception:
-                return None
-        # Neither release served the run (an older release's reference): no rubric, rather than another release's.
-        return None
 
     def _first_entry(self, run_ref: str) -> Optional[Mapping[str, Any]]:
         """The first slot a run reference names. None for a forged token, or one with no entries."""
@@ -2975,10 +2941,18 @@ class AirPrompterAgent:
         return facts.entries[0] if facts and facts.entries else None
 
     def _prompt_rubric_for(self, run_ref: str) -> JudgeRubric:
+        """The criteria of the ``## Success criteria`` section of the prompt the run rendered: a forced run's from its
+        release under test, else the active release's. A forced run whose release under test is no longer held (evicted
+        from the bounded registry) has no criteria, never the active release's, logged as ``judge_prompt_unavailable``."""
         entry = self._first_entry(run_ref)
-        payload = self._active.manifest["payload"] if self._active else None
+        forced = self._forced_release_of(run_ref)
+        is_forced = self._is_forced_run(run_ref)
+        if forced is None and is_forced:
+            self._log({"event": "judge_prompt_unavailable", "reason": "forced_release_gone"})
+        release = forced if forced is not None else (None if is_forced else self._active)
+        payload = release.manifest["payload"] if release else None
         slot = self._slot_on(payload, entry["tag"], entry["arm"], version_id=entry.get("versionId")) if entry and payload else None
-        text = self._active.payloads.get(slot["contentHash"]) if (slot and self._active) else None
+        text = release.payloads.get(slot["contentHash"]) if (slot and release) else None
         criteria = rubric_from_prompt(text.decode("utf-8")) if text else []
         return JudgeRubric(name="prompt", criteria=tuple(criteria), protection=JUDGE_RUBRICS["protection"].criteria)
 

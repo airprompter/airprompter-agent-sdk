@@ -371,14 +371,16 @@ returns your model's answer; the expectations run on it; ``goldenPass``
 lands per case on the arm's window; a release below its floor stays staged
 (``status().golden``, ``golden_set_failed`` in the log) until an operator
 unlocks it. ``ap.golden()`` runs the active release's sets on demand.
-After a run ends, ``ap.judge(session.run_ref, final_text, "sealed", invoke)``
-grades the whole run once against the success criteria sealed into the
-release as the slot's rubric (protocol 4.7.0; during an experiment the
-candidate's criteria grade both arms; a run that used several such slots
-passes ``slot=``; no rubric returns a null score without calling your model).
-``"protection"``, ``"helpfulness"`` or a ``JudgeRubric`` work too, and
-``"prompt"`` (the prompt's ``## Success criteria``) is deprecated. Only
-``judgeScore`` / ``flagged`` are filed — ``protocol/golden-sets.md``.
+After a run ends,
+``ap.judge(session.run_ref, final_text, ["Answers the question asked", "Names the order number"], invoke)``
+grades the whole run once on your model against that fixed list (1 to 7
+criteria, the protection lens after them) and files only ``judgeScore`` /
+``flagged``. A ``JudgeRubric``, ``"protection"`` and ``"helpfulness"`` work
+too, and ``"prompt"`` reads the ``## Success criteria`` section of the
+prompt the run rendered (in a golden run, the version under test's).
+``"prompt"`` grades each arm against its own prompt's criteria, so to
+compare arms or gate a rollout, pass one fixed list —
+``protocol/golden-sets.md``.
 
 A set may repeat each case up to five times (``repeats``): a case passes
 only when every repeat passes, so a lucky pass does not count. A case may

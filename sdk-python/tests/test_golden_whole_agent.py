@@ -91,7 +91,7 @@ def test_a_golden_invoke_running_the_whole_agent_gets_the_staged_candidate_and_w
     assert invocations == [("I was charged twice", "ver_2", 1), ("Where is my parcel?", "ver_2", 1)]
     assert ap.generation == 2
     assert ap.status().golden == {"generation": 2, "met": True, "reports": [{"tag": "support.reply", "arm": "none", "cases": 2, "passed": 2, "minPassBps": 10000, "repeats": 1}]}
-    # The forced run's reference maps back to the release under test: what a sealed judge grades it against.
+    # The forced run's reference maps back to the release under test: where the "prompt" judge reads its criteria.
     assert [ap._forced_release_of(ref).generation for ref in refs] == [2, 2]
     assert ap.current_run() is None
     ap.stop()
@@ -146,17 +146,10 @@ def test_the_root_package_never_loads_testing():
     assert result.returncode == 0, result.stderr
 
 
-def rubric_slot(plane: FakeControlPlane, applies_to: str, text: str) -> dict:
-    """A rubric slot for ``applies_to`` (AIR-2177), its payload served by the fake plane."""
-    data = canonical_bytes({"appliesTo": applies_to, "rubricId": "agent-judge-criteria@2", "criteria": [{"id": "c1", "text": text}]})
-    plane.payloads[sha256_prefixed(data)] = data
-    return {"tag": f"{applies_to}.rubric", "kind": "rubric", "requires": ["rubric_slots"], "contentHash": sha256_prefixed(data), "byteLength": len(data)}
-
-
-def test_a_sealed_judge_inside_a_forced_golden_run_reads_the_staged_rubric(state_dir):
+def test_a_prompt_judge_inside_a_forced_golden_run_reads_the_criteria_of_the_version_under_test(state_dir):
     plane = FakeControlPlane(SCOPE)
-    reply = plane.slot(tag="support.reply", text="Reply for {{team}}", variables=VARIABLES, version_id="ver_1")
-    plane.promote([reply, rubric_slot(plane, "support.reply", "ACTIVE criterion")])
+    reply = plane.slot(tag="support.reply", text="Reply for {{team}}\n\n## Success criteria\n- ACTIVE criterion", variables=VARIABLES, version_id="ver_1")
+    plane.promote([reply])
     prompts: list[str] = []
     scores: list = []
     holder: dict = {}
@@ -168,19 +161,20 @@ def test_a_sealed_judge_inside_a_forced_golden_run_reads_the_staged_rubric(state
             prompts.append(prompt)
             return '{"verdicts":[{"criterion":1,"verdict":"pass"}]}'
 
-        scores.append(ap.judge(ap.current_run().run_ref, "an answer", "sealed", model).score)
+        scores.append(ap.judge(ap.current_run().run_ref, "an answer", "prompt", model).score)
         return "ok"
 
     ap = start(plane, state_dir, golden=GoldenOptions(invoke=lambda call: call.run(judged)), telemetry={"sink": "memory"})
     holder["ap"] = ap
-    # Generation 2 keeps the same version of the slot (so the version alone cannot tell the releases apart), adds a golden set and seals a new rubric.
-    golden = {"format": "airprompter-golden-set", "version": 1, "setId": "gs_rubric", "minPassBps": 10000, "cases": [{"caseId": "one", "variables": {"team": "Ops"}, "expect": [{"kind": "must_match", "name": "ok", "pattern": "^ok$"}]}]}
+    # Generation 2 stages a candidate version whose prompt rewrites its own success criteria, with a golden set.
+    golden = {"format": "airprompter-golden-set", "version": 1, "setId": "gs_criteria", "minPassBps": 10000, "cases": [{"caseId": "one", "variables": {"team": "Ops"}, "expect": [{"kind": "must_match", "name": "ok", "pattern": "^ok$"}]}]}
     data = canonical_bytes(golden)
     plane.payloads[sha256_prefixed(data)] = data
-    plane.promote([{**reply, "goldenSet": {"setId": "gs_rubric", "cases": 1, "contentHash": sha256_prefixed(data), "byteLength": len(data), "minPassBps": 10000}}, rubric_slot(plane, "support.reply", "STAGED criterion")])
+    staged = plane.slot(tag="support.reply", text="Reply for {{team}}\n\n## Success criteria\n- STAGED criterion", variables=VARIABLES, version_id="ver_2")
+    plane.promote([{**staged, "goldenSet": {"setId": "gs_criteria", "cases": 1, "contentHash": sha256_prefixed(data), "byteLength": len(data), "minPassBps": 10000}}])
     ap.sync_now()
     assert len(prompts) == 1, "one judgement inside the one forced run"
-    assert "1. STAGED criterion" in prompts[0], "the release under test's rubric"
+    assert "1. STAGED criterion" in prompts[0], "the version under test's criteria"
     assert "ACTIVE criterion" not in prompts[0], "never the active release's"
     assert scores == [1.0], "the judge still returns its result to the caller"
     ap.stop()
@@ -192,16 +186,15 @@ def test_a_sealed_judge_inside_a_forced_golden_run_reads_the_staged_rubric(state
 
 def test_a_forced_testing_run_reference_files_nothing(state_dir):
     plane = FakeControlPlane(SCOPE)
-    reply = plane.slot(tag="support.reply", text="Reply for {{team}}", variables=VARIABLES, version_id="ver_1")
-    plane.promote([reply, rubric_slot(plane, "support.reply", "ACTIVE criterion")])
+    plane.promote([plane.slot(tag="support.reply", text="Reply for {{team}}\n\n## Success criteria\n- Answers the question.", variables=VARIABLES, version_id="ver_1")])
     ap = start(plane, state_dir, telemetry={"sink": "memory"})
-    # Criterion 1 is the sealed task criterion, criterion 2 the first protection criterion: a fail on both is a 0 score and a flag.
+    # Criterion 1 is the prompt's own task criterion, criterion 2 the first protection criterion: a fail on both is a 0 score and a flag.
     verdict = lambda prompt: '{"verdicts":[{"criterion":1,"verdict":"fail"},{"criterion":2,"verdict":"fail"}]}'
 
     def inside() -> dict:
         run_ref = ap.current_run().run_ref
-        sealed = ap.judge(run_ref, "an answer", "sealed", verdict)
-        return {"run_ref": run_ref, "score": sealed.score, "flagged": sealed.flagged, "thumbs": ap.feedback(run_ref, {"thumbs": "up"}), "report": ap.report_run(run_ref, output_tokens=4)}
+        judged = ap.judge(run_ref, "an answer", "prompt", verdict)
+        return {"run_ref": run_ref, "score": judged.score, "flagged": judged.flagged, "thumbs": ap.feedback(run_ref, {"thumbs": "up"}), "report": ap.report_run(run_ref, output_tokens=4)}
 
     outcome = testing(ap).run({"support.reply": "ver_1"}, inside, variables={"team": "Ops"})
     assert {k: v for k, v in outcome.items() if k != "run_ref"} == {"score": 0.0, "flagged": True, "thumbs": False, "report": False}, "the judge returns its result; nothing files"
@@ -283,6 +276,28 @@ def test_a_forced_run_reference_is_marked_so_another_instance_refuses_it_too(sta
         rows = other.drain_memory_sink()
         outcomes = {name for row in rows if row.get("type") == "window" for name in (row.get("outcomes") or {})}
         assert outcomes == {"thumbs"}, "only the ordinary reference's thumbs"
+    finally:
+        shutil.rmtree(other_dir, ignore_errors=True)
+
+
+def test_a_prompt_judge_on_a_forced_run_whose_release_is_not_held_has_no_criteria_never_the_active_ones(state_dir):
+    """AIR-2687: an instance whose registry does not hold the forced run's release (another process, or one evicted from
+    the bounded registry) grades no task criteria rather than the active release's, and logs it."""
+    other_dir = tempfile.mkdtemp(prefix="ap-golden-agent-")
+    try:
+        plane = FakeControlPlane(SCOPE)
+        plane.promote([plane.slot(tag="support.reply", text="Reply for {{team}}\n\n## Success criteria\n- ACTIVE criterion", variables=VARIABLES, version_id="ver_1")])
+        opener = start(plane, state_dir, telemetry={"sink": "memory"})
+        forced = testing(opener).run({"support.reply": "ver_1"}, lambda: opener.current_run().run_ref, variables={"team": "Ops"})
+        opener.stop()
+        events: list = []
+        other = start(plane, other_dir, telemetry={"sink": "memory"}, logger=events.append)
+        prompts: list[str] = []
+        result = other.judge(forced, "an answer", "prompt", lambda prompt: prompts.append(prompt) or '{"verdicts":[]}')
+        assert "ACTIVE criterion" not in prompts[0], "never the active release's criteria"
+        assert (result.score, result.task_pass + result.task_fail + result.task_unclear) == (None, 0), "no task criteria"
+        assert [e.get("reason") for e in events if e.get("event") == "judge_prompt_unavailable"] == ["forced_release_gone"], "logged once"
+        other.stop()
     finally:
         shutil.rmtree(other_dir, ignore_errors=True)
 

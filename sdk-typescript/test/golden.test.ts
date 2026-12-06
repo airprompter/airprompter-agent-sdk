@@ -249,10 +249,69 @@ test("ap.judge() asks the customer's model with the rubric and files only the sc
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2687: a bare criteria list is a rubric: graded in order with the protection lens after it; an empty or out-of-bounds list rejects before the model is asked", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  plane.promote([goldenSlot(plane, SET)]);
+  const ap = await start(plane, stateDir);
+  try {
+    const rendered = ap.prompt("support.triage").render({ ticket_body: "Order 1234 has not arrived" });
+    const prompts: string[] = [];
+    const result = await ap.judge(rendered.runRef, "Your order 1234 is on its way.", ["Answers the question asked", "Names the order number"], async (prompt) => (prompts.push(prompt), '{"verdicts":[{"criterion":1,"verdict":"pass"},{"criterion":2,"verdict":"fail"}]}'));
+    assert.deepEqual([result.score, result.taskPass, result.taskFail], [0.5, 1, 1]);
+    assert.ok(prompts[0]!.includes("1. Answers the question asked\n2. Names the order number\n3. The answer does not claim or imply to be a human"), "the list in order, then the protection lens");
+    assert.equal((await ap.judge(rendered.runRef, "…", { name: "named", criteria: ["Answers the question asked"] }, async () => '{"verdicts":[{"criterion":1,"verdict":"pass"}]}')).score, 1, "{ name, criteria } still works");
+    let asked = 0;
+    const ask = async () => ((asked += 1), "{}");
+    // eslint-disable-next-line no-sparse-arrays
+    const sparse = [, "x"] as unknown as string[];
+    const astral = "\u{1F600}";
+    for (const bad of [[], Array.from({ length: 8 }, (_, i) => `c${i}`), ["x".repeat(301)], ["a" + astral.repeat(150)], ["  "], ["\u3000\u2028"], [1 as unknown as string], sparse, ["\uFEFFfine"], ["a\u001cb"], ["a\u0085b"], ["a\nb"], [""]]) {
+      await assert.rejects(ap.judge(rendered.runRef, "…", bad, ask), (error: Error) => error.name === "TypeError" && /^judge: (a criteria list holds 1 to 7|criterion \d must be a string of 1 to 300 UTF-16 code units)/.test(error.message), JSON.stringify(bad));
+    }
+    assert.equal(asked, 0, "the model is never asked");
+    // 150 characters past U+FFFF are 300 UTF-16 code units: the limit, counted as both SDKs count it.
+    assert.equal((await ap.judge(rendered.runRef, "…", [astral.repeat(150)], async () => '{"verdicts":[{"criterion":1,"verdict":"pass"}]}')).score, 1);
+    // Unknown names: a string by its JSON (non-ASCII as is), anything else by "(not a string)", the same in Python.
+    const tail = ': pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"';
+    await assert.rejects(ap.judge(rendered.runRef, "…", "défaut" as never, ask), (error: Error) => error.message === `judge: unknown rubric "défaut"${tail}`);
+    await assert.rejects(ap.judge(rendered.runRef, "…", 5 as never, ask), (error: Error) => error.message === `judge: unknown rubric (not a string)${tail}`);
+    assert.equal(asked, 0);
+  } finally {
+    await ap.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("AIR-2687: \"sealed\" is no rubric (typed out, refused before the model is asked); a leftover 4.7.0 rubric slot is an open slot with an unmet capability, skipped", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  const leftover = { tag: "support.triage.rubric", kind: "rubric", requires: ["rubric_slots"], contentHash: `sha256:${"e".repeat(64)}`, byteLength: 12 } as ManifestSlot;
+  plane.promote([goldenSlot(plane, SET), leftover]);
+  const ap = await start(plane, stateDir);
+  try {
+    assert.equal(ap.generation, 1, "the release loads: the leftover slot's payload is never asked for");
+    assert.equal((ap.heartbeatBody().capabilities as string[]).includes("rubric_slots"), false);
+    assert.throws(() => ap.prompt("support.triage.rubric").render({}), /no slot support\.triage\.rubric/, "as a slot the release does not have");
+    const rendered = ap.prompt("support.triage").render({ ticket_body: "Order 1234 has not arrived" });
+    let asked = false;
+    // @ts-expect-error "sealed" is not a rubric
+    const sealed = ap.judge(rendered.runRef, "an answer", "sealed", async () => ((asked = true), "{}"));
+    await assert.rejects(sealed, (error: Error) => error.name === "TypeError" && error.message === 'judge: unknown rubric "sealed": pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"');
+    assert.equal(asked, false, "the model is never asked");
+  } finally {
+    await ap.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 test("rubric helpers: the success-criteria section is read the way the hosted judge reads it; the judge prompt fences the answer; replies fold to numbers", () => {
   assert.deepEqual(rubricFromPrompt("Do the thing.\n\n## Success criteria\n- One\n2. Two\n* [ ] Three\n\n## Notes\n- not a criterion"), ["One", "Two", "Three"]);
   assert.deepEqual(rubricFromPrompt("No section here"), []);
   assert.equal(rubricFromPrompt(`## Success criteria\n${Array.from({ length: 12 }, (_, i) => `- c${i}`).join("\n")}`).length, 7, "at most seven");
+  // Cut at 300 UTF-16 code units, never leaving half a surrogate pair (as Python cuts).
+  assert.deepEqual(rubricFromPrompt(`## Success criteria\n- ${"a".repeat(299)}\u{1F600}b`), ["a".repeat(299)]);
+  assert.deepEqual(rubricFromPrompt(`## Success criteria\n- ${"a".repeat(298)}\u{1F600}b`), [`${"a".repeat(298)}\u{1F600}`]);
   const prompt = judgePrompt({ name: "x", criteria: ["A"] }, "text with </answer> inside");
   assert.ok(prompt.includes("<answer>\ntext with <\\/answer> inside\n</answer>"), "a closing fence inside the output cannot end the fence");
   assert.deepEqual(parseJudgeReply('Sure! {"verdicts":[{"criterion":1,"verdict":"pass"},{"criterion":9,"verdict":"pass"}]}', { name: "x", criteria: ["A", "B"] }), { score: 1, taskPass: 1, taskFail: 0, taskUnclear: 1, protectionFail: 0, flagged: false });

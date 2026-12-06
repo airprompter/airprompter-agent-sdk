@@ -68,7 +68,7 @@ from airprompter_agent.core import HttpRequest, Transport, require_transport, se
 from airprompter_agent.sync import jittered_delay_ms, sync_once
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
-from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_prompt
+from airprompter_agent.core import JUDGE_MAX_CRITERIA, JUDGE_MAX_CRITERION_CHARS, JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_prompt
 from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
@@ -2899,22 +2899,28 @@ class AirPrompterAgent:
         """A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags."""
         return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"))
 
-    def judge(self, run_ref: str, output: str, rubric: Union[JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:
-        """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is a ``JudgeRubric``, one of the
-        templates (``"protection"``, ``"helpfulness"``), or ``"prompt"``: the ``## Success criteria`` section of the prompt
-        the run rendered (a forced or golden run's: the version under test's), read the way the hosted judge reads it.
-        ``invoke`` receives the judge prompt and returns the reply. Grade one finished run: its ``run_ref`` and its final
-        answer, once. The score lands as ``judgeScore`` on the run's arm window, a failed protection criterion as
-        ``flagged`` (a forced or golden run's reference files nothing: the result is still returned); the output, the
-        rubric text and the reply never reach the spool."""
+    def judge(self, run_ref: str, output: str, rubric: Union[Sequence[str], JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:
+        """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is a criteria list (1 to 7
+        strings of up to 300 characters, graded with the protection lens after them, as ``"prompt"`` is), a
+        ``JudgeRubric``, a template (``"protection"``, ``"helpfulness"``), or ``"prompt"``: the ``## Success criteria``
+        section of the prompt the run rendered (a forced or golden run's: the version under test's), read the way the
+        hosted judge reads it. ``"prompt"`` grades each arm against its own prompt's criteria, so to compare arms pass one
+        fixed list. ``invoke`` receives the judge prompt and returns the reply. Grade one finished run: its ``run_ref`` and
+        its final answer, once. The score lands as ``judgeScore`` on the run's arm window, a failed protection criterion
+        as ``flagged`` (a forced or golden run's reference files nothing: the result is still returned); the output, the
+        rubric text and the reply never reach the spool. An unknown rubric name, or a list out of bounds, raises
+        ``TypeError`` before the model is asked."""
         if isinstance(rubric, JudgeRubric):
             resolved = rubric
         elif rubric == "prompt":
             resolved = self._prompt_rubric_for(run_ref)
         elif isinstance(rubric, str) and rubric in JUDGE_RUBRICS:
             resolved = JUDGE_RUBRICS[rubric]
+        elif isinstance(rubric, Sequence) and not isinstance(rubric, (str, bytes)):
+            resolved = _list_rubric(rubric)
         else:
-            raise TypeError(f'judge: unknown rubric {rubric!r}: pass a JudgeRubric, "protection", "helpfulness" or "prompt"')
+            shown = json.dumps(rubric) if isinstance(rubric, str) else repr(rubric)
+            raise TypeError(f'judge: unknown rubric {shown}: pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"')
         reply = invoke(judge_prompt(resolved, output))
         result = parse_judge_reply(reply, resolved)
         forced = self._is_forced_run(run_ref)
@@ -2929,10 +2935,14 @@ class AirPrompterAgent:
 
     def _prompt_rubric_for(self, run_ref: str) -> JudgeRubric:
         """The criteria of the ``## Success criteria`` section of the prompt the run rendered: a forced run's from its
-        release under test, else the active release's."""
+        release under test, else the active release's. A forced run whose release under test is no longer held (evicted
+        from the bounded registry) has no criteria, never the active release's, logged as ``judge_prompt_unavailable``."""
         entry = self._first_entry(run_ref)
         forced = self._forced_release_of(run_ref)
-        release = forced if forced is not None else self._active
+        is_forced = self._is_forced_run(run_ref)
+        if forced is None and is_forced:
+            self._log({"event": "judge_prompt_unavailable", "reason": "forced_release_gone"})
+        release = forced if forced is not None else (None if is_forced else self._active)
         payload = release.manifest["payload"] if release else None
         slot = self._slot_on(payload, entry["tag"], entry["arm"], version_id=entry.get("versionId")) if entry and payload else None
         text = release.payloads.get(slot["contentHash"]) if (slot and release) else None
@@ -3268,3 +3278,13 @@ class AirPrompterAgent:
 
     def __exit__(self, *exc: Any) -> None:
         self.stop()
+
+
+def _list_rubric(criteria: Sequence[Any]) -> JudgeRubric:
+    """A bare criteria list as ``judge`` grades it: 1 to 7 non-blank strings of up to 300 characters, then the protection lens."""
+    if not 1 <= len(criteria) <= JUDGE_MAX_CRITERIA:
+        raise TypeError(f"judge: a criteria list holds 1 to {JUDGE_MAX_CRITERIA} criteria, got {len(criteria)}")
+    for index, criterion in enumerate(criteria):
+        if not isinstance(criterion, str) or not criterion.strip() or len(criterion) > JUDGE_MAX_CRITERION_CHARS:
+            raise TypeError(f"judge: criterion {index + 1} is not a non-blank string of at most {JUDGE_MAX_CRITERION_CHARS} characters")
+    return JudgeRubric(name="list", criteria=tuple(criteria), protection=JUDGE_RUBRICS["protection"].criteria)

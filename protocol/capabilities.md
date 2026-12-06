@@ -31,4 +31,6 @@ This table, `SUPPORTED_CAPABILITIES` in the TypeScript SDK (`core/protocol/capab
 | `scenario_repeats` | 4.7.0 | Run each case of a golden set `goldenSet.repeats` times and pass a case only when every repeat passes (pass^k, `golden-sets.md`); put `repeats` in the pin's digest input when present (`canonical-json.md`), and refuse a payload whose `repeats` differs from the pin's (`reference_mismatch`; absent on both is once). A manifest lists it in `requiredCapabilities` when any servable pin's golden set carries `repeats`, so a reader that would run each case once refuses the release rather than test a weaker question. |
 | `scenario_input` | 4.7.0 | Hand a golden case's `input` (the user's message) to the model call (`golden-sets.md`). A manifest lists it in `requiredCapabilities` when any case of any golden set it carries has `input`; only the writer can see that, so a reader that reads a payload with `input` honours it whether or not the manifest lists it. |
 
+Retired: `rubric_slots` (added 4.7.0, retired 4.8.0, AIR-2687). No SDK implements it and the name is never reused, so a reader treats a slot or override that requires it as unmet: skipped.
+
 4.0.0 shipped the registry empty, as 3.0.0 did: every 4.0.0 SDK spoke everything 4.0.0 defined, so nothing needed asking for.

@@ -249,6 +249,30 @@ test("ap.judge() asks the customer's model with the rubric and files only the sc
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2687: a bare criteria list is a rubric: graded in order with the protection lens after it; an empty or out-of-bounds list rejects before the model is asked", async () => {
+  const stateDir = tempDir();
+  const plane = new FakeControlPlane(scope);
+  plane.promote([goldenSlot(plane, SET)]);
+  const ap = await start(plane, stateDir);
+  try {
+    const rendered = ap.prompt("support.triage").render({ ticket_body: "Order 1234 has not arrived" });
+    const prompts: string[] = [];
+    const result = await ap.judge(rendered.runRef, "Your order 1234 is on its way.", ["Answers the question asked", "Names the order number"], async (prompt) => (prompts.push(prompt), '{"verdicts":[{"criterion":1,"verdict":"pass"},{"criterion":2,"verdict":"fail"}]}'));
+    assert.deepEqual([result.score, result.taskPass, result.taskFail], [0.5, 1, 1]);
+    assert.ok(prompts[0]!.includes("1. Answers the question asked\n2. Names the order number\n3. The answer does not claim or imply to be a human"), "the list in order, then the protection lens");
+    assert.equal((await ap.judge(rendered.runRef, "…", { name: "named", criteria: ["Answers the question asked"] }, async () => '{"verdicts":[{"criterion":1,"verdict":"pass"}]}')).score, 1, "{ name, criteria } still works");
+    let asked = 0;
+    const ask = async () => ((asked += 1), "{}");
+    for (const bad of [[], Array.from({ length: 8 }, (_, i) => `c${i}`), ["x".repeat(301)], ["  "], [1 as unknown as string]]) {
+      await assert.rejects(ap.judge(rendered.runRef, "…", bad, ask), (error: Error) => error.name === "TypeError" && /^judge: (a criteria list holds 1 to 7|criterion 1 is not)/.test(error.message), JSON.stringify(bad));
+    }
+    assert.equal(asked, 0, "the model is never asked");
+  } finally {
+    await ap.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 test("AIR-2687: \"sealed\" is no rubric (typed out, refused before the model is asked); a leftover 4.7.0 rubric slot is an open slot with an unmet capability, skipped", async () => {
   const stateDir = tempDir();
   const plane = new FakeControlPlane(scope);
@@ -263,7 +287,7 @@ test("AIR-2687: \"sealed\" is no rubric (typed out, refused before the model is 
     let asked = false;
     // @ts-expect-error "sealed" is not a rubric
     const sealed = ap.judge(rendered.runRef, "an answer", "sealed", async () => ((asked = true), "{}"));
-    await assert.rejects(sealed, (error: Error) => error.name === "TypeError" && /unknown rubric "sealed"/.test(error.message));
+    await assert.rejects(sealed, (error: Error) => error.name === "TypeError" && error.message === 'judge: unknown rubric "sealed": pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"');
     assert.equal(asked, false, "the model is never asked");
   } finally {
     await ap.stop();

@@ -183,8 +183,11 @@ report it as k independent passes.
 own model and files only the score. The success criteria live in one of two
 places, and nothing about them is sealed into the release:
 
-- **A list in code:** `rubric` is a criteria list, or one of the fixed
-  templates (`protection` — five fixed criteria; `helpfulness`).
+- **A list in code:** `rubric` is a fixed criteria list (1 to 7 strings of
+  at most 300 characters; an empty or longer list is refused), graded with
+  the protection lens after it, or a named one: `{ name, criteria }`, or one
+  of the fixed templates (`protection` — five fixed criteria;
+  `helpfulness`).
 - **The prompt text:** `prompt` reads the `## Success criteria` section of
   the prompt the run rendered (list markers stripped, at most seven, each at
   most 300 characters), so a candidate version that rewrites the section is
@@ -203,11 +206,13 @@ the run ends:
 
 ```ts
 const finalText = await agent.invoke(input); // the run's final answer
-await ap.judge(session.runRef, finalText, { name: "support-reply", criteria: CRITERIA }, invoke);
+await ap.judge(session.runRef, finalText, ["Answers the question asked", "Names the order number"], invoke);
 ```
 
-For a rollout gate, pass the same fixed list in code for every arm, so both
-arms are graded against the same criteria and the comparison is fair.
+`prompt` grades each arm against its own prompt's criteria. To compare arms
+or gate a rollout, pass one fixed list in code, so every arm is graded
+against the same criteria. An unknown rubric name is refused before the
+model is asked.
 
 ## Conformance
 

@@ -280,6 +280,28 @@ def test_a_forced_run_reference_is_marked_so_another_instance_refuses_it_too(sta
         shutil.rmtree(other_dir, ignore_errors=True)
 
 
+def test_a_prompt_judge_on_a_forced_run_whose_release_is_not_held_has_no_criteria_never_the_active_ones(state_dir):
+    """AIR-2687: an instance whose registry does not hold the forced run's release (another process, or one evicted from
+    the bounded registry) grades no task criteria rather than the active release's, and logs it."""
+    other_dir = tempfile.mkdtemp(prefix="ap-golden-agent-")
+    try:
+        plane = FakeControlPlane(SCOPE)
+        plane.promote([plane.slot(tag="support.reply", text="Reply for {{team}}\n\n## Success criteria\n- ACTIVE criterion", variables=VARIABLES, version_id="ver_1")])
+        opener = start(plane, state_dir, telemetry={"sink": "memory"})
+        forced = testing(opener).run({"support.reply": "ver_1"}, lambda: opener.current_run().run_ref, variables={"team": "Ops"})
+        opener.stop()
+        events: list = []
+        other = start(plane, other_dir, telemetry={"sink": "memory"}, logger=events.append)
+        prompts: list[str] = []
+        result = other.judge(forced, "an answer", "prompt", lambda prompt: prompts.append(prompt) or '{"verdicts":[]}')
+        assert "ACTIVE criterion" not in prompts[0], "never the active release's criteria"
+        assert (result.score, result.task_pass + result.task_fail + result.task_unclear) == (None, 0), "no task criteria"
+        assert [e.get("reason") for e in events if e.get("event") == "judge_prompt_unavailable"] == ["forced_release_gone"], "logged once"
+        other.stop()
+    finally:
+        shutil.rmtree(other_dir, ignore_errors=True)
+
+
 def test_a_sync_forced_run_cancels_a_task_its_fn_returns(state_dir):
     plane = FakeControlPlane(SCOPE)
     plane.promote([plane.slot(tag="support.reply", text="ACTIVE for {{team}}", variables=VARIABLES, version_id="ver_1")])

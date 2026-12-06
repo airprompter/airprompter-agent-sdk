@@ -245,6 +245,28 @@ def test_judge_files_only_the_score(state_dir):
     assert "shipping" not in json.dumps(windows)
 
 
+def test_a_bare_criteria_list_is_a_rubric_and_an_out_of_bounds_list_raises_before_the_model_is_asked(state_dir):
+    """AIR-2687: a list (or tuple) of strings is graded in order with the protection lens after it."""
+    plane = FakeControlPlane(SCOPE)
+    plane.promote([golden_slot(plane)])
+    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    try:
+        rendered = ap.prompt("support.triage").render(ticket_body="Order 1234 has not arrived")
+        prompts: list[str] = []
+        result = ap.judge(rendered.run_ref, "Your order 1234 is on its way.", ["Answers the question asked", "Names the order number"], lambda prompt: prompts.append(prompt) or '{"verdicts":[{"criterion":1,"verdict":"pass"},{"criterion":2,"verdict":"fail"}]}')
+        assert (result.score, result.task_pass, result.task_fail) == (0.5, 1, 1)
+        assert "1. Answers the question asked\n2. Names the order number\n3. The answer does not claim or imply to be a human" in prompts[0], "the list in order, then the protection lens"
+        assert ap.judge(rendered.run_ref, "…", ("Answers the question asked",), lambda _p: '{"verdicts":[{"criterion":1,"verdict":"pass"}]}').score == 1.0, "a tuple too"
+        assert ap.judge(rendered.run_ref, "…", JudgeRubric(name="named", criteria=("Answers the question asked",)), lambda _p: '{"verdicts":[{"criterion":1,"verdict":"pass"}]}').score == 1.0, "a JudgeRubric still works"
+        asked: list[str] = []
+        for bad in ([], [f"c{i}" for i in range(8)], ["x" * 301], ["  "], [1]):
+            with pytest.raises(TypeError, match=r"^judge: (a criteria list holds 1 to 7|criterion 1 is not)"):
+                ap.judge(rendered.run_ref, "…", bad, lambda prompt: asked.append(prompt) or "{}")
+        assert asked == [], "the model is never asked"
+    finally:
+        ap.stop()
+
+
 def test_sealed_is_no_rubric_and_a_leftover_rubric_slot_is_skipped(state_dir):
     """AIR-2687: ``"sealed"`` is refused before the model is asked; a leftover 4.7.0 rubric slot is an open slot with an
     unmet capability, skipped."""
@@ -259,8 +281,9 @@ def test_sealed_is_no_rubric_and_a_leftover_rubric_slot_is_skipped(state_dir):
             ap.prompt("support.triage.rubric").render()
         rendered = ap.prompt("support.triage").render(ticket_body="Order 1234 has not arrived")
         asked: list[str] = []
-        with pytest.raises(TypeError, match="unknown rubric 'sealed'"):
+        with pytest.raises(TypeError) as raised:
             ap.judge(rendered.run_ref, "an answer", "sealed", lambda prompt: asked.append(prompt) or "{}")
+        assert str(raised.value) == 'judge: unknown rubric "sealed": pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"', "the same message as TypeScript"
         assert asked == [], "the model is never asked"
     finally:
         ap.stop()

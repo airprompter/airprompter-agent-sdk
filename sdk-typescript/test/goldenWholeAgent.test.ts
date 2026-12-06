@@ -216,6 +216,25 @@ test("a forced testing(ap).run reference files nothing: judge, feedback and repo
   rmSync(stateDir, { recursive: true, force: true });
 });
 
+test("AIR-2687: a \"prompt\" judge on a forced run whose release is not held has no criteria, never the active release's", async () => {
+  // Another process, or a release evicted from the bounded registry: the instance cannot find the release under test.
+  const [dirA, dirB] = [mkdtempSync(join(tmpdir(), "ap-golden-agent-")), mkdtempSync(join(tmpdir(), "ap-golden-agent-"))];
+  const plane = new FakeControlPlane(scope);
+  plane.promote([plane.slot({ tag: "support.reply", text: "Reply for {{team}}\n\n## Success criteria\n- ACTIVE criterion", variables: VARIABLES, versionId: "ver_1" })]);
+  const opener = await start(plane, dirA);
+  const forced = await testing(opener).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => opener.currentRun()!.runRef);
+  await opener.stop();
+  const events: Array<Record<string, unknown>> = [];
+  const other = await start(plane, dirB, { logger: (e) => events.push(e as Record<string, unknown>) });
+  const prompts: string[] = [];
+  const result = await other.judge(forced, "an answer", "prompt", async (prompt) => (prompts.push(prompt), '{"verdicts":[]}'));
+  assert.equal(prompts[0]!.includes("ACTIVE criterion"), false, "never the active release's criteria");
+  assert.deepEqual([result.score, result.taskPass + result.taskFail + result.taskUnclear], [null, 0], "no task criteria");
+  assert.deepEqual(events.filter((e) => e.event === "judge_prompt_unavailable").map((e) => e.reason), ["forced_release_gone"], "logged once");
+  await other.stop();
+  for (const dir of [dirA, dirB]) rmSync(dir, { recursive: true, force: true });
+});
+
 test("a forced run's reference is marked: another instance of the agent, with its own registry, refuses it too", async () => {
   const [dirA, dirB] = [mkdtempSync(join(tmpdir(), "ap-golden-agent-")), mkdtempSync(join(tmpdir(), "ap-golden-agent-"))];
   const plane = new FakeControlPlane(scope);

@@ -70,7 +70,7 @@ export interface SlotInference {
 
 export interface ManifestSlot {
   tag: string;
-  /** Any string on a slot with `requires`; a servable slot is `prompt` or `workflow`. */
+  /** A writer places `prompt` and `workflow`; another kind arrives only with `requires` (and is skipped when this SDK lacks one). */
   kind: "prompt" | "workflow" | (string & {});
   artifactId: string;
   versionId: string;

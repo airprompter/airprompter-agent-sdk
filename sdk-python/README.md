@@ -371,13 +371,15 @@ returns your model's answer; the expectations run on it; ``goldenPass``
 lands per case on the arm's window; a release below its floor stays staged
 (``status().golden``, ``golden_set_failed`` in the log) until an operator
 unlocks it. ``ap.golden()`` runs the active release's sets on demand.
-After a run ends, ``ap.judge(session.run_ref, final_text, rubric, invoke)``
-grades the whole run once on your model and files only ``judgeScore`` /
-``flagged``. ``rubric`` is your own fixed criteria list (a ``JudgeRubric``),
-``"protection"``, ``"helpfulness"``, or ``"prompt"``, which reads the
-``## Success criteria`` section of the prompt the run rendered (in a golden
-run, the version under test's). For a rollout gate pass one fixed list in
-code, so both arms are graded against the same criteria —
+After a run ends,
+``ap.judge(session.run_ref, final_text, ["Answers the question asked", "Names the order number"], invoke)``
+grades the whole run once on your model against that fixed list (1 to 7
+criteria, the protection lens after them) and files only ``judgeScore`` /
+``flagged``. A ``JudgeRubric``, ``"protection"`` and ``"helpfulness"`` work
+too, and ``"prompt"`` reads the ``## Success criteria`` section of the
+prompt the run rendered (in a golden run, the version under test's).
+``"prompt"`` grades each arm against its own prompt's criteria, so to
+compare arms or gate a rollout, pass one fixed list —
 ``protocol/golden-sets.md``.
 
 A set may repeat each case up to five times (``repeats``): a case passes

@@ -112,7 +112,7 @@ class _Proxy:
         setattr(object.__getattribute__(self, "_ap_target"), name, value)
 
     @property
-    def __class__(self) -> Any:  # type: ignore[override] — `isinstance(instrument(client, ap), OpenAI)` stays true
+    def __class__(self) -> Any:  # type: ignore[override] — `isinstance(instrument(ap, client), OpenAI)` stays true
         return type(object.__getattribute__(self, "_ap_target"))
 
     def __repr__(self) -> str:

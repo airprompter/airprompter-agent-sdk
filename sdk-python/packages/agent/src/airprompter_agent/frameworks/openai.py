@@ -1,4 +1,4 @@
-"""The ``openai`` client (``OpenAI`` or ``AsyncOpenAI``) as an adapter. ``instrument(client, ap, slot=...)`` puts the
+"""The ``openai`` client (``OpenAI`` or ``AsyncOpenAI``) as an adapter. ``instrument(ap, client, slot=...)`` puts the
 approved instructions, the release's model and its sealed settings on every Chat Completions and Responses call, and
 measures the call into the run. Without a slot the client only measures, inside ``with ap.attribute(rendered):`` where
 the caller placed the text; outside any scope a call passes through unobserved. The ``openai`` package is never
@@ -13,7 +13,7 @@ Example::
     from openai import OpenAI
     from airprompter_agent.frameworks.openai import instrument
 
-    openai = instrument(OpenAI(), ap, slot="support.reply")
+    openai = instrument(ap, OpenAI(), slot="support.reply")
     with ap.run(subject=user_id):
         reply = openai.chat.completions.create(model="gpt-5", messages=[{"role": "user", "content": question}])
     # the system message is the approved text; one run row
@@ -71,7 +71,7 @@ def apply_placement(params: Mapping[str, Any], placement: Approved, kind: str = 
     return apply_settings("chat", place_chat(params, placement), placement.settings).params
 
 
-def instrument(client: Any, ap: InstrumentRuntime, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
+def instrument(ap: InstrumentRuntime, client: Any, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
     """``client`` with its model calls placed and measured. ``model_for(release_model_id, caller_model)`` maps the
     release's id onto the one this client sends (an Azure deployment, a gateway alias); None declines. ``now`` is the agent's clock for latencies.
     Instrumenting twice is once: the first slot stays."""

@@ -1,4 +1,4 @@
-"""LiteLLM as an adapter. ``instrument(litellm, ap, slot=...)`` places and measures each ``completion`` and
+"""LiteLLM as an adapter. ``instrument(ap, litellm, slot=...)`` places and measures each ``completion`` and
 ``acompletion`` call (``stream=True`` too) at call time, as the openai adapter does: the approved text in the system
 position, the release's model and sealed settings (a Claude model gets one sampling parameter), measured into the open
 run, a stream to its end (LiteLLM asks the provider for its usage); no run open, a one-call run. A call naming the
@@ -7,7 +7,7 @@ declines, as a call with ``fallbacks`` does. Nothing else on ``litellm`` is wrap
 
 ::
 
-    llm = instrument(litellm, ap, slot="support.reply")
+    llm = instrument(ap, litellm, slot="support.reply")
     with ap.run(subject=user_id):
         reply = llm.completion(model="gpt-5", messages=[{"role": "user", "content": question}])
 
@@ -101,7 +101,7 @@ def _measured(kwargs: dict) -> dict:
 LITELLM_METHODS = (ClientMethod(("completion",), "chat", ChatAccumulator), ClientMethod(("acompletion",), "chat", ChatAccumulator))
 
 
-def instrument(litellm: Any, ap: InstrumentRuntime, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
+def instrument(ap: InstrumentRuntime, litellm: Any, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
     """The ``litellm`` module with ``completion`` and ``acompletion`` (``place_async``) placed and measured. ``model_for``
     maps the release's id onto the one sent; None declines. ``now`` is the agent's clock. Without a slot it measures
     inside ``with ap.attribute(rendered):`` only, as the openai adapter does. Instrumenting twice is once."""

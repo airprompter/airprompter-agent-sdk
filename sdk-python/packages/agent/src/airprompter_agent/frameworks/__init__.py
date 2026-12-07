@@ -7,5 +7,5 @@ Example::
 
     from airprompter_agent.frameworks.openai import instrument
 
-    openai = instrument(OpenAI(), ap, slot="support.reply")   # the approved text, model and settings on every call
+    openai = instrument(ap, OpenAI(), slot="support.reply")   # the approved text, model and settings on every call
 """

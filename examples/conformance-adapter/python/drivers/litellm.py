@@ -2,7 +2,7 @@
 LiteLLM's own option) on a recorded ``httpx.MockTransport``, so what the fixture reads is what the provider was sent.
 Two programs, as the adapter's docs say to write them:
 
-- by default, ``instrument(litellm, ap, slot=, model_for=, now=)``, running the fixture's program (``program.py``):
+- by default, ``instrument(ap, litellm, slot=, model_for=, now=)``, running the fixture's program (``program.py``):
   ``completion`` calls, plain or streamed, with the application's own tool loop, and a bare ``litellm`` baseline when
   the fixture asks for one. ``agent.async: true`` runs the same program on ``acompletion`` inside ``async with ap.run``.
 - ``agent.callback: true``: the callback in ``litellm.callbacks``, for a stream marked with ``litellm_metadata``:
@@ -125,7 +125,7 @@ def _program(ap: Any, fixture: dict, llms: list, provider: Any, *, scope: Any = 
 
 def _drive_instrumented(ap: Any, fixture: dict, clock: Any) -> dict:
     provider = openai_chat(fixture["recorded"]["turns"], clock=clock)
-    llms = [instrument(litellm, ap, slot=spec.get("slot"), model_for=model_for_of(spec.get("modelFor")), now=clock) for spec in fixture["agent"]["clients"]]
+    llms = [instrument(ap, litellm, slot=spec.get("slot"), model_for=model_for_of(spec.get("modelFor")), now=clock) for spec in fixture["agent"]["clients"]]
     refs = _program(ap, fixture, llms, provider)
     baseline = None
     if fixture["agent"].get("baseline"):

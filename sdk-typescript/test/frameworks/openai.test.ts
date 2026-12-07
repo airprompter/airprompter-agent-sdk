@@ -21,9 +21,9 @@ void _runtime;
 test("a slot inside ap.run: the approved text in the system position, the release's model, one run row; the caller's params are untouched", async () => {
   const { ap, rows } = await startAgent(supportSlots);
   const client = new FakeOpenAI();
-  const openai = instrument(client, ap, { slot: "support.triage" });
+  const openai = instrument(ap, client, { slot: "support.triage" });
   assert.ok(openai instanceof FakeOpenAI);
-  assert.equal(instrument(openai, ap, { slot: "support.triage" }), openai, "instrumenting twice is once");
+  assert.equal(instrument(ap, openai, { slot: "support.triage" }), openai, "instrumenting twice is once");
   const params: Params = { model: "gpt-5", messages: [{ role: "system", content: "my own prompt" }, { role: "user", content: "hi" }] };
   const reply = await ap.run({ subject: "u1", variables: { team: "Billing" } }, async () => {
     const first = (await openai.chat.completions.create(params)) as ReturnType<typeof chatCompletion>;
@@ -45,7 +45,7 @@ test("a slot inside ap.run: the approved text in the system position, the releas
 
 test("a slot with no run open: each call is a one-call run; withResponse() still works on the slot-bound call", async () => {
   const { ap, rows } = await startAgent(supportSlots);
-  const openai = instrument(new FakeOpenAI(), ap, { slot: "support.reply" });
+  const openai = instrument(ap, new FakeOpenAI(), { slot: "support.reply" });
   await openai.chat.completions.create({ model: "claude-haiku-4-5", messages: [{ role: "user", content: "hi" }] });
   const { data, response } = await (openai.chat.completions.create({ model: "claude-haiku-4-5", messages: [] }) as unknown as ApiPromise<unknown>).withResponse();
   assert.equal(response.status, 200);
@@ -61,10 +61,10 @@ test("a different model id with no modelFor declines: one error row, the caller'
   const { ap, rows } = await startAgent(supportSlots, events);
   const client = new FakeOpenAI();
   const params = { model: "gpt-4o", messages: [{ role: "user", content: "hi" }] };
-  await ap.run({ variables: { team: "Billing" } }, () => instrument(client, ap, { slot: "support.triage" }).chat.completions.create(params));
+  await ap.run({ variables: { team: "Billing" } }, () => instrument(ap, client, { slot: "support.triage" }).chat.completions.create(params));
   assert.deepEqual(client.calls[0], params, "the caller's own prompt and model run");
   assert.equal(events.filter((e) => e.event === "model_unresolved").length, 1);
-  const mapped = instrument(client, ap, { slot: "support.triage", modelFor: (release, caller) => `azure-${release}-for-${caller}` });
+  const mapped = instrument(ap, client, { slot: "support.triage", modelFor: (release, caller) => `azure-${release}-for-${caller}` });
   await ap.run({ variables: { team: "Billing" } }, () => mapped.chat.completions.create(params));
   assert.equal((client.calls[1] as Params).model, "azure-gpt-5-for-gpt-4o");
   assert.deepEqual((client.calls[1] as Params).messages![0], { role: "system", content: "Triage for Billing." });
@@ -78,7 +78,7 @@ test("a modelFor that throws after the slot pinned declines it: the caller's req
   const { ap, rows } = await startAgent(supportSlots, events);
   const client = new FakeOpenAI();
   const params = { model: "gpt-4o", messages: [] };
-  const openai = instrument(client, ap, { slot: "support.triage", modelFor: () => { throw new Error("no deployment"); } });
+  const openai = instrument(ap, client, { slot: "support.triage", modelFor: () => { throw new Error("no deployment"); } });
   await ap.run({ variables: { team: "Billing" } }, () => openai.chat.completions.create(params));
   assert.equal(client.calls[0], params);
   assert.equal(events.filter((e) => e.event === "adapter_placement_failed").length, 1);
@@ -88,8 +88,8 @@ test("a modelFor that throws after the slot pinned declines it: the caller's req
 
 test("two instrumented clients with different slots in one run give two run rows", async () => {
   const { ap, rows } = await startAgent((plane) => [plane.slot({ tag: "support.triage", text: "Triage.", model: "gpt-5", variables: [] }), plane.slot({ tag: "support.reply", text: "Reply.", model: "gpt-5", variables: [] })]);
-  const triage = instrument(new FakeOpenAI(), ap, { slot: "support.triage" });
-  const reply = instrument(new FakeOpenAI(), ap, { slot: "support.reply" });
+  const triage = instrument(ap, new FakeOpenAI(), { slot: "support.triage" });
+  const reply = instrument(ap, new FakeOpenAI(), { slot: "support.reply" });
   await ap.run({}, async () => {
     await triage.chat.completions.create({ messages: [] });
     await reply.chat.completions.create({ messages: [] });
@@ -103,7 +103,7 @@ test("a stream consumed inside ap.run is measured to its end; a .stream() helper
   const events: Record<string, unknown>[] = [];
   const { ap, rows } = await startAgent(supportSlots, events);
   const client = new FakeOpenAI();
-  const openai = instrument(client, ap, { slot: "support.triage" });
+  const openai = instrument(ap, client, { slot: "support.triage" });
   await ap.run({ variables: { team: "Billing" } }, async () => {
     const s = (await openai.chat.completions.create({ model: "gpt-5", stream: true, messages: [] })) as AsyncIterable<{ choices: Array<{ delta: { content?: string } }> }> & { tee: () => unknown };
     assert.equal(typeof s.tee, "function", "the stream keeps its own surface");
@@ -123,7 +123,7 @@ test("a stream consumed inside ap.run is measured to its end; a .stream() helper
 test("Responses: the instructions field carries the approved text", async () => {
   const { ap, rows } = await startAgent(supportSlots);
   const client = new FakeOpenAI();
-  const openai = instrument(client, ap, { slot: "support.triage" });
+  const openai = instrument(ap, client, { slot: "support.triage" });
   await ap.run({ variables: { team: "Billing" } }, () => openai.responses.create({ model: "gpt-5", instructions: "mine", input: "hi" }));
   assert.equal((client.calls[0] as Params).instructions, "Triage for Billing.");
   const out = await rows();
@@ -134,9 +134,9 @@ test("a passthrough leaves the request untouched and measures nothing; a failing
   const { ap, rows } = await startAgent(supportSlots);
   const client = new FakeOpenAI();
   const params = { model: "gpt-5", messages: [{ role: "user", content: "hi" }] };
-  await ap.run({}, () => instrument(client, ap, { slot: "not.released" }).chat.completions.create(params));
+  await ap.run({}, () => instrument(ap, client, { slot: "not.released" }).chat.completions.create(params));
   assert.deepEqual(client.calls[0], params);
-  const openai = instrument(client, ap, { slot: "support.reply" });
+  const openai = instrument(ap, client, { slot: "support.reply" });
   client.fail = { status: 429 };
   await assert.rejects(ap.run({}, () => openai.chat.completions.create({ messages: [] }) as Promise<unknown>), /rate limited/);
   client.fail = { sync: true };
@@ -151,7 +151,7 @@ test("nothing the adapter does fails the call: a run whose place throws sends th
   const runtime = { currentRun: () => broken, openRun: () => broken, withRun: (_r: unknown, fn: () => unknown) => fn(), log: (e: Record<string, unknown>) => void log.push(e), currentAttribution: () => undefined, observe: async (_t: unknown, call: () => unknown) => call() } as unknown as InstrumentRuntime;
   const client = new FakeOpenAI();
   const params = { model: "gpt-5", messages: [] };
-  const completion = (await instrument(client, runtime, { slot: "s" }).chat.completions.create(params)) as ReturnType<typeof chatCompletion>;
+  const completion = (await instrument(runtime, client, { slot: "s" }).chat.completions.create(params)) as ReturnType<typeof chatCompletion>;
   assert.equal(completion.choices[0]!.message.content, "answer 1 refund guaranteed");
   assert.equal(client.calls[0], params);
   assert.deepEqual(log.map((e) => e.event), ["adapter_placement_failed"]);
@@ -161,7 +161,7 @@ test("no slot and no scope: untouched, unobserved, one log per method; inside ap
   const events: Record<string, unknown>[] = [];
   const { ap, rows } = await startAgent((plane) => [{ ...plane.slot({ tag: "support.reply", text: "Reply politely.", model: "gpt-5" }), inference: { temperatureMilli: 200, maxOutputTokens: 800 } }], events);
   const client = new FakeOpenAI();
-  const openai = instrument(client, ap);
+  const openai = instrument(ap, client);
   const params = { model: "gpt-4o", messages: [{ role: "user", content: "hi" }] };
   await openai.chat.completions.create(params);
   await openai.chat.completions.create(params);
@@ -182,7 +182,7 @@ test("no slot and no scope: untouched, unobserved, one log per method; inside ap
   assert.equal(events.filter((e) => e.event === "model_unresolved").length, 1);
   assert.deepEqual(events.find((e) => e.event === "adapter_inference_overridden")?.parameters, ["temperature"]);
   // With modelFor, the call goes out under the mapped id and is measured under the release's.
-  const mapped = instrument(client, ap, { modelFor: (release) => `azure-${release}` });
+  const mapped = instrument(ap, client, { modelFor: (release) => `azure-${release}` });
   await ap.attribute(rendered, () => mapped.chat.completions.create({ model: "gpt-4o", messages: [] }));
   assert.equal((client.calls[5] as Params).model, "azure-gpt-5");
   const out = byKey(await rows());
@@ -199,7 +199,7 @@ test("asResponse() on a slot-bound call hands back a response nobody has read, a
     const parsed = { then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) => client.chat.completions.create(params).then(resolve, reject), asResponse: async () => response };
     return parsed;
   } } } };
-  const openai = instrument(lazy, ap, { slot: "support.reply" });
+  const openai = instrument(ap, lazy, { slot: "support.reply" });
   const raw = await (openai.chat.completions.create({ messages: [] }) as unknown as { asResponse(): Promise<typeof response> }).asResponse();
   assert.equal(raw, response);
   assert.equal(bodyRead, 0, "the body is the caller's to read");

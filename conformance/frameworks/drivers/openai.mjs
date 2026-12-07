@@ -1,5 +1,5 @@
 // The OpenAI driver (TypeScript): the real `openai` client over a recorded
-// fetch, instrumented with `instrument(client, ap, { slot, modelFor, now })`
+// fetch, instrumented with `instrument(ap, client, { slot, modelFor, now })`
 // as a developer would, running the fixture's program (program.mjs): Chat
 // Completions calls, plain or streamed, with the application's own tool loop.
 // A fixture with `baseline` also runs the program on a bare client, so a
@@ -56,7 +56,7 @@ export async function driveRun({ ap, fixture, clock, load }) {
   const { instrument } = await load("@airprompter/agent-sdk/frameworks/openai");
   const record = fixture.agent.steps.some((step) => step.api === "responses") ? openAIResponses : openAIChat;
   const provider = record(fixture.recorded.turns, { clock });
-  const clients = fixture.agent.clients.map((spec) => instrument(new OpenAI({ apiKey: "test-only", fetch: provider.fetch, maxRetries: 0 }), ap, { ...(spec.slot ? { slot: spec.slot } : {}), ...(spec.modelFor ? { modelFor: modelForOf(spec.modelFor) } : {}), now: () => clock.ms }));
+  const clients = fixture.agent.clients.map((spec) => instrument(ap, new OpenAI({ apiKey: "test-only", fetch: provider.fetch, maxRetries: 0 }), { ...(spec.slot ? { slot: spec.slot } : {}), ...(spec.modelFor ? { modelFor: modelForOf(spec.modelFor) } : {}), now: () => clock.ms }));
   const runRefs = await runProgram({ ap, fixture, call: (step, history) => turnOf(clients[step.client ?? 0], step, history) });
   const results = feedbackOf(ap, fixture, runRefs);
   let baseline;

@@ -1,6 +1,6 @@
 /**
  * LangGraph, for a graph wired by hand: no middleware list, so AirPrompter is
- * the chat model. `airprompterChatModel(ap, { slots }, model)` wraps the
+ * the chat model. `airprompterChatModel(ap, model, { slots })` wraps the
  * caller's model, and each node that calls it runs on the approved prompt,
  * model and sealed settings for its slot. Put `ap.run(...)` around
  * `graph.invoke` and the whole request is one run. Nothing else in the graph
@@ -26,7 +26,7 @@
  * ```ts
  * import { airprompterChatModel } from "@airprompter/agent-sdk/frameworks/langgraph";
  *
- * const model = airprompterChatModel(ap, { slots: { research: "support.research", draft: "support.draft" } }, new ChatOpenAI({ model: "gpt-5" })).bindTools(tools);
+ * const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5" }), { slots: { research: "support.research", draft: "support.draft" } }).bindTools(tools);
  * const graph = new StateGraph(MessagesAnnotation).addNode("research", async (s) => ({ messages: [await model.invoke(s.messages)] })) // …
  * const out = await ap.run({ subject: userId }, () => graph.invoke({ messages })); // one run row
  * ```
@@ -285,6 +285,8 @@ export class AirPrompterChatModel extends BaseChatModel {
 }
 
 /** The caller's chat model, on AirPrompter: use it where the graph used the model. */
-export function airprompterChatModel(ap: AgentRuntime, options: AirPrompterChatModelOptions, baseModel: BaseChatModel): AirPrompterChatModel {
-  return new AirPrompterChatModel({ ...options, ap, base: baseModel as Model, built: new Map(), unresolved: new Set(), unsupported: new Set(), seen: new WeakMap(), saidScope: false });
+export function airprompterChatModel(ap: AgentRuntime, model: BaseChatModel, options: AirPrompterChatModelOptions): AirPrompterChatModel {
+  // rc.8 and earlier took the options before the model: a JavaScript caller on that order is told so here, not at the first call.
+  if (typeof (model as { invoke?: unknown } | undefined)?.invoke !== "function") throw new TypeError("airprompterChatModel(ap, model, { slots }): the chat model is the second argument, the options the third");
+  return new AirPrompterChatModel({ ...options, ap, base: model as Model, built: new Map(), unresolved: new Set(), unsupported: new Set(), seen: new WeakMap(), saidScope: false });
 }

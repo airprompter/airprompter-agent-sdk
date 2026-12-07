@@ -1,5 +1,5 @@
 """The OpenAI driver (Python): the real ``openai`` client over a recorded ``httpx.MockTransport``, instrumented with
-``instrument(client, ap, slot=, model_for=, now=)`` as a developer would, running the fixture's program
+``instrument(ap, client, slot=, model_for=, now=)`` as a developer would, running the fixture's program
 (``program.py``): Chat Completions calls, plain or streamed, with the application's own tool loop, and a bare-client
 baseline when the fixture asks for one.
 
@@ -70,7 +70,7 @@ def _turn(client: Any, step: dict, history: list) -> list:
 def drive_run(*, ap: Any, fixture: dict, clock: Any, **_: Any) -> dict:
     record = openai_responses if any(step.get("api") == "responses" for step in fixture["agent"]["steps"]) else openai_chat
     provider = record(fixture["recorded"]["turns"], clock=clock)
-    clients = [instrument(openai.OpenAI(api_key="test-only", http_client=provider.http_client(), max_retries=0), ap, slot=spec.get("slot"), model_for=model_for_of(spec.get("modelFor")), now=clock) for spec in fixture["agent"]["clients"]]
+    clients = [instrument(ap, openai.OpenAI(api_key="test-only", http_client=provider.http_client(), max_retries=0), slot=spec.get("slot"), model_for=model_for_of(spec.get("modelFor")), now=clock) for spec in fixture["agent"]["clients"]]
     refs = run_program(ap, fixture, lambda step, history, run: _turn(clients[step.get("client", 0)], step, history))
     results = feedback_of(ap, fixture, refs)
     baseline = None

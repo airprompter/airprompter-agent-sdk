@@ -52,7 +52,7 @@ ap = AirPrompterAgent.start(
 )
 # Every messages.create on this client gets the approved text as `system`, the release's model and its settings.
 # The worker can call either model it declares, so whichever the release pins is the one sent.
-client = instrument(anthropic.Anthropic(), ap, slot="support.triage", model_for=lambda release, _caller: release)
+client = instrument(ap, anthropic.Anthropic(), slot="support.triage", model_for=lambda release, _caller: release)
 signal.signal(signal.SIGTERM, lambda *_: ap.stop())
 
 

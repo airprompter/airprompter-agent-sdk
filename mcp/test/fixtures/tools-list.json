@@ -2,6 +2,7 @@
   {
     "name": "plan_integration",
     "title": "Plan an AirPrompter SDK integration",
+    "description": "Add AirPrompter to my LangChain / LangGraph / OpenAI / Mastra agent, or start a new agent with the AirPrompter Agent SDK. Paste package.json, pyproject.toml, requirements or a lockfile excerpt: returns the detected stack, the exact install line, the composition-root module that owns `ap`, the framework wiring before and after, a test, the local dev loop, the production swaps and the next ids. Asks for the framework when nothing names it. Read-only. Use first when building with the SDK.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -319,6 +320,7 @@
   {
     "name": "list_frameworks",
     "title": "List the frameworks the SDK supports",
+    "description": "Which frameworks does the AirPrompter Agent SDK support, and how does each plug in? Lists every framework with a guide (TypeScript and Python): the adapter's import and entry, its hook point, where the run reference comes back, streaming, and whether it is inside the SDK's 1.0 promise. Frameworks with no adapter yet (Claude Agent SDK, CrewAI, Google ADK, LlamaIndex, Microsoft Agent Framework) are listed as fallbacks. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -449,6 +451,7 @@
   {
     "name": "get_framework_guide",
     "title": "Get a framework guide",
+    "description": "How does AirPrompter fit into LangGraph in Python (or LangChain, Mastra, the AI SDK, OpenAI Agents, Pydantic AI…)? Returns one framework's guide for the installed SDK version: the framework's seam and where the adapter plugs in, steps, the adapter's signature and options read from its source, traps, streaming, the rules that apply, and before/after code with a test. Give an id (e.g. langgraph-py) or a framework and a language. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -721,6 +724,7 @@
   {
     "name": "get_project_structure",
     "title": "Get the project structure for an SDK integration",
+    "description": "How should I structure an app or agent that uses the AirPrompter Agent SDK? For a new app, an existing codebase, a serverless function or a queue worker, in TypeScript or Python: the SDK-required invariants (each with the docs section that states it) apart from the recommended layout (one composition-root module owns `ap`, a dev twin only the dev entry imports, adapters injected through the framework's context or DI, tests on the SDK's testing kit). Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -925,6 +929,7 @@
   {
     "name": "review_integration",
     "title": "Review an AirPrompter SDK integration",
+    "description": "Check my AirPrompter integration. Paste the changed code (≤ 64 Ki characters) and optionally its package.json / pyproject.toml: returns findings by rule (root pinned in source, one start, a stream read inside its run, middleware last, no Agent key in code or logs, run reference kept server-side, exact pins on one version, no prompt text in graph state, tracing content off…), each SDK-required or recommended with severity, line, why and fix, plus the rules it could not check. A heuristic, not a proof. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1172,6 +1177,7 @@
   {
     "name": "search_sdk_docs",
     "title": "Search the AirPrompter SDK docs",
+    "description": "How do variables, the judge, rollback, runs, feedback or the local dev registry work in the AirPrompter Agent SDK? Searches the SDK's own docs and READMEs for the installed version and returns ranked sections (id, title, a snippet). Read a section in full by its id. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1270,6 +1276,7 @@
   {
     "name": "read_sdk_doc",
     "title": "Read an SDK docs section",
+    "description": "Show a section of the AirPrompter Agent SDK docs in full, by its id (e.g. docs/telemetry.md#rate-a-run or sdk-python/README.md#langgraph), for the installed SDK version, with the ids of related sections. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1358,6 +1365,7 @@
   {
     "name": "get_adapter_contract",
     "title": "Get the adapter contract",
+    "description": "My framework isn't supported by the AirPrompter Agent SDK: how do I write an adapter, or what works today without one? Returns the adapter contract (the rules every adapter follows), the contribution checklist with the files to add, and the client-level fallback (instrument the OpenAI or Anthropic client underneath, or place the slot by hand). The contract is outside the SDK's 1.0 promise. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {

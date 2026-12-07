@@ -77,23 +77,45 @@ test("tools/list over MCP: the order, the four annotations, an input and an outp
   }
 });
 
-test("tools/list is the golden snapshot: names, input and output JSON Schemas, annotations (UPDATE_SNAPSHOT=1 rewrites it)", async () => {
+/**
+ * The golden snapshots a live check can compare a running server against, byte for byte. test/fixtures/README.md
+ * states the normalisation, so another repository (prompt-haven's hosted live check) can reproduce it exactly.
+ */
+export function toolsListSnapshot(tools: ReadonlyArray<{ name: string; title?: string | undefined; description?: string | undefined; inputSchema: unknown; outputSchema?: unknown; annotations?: unknown }>): string {
+  // The JSON Schema dialect is the MCP SDK's (2020-12 on the 2.x line), checked on its own: the tool layer is the rest.
+  const strip = (schema: unknown) => {
+    const { $schema, ...rest } = (schema ?? {}) as Record<string, unknown>;
+    assert.equal($schema, "https://json-schema.org/draft/2020-12/schema");
+    return rest;
+  };
+  const shape = tools.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: strip(t.inputSchema), outputSchema: strip(t.outputSchema), annotations: t.annotations }));
+  return `${JSON.stringify(shape, null, 2)}\n`;
+}
+
+function golden(name: string, actual: string, what: string): void {
+  const file = new URL(`./fixtures/${name}`, import.meta.url);
+  if (process.env.UPDATE_SNAPSHOT === "1" || !existsSync(file)) {
+    mkdirSync(new URL("./fixtures/", import.meta.url), { recursive: true });
+    writeFileSync(file, actual);
+  }
+  assert.equal(actual, readFileSync(file, "utf8"), `${what} changed: review it, then UPDATE_SNAPSHOT=1 npm test`);
+}
+
+test("tools/list is the golden snapshot, byte for byte: names, titles, descriptions, JSON Schemas, annotations (UPDATE_SNAPSHOT=1 rewrites it)", async () => {
   const { client, close } = await connectInMemory();
   try {
-    const { tools } = await client.listTools();
-    // The JSON Schema dialect is the MCP SDK's (2020-12 on the 2.x line), recorded on its own: the tool layer is the rest.
-    const strip = (schema: unknown) => {
-      const { $schema, ...rest } = (schema ?? {}) as Record<string, unknown>;
-      assert.equal($schema, "https://json-schema.org/draft/2020-12/schema");
-      return rest;
-    };
-    const shape = tools.map((t) => ({ name: t.name, title: t.title, inputSchema: strip(t.inputSchema), outputSchema: strip(t.outputSchema), annotations: t.annotations }));
-    const file = new URL("./fixtures/tools-list.json", import.meta.url);
-    if (process.env.UPDATE_SNAPSHOT === "1" || !existsSync(file)) {
-      mkdirSync(new URL("./fixtures/", import.meta.url), { recursive: true });
-      writeFileSync(file, `${JSON.stringify(shape, null, 2)}\n`);
-    }
-    assert.deepEqual(shape, JSON.parse(readFileSync(file, "utf8")), "the tool layer changed: review it, then UPDATE_SNAPSHOT=1 npm test");
+    golden("tools-list.json", toolsListSnapshot((await client.listTools()).tools), "the tool layer");
+  } finally {
+    await close();
+  }
+});
+
+test("the initialize instructions are the golden snapshot, byte for byte (UPDATE_SNAPSHOT=1 rewrites it)", async () => {
+  const { client, close } = await connectInMemory();
+  try {
+    const instructions = client.getInstructions();
+    assert.equal(instructions, SERVER_INSTRUCTIONS);
+    golden("instructions.txt", `${instructions}\n`, "the server instructions");
   } finally {
     await close();
   }

@@ -97,7 +97,9 @@ test("A/B: sticky for a Subject, split roughly by the approved weights without o
       }
     }
     const share = candidate / runs;
-    assert.ok(share > 0.2 && share < 0.4, `~30 % on the candidate: ${share}`);
+    // No subject: each run draws its arm at random. At 200 runs and a 30 % weight the share's standard deviation is about
+    // 0.032, so 0.15–0.45 sits about 4.6 deviations out: it still catches a 50/50 or all-one-arm split without flaking.
+    assert.ok(share >= 0.15 && share <= 0.45, `~30 % on the candidate: ${share}`);
   } finally {
     await registry.close();
   }

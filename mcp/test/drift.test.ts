@@ -108,11 +108,11 @@ test("every SDK name a snippet imports is exported by that subpath (TypeScript) 
   assert.ok(checked > 40, `checked ${checked} imported names`);
 });
 
-test("the SDK's own code passes its own review: no error or warning on any snippet (but 'before') or example", () => {
+test("the SDK's own code passes its own review: no error or warning on any snippet (but 'before') or example; no excerpt over-redacted", () => {
   const ctx = toolContext();
   const review = TOOLS.find((t) => t.name === "review_integration")!;
   const files: Array<{ path: string; code: string; manifest?: string }> = [];
-  for (const [path, code] of knowledge.snippets) if (!/before/.test(path)) files.push({ path, code });
+  for (const [path, code] of knowledge.snippets) files.push({ path, code });
   for (const dir of readdirSync(join(repo, "examples"))) {
     const at = join(repo, "examples", dir);
     const manifestPath = ["package.json", "pyproject.toml"].map((f) => join(at, f)).find(existsSync);
@@ -122,11 +122,17 @@ test("the SDK's own code passes its own review: no error or warning on any snipp
   }
   assert.ok(files.length > 40, `${files.length} files`);
   const failures: string[] = [];
+  const overRedacted: string[] = [];
   for (const file of files) {
-    const out = callTool(review, { code: file.code, ...(file.manifest ? { manifest: file.manifest } : {}) }, ctx).structuredContent as { findings: Array<{ ruleId: string; severity: string; line: number }> };
-    for (const f of out.findings) if (f.severity !== "info") failures.push(`${file.path}:${f.line} ${f.ruleId}`);
+    const out = callTool(review, { code: file.code, ...(file.manifest ? { manifest: file.manifest } : {}) }, ctx).structuredContent as { findings: Array<{ ruleId: string; severity: string; line: number; excerpt: string }> };
+    for (const f of out.findings) {
+      if (f.severity !== "info" && !/before/.test(file.path)) failures.push(`${file.path}:${f.line} ${f.ruleId}`);
+      // The SDK's own code holds no key: a redaction in any other rule's excerpt hides code the reader needs.
+      if (f.ruleId !== "sdk.no-key-literal" && f.excerpt.includes("…redacted")) overRedacted.push(`${file.path}:${f.line} ${f.ruleId}: ${f.excerpt}`);
+    }
   }
   assert.deepEqual(failures, []);
+  assert.deepEqual(overRedacted, []);
 });
 
 test("every snippet that pins AirPrompter's production root writes the key both SDKs pin (HOSTED_ROOTS.prod)", () => {

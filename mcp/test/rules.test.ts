@@ -405,3 +405,15 @@ test("round 9: more credential names make a key line; max_tokens does not", () =
     assert.equal(redact(line), line, line);
   }
 });
+
+test("round 10 polish: auth= names a key line; Basic needs a digit or +/=; gsk_ needs 20 characters; PEM spans lines", () => {
+  assert.doesNotMatch(redact('requests.get(url, auth = "LEAKED-auth-123456")'), /LEAK/);
+  assert.equal(redact("the Basic Authentication scheme"), "the Basic Authentication scheme");
+  assert.match(redact('h = {"X": "Basic dXNlcjpwYXNz"}'), /Basic dXNlcjpwYXNz/, "no digit or +/=: kept");
+  assert.match(redact('h = {"X": "Basic dXNlcjpwYXNzd29yZA=="}'), /Basic …redacted/);
+  assert.equal(redact('name = "gsk_short_name"'), 'name = "gsk_short_name"');
+  assert.match(redact('g = "gsk_abcdefghijklmnop12345"'), /gsk_…redacted/);
+  const pem = redact("key = '''-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANleak\nMore+leak/line==\n-----END PRIVATE KEY-----'''");
+  assert.doesNotMatch(pem, /MIIEvQ|More\+leak/);
+  assert.match(pem, /-----BEGIN PRIVATE KEY-----…redacted-----END PRIVATE KEY-----/);
+});

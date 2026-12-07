@@ -166,7 +166,7 @@ export function skeleton(line: string): string {
  * token, a private key, a password (pwd, passwd), credentials, a bearer, a secret, an Authorization header.
  * `max_tokens` and its kin are not among them.
  */
-const KEY_NAME = String.raw`(?:(?:api|agent)[\s._-]?key|auth[_-]?token|(?:access|refresh|id|session|ad)[_-]?token\b|private[_-]?key|passw(?:or)?d|\bpwd\b|credentials?|bearer|secret|authorization)`;
+const KEY_NAME = String.raw`(?:(?:api|agent)[\s._-]?key|auth[_-]?token|(?:access|refresh|id|session|ad)[_-]?token\b|private[_-]?key|passw(?:or)?d|\bpwd\b|credentials?|\bauth\s*=|bearer|secret|authorization)`;
 
 /** A key line: one that names a credential, in any case or spelling, after the skeleton. */
 export const KEY_LINE = new RegExp(KEY_NAME, "i");
@@ -343,6 +343,8 @@ function redactLine(line: string): string {
  */
 export function redact(text: string): string {
   return text
+    // A PEM block spans lines: replace it before the text is read line by line.
+    .replace(/(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END|$)/g, "$1…redacted$2")
     .split("\n")
     .map((line) => (isKeyLine(line) ? redactLine(line) : line))
     .join("\n")
@@ -351,11 +353,11 @@ export function redact(text: string): string {
     .replace(/\bsk-(?:ant-)?[\w-]{8,}/g, "sk-…redacted")
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, "AKIA…redacted")
     .replace(/\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]+/g, "eyJ…redacted")
-    .replace(/(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END|$)/g, "$1…redacted$2")
-    .replace(/\b(gh[pousr]_|github_pat_|xox[abprs]-|GOCSPX-|ya29\.|gsk_)[\w.-]{8,}/g, "$1…redacted")
+    .replace(/\b(gh[pousr]_|github_pat_|xox[abprs]-|GOCSPX-|ya29\.)[\w.-]{8,}/g, "$1…redacted")
+    .replace(/\b(gsk_)[\w.-]{20,}/g, "$1…redacted")
     .replace(/(AccountKey=)[^;"']+/g, "$1…redacted")
     .replace(/([?&](?:token|key|sig|access_token)=)[^&#"'\s]+/g, "$1…redacted")
-    .replace(/(\bBasic\s+)[A-Za-z0-9+/=]{8,}/g, "$1…redacted")
+    .replace(/(\bBasic\s+)(?=[A-Za-z0-9+/=]*[\d+/=])[A-Za-z0-9+/=]{8,}/g, "$1…redacted")
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`]*:)[^\s/@"'`]+@/gi, "$1…redacted@");
 }
 const blank = (s: string) => s.replace(/[^\n]/g, " ");

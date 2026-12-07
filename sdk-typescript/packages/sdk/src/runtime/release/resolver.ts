@@ -105,12 +105,12 @@ export function newSubject(): string {
 export class ReleaseResolver {
   /** 4.8.0: the release's `segments` block, read once (null: none). */
   private readonly sealed: SealedSegments;
-  /** 4.8.0: for `segments_unreadable`: `block` (nothing measured), `attribute` (part), or null (all read). */
-  readonly segmentsUnreadable: "block" | "attribute" | null;
+  /** @internal 4.8.0: false when part of the block went unread (the host logs `segments_unreadable`); true with none. */
+  readonly segmentsWhole: boolean;
 
   constructor(private readonly input: ResolverInput) {
     this.sealed = readSegments(input.release.manifest.payload.segments);
-    this.segmentsUnreadable = this.sealed === null || this.sealed.whole ? null : this.sealed.attributes.length === 0 ? "block" : "attribute";
+    this.segmentsWhole = this.sealed === null || this.sealed.whole;
   }
 
   get release(): LoadedRelease {

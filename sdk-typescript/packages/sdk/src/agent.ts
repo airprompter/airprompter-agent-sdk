@@ -2008,8 +2008,8 @@ export class AirPrompterAgent implements AgentRuntime {
       rampSteps: this.rampSteps,
     });
     // 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
-    // activation from the block the resolver has read: `block` when nothing could be measured, `attribute` when some was.
-    if (activation && resolver.segmentsUnreadable) this.log({ event: "segments_unreadable", generation: release.generation, unreadable: resolver.segmentsUnreadable });
+    // activation from the block the resolver has read.
+    if (activation && !resolver.segmentsWhole) this.log({ event: "segments_unreadable", generation: release.generation });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
     return resolver;
   }

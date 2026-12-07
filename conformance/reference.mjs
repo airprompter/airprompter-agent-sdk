@@ -428,15 +428,18 @@ export function segmentIds({ segments, tags, observationIds = [] }) {
   return { readable: read !== null && read.skipped === 0, segments: memberships, audienceIds: [...sealed, ...observed].sort() };
 }
 
+/** A canonical `aud_` id: the base64url of exactly 16 bytes, its last character carrying 4 zero bits. */
+const SEGMENT_KEY_ID = /^aud_[A-Za-z0-9_-]{21}[AQgw]$/;
+
 /**
- * `by_segment` (audiences.md › Segments › Choosing a value by segment): each branch is a set of `aud_` ids, matched with
- * AND when the slot's `segments` (attribute key → id) hold every one. Refused (an error whose `reason` is
- * `segment_key_invalid`) only for what the branches show alone: an id that is not an `aud_` id, a branch with no ids, an
- * id twice in a branch, two branches with one id set. Then, against the served block (none readable: `fallback`), a
- * branch naming an id the block does not hold, or two ids of one attribute, is set aside and not checked further; when
- * the rest name different attribute sets, every branch is set aside. Answers `{ value, ignored }`: the one branch the
- * run is in, else `fallback`, and the first reason anything was set aside (`id_not_in_block`, `attribute_repeated`,
- * `attribute_sets_differ`, in that order), else null.
+ * `by_segment` (audiences.md › Segments › Choosing a value by segment): each branch is a set of canonical `aud_` ids,
+ * matched with AND when, for each id, the slot's `segments` (attribute key → id) hold it under its own attribute.
+ * Refused (an error whose `reason` is `segment_key_invalid`) only for what the branches show alone: an id that is not a
+ * canonical `aud_` id, a branch with no ids, an id twice in a branch, branches naming different numbers of ids, two
+ * branches with one id set. No block: `fallback`. Otherwise a branch naming an id no readable attribute holds, or two
+ * ids of one attribute, is set aside and not checked further; when the rest name different attribute sets, every
+ * branch is set aside. Answers `{ value, reasons }`: the one branch the run is in, else `fallback`, and the sorted
+ * reasons anything was set aside (`attribute_repeated`, `attribute_sets_differ`, `id_not_in_block`), else `[]`.
  */
 export function bySegment(segments, block, branches, fallback) {
   const refuse = () => {
@@ -448,15 +451,16 @@ export function bySegment(segments, block, branches, fallback) {
   const sets = new Set();
   for (const branch of branches) {
     if (!segmentObject(branch) || !Array.isArray(branch.ids) || branch.ids.length === 0) refuse();
-    if (!branch.ids.every((id) => typeof id === "string" && SEGMENT_ID.test(id)) || new Set(branch.ids).size !== branch.ids.length) refuse();
+    if (!branch.ids.every((id) => typeof id === "string" && SEGMENT_KEY_ID.test(id)) || new Set(branch.ids).size !== branch.ids.length) refuse();
+    if (branch.ids.length !== branches[0].ids.length) refuse();
     const set = JSON.stringify([...branch.ids].sort());
     if (sets.has(set)) refuse();
     sets.add(set);
   }
-  const read = segmentAttributes(block);
-  if (read === null || read.attributes.length === 0) return { value: fallback, ignored: null };
+  if (block === undefined || block === null || (segmentObject(block) && Array.isArray(block.attributes) && block.attributes.length === 0)) return { value: fallback, reasons: [] };
+  // Only the attributes this reader can read hold ids: one it cannot read, or a block it cannot read at all, holds none.
   const attributeOf = new Map();
-  for (const attribute of read.attributes) for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
+  for (const attribute of segmentAttributes(block)?.attributes ?? []) for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
   const reasons = new Set();
   let kept = branches.filter((branch) => {
     if (!branch.ids.every((id) => attributeOf.has(id))) return reasons.add("id_not_in_block") && false;
@@ -468,11 +472,9 @@ export function bySegment(segments, block, branches, fallback) {
     reasons.add("attribute_sets_differ");
     kept = [];
   }
-  const ignored = ["id_not_in_block", "attribute_repeated", "attribute_sets_differ"].find((reason) => reasons.has(reason)) ?? null;
-  if (!segmentObject(segments)) return { value: fallback, ignored };
-  const held = new Set(Object.keys(segments).map((key) => segments[key]));
-  const hit = kept.find((branch) => branch.ids.every((id) => held.has(id)));
-  return { value: hit ? hit.value : fallback, ignored };
+  const held = (id) => segmentObject(segments) && Object.hasOwn(segments, attributeOf.get(id)) && segments[attributeOf.get(id)] === id;
+  const hit = kept.find((branch) => branch.ids.every(held));
+  return { value: hit ? hit.value : fallback, reasons: [...reasons].sort() };
 }
 
 /** A `by_segment` key as the customer writes it: one string, the branch's ids joined by `&` (outside the id alphabet). */

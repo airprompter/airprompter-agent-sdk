@@ -151,7 +151,7 @@ class AudienceReleaseSlot(ReleaseSlot):
     #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
     variant_id: Optional[str] = None
     #: 4.8.0: the slot's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
-    #: snapshot as the variant; None when the release carries no ``segments`` block (or a null or empty one). It is per
+    #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). It is per
     #: slot: a run reads it through the slot's pin, never by measuring the tags again.
     segments: Optional[Mapping[str, SegmentMembership]] = None
 
@@ -194,9 +194,9 @@ class ReleaseResolver:
         #: 4.8.0: the release's ``segments`` block, checked and compiled once (None: none); what this reader cannot read it
         #: does not measure.
         self._sealed: Optional[SealedSegments] = read_segments(self._payload.get("segments"))
-        #: 4.8.0: what of that block went unread, for the host's one ``segments_unreadable`` line per activation:
-        #: ``"block"`` when nothing could be measured, ``"attribute"`` when the rest was; None when it read it all.
-        self.segments_unreadable: Optional[str] = None if self._sealed is None or self._sealed.whole else ("attribute" if self._sealed.attributes else "block")
+        #: 4.8.0 (internal): False when part of that block went unread, for the host's one ``segments_unreadable`` line per
+        #: activation; True with no block.
+        self._segments_whole: bool = self._sealed is None or self._sealed.whole
 
     @property
     def _payload(self) -> Mapping[str, Any]:

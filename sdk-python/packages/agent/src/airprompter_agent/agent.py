@@ -2142,9 +2142,9 @@ class AirPrompterAgent:
             ramp_steps=self._ramp_steps,
         )
         # 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
-        # activation from the block the resolver has read: ``block`` when nothing could be measured, ``attribute`` when some was.
-        if activation and resolver.segments_unreadable is not None:
-            self._log({"event": "segments_unreadable", "generation": release.generation, "unreadable": resolver.segments_unreadable})
+        # activation from the block the resolver has read.
+        if activation and not resolver._segments_whole:
+            self._log({"event": "segments_unreadable", "generation": release.generation})
         self._resolver_for = (release, self._standing_directives, resolver)
         return resolver
 

@@ -178,7 +178,9 @@ def test_a_block_this_host_cannot_read_is_served_the_readable_part_is_measured_a
     try:
         assert ap.prompt(slot["tag"]).render({}).audience_ids == (seg("Sa"),)
         assert ap.prompt(slot["tag"]).render({}).audience_ids == (seg("Sa"),)
-        assert [(event.get("generation"), event.get("unreadable")) for event in events if event.get("event") == "segments_unreadable"] == [(plane.manifest["payload"]["generation"], "attribute")]
+        # The line says nothing but the release (the host's own fields aside): no ``unreadable`` member.
+        host = {"sdk", "agentId", "target"}
+        assert [{name: value for name, value in event.items() if name not in host} for event in events if event.get("event") == "segments_unreadable"] == [{"event": "segments_unreadable", "generation": plane.manifest["payload"]["generation"]}]
     finally:
         ap.stop()
         shutil.rmtree(state_dir, ignore_errors=True)

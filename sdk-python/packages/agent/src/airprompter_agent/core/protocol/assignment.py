@@ -530,19 +530,22 @@ def _sealed_attribute(attribute: Any) -> Optional[_SealedAttribute]:
     return _SealedAttribute(attribute["key"], unknown_id, None, tuple(spans))
 
 
+#: A block this reader can read none of.
+_UNREADABLE_SEGMENTS = SealedSegments((), False)
+
+
 def read_segments(segments: Any = None) -> Optional[SealedSegments]:
     """Reads a block once, checking and compiling it in one pass (``audiences.md`` › Segments › What a reader cannot
     read). Numbers are read as JavaScript reads them (1.0 is 1), without copying the block."""
-    unreadable = SealedSegments((), False)
     if segments is None:
         return None
     attributes = segments.get("attributes") if isinstance(segments, Mapping) else None
     if not isinstance(attributes, list):
-        return unreadable
+        return _UNREADABLE_SEGMENTS
     if not attributes:
         return None
     if len(attributes) > _SEGMENT_LIMITS["maxAttributes"]:
-        return unreadable
+        return _UNREADABLE_SEGMENTS
     # Block-wide: keys and ids are unique across the block, whatever else an attribute holds.
     keys: set[str] = set()
     ids: set[str] = set()
@@ -559,10 +562,10 @@ def read_segments(segments: Any = None) -> Optional[SealedSegments]:
         if not isinstance(attribute, Mapping):
             continue
         if not once(keys, attribute.get("key")) or not once(ids, attribute.get("unknownId")):
-            return unreadable
+            return _UNREADABLE_SEGMENTS
         buckets = attribute.get("buckets")
         if isinstance(buckets, list) and not all(once(ids, bucket.get("id")) for bucket in buckets if isinstance(bucket, Mapping)):
-            return unreadable
+            return _UNREADABLE_SEGMENTS
     sealed = tuple(compiled for compiled in (_sealed_attribute(attribute) for attribute in attributes) if compiled is not None)
     return SealedSegments(sealed, len(sealed) == len(attributes))
 

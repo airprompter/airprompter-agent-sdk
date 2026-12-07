@@ -330,18 +330,21 @@ for (const c of variantVectors.cases) {
   else fail(`variant: ${c.name}`, `${got.variantId} ${got.pin.versionId} ≠ ${c.expect.variantId} ${c.expect.versionId}`);
 }
 
-section("vectors: by_segment and the served segment (4.8.0), against the reference (no adapter operation until AIR-2683)");
+section("vectors: by_segment and the served segment (4.8.0), against the reference (the adapter operations come with AIR-2683)");
 for (const c of segmentVectors.bySegment) {
   const wrong = [];
-  for (const [form, branches] of [["ids", c.branches], ["key", c.branches.map((branch) => ({ ...branch, ids: segmentKeyIds(branch.key) }))]]) {
-    if (c.branches.some((branch) => branch.key !== branch.ids.join("&"))) wrong.push("a key is not its ids joined by &");
+  // A case gives each branch's `ids` and its `key` (the ids joined by `&`), or the key alone (a malformed key).
+  const keyOnly = c.branches.every((branch) => branch.ids === undefined);
+  if (!keyOnly && c.branches.some((branch) => branch.ids === undefined || branch.key !== branch.ids.join("&"))) wrong.push("a key is not its ids joined by &");
+  const forms = [...(keyOnly ? [] : [["ids", c.branches]]), ["key", c.branches.map(({ key, value }) => ({ ids: segmentKeyIds(key), value }))]];
+  for (const [form, branches] of forms) {
     let got;
     try {
       got = bySegment(c.segments, c.block, branches, c.default);
     } catch (error) {
       got = { refused: error.reason };
     }
-    const expected = c.expected.refused ? { refused: c.expected.refused } : { value: c.expected.value, ignored: c.expected.ignored ?? null };
+    const expected = c.expected.refused ? { refused: c.expected.refused } : { value: c.expected.value, reasons: c.expected.reasons ?? [] };
     if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`${form}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
   }
   if (wrong.length === 0) ok(`by_segment: ${c.name}`);

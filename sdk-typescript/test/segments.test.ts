@@ -164,7 +164,8 @@ test("a block this host cannot read is served: the readable part is measured, an
   try {
     assert.deepEqual(ap.prompt(slot.tag).render({}).audienceIds, [id("Sa")]);
     assert.deepEqual(ap.prompt(slot.tag).render({}).audienceIds, [id("Sa")]);
-    assert.deepEqual(events.filter((event) => event.event === "segments_unreadable").map((event) => [event.generation, event.unreadable]), [[plane.manifest!.payload.generation, "attribute"]]);
+    // The line says nothing but the release (the host's own fields aside): no `unreadable` member.
+    assert.deepEqual(events.filter((event) => event.event === "segments_unreadable").map(({ sdk: _sdk, agentId: _agentId, target: _target, ...line }) => line), [{ event: "segments_unreadable", generation: plane.manifest!.payload.generation }]);
   } finally {
     await ap.stop();
   }

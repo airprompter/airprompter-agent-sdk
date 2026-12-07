@@ -438,21 +438,23 @@ function sealedAttribute(attribute: unknown): SealedAttribute | null {
   return Object.freeze({ key, unknownId, values: null, spans: Object.freeze(spans) });
 }
 
+/** A block this reader can read none of. */
+const UNREADABLE_SEGMENTS: SealedSegments = Object.freeze({ attributes: Object.freeze([]), whole: false });
+
 /** Reads a block once, checking and compiling it in one pass (`audiences.md` › Segments › What a reader cannot read). */
 export function readSegments(segments: unknown): SealedSegments {
-  const unreadable = Object.freeze({ attributes: Object.freeze([]), whole: false });
   if (segments === undefined || segments === null) return null;
-  if (!audienceObject(segments) || !Array.isArray(segments.attributes)) return unreadable;
+  if (!audienceObject(segments) || !Array.isArray(segments.attributes)) return UNREADABLE_SEGMENTS;
   const listed = segments.attributes as unknown[];
   if (listed.length === 0) return null;
-  if (listed.length > SEGMENT_LIMITS.maxAttributes) return unreadable;
+  if (listed.length > SEGMENT_LIMITS.maxAttributes) return UNREADABLE_SEGMENTS;
   // Block-wide: keys and ids are unique across the block, whatever else an attribute holds.
   const keys = new Set<string>(), ids = new Set<string>();
   const once = (seen: Set<string>, value: unknown) => typeof value !== "string" || (!seen.has(value) && (seen.add(value), true));
   for (const attribute of listed) {
     if (!audienceObject(attribute)) continue;
-    if (!once(keys, attribute.key) || !once(ids, attribute.unknownId)) return unreadable;
-    if (Array.isArray(attribute.buckets)) for (const bucket of attribute.buckets as unknown[]) if (audienceObject(bucket) && !once(ids, bucket.id)) return unreadable;
+    if (!once(keys, attribute.key) || !once(ids, attribute.unknownId)) return UNREADABLE_SEGMENTS;
+    if (Array.isArray(attribute.buckets)) for (const bucket of attribute.buckets as unknown[]) if (audienceObject(bucket) && !once(ids, bucket.id)) return UNREADABLE_SEGMENTS;
   }
   const attributes: SealedAttribute[] = [];
   for (const attribute of listed) {

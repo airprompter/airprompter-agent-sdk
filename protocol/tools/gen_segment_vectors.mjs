@@ -147,27 +147,33 @@ for (const entry of cases) {
 }
 
 // ------------------------------------------------------------------------------------------- by_segment
-// A branch is a set of ids, at most one per attribute, matched with AND against the slot's segments (attribute key →
-// id). In the customer's code a branch is one string, its ids joined by `&` (`key`); each case carries both, the `ids`
-// and the `key`. Refused `segment_key_invalid` only for what the code shows alone: an id that is not an `aud_` id, a
-// branch with no ids, an id twice in a branch, two branches with one id set. What depends on the served block (an id it
-// does not hold, two ids of one attribute, branches naming different attribute sets) sets branches aside, never checked
-// further: the call answers from the rest, else the default, and `ignored` names the reason a host logs
-// `by_segment_ignored` for. Expected answers by hand: `{ value, ignored? }`, or `{ refused: "segment_key_invalid" }`.
+// A branch is a set of canonical ids, at most one per attribute, matched with AND: for each id, the slot's segments
+// (attribute key → id) hold it under its own attribute. In the customer's code a branch is one string, its ids joined
+// by `&` (`key`); each case carries both, the `ids` and the `key`, except the key-only cases (a malformed key has no id
+// list). Refused `segment_key_invalid` only for what the code shows alone: an id that is not a canonical `aud_` id, a
+// branch with no ids, an id twice in a branch, branches naming different numbers of ids, two branches with one id set.
+// With a block, what depends on it (an id no readable attribute holds, two ids of one attribute, branches naming
+// different attribute sets) sets branches aside, never checked further: the call answers from the rest, else the
+// default, and `reasons` is the sorted set a host logs `by_segment_ignored` with. Expected answers by hand:
+// `{ value, reasons? }` (absent: none), or `{ refused: "segment_key_invalid" }`.
 const REGION = { eu: id("Re"), us: id("Rs"), unknown: id("Ru") };
 const region = values("region", REGION.unknown, [[REGION.eu, ["eu"]], [REGION.us, ["us"]]]);
 const three = { attributes: [size, plan, region] };
 const STALE = id("Px"); // a canonical id the served block does not hold (retired, or from another release)
+const NON_CANONICAL = `${PLAN.ent.slice(0, -1)}B`; // 22 characters whose last carries a set padding bit: not 16 bytes
 const b = (ids, value) => ({ ids, key: ids.join("&"), value });
-const value = (v, ignored) => ({ value: v, ...(ignored ? { ignored } : {}) });
+const k = (key, value) => ({ key, value });
+const value = (v, reasons) => ({ value: v, ...(reasons ? { reasons } : {}) });
 const refused = { refused: "segment_key_invalid" };
 const by = (name, block_, segments, branches, expected, fallback = "default") => ({ name, ...(block_ === undefined ? {} : { block: block_ }), ...(segments === undefined ? {} : { segments }), branches, default: fallback, expected });
 const runEntSmall = { company_size: SIZE.small, plan: PLAN.ent };
 const planBranches = [b([PLAN.ent], "enterprise"), b([PLAN.pro], "pro")];
 const comboBranches = [b([PLAN.ent, SIZE.large], "enterprise and large"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.pro, SIZE.large], "pro and large")];
+// The reasons, sorted (UTF-16), as a set: no precedence.
 const NOT_IN_BLOCK = "id_not_in_block";
 const REPEATED = "attribute_repeated";
 const DIFFER = "attribute_sets_differ";
+const planOnlyEnterprise = values("plan", PLAN.unknown, [[PLAN.ent, ["enterprise"]]]);
 
 const bySegment = [
   // One attribute.
@@ -175,6 +181,7 @@ const bySegment = [
   by("one attribute: the run's segment is no branch", block, { company_size: SIZE.small, plan: PLAN.unknown }, planBranches, value("default")),
   by("one attribute: Unknown is a branch id like any other", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.unknown], "ask for the plan"), ...planBranches], value("ask for the plan")),
   by("one attribute: the other attribute does not matter", block, { company_size: SIZE.large, plan: PLAN.pro }, planBranches, value("pro")),
+  by("an id matches only under its own attribute's key", block, { company_size: PLAN.ent, plan: PLAN.pro }, planBranches, value("pro")),
   // AND combinations.
   by("two attributes: the run is in both ids of a branch", block, { company_size: SIZE.large, plan: PLAN.ent }, comboBranches, value("enterprise and large")),
   by("two attributes: a partial match falls to default", block, { company_size: SIZE.mid, plan: PLAN.ent }, comboBranches, value("default")),
@@ -191,40 +198,50 @@ const bySegment = [
   by("a matching branch's 0 is the value", block, runEntSmall, [b([PLAN.ent], 0), b([PLAN.pro], 1)], value(0), 2),
   by("a matching branch's object is the value", block, runEntSmall, [b([PLAN.ent], { model: "claude-opus-5", tools: ["crm"] }), b([PLAN.pro], { model: "claude-sonnet-5", tools: [] })], value({ model: "claude-opus-5", tools: ["crm"] }), { model: "claude-haiku-5", tools: [] }),
   by("no match: a null default is the value", block, { company_size: SIZE.small, plan: PLAN.unknown }, planBranches, value(null), null),
-  by("no match: a 0 default is the value", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.ent], 1)], value(0), 0),
   by("no match: an object default is the value", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.ent], { tools: ["crm"] })], value({ tools: [] }), { tools: [] }),
   // Refused when the call is made, whatever the block: only what the code shows alone.
   by("a key that is not an aud_ id: a label", block, runEntSmall, [b(["enterprise"], "enterprise")], refused),
   by("a key that is not an aud_ id: too short", block, runEntSmall, [b(["aud_Pe"], "enterprise")], refused),
+  by("a key that is not a canonical aud_ id: not 16 bytes", block, runEntSmall, [b([NON_CANONICAL], "enterprise"), b([PLAN.pro], "pro")], refused),
   by("a key that is not an aud_ id is refused with no block too", undefined, runEntSmall, [b(["plan:enterprise"], "enterprise")], refused),
   by("a branch with no ids (the empty key)", block, runEntSmall, [b([], "everyone")], refused),
   by("one id twice in a branch", block, runEntSmall, [b([PLAN.ent, PLAN.ent], "enterprise")], refused),
-  by("one id twice in a branch is refused with no block too", undefined, runEntSmall, [b([PLAN.ent, PLAN.ent], "enterprise")], refused),
+  by("branches naming different numbers of ids", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([PLAN.ent, SIZE.small], "enterprise and small")], refused),
+  by("branches naming different numbers of ids are refused with no block too", undefined, undefined, [b([STALE], "retired"), b([PLAN.ent, SIZE.small], "enterprise and small")], refused),
   by("two branches with one id set", block, runEntSmall, [b([PLAN.ent], "first"), b([PLAN.ent], "second")], refused),
   by("two branches with one id set in another order", block, runEntSmall, [b([PLAN.ent, SIZE.small], "first"), b([SIZE.small, PLAN.ent], "second")], refused),
   by("two branches with one id set are refused with no block too", undefined, undefined, [b([STALE], "first"), b([STALE], "second")], refused),
-  // Faults that depend on the served block: set aside, never refused, so a deploy never breaks a call.
-  by("mixed attribute sets: one branch names plan, another plan and size: default", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([PLAN.ent, SIZE.small], "enterprise and small")], value("default", DIFFER)),
-  by("mixed attribute sets: one branch names plan, another size: default", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([SIZE.small], "small")], value("default", DIFFER)),
-  by("mixed attribute sets with no branch that would match: default", block, { company_size: SIZE.mid, plan: PLAN.unknown }, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], value("default", DIFFER)),
-  by("mixed attribute sets with no segments: default, still noted", block, undefined, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], value("default", DIFFER)),
-  by("two ids of one attribute: that branch is set aside", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro")], value("default", REPEATED)),
-  by("two ids of one attribute: the other branches still match", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro"), b([PLAN.ent], "enterprise")], value("enterprise", REPEATED)),
-  by("a bucket id and its attribute's Unknown in one branch: set aside", block, runEntSmall, [b([PLAN.ent, PLAN.unknown], "enterprise or unknown")], value("default", REPEATED)),
-  by("an id not in the served block never matches, even when the run's segments carry it", block, { company_size: SIZE.small, plan: STALE }, [b([STALE], "retired"), ...planBranches], value("default", NOT_IN_BLOCK)),
-  by("a branch with an id not in the block is set aside; the others still match", block, runEntSmall, [b([STALE], "retired"), ...planBranches], value("enterprise", NOT_IN_BLOCK)),
-  by("a set-aside branch takes no part in the attribute-set check", block, runEntSmall, [b([STALE, SIZE.small, REGION.eu], "retired"), ...planBranches], value("enterprise", NOT_IN_BLOCK)),
-  by("a set-aside branch is not checked further: an id not in the block beside two ids of one attribute", block, runEntSmall, [b([STALE, PLAN.ent, PLAN.pro], "retired"), ...planBranches], value("enterprise", NOT_IN_BLOCK)),
-  by("an id of an attribute the reader cannot read is not in the block", { attributes: [{ ...plan, match: "later_match" }, size] }, { company_size: SIZE.small }, planBranches, value("default", NOT_IN_BLOCK)),
-  // A deploy that adds an attribute: the same call answers from the branches it can read before, and falls to the
-  // default after (the attribute sets now differ), never a refusal.
-  by("a deploy adds an attribute: before it, the branch naming the new attribute is set aside", block, { company_size: SIZE.small, plan: PLAN.ent }, [b([PLAN.ent, REGION.eu], "enterprise eu"), b([PLAN.ent], "enterprise")], value("enterprise", NOT_IN_BLOCK)),
-  by("a deploy adds an attribute: after it, the attribute sets differ and the call gives the default", three, { company_size: SIZE.small, plan: PLAN.ent, region: REGION.eu }, [b([PLAN.ent, REGION.eu], "enterprise eu"), b([PLAN.ent], "enterprise")], value("default", DIFFER)),
-  // No block, no segments, no branches: default.
-  by("an unreadable block: default", "plan", runEntSmall, planBranches, value("default")),
-  by("a block unreadable as a whole (an id repeated): default", { attributes: [plan, values("tier", id("Tu"), [[PLAN.pro, ["gold"]]])] }, runEntSmall, planBranches, value("default")),
+  // Malformed keys, as the customer writes them: no id list to give, so these run on the key alone.
+  by("a key with a trailing &", block, runEntSmall, [k(`${PLAN.ent}&`, "enterprise")], refused),
+  by("a key with a leading &", block, runEntSmall, [k(`&${PLAN.ent}`, "enterprise")], refused),
+  by("a key with && between ids", block, runEntSmall, [k(`${PLAN.ent}&&${SIZE.small}`, "enterprise and small")], refused),
+  by("a key with spaces around &", block, runEntSmall, [k(`${PLAN.ent} & ${SIZE.small}`, "enterprise and small")], refused),
+  // Faults that depend on the served block: set aside, never refused, so a deploy never makes a call throw.
+  by("mixed attribute sets: one branch names plan, another size: default", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([SIZE.small], "small")], value("default", [DIFFER])),
+  by("mixed attribute sets with no segments: default, still noted", block, undefined, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], value("default", [DIFFER])),
+  by("two ids of one attribute: that branch is set aside", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro")], value("default", [REPEATED])),
+  by("two ids of one attribute: the other branches still match", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro"), b([PLAN.ent, SIZE.small], "enterprise and small")], value("enterprise and small", [REPEATED])),
+  by("a bucket id and its attribute's Unknown in one branch: set aside", block, runEntSmall, [b([PLAN.ent, PLAN.unknown], "enterprise or unknown")], value("default", [REPEATED])),
+  by("an id not in the served block never matches, even when the run's segments carry it", block, { company_size: SIZE.small, plan: STALE }, [b([STALE], "retired"), ...planBranches], value("default", [NOT_IN_BLOCK])),
+  by("a branch with an id not in the block is set aside; the others still match", block, runEntSmall, [b([STALE], "retired"), ...planBranches], value("enterprise", [NOT_IN_BLOCK])),
+  by("a set-aside branch takes no part in the attribute-set check", block, runEntSmall, [b([STALE, SIZE.small], "retired"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.pro, SIZE.small], "pro and small")], value("enterprise and small", [NOT_IN_BLOCK])),
+  by("a set-aside branch is not checked further: an id not in the block beside two ids of one attribute", three, { company_size: SIZE.small, plan: PLAN.ent, region: REGION.eu }, [b([STALE, PLAN.ent, PLAN.pro], "retired"), b([PLAN.ent, SIZE.small, REGION.eu], "enterprise small eu")], value("enterprise small eu", [NOT_IN_BLOCK])),
+  by("every reason at once, as a sorted set", three, runEntSmall, [b([STALE, PLAN.ent], "retired"), b([PLAN.ent, PLAN.pro], "enterprise or pro"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.ent, REGION.eu], "enterprise eu")], value("default", [REPEATED, DIFFER, NOT_IN_BLOCK])),
+  by("an id of an attribute the reader cannot read is not in the block", { attributes: [{ ...plan, match: "later_match" }, size] }, { company_size: SIZE.small }, planBranches, value("default", [NOT_IN_BLOCK])),
+  by("an id of an attribute the reader cannot read is not in the block when no attribute is measured", { attributes: [{ ...plan, match: "later_match" }] }, undefined, planBranches, value("default", [NOT_IN_BLOCK])),
+  by("a block unreadable as a whole holds no id", "plan", runEntSmall, planBranches, value("default", [NOT_IN_BLOCK])),
+  by("a block unreadable as a whole (an id repeated) holds no id", { attributes: [plan, values("tier", id("Tu"), [[PLAN.pro, ["gold"]]])] }, runEntSmall, planBranches, value("default", [NOT_IN_BLOCK])),
+  // A deploy changes the block under the same call: it never throws. One that adds an attribute: before it, the branch
+  // naming the new attribute is set aside; after it, the attribute sets differ and the call gives the default. One that
+  // drops a segment: only that branch is set aside, and the call answers from the rest, else the default.
+  by("a deploy adds an attribute: before it, the branch naming the new attribute is set aside", block, runEntSmall, [b([PLAN.ent, REGION.eu], "enterprise eu"), b([PLAN.ent, SIZE.small], "enterprise and small")], value("enterprise and small", [NOT_IN_BLOCK])),
+  by("a deploy adds an attribute: after it, the attribute sets differ and the call gives the default", three, { company_size: SIZE.small, plan: PLAN.ent, region: REGION.eu }, [b([PLAN.ent, REGION.eu], "enterprise eu"), b([PLAN.ent, SIZE.small], "enterprise and small")], value("default", [DIFFER])),
+  by("a deploy drops a segment: the rest still answer", { attributes: [size, planOnlyEnterprise] }, runEntSmall, planBranches, value("enterprise", [NOT_IN_BLOCK])),
+  by("a deploy drops a segment: a run in no remaining branch gets the default", { attributes: [size, planOnlyEnterprise] }, { company_size: SIZE.small, plan: PLAN.unknown }, planBranches, value("default", [NOT_IN_BLOCK])),
+  // No block, no segments, no branches: the default, nothing set aside.
   by("no block: default", undefined, runEntSmall, planBranches, value("default")),
   by("a null block: default", null, runEntSmall, planBranches, value("default")),
+  by("an empty attributes list: default", { attributes: [] }, runEntSmall, planBranches, value("default")),
   by("absent segments: default", block, undefined, planBranches, value("default")),
   by("empty segments: default", block, {}, planBranches, value("default")),
   by("no branches: default", block, runEntSmall, [], value("default")),
@@ -233,13 +250,14 @@ const bySegment = [
 // ------------------------------------------------------------------------------------------- segment of a variant
 // A segment rule seals under the variant id `s` + the lowercase, unpadded RFC 4648 base32 of the 16 bytes its `aud_` id
 // encodes (AirPrompter's agentSegmentVariantId). The served `segment` is decoded from the variant id alone, with no
-// block lookup: `aud_` + the base64url of those 16 bytes, else null ("default", or not such an encoding of exactly 16
-// bytes). A retired id, or a block the reader cannot read, still gives the segment: it reports what was served.
+// block lookup (so a retired id, or one of a block the reader cannot read, still decodes): `aud_` + the base64url of
+// those 16 bytes, else null ("default", or not such an encoding of exactly 16 bytes).
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const variantIdOf = (audienceId) => {
-  let out = "s";
+  if (!/^aud_[A-Za-z0-9_-]{21}[AQgw]$/.test(audienceId)) throw new Error(`segment_variant_not_canonical: ${audienceId}`);
+  let out = "";
   for (const byte of Buffer.from(audienceId.slice(4), "base64url")) out += byte.toString(2).padStart(8, "0");
-  const bits = out.slice(1).padEnd(130, "0");
+  const bits = out.padEnd(130, "0");
   return `s${Array.from({ length: 26 }, (_, n) => BASE32[parseInt(bits.slice(n * 5, n * 5 + 5), 2)]).join("")}`;
 };
 // Two hand-written pairs anchor the encoder: AirPrompter's documented all-zero id, and all-ones (`_` is 63 in base64url
@@ -248,17 +266,14 @@ const ZERO = { id: `aud_${"A".repeat(22)}`, variantId: `s${"a".repeat(26)}` };
 const ONES = { id: `aud_${"_".repeat(21)}w`, variantId: `s${"7".repeat(25)}4` };
 if (variantIdOf(ZERO.id) !== ZERO.variantId) throw new Error("segment_variant_anchor: zero");
 if (variantIdOf(ONES.id) !== ONES.variantId) throw new Error("segment_variant_anchor: ones");
-const ov = (name, variantId, segment, block_) => ({ name, variantId, ...(block_ === undefined ? {} : { block: block_ }), expected: { segment } });
+const ov = (name, variantId, segment) => ({ name, variantId, expected: { segment } });
 const segmentOfVariant = [
   ov("all zero bytes", ZERO.variantId, ZERO.id),
   ov("all one bytes", ONES.variantId, ONES.id),
-  ov("a bucket of the served block", variantIdOf(PLAN.ent), PLAN.ent, block),
-  ov("an Unknown of the served block", variantIdOf(SIZE.unknown), SIZE.unknown, block),
-  ov("a retired id, not in the served block, still decodes", variantIdOf(STALE), STALE, block),
-  ov("a block the reader cannot read: the id still decodes", variantIdOf(PLAN.pro), PLAN.pro, "plan"),
-  ov("no block: the id still decodes", variantIdOf(REGION.eu), REGION.eu),
-  ov("default", "default", null, block),
-  ov("a hand-written variant id", "enterprise", null, block),
+  ov("a minted id", variantIdOf(PLAN.ent), PLAN.ent),
+  ov("another minted id", variantIdOf(SIZE.unknown), SIZE.unknown),
+  ov("default", "default", null),
+  ov("a hand-written variant id", "enterprise", null),
   ov("s and 25 characters: not 16 bytes", variantIdOf(PLAN.ent).slice(0, 26), null),
   ov("s and 27 characters: not 16 bytes", `${variantIdOf(PLAN.ent)}a`, null),
   ov("upper case is not the alphabet", variantIdOf(PLAN.ent).toUpperCase(), null),

@@ -38,6 +38,7 @@ import { EXPIRY_WARNING_DAYS, heldGraceDaysLeft, hostedEnvironmentOfRoot, instan
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, type SegmentMembership, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
+import { bySegment as chooseBySegment, segmentBranches, segmentLogKeys, type SegmentIndex } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
 import { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SpoolWriter, epochMinute, segmentName, type Observation, type RefusalRow, type SpoolRow, type SpoolSink } from "./telemetry/index.js";
@@ -683,6 +684,8 @@ export class AirPrompterAgent implements AgentRuntime {
   /** Bounded, names-only registration; active keys are kept ahead of recent stale names. */
   private readonly audienceTagKeys = new Set<string>();
   private readonly audiencePromptLabels = new Map<string,string>();
+  /** AIR-2683: `by_segment_ignored` is said once per distinct `{ generation, tag, keys }` (`OnceLog`, capped). */
+  private readonly bySegmentLogged = new OnceLog();
   /** The application's variable sources (`start({ variables })`, `ap.variables.provide()`). */
   readonly variables: VariableSourceRegistry;
   private readonly runs: RunRegistry;
@@ -2352,7 +2355,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
     const resolver = this.resolver();
     const active = this.active!;
     const outcome = resolver.resolve(tag, subject, tags);
@@ -2362,7 +2365,7 @@ export class AirPrompterAgent implements AgentRuntime {
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
     this.guardLease();
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}) };
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}), ...(outcome.segmentIndex ? { segmentIndex: outcome.segmentIndex } : {}), ...(outcome.generation !== undefined ? { generation: outcome.generation } : {}) };
   }
 
   /** Replace process tags locally. Registration remembers key names, never their values. */
@@ -2435,7 +2438,29 @@ export class AirPrompterAgent implements AgentRuntime {
     // Inside a run, the version the run serves: the arm render() will use, not a fresh assignment.
     const served = () => this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags()), { entry: true }).resolved;
     const needs = (values: RenderValues = {}): string[] => unsourced({ variables: served().slot.variables, values, registry: this.variables });
-    return { render, renderAsync, needs, variables: () => served().slot.variables };
+    /** AIR-2683: the value of the one branch (`aud_` ids joined by `&`, AND) the slot's pin is in, else `default`. Local only. */
+    const bySegment = <T, D = T>(values: Readonly<Record<string, T>> | ReadonlyMap<string, T>, options: { default: D }): T | D => {
+      if (typeof options !== "object" || options === null || !Object.prototype.hasOwnProperty.call(options, "default")) throw new TypeError("bySegment needs { default }");
+      const branches = segmentBranches<T>(values);
+      // What the keys show alone is refused before the slot is placed, whatever it serves (as Python does).
+      chooseBySegment(undefined, null, branches, options.default);
+      const { segments, segmentIndex, generation = null } = served();
+      const chosen = chooseBySegment(segments && Object.fromEntries(Object.entries(segments).map(([key, membership]) => [key, membership.id])), segmentIndex ?? null, branches, options.default);
+      const keys = segmentLogKeys(branches);
+      if (chosen.reasons.length > 0 && this.bySegmentLogged.first([generation, tag, keys])) this.log({ event: "by_segment_ignored", tag, generation, keys, reasons: chosen.reasons });
+      return chosen.value;
+    };
+    const handle = { render, renderAsync, needs, variables: () => served().slot.variables, bySegment };
+    // Not enumerable: a logger, JSON.stringify or a spread must not place the slot.
+    return Object.defineProperties(handle, {
+      servedSegments: { get: () => Object.freeze([...(served().servedSegments ?? [])]), enumerable: false },
+      segments: { get: () => Object.freeze(Object.values(served().segments ?? {}).map((membership) => membership.id).sort()), enumerable: false },
+    }) as typeof handle & {
+      /** AIR-2683: the segment combination of the rule that served the slot, sorted and frozen (a copy); none when no segment rule served it (the slot's own pin, an overlap, a forced run, or a rule without `segments`). Diagnostic; branch with `bySegment`. */
+      readonly servedSegments: readonly string[];
+      /** AIR-2683: the slot's segment ids, one per attribute it can read (Unknown included), sorted and frozen; none without a block. */
+      readonly segments: readonly string[];
+    };
   }
 
   /** Count a render failure against its selected artifact and audience. */

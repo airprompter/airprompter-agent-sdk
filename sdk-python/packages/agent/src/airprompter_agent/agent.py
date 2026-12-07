@@ -50,6 +50,7 @@ from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
 from airprompter_agent.core import SUPPORTED_CAPABILITIES
+from airprompter_agent.core import by_segment, segment_key_ids, segment_key_invalid
 from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, held_grace_days_left, hosted_environment_of_root, is_expiry_refusal, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_disables_manifest, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
@@ -90,6 +91,7 @@ _REFUSAL_WORD = re.compile(r"^[a-z_]+$")
 _ROOT_REFUSALS = frozenset({"root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"})
 
 T = TypeVar("T")
+D = TypeVar("D")
 
 
 # ----------------------------------------------------------------------------- options
@@ -464,7 +466,8 @@ class _Timer:
 
 class PromptHandle:
     """One prompt slot for one subject: ``render()`` (the call site's values, literals, and plain-callable sources
-    on worker threads), ``render_async()`` (coroutine-function sources too), ``needs()`` and ``variables()``."""
+    on worker threads), ``render_async()`` (coroutine-function sources too), ``needs()`` and ``variables()``, and
+    ``served_segments`` / ``segments`` / ``by_segment()`` (AIR-2683, read through the slot's placed pin)."""
 
     def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None):
         self._agent = agent
@@ -494,6 +497,25 @@ class PromptHandle:
 
     def variables(self) -> list[Mapping[str, Any]]:
         return self._agent._slot_variables(self._tag, self._assign, self._tags)
+
+    # AIR-2683 (audiences.md › Segments): placed as ``variables()`` is, so inside a run the run's pin; never re-measured.
+    @property
+    def served_segments(self) -> tuple[str, ...]:
+        """The segment combination of the rule that served the slot, sorted (a tuple, so a caller cannot change the pin);
+        empty when no segment rule served it: the slot's own pin, an overlap, a forced run, or a rule without
+        ``segments`` (no block). Diagnostic (log or show which rule served); branch with ``by_segment``."""
+        return tuple(getattr(self._agent._slot_resolved(self._tag, self._assign, self._tags), "served_segments", None) or ())
+
+    @property
+    def segments(self) -> tuple[str, ...]:
+        """The slot's segment per attribute it was measured in (Unknown included), sorted; empty when nothing was measured."""
+        return tuple(sorted(membership.id for membership in (getattr(self._agent._slot_resolved(self._tag, self._assign, self._tags), "segments", None) or {}).values()))
+
+    def by_segment(self, values: Mapping[str, T], /, *, default: D) -> Union[T, D]:
+        """The value of the one key (``aud_`` ids joined by ``&``, matched with AND) the slot is in, else ``default``.
+        What the keys show alone raises ``TypeError`` (``code == "segment_key_invalid"``, the message naming the rule
+        broken, never the key); what the deploy sets aside never raises."""
+        return self._agent._by_segment(self._tag, self._assign, self._tags, values, default)
 
 
 @dataclass(frozen=True)
@@ -703,6 +725,8 @@ class AirPrompterAgent:
         self._audience_tags = copy_audience_tags(options.get("tags") or {})
         self._audience_tag_keys = dict.fromkeys(self._audience_tags)
         self._audience_prompt_labels = {}
+        #: AIR-2683: ``by_segment_ignored`` is said once per distinct ``(generation, tag, keys)`` (``OnceLog``, capped).
+        self._by_segment_logged = OnceLog()
         for tag,label in (options.get("prompt_labels") or {}).items(): self._register_prompt_label(tag,label)
         # The run reference key derives from a secret instances share, so a ref minted on one pod parses on another. With
         # neither a secret nor an Agent key it falls back to the store's id, shared by every process on this host and nowhere else.
@@ -2542,12 +2566,31 @@ class AirPrompterAgent:
     def _context(self, prepared: "AirPrompterAgent._Prepared", tag: str, subject: Optional[str]) -> VariableSourceContext:
         return VariableSourceContext(tag=tag, name="", subject=subject, version_id=prepared.resolved.slot["versionId"], arm=prepared.resolved.arm)
 
-    def _slot_variables(self, tag: str, subject: str, tags: Optional[Mapping[str,str]]) -> list[Mapping[str, Any]]:
-        """The variables of the version ``render`` would use: inside a run, through the run's pin."""
+    def _slot_resolved(self, tag: str, subject: str, tags: Optional[Mapping[str,str]]) -> Any:
+        """The resolution ``render`` would use (an ``AudienceReleaseSlot``): inside a run, through the run's pin."""
         with self._lock:
             local_tags = copy_audience_tags({**self._audience_tags, **(tags or {})})
             resolved, _run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags), entry=True)
-            return list(resolved.slot.get("variables", []))
+            return resolved
+
+    def _slot_variables(self, tag: str, subject: str, tags: Optional[Mapping[str,str]]) -> list[Mapping[str, Any]]:
+        return list(self._slot_resolved(tag, subject, tags).slot.get("variables", []))
+
+    def _by_segment(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], values: Any, default: Any) -> Any:
+        """AIR-2683: the keys are checked before the slot is placed, then matched against the pin's segments and the
+        placing release's index; a call that set anything aside logs ``by_segment_ignored`` once per (generation, tag, keys)."""
+        if not isinstance(values, Mapping) or not all(isinstance(key, str) for key in values):
+            raise segment_key_invalid("values are not a mapping" if not isinstance(values, Mapping) else "a key is not a string")
+        branches = [{"ids": segment_key_ids(key), "value": value} for key, value in values.items()]
+        by_segment(None, None, branches, default)
+        resolved = self._slot_resolved(tag, subject, tags)
+        held = {key: membership.id for key, membership in (getattr(resolved, "segments", None) or {}).items()}
+        value, reasons = by_segment(held, getattr(resolved, "_segment_attributes", None), branches, default)
+        if reasons:
+            generation, keys = getattr(resolved, "_generation", None), tuple(sorted("&".join(sorted(branch["ids"])) for branch in branches))
+            if self._by_segment_logged.first((generation, tag, keys)):
+                self._log({"event": "by_segment_ignored", "tag": tag, "generation": generation, "keys": list(keys), "reasons": reasons})
+        return value
 
     def _render(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None) -> Rendered:
         prepared = self._prepare(tag, assign if assign is not None else subject, values, tags)

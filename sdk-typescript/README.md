@@ -726,6 +726,27 @@ To let your users rate an answer (a thumbs up or down), keep `runRef` beside it 
 
 A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, business]` get version 7, everyone else the released version". The rules are signed into the release and read here, against tags your code sets; tag values never leave this process. At a slot's first `place` in a run the SDK merges process tags (`ap.setTags`), `RunInput.tags` and `run.setTags`, later winning, serves the one rule that matches (none, or a writer's overlap of two or more: the released version), and keeps that version for the run. A tag set after a slot's first `place` never moves it; one set before a later slot's first `place` reaches that slot's rules, as with `intent` above. `ap.prompt(tag, { tags })` outside a run is a one-call run. A slot served by a variant takes no experiment arm (`arm: "none"`). The rule is [`protocol/audiences.md` › Variant rules](../protocol/audiences.md#variant-rules).
 
+### Branching your code by segment (optional)
+
+Start with variables: a value that only goes into the prompt is a variable, filled from your own data, and it needs no segments. Segments (protocol 4.8.0) are for a group that needs a different prompt: a segment rule in the release names its full segment combination (Enterprise AND EU) and the version it serves, and the SDK picks it for you. Use `bySegment` only when your own code must branch too, for example on a tool, a model or a flow; it never picks the prompt. The prompt handle tells you which segments the run is in for this prompt:
+
+```ts
+const prompt = ap.prompt("ticket-triage", { tags: { plan: acct.plan, company_size: String(acct.seats) } });
+prompt.servedSegments; // the served rule's segment combination: a sorted array of aud_ ids, empty when none
+prompt.segments; // this prompt's segment per attribute (Unknown included): a sorted array of aud_ ids
+const model = prompt.bySegment({
+  "aud_PePY79gn1tb8BuqgSHUzuA&aud_ScKwx2LyMPIdsv2jDeCkEA": "large-model", // Enterprise AND 1001+ seats
+  "aud_Pps6DHY_IvnUOAcvdEMQGA&aud_ScKwx2LyMPIdsv2jDeCkEA": "mid-model",   // Pro or Team AND 1001+ seats
+}, { default: "small-model" });
+```
+
+- **A segment is an `aud_` id**: one bucket of an attribute (an attribute is read from one tag), or that attribute's Unknown for a missing or unlisted value. Copy the ids from AirPrompter. The segments are sealed into the release, so every instance measures the same buckets. Tag values never leave the process.
+- **A key is one branch**: its ids joined by `&`, at most one per attribute, and it matches when the run is in all of them (Enterprise AND 1001+ seats). A key naming an attribute's Unknown never matches: a run in Unknown gets `default`, as it gets the default prompt. A single id is just the id. Every branch of one call names the same attributes, so at most one matches and the order of keys does not matter. With no match the call returns `default`, which is required (`null` is allowed). A matched value is returned as given, even `null`, `false` or `0`. A `Map` works as well as an object.
+- **What the code alone shows is wrong throws** a `TypeError` whose `code` is `"segment_key_invalid"` (the message names the rule, never your key text), whatever is deployed: a part that is not an `aud_` id (an empty part, a stray `&`, spaces), an id twice in one key, keys with different numbers of ids, or two keys with the same ids.
+- **What depends on the deploy never throws for its keys.** A key naming a segment the release no longer has, two ids of one attribute, or an Unknown, is set aside; if the remaining keys name different attributes, all are. The call then answers from what is left, else `default`, and logs `by_segment_ignored` (ids only) once per release, prompt and set of keys.
+- **`servedSegments`** is the combination the serving segment rule names, a frozen copy, for logging or showing which rule served: empty when no segment rule served the slot (its own version, two rules that overlap, a forced run, or a rule without `segments` because the release has no block). Branch with `bySegment`, which reads `segments`, not this.
+- **Per prompt, never per run**: each prompt is measured from its tags at its first `place`, so two prompts in one run can be in different segments. Reading `servedSegments`, `segments` or `bySegment` places the prompt, as `render` does, and throws what `render` throws (a disabled or removed slot). Inside `ap.run` they read the run's pin, so they never disagree with a render in that run; outside a run each call resolves on its own, so read and render inside one `ap.run`. A run forced to a version under test is served by no rule and in no segment: `servedSegments` and `segments` are empty and `bySegment` gives `default`. The rule is [`protocol/audiences.md` › Segments](../protocol/audiences.md#segments); the vectors are `protocol/vectors/segments.json`.
+
 ## Module map
 
 | Module | What it holds |

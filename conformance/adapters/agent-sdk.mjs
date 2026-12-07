@@ -84,6 +84,16 @@ export const ops = {
     const memberships = core.measureSegments(sealed, tags);
     return { readable: sealed === null || sealed.whole, segments: { ...memberships }, audienceIds: core.runAudienceIds(Object.values(memberships).map((m) => m.id), observationIds ?? []) };
   },
+  // AIR-2683: the key form, as the prompt handle splits it; `segments` is the slot's attribute key → id.
+  bySegment: ({ segments, block, branches, default: fallback }) => {
+    try {
+      const plain = segments !== null && typeof segments === "object" && !Array.isArray(segments) ? segments : undefined;
+      return core.bySegment(plain, core.segmentAttributeIndex(core.readSegments(block)), branches.map(({ key, value }) => ({ ids: typeof key === "string" ? core.segmentKeyIds(key) : [key], value })), fallback);
+    } catch (error) {
+      if (error && error.code === core.SEGMENT_KEY_INVALID) throw Object.assign(new Error(error.message), { reason: core.SEGMENT_KEY_INVALID });
+      throw error;
+    }
+  },
   verifyRootMetadata: ({ candidate, trusted, pinned, now }) => core.verifyRootMetadata({ candidate, trusted: trusted ?? core.trustedRootFromPinnedKey({ purpose: pinned.purpose, environment: pinned.environment, pinnedRoot: pinned.pinnedRoot }), now }),
   servableSlots: ({ payload, tags }) => ({ frozen: (Array.isArray(payload.experiments) ? payload.experiments : []).map((experiment) => experiment.tag).filter((tag) => core.frozenExperiment(payload, (id) => new Set(core.disabledFrom(payload.directives).armsByExperiment[id] ?? []), tag, tags ?? {})).sort(), tags: core.servableSlots(payload).map((slot) => slot.tag), overrides: Object.fromEntries(core.servableExperiments(payload).map((experiment) => [experiment.experimentId, Object.fromEntries(experiment.arms.map((arm) => [arm.arm, arm.overrides.map((override) => override.tag)]))])) }),
   inspectSegment: ({ instanceId, lines, nowMs }) => {

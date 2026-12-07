@@ -330,7 +330,7 @@ for (const c of variantVectors.cases) {
   else fail(`variant: ${c.name}`, `${JSON.stringify(answer)} ≠ ${JSON.stringify(c.expect)}`);
 }
 
-section("vectors: by_segment (4.8.0), against the reference (the adapter operation comes with AIR-2683)");
+section("vectors: by_segment (4.8.0, AIR-2683), against the reference (an SDK answers them through the harness's by-segment section)");
 for (const c of segmentVectors.bySegment) {
   const wrong = [];
   // A case gives each branch's `ids` and its `key` (the ids joined by `&`), or the key alone (a malformed key).

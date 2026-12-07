@@ -1260,6 +1260,50 @@
           }
         },
         {
+          "description": "4.8.0: a manifest whose any slot carries a variant rule with `segments` lists `segment_rules` in `requiredCapabilities`, so a reader older than 4.8.0 refuses it by name rather than serving rules it would read without their segment combination. The `segments` block itself stays advisory and is never required.",
+          "if": {
+            "type": "object",
+            "required": [
+              "slots"
+            ],
+            "properties": {
+              "slots": {
+                "type": "array",
+                "contains": {
+                  "type": "object",
+                  "required": [
+                    "variants"
+                  ],
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "required": [
+                          "segments"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "requiredCapabilities"
+            ],
+            "properties": {
+              "requiredCapabilities": {
+                "type": "array",
+                "contains": {
+                  "const": "segment_rules"
+                }
+              }
+            }
+          }
+        },
+        {
           "description": "4.7.0: a manifest whose any slot, variant pin or arm override carries a golden set with `repeats` lists `scenario_repeats` in `requiredCapabilities`, so a reader that would run each case once refuses it rather than test a weaker question (golden-sets.md).",
           "if": {
             "type": "object",

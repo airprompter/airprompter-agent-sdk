@@ -331,16 +331,17 @@ export function servablePins(payload: Pick<ManifestPayload, "slots" | "experimen
 
 /**
  * A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, `segments` (4.8.0) when present 1–8
- * sorted unique `aud_` ids, pins of the slot's own tag and kind with no rules of their own. A `when` it cannot read is
- * not malformed: it matches nothing. Whether `segments` name the release's block is the writer's to keep, not checked.
+ * sorted unique `aud_` ids, and only in a manifest that lists `segment_rules`, pins of the slot's own tag and kind with
+ * no rules of their own. A `when` it cannot read is not malformed: it matches nothing. Whether `segments` name the
+ * release's block is the writer's to keep, not checked.
  */
-function validVariants(slot: ManifestSlot): boolean {
+function validVariants(slot: ManifestSlot, segmentRules: boolean): boolean {
   if (slot.variants === undefined) return true;
   if (!Array.isArray(slot.variants) || slot.variants.length < 1 || slot.variants.length > VARIANT_LIMITS.maxVariants) return false;
   const ids = new Set<string>();
   for (const rule of slot.variants) {
     if (!audienceObject(rule) || !audienceKeys(rule, ["variantId", "segments", "when", "pin"]) || !own(rule, "when")) return false;
-    if (own(rule, "segments") && !(validAudienceIds(rule.segments) && rule.segments.length > 0)) return false;
+    if (own(rule, "segments") && !(segmentRules && validAudienceIds(rule.segments) && rule.segments.length > 0)) return false;
     if (typeof rule.variantId !== "string" || !VARIANT_ID.test(rule.variantId) || rule.variantId === DEFAULT_VARIANT || ids.has(rule.variantId)) return false;
     ids.add(rule.variantId);
     if (!audienceObject(rule.pin) || rule.pin.tag !== slot.tag || rule.pin.kind !== slot.kind || own(rule.pin, "variants")) return false;
@@ -367,7 +368,9 @@ export function validAudienceManifest(p: ManifestPayload): boolean {
   if (!Array.isArray(p.slots) || p.observations !== undefined && (!Array.isArray(p.observations) || p.observations.length < 1 || p.observations.length > 8)) return false;
   const served = servableSlots(p);
   // 4.4.0: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
-  if (!served.every(validVariants) || servableExperiments(p).some((e) => Array.isArray(e.arms) && e.arms.some((arm) => audienceObject(arm) && Array.isArray(arm.overrides) && arm.overrides.some((o) => audienceObject(o) && own(o, "variants"))))) return false;
+  // 4.8.0: a rule's `segments` only in a manifest that asks for `segment_rules`.
+  const segmentRules = Array.isArray(p.requiredCapabilities) && p.requiredCapabilities.includes("segment_rules");
+  if (!served.every((slot) => validVariants(slot, segmentRules)) || servableExperiments(p).some((e) => Array.isArray(e.arms) && e.arms.some((arm) => audienceObject(arm) && Array.isArray(arm.overrides) && arm.overrides.some((o) => audienceObject(o) && own(o, "variants"))))) return false;
   // An observation on a skipped slot is skipped with it; one naming no slot at all is refused below.
   const observations = (p.observations ?? []).filter((o) => !audienceObject(o) || served.some((s) => s.tag === o.tag) || !p.slots.some((s) => audienceObject(s) && s.tag === o.tag));
   const ids = new Set<string>();

@@ -351,6 +351,7 @@
       ]
     },
     "requiredCapabilities": [
+      "segment_rules",
       "variant_rules"
     ]
   },

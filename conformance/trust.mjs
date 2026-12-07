@@ -114,8 +114,8 @@ export function verifyRootMetadata({ candidate, trusted, now }) {
 }
 
 const SUPPORTED_PROTOCOL_MAJORS = new Set([4]);
-/** capabilities.md: the reference reads variant rules (`resolveVariant`, 4.4.0), so a release with them loads; no other. */
-const SUPPORTED_CAPABILITIES = new Set(["variant_rules"]);
+/** capabilities.md: the reference reads variant rules (`resolveVariant`, 4.4.0) and their `segments` (4.8.0), so a release with them loads; no other. */
+const SUPPORTED_CAPABILITIES = new Set(["segment_rules", "variant_rules"]);
 /** M13 (S4): the directive kinds a runtime honours. */
 const DIRECTIVE_KINDS = new Set(["request_unlock", "disable"]);
 
@@ -310,11 +310,11 @@ export function verifyManifest({
 /**
  * A slot's rules as a reader checks them (audiences.md › Variant rules, › Segments › Segment rules): 1–16 rules, each
  * `{ variantId, segments?, when, pin }`; a unique `variantId` of `^[a-z0-9-]{1,32}$` that is not `default`; `segments`
- * (4.8.0), when present, 1–8 `aud_` ids sorted in UTF-16 code-unit order and unique, never checked against the block;
- * a pin of the slot's own tag and kind with no rules of its own. A `when` the reader cannot read is not malformed: it
- * matches nothing (`resolveVariant`).
+ * (4.8.0), when present, 1–8 `aud_` ids sorted in UTF-16 code-unit order and unique, never checked against the block,
+ * and only in a manifest that lists `segment_rules`; a pin of the slot's own tag and kind with no rules of its own. A
+ * `when` the reader cannot read is not malformed: it matches nothing (`resolveVariant`).
  */
-function validVariants(slot) {
+function validVariants(slot, segmentRules) {
   const object=v=>v!==null && typeof v === "object" && !Array.isArray(v);
   if (!Object.hasOwn(slot,"variants")) return true;
   const rules=slot.variants;
@@ -323,6 +323,7 @@ function validVariants(slot) {
   for (const rule of rules) {
     if (!object(rule) || !Object.keys(rule).every(k=>["variantId","segments","when","pin"].includes(k)) || !Object.hasOwn(rule,"when")) return false;
     if (Object.hasOwn(rule,"segments")) {
+      if (!segmentRules) return false;
       const segments=rule.segments;
       if (!Array.isArray(segments) || segments.length<1 || segments.length>8) return false;
       if (!segments.every((id,i)=>typeof id === "string" && /^aud_[A-Za-z0-9_-]{22}$/.test(id) && (i===0 || segments[i-1]<id))) return false;
@@ -344,8 +345,9 @@ function validAudiencePayload(p) {
   if (p.observations !== undefined && (!Array.isArray(p.observations) || p.observations.length<1 || p.observations.length>8)) return false;
   if ((p.experiments??[]).length>32) return false;
   const served=servableSlots(p);
-  // 4.4.0: variant rules on a slot this reader serves, and never on an arm override.
-  if (!served.every(validVariants) || servableExperiments(p).some(e=>Array.isArray(e.arms) && e.arms.some(arm=>object(arm) && Array.isArray(arm.overrides) && arm.overrides.some(o=>object(o) && Object.hasOwn(o,"variants"))))) return false;
+  // 4.4.0: variant rules on a slot this reader serves, and never on an arm override. 4.8.0: `segments` only with `segment_rules`.
+  const segmentRules=Array.isArray(p.requiredCapabilities) && p.requiredCapabilities.includes("segment_rules");
+  if (!served.every(slot=>validVariants(slot,segmentRules)) || servableExperiments(p).some(e=>Array.isArray(e.arms) && e.arms.some(arm=>object(arm) && Array.isArray(arm.overrides) && arm.overrides.some(o=>object(o) && Object.hasOwn(o,"variants"))))) return false;
   const observations=(p.observations??[]).filter(o=>!object(o) || served.some(slot=>slot.tag===o.tag) || !p.slots.some(slot=>object(slot)&&slot.tag===o.tag));
   const experiments=servableExperiments(p);
   const seen=new Set();

@@ -28,7 +28,7 @@ const protocolPath = (path: string) => new URL(`../../protocol/${path}`, import.
 const scope = { organizationId: "org_1", agentId: "agt_variants", target: "prod" as const };
 const TAG = "support.reply";
 const OTHER = "support.classify";
-const CAPS = ["variant_rules"];
+const CAPS = ["segment_rules", "variant_rules"];
 
 function fixture(processTags?: Readonly<Record<string, string>>) {
   const plane = new FakeControlPlane(scope);
@@ -111,6 +111,7 @@ test("the manifest checks: malformed rules refuse the manifest, an unreadable wh
   const [ent, eu] = [`aud_Pe${"0".repeat(20)}`, `aud_Re${"0".repeat(20)}`];
   assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments: [ent, eu] }] }), "ok", "segments: sorted aud_ ids");
   assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments: [ent] }] }), "ok", "segments not in any block load: the writer keeps that");
+  assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments: [ent] }] }, { requiredCapabilities: ["variant_rules"] }), "protocol_unsupported", "segments without segment_rules");
   for (const [segments, why] of [[[], "at least one"], [[eu, ent], "sorted"], [[ent, ent], "unique"], [["plan:enterprise"], "aud_ ids"], [null, "a list"], [Array.from({ length: 9 }, (_, i) => `aud_${String(i).padEnd(22, "0")}`), "eight at most"]] as const) {
     assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments } as unknown as SlotVariant] }), "protocol_unsupported", `segments: ${why}`);
   }
@@ -133,6 +134,7 @@ test("the manifest checks: malformed rules refuse the manifest, an unreadable wh
   // 4.8.0: with a segments block every rule names its combination; without one, none does. Only the schema says so.
   const block = { attributes: [{ key: "plan", match: "values" as const, unknownId: `aud_Pu${"0".repeat(20)}`, buckets: [{ id: ent, values: ["enterprise"] }] }] };
   assert.equal(validate(plane.promote([{ ...base, variants: [{ ...rule("enterprise", when, v7), segments: [ent] }] }], { requiredCapabilities: CAPS, segments: block })), true, JSON.stringify(validate.errors));
+  assert.equal(validate(plane.promote([{ ...base, variants: [{ ...rule("enterprise", when, v7), segments: [ent] }] }], { requiredCapabilities: ["variant_rules"], segments: block })), false, "a rule with segments asks for segment_rules");
   assert.equal(validate(plane.promote([{ ...base, variants: [rule("enterprise", when, v7)] }], { requiredCapabilities: CAPS, segments: block })), false, "a block: every rule names its segments");
   assert.equal(validate(plane.promote([{ ...base, variants: [{ ...rule("enterprise", when, v7), segments: [ent] }] }], { requiredCapabilities: CAPS })), false, "no block: no rule names segments");
   assert.equal(reason({ ...base, variants: [rule("enterprise", when, v7)] }, { segments: block }), "ok", "a reader does not check it");

@@ -29,7 +29,7 @@ PROTOCOL = pathlib.Path(__file__).resolve().parents[2] / "protocol"
 SCOPE = {"organizationId": "org_1", "agentId": "agt_variants", "target": "prod"}
 TAG = "support.reply"
 OTHER = "support.classify"
-CAPS = ["variant_rules"]
+CAPS = ["segment_rules", "variant_rules"]
 
 
 class Fixture:
@@ -127,7 +127,7 @@ def test_the_manifest_checks_malformed_rules_refuse_and_an_unreadable_when_does_
     when = {"key": "plan", "is": "enterprise"}
 
     def reason(slot: dict, **extra: Any) -> str:
-        manifest = fx.plane.promote([slot], required_capabilities=CAPS, **extra)
+        manifest = fx.plane.promote([slot], **{"required_capabilities": CAPS, **extra})
         verdict = verify_manifest(manifest=manifest, root=fx.plane.root, now="2026-09-12T12:00:00Z", scope=SCOPE, stored_generation=0, payloads=None)
         return "ok" if verdict.ok else str(verdict.reason)
 
@@ -146,6 +146,7 @@ def test_the_manifest_checks_malformed_rules_refuse_and_an_unreadable_when_does_
     ent, eu = "aud_Pe" + "0" * 20, "aud_Re" + "0" * 20
     assert reason({**base, "variants": [{**rule("a", when, v7), "segments": [ent, eu]}]}) == "ok", "segments: sorted aud_ ids"
     assert reason({**base, "variants": [{**rule("a", when, v7), "segments": [ent]}]}) == "ok", "segments not in any block load: the writer keeps that"
+    assert reason({**base, "variants": [{**rule("a", when, v7), "segments": [ent]}]}, required_capabilities=["variant_rules"]) == "protocol_unsupported", "segments without segment_rules"
     assert reason({**base, "variants": [rule("a", when, v7)]}, segments={"attributes": [{"key": "plan", "match": "values", "unknownId": "aud_Pu" + "0" * 20, "buckets": [{"id": ent, "values": ["enterprise"]}]}]}) == "ok", "a rule without segments beside a block: a reader does not check it"
     for segments, why in [([], "at least one"), ([eu, ent], "sorted"), ([ent, ent], "unique"), (["plan:enterprise"], "aud_ ids"), (None, "a list"), (["aud_" + str(i).ljust(22, "0") for i in range(9)], "eight at most")]:
         assert reason({**base, "variants": [{**rule("a", when, v7), "segments": segments}]}) == "protocol_unsupported", f"segments: {why}"

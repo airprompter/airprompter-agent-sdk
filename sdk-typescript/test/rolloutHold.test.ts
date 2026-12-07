@@ -127,7 +127,7 @@ test("with no clear at all, no host on a hold-gated plan ever leaves step 0", as
     }
     const served = share(ap);
     assert.ok(served > 0.04 && served < 0.17, `step 0 is 10 %: ${served}`);
-    assert.deepEqual(ap.heartbeatBody().capabilities, ["rollout_hold", "scenario_input", "scenario_repeats", "segments", "variable_details", "variant_rules"]);
+    assert.deepEqual(ap.heartbeatBody().capabilities, ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"]);
   } finally {
     await ap.stop();
   }

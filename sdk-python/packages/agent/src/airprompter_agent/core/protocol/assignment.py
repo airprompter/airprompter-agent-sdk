@@ -393,10 +393,11 @@ def servable_pins(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], s
     return pins
 
 
-def _valid_variants(slot: Mapping[str, Any]) -> bool:
+def _valid_variants(slot: Mapping[str, Any], segment_rules: bool) -> bool:
     """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, ``segments`` (4.8.0) when present
-    1–8 sorted unique ``aud_`` ids, pins of the slot's own tag and kind with no rules of their own. A ``when`` it cannot
-    read is not malformed: it matches nothing. Whether ``segments`` name the release's block is the writer's to keep."""
+    1–8 sorted unique ``aud_`` ids, and only in a manifest that lists ``segment_rules``, pins of the slot's own tag and
+    kind with no rules of their own. A ``when`` it cannot read is not malformed: it matches nothing. Whether
+    ``segments`` name the release's block is the writer's to keep."""
     if "variants" not in slot:
         return True
     rules = slot["variants"]
@@ -406,7 +407,7 @@ def _valid_variants(slot: Mapping[str, Any]) -> bool:
     for rule in rules:
         if not isinstance(rule, Mapping) or not {"variantId", "when", "pin"} <= set(rule) <= {"variantId", "segments", "when", "pin"}:
             return False
-        if "segments" in rule and not (valid_audience_ids(rule["segments"]) and len(rule["segments"]) > 0):
+        if "segments" in rule and not (segment_rules and valid_audience_ids(rule["segments"]) and len(rule["segments"]) > 0):
             return False
         variant_id = rule["variantId"]
         if not isinstance(variant_id, str) or not VARIANT_ID.fullmatch(variant_id) or variant_id == DEFAULT_VARIANT or variant_id in ids:
@@ -457,7 +458,9 @@ def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
         listed = p["observations"]
         if not isinstance(listed, list) or not 1 <= len(listed) <= 8: return False
     # 4.4.0: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
-    if not all(_valid_variants(slot) for slot in servable_slots(p)):
+    # 4.8.0: a rule's ``segments`` only in a manifest that asks for ``segment_rules``.
+    segment_rules = isinstance(p.get("requiredCapabilities"), list) and "segment_rules" in p["requiredCapabilities"]
+    if not all(_valid_variants(slot, segment_rules) for slot in servable_slots(p)):
         return False
     if any(isinstance(arm, Mapping) and isinstance(override, Mapping) and "variants" in override for e in servable_experiments(p) for arm in (e["arms"] if isinstance(e.get("arms"), list) else []) for override in (arm.get("overrides") if isinstance(arm, Mapping) and isinstance(arm.get("overrides"), list) else [])):
         return False

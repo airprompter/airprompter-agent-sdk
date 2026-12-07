@@ -260,7 +260,8 @@ segment_rules_digests = {digest: segment_rules_digest, candidate_digest: segment
 triage_experiment = next(e for e in manifest_payload["experiments"] if e["tag"] == "support.triage")
 segment_rules_payload = {
     **segments_payload,
-    "requiredCapabilities": ["variant_rules"],
+    # A rule carrying segments asks for segment_rules (4.8.0), so a reader before 4.8.0 refuses the release by name.
+    "requiredCapabilities": ["segment_rules", "variant_rules"],
     "releaseDigest": segment_rules_digest,
     "slots": segment_rule_slots,
     "experiments": [{**triage_experiment, "arms": [{**arm, "releaseDigest": segment_rules_digests[arm["releaseDigest"]]} for arm in triage_experiment["arms"]]}],
@@ -409,7 +410,9 @@ refused = {
     "manifest.override-with-variants.json": {"schema": "manifest", "reason": "an arm override carries no variants (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "experiments": [manifest_payload["experiments"][0], {**manifest_payload["experiments"][1], "arms": [manifest_payload["experiments"][1]["arms"][0], {**manifest_payload["experiments"][1]["arms"][1], "overrides": [{**reply_other, "variants": [variant_rule]}]}]}]}}},
     # 4.8.0: with a segments block every variant rule names its segment combination; without one, none does.
     "manifest.segments-rule-without-segments.json": {"schema": "manifest", "reason": "with a segments block every variant rule names its segment combination in segments (4.8.0)", "document": {**manifest, "payload": {**segments_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [variant_rule]} if s["tag"] == "support.reply" else s for s in slots]}}},
-    "manifest.rule-segments-without-block.json": {"schema": "manifest", "reason": "without a segments block no variant rule names segments (4.8.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "segments": [segment_id("planEnterprise")]}]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.rule-segments-without-block.json": {"schema": "manifest", "reason": "without a segments block no variant rule names segments (4.8.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["segment_rules", "variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "segments": [segment_id("planEnterprise")]}]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    # 4.8.0: a manifest whose rule carries segments lists segment_rules, so a reader before 4.8.0 refuses it by name.
+    "manifest.segment-rules-without-capability.json": {"schema": "manifest", "reason": "a manifest whose variant rule carries segments lists segment_rules in requiredCapabilities (4.8.0)", "document": {**manifest_with_segment_rules, "payload": {**segment_rules_payload, "requiredCapabilities": ["variant_rules"]}}},
     "manifest.slot-requires-empty.json": {"schema": "manifest", "reason": "a slot of another kind names at least one capability it requires", "document": {**manifest, "payload": {**manifest_payload, "slots": [{"tag": "support.triage", "kind": "later_kind", "requires": []}]}}},
     "key-set.wrong-curve.json": {"schema": "key-set", "reason": "only P-256 keys in this protocol major", "document": {**key_set, "signed": {**key_set["signed"], "keys": {key_root: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": {**jwk, "crv": "P-384"}}}}}},
     "key-set.non-thumbprint-key-id.json": {"schema": "key-set", "reason": "key ids are thumbprints, lowercase hex", "document": {**key_set, "signed": {**key_set["signed"], "keys": {**key_set["signed"]["keys"], "root-2026-09-prod": key_set["signed"]["keys"][key_root]}}}},
@@ -525,6 +528,7 @@ REFUSED_AT = {
     "manifest.override-with-variants.json": ("/payload/experiments/1/arms/1/overrides/0", "protocol_unsupported"),
     "manifest.segments-rule-without-segments.json": ("/payload", "schema_invalid"),
     "manifest.rule-segments-without-block.json": ("/payload", "schema_invalid"),
+    "manifest.segment-rules-without-capability.json": ("/payload", "schema_invalid"),
     "key-set.wrong-curve.json": ("/signed/keys", "schema_invalid"),
     "key-set.non-thumbprint-key-id.json": ("/signed/keys", "schema_invalid"),
     "key-set.missing-targets-role.json": ("/signed/roles", "schema_invalid"),

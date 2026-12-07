@@ -169,12 +169,13 @@ function rebaseProblems(f: typeof knowledge.facts, mcpVersion: string): string[]
 test("rebase onto the renumber (AIR-2694): once the SDK packages are on the new line, every version field moved with them", () => {
   assert.deepEqual(rebaseProblems(knowledge.facts, SDK_MCP_VERSION), [], "rebase checklist: version-lockstep --set 0.4.8; signatureChange and renumberedFrom to 0.4.8; node scripts/build-knowledge.mjs");
   // A rebase that stopped after the packages moved fails.
-  const half = { ...knowledge.facts, sdkPackageVersion: { typescript: "0.4.8", python: "0.4.8" } };
-  assert.deepEqual(rebaseProblems(half, SDK_MCP_VERSION), [
+  const rc9 = { typescript: "1.0.0-rc.9", python: "1.0.0rc9" };
+  const half = { ...knowledge.facts, sdkPackageVersion: { typescript: "0.4.8", python: "0.4.8" }, sdkVersion: rc9, signatureChange: rc9, renumberedFrom: rc9 };
+  assert.deepEqual(rebaseProblems(half, "1.0.0-rc.8"), [
     `renumberedFrom is still a candidate (${half.renumberedFrom.typescript})`,
     `signatureChange is still a candidate (${half.signatureChange.typescript})`,
     `knowledgeFor (${half.sdkVersion.typescript}) is not the packages' version (0.4.8)`,
-    `mcp/package.json (${SDK_MCP_VERSION}) is not the packages' version`,
+    `mcp/package.json (1.0.0-rc.8) is not the packages' version`,
     `knowledgeFor is ${half.sdkVersion.typescript}, not 0.4.8`,
     `signatureChange is ${half.signatureChange.typescript}, not 0.4.8`,
     `renumberedFrom is ${half.renumberedFrom.typescript}, not 0.4.8`,

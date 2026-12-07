@@ -12,8 +12,8 @@ sdkRequired:
     why: The CLI reads it from the environment; the SDK takes it only as an option.
     source: cli/README.md#the-contract-scripts-can-rely-on
   - invariant: Every AirPrompter package is pinned exactly, all on one version.
-    why: Release candidates install as a set only when pinned exactly.
-    source: docs/stability.md#release-candidates
+    why: The packages install as a set only when pinned exactly, each on the same version.
+    source: docs/stability.md#installing-a-set
   - invariant: One request is one run, and a stream is read inside its run.
     why: Records after a run ends are dropped; a request split across runs counts twice.
     source: sdk-typescript/README.md#runs

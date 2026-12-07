@@ -378,6 +378,9 @@ jobs:
           fi
           echo "published=true" >> "$GITHUB_OUTPUT"
 
+  # For 0.4.8 this job will not run cleanly: prompt-haven vendors protocol 0.4.8 by hand (`protocol-sync.mjs --force`)
+  # in its own pull request, since its stored 4.x releases cannot be read by a 0.4 reader. Expect it to fail or open a
+  # duplicate draft for this release only; from 0.4.9 on it runs as designed.
   prompt-haven-sync:
     name: Open the prompt-haven draft pull request that pins this SDK release
     # It depends on npm alone; npm-mcp-publish is listed only to read whether it published (always(), whatever it did).

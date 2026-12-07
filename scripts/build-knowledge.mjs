@@ -229,7 +229,7 @@ function pythonFacts() {
 
 function stabilityFacts() {
   const text = read("docs/stability.md");
-  const promised = text.split("## What 1.0 promises")[1].split("## Outside the promise")[0];
+  const promised = text.split("## The promised names")[1].split("## Outside the promise")[0];
   const outside = text.split("## Outside the promise")[1].split("\n## ")[0];
   const specs = (block) => [...new Set([...block.matchAll(/`((?:@airprompter\/[\w/.-]+)|(?:airprompter_[\w.]+))`/g)].map((m) => m[1]))].sort();
   return { source: "docs/stability.md", inside: specs(promised.split("What the promise covers")[0]), outside: specs(outside) };

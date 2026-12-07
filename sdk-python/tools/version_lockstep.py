@@ -154,6 +154,9 @@ def main() -> int:
     args = sys.argv[1:]
     set_to = pep440(args[args.index("--set") + 1]) if "--set" in args else None
     expect = pep440(args[args.index("--expect") + 1]) if "--expect" in args else None
+    if set_to and burned(set_to):
+        print(f"version_lockstep: {set_to} is a burned number: 0.5 and 0.6 are spent and 0.4.1 and older predate the 0.4 line (CONTRIBUTING.md › Releasing). The next free line is 0.7.", file=sys.stderr)
+        return 1
     if set_to and (MCP / "package.json").exists():
         try:
             npm_form(set_to)

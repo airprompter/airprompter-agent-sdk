@@ -68,7 +68,7 @@ test("plan_integration: a newer pin is never downgraded; Python from a pyproject
   assert.equal(py.language, "python");
   assert.equal(py.framework, "langchain");
   assert.ok(py.notes.some((n: string) => /not pinned exactly/.test(n)));
-  assert.match(py.install.command, /^pip install "airprompter-agent\[langchain\]==1\.0\.0rc\d+"$/);
+  assert.match(py.install.command, new RegExp(`^pip install "airprompter-agent\\[langchain\\]==${toolContext().knowledge.facts.sdkVersion.python.replace(/\./g, "\\.")}"$`));
 });
 
 test("plan_integration: nothing names a framework → it asks which, with the choices, and plans nothing yet", () => {

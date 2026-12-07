@@ -10,7 +10,7 @@ appliesTo:
     - "*"
 rationale: Placement kinds, reasons, statuses and codes may gain a member in a minor release. A switch with no default silently skips the new member.
 fix: Add `default:` that treats an unknown member as the safe case (your own prompt runs, the request continues).
-source: docs/stability.md#what-10-promises
+source: docs/stability.md#the-promised-names
 limits: Looks 30 lines below a switch on `.kind`, `.reason`, `.status` or `.code` for `default`.
 check:
   kind: near

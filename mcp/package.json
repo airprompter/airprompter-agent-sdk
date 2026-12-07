@@ -1,6 +1,6 @@
 {
   "name": "@airprompter/agent-sdk-mcp",
-  "version": "1.0.0-rc.8",
+  "version": "0.4.8",
   "description": "An open, read-only MCP server for coding agents adding the AirPrompter Agent SDK to an app or agent: integration plans, framework guides, project structure, a heuristic integration review and the SDK docs, all for the SDK version it ships with.",
   "mcpName": "com.airprompter/agent-sdk",
   "license": "BSD-3-Clause",
@@ -51,9 +51,9 @@
     "yaml": "2.9.1"
   },
   "airprompter": {
-    "knowledgeFor": "1.0.0-rc.9",
+    "knowledgeFor": "0.4.8",
     "$knowledgeFor": "The SDK release this content is for. Release prep's version-lockstep --set X (either SDK's) sets it to X with the packages; between releases it stays on the last one. build-knowledge.mjs --check --release (the release gates) fails if it names an earlier published release than the one being released; elsewhere --check warns when it names a release this tree has moved past.",
-    "signatureChange": "1.0.0-rc.9",
+    "signatureChange": "0.4.8",
     "$signatureChange": "The release whose adapters take ap first, and the first one this server is published with. The version notice, the matching-server line and rule texts ({{signatureChange}}) name it from here.",
     "legacyVersions": [
       "0.1.0",
@@ -92,7 +92,7 @@
       "1.0.0-rc.9"
     ],
     "$rcLine": "The 1.0.0 candidates, listed one by one; they sort above the legacy line and below everything else. A candidate not listed compares by plain semver.",
-    "renumberedFrom": "1.0.0-rc.9",
-    "$renumberedFrom": "The first version of the renumbered line (0.4.8, confirmed). Until the rebase it is knowledgeFor's value; set both then. Anything not legacy and not a listed candidate sorts above the candidates, by plain semver."
+    "renumberedFrom": "0.4.8",
+    "$renumberedFrom": "The first version of the renumbered line (0.4.8). Anything not legacy and not a listed candidate sorts above the candidates, by plain semver."
   }
 }

@@ -1,12 +1,12 @@
 {
   "name": "@airprompter/agent-sdk-mcp",
-  "version": "1.0.0-rc.8",
+  "version": "0.4.8",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@airprompter/agent-sdk-mcp",
-      "version": "1.0.0-rc.8",
+      "version": "0.4.8",
       "license": "BSD-3-Clause",
       "dependencies": {
         "@modelcontextprotocol/server": "2.4.0",

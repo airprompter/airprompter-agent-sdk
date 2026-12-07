@@ -25,15 +25,18 @@ type Row = { module: string; entry: string; positional: string[]; option: "slot"
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const FRAMEWORKS = join(ROOT, "sdk-typescript", "packages", "sdk", "src", "frameworks");
+const EXPORTS = (JSON.parse(readFileSync(join(ROOT, "sdk-typescript", "packages", "sdk", "package.json"), "utf8")) as { exports: Record<string, unknown> }).exports;
 const TABLE = JSON.parse(readFileSync(join(ROOT, "conformance", "frameworks", "adapter-signatures.json"), "utf8")) as { typescript: Record<string, Row> };
 
 test("every adapter has a row, and each entry point takes its positional arguments, then options with `slot` or `slots`", () => {
-  const adapters = readdirSync(FRAMEWORKS).filter((name) => !/\.(test|d)\.ts$/.test(name)).map((name) => name.replace(/\.ts$/, "")).filter((name) => name !== "contract" && name !== "steps").sort();
+  const adapters = readdirSync(FRAMEWORKS).filter((name) => (name.endsWith(".ts") && !/\.(test|d)\.ts$/.test(name)) || existsSync(join(FRAMEWORKS, name, "index.ts"))).map((name) => name.replace(/\.ts$/, "")).filter((name) => name !== "contract" && name !== "steps").sort(); // steps is the Zapier and n8n step core, not an adapter
   // A second entry point in one adapter has its own row, keyed `<file>#<entry>`.
   assert.deepEqual(adapters, [...new Set(Object.keys(TABLE.typescript).map((key) => key.split("#")[0]!))].sort(), "a new adapter adds its row to adapter-signatures.json");
   for (const [key, row] of Object.entries(TABLE.typescript)) {
     const adapter = key.split("#")[0]!;
+    assert.ok(!key.includes("#") || key.split("#")[1] === row.entry, `${key}: the key names its entry`);
     assert.equal(row.module, `@airprompter/agent-sdk/frameworks/${adapter}`, `${key}: the row names its subpath`);
+    assert.ok(EXPORTS[row.module.replace("@airprompter/agent-sdk", ".")], `${key}: ${row.module} is in package.json exports`);
     // An adapter is a file or a folder (`frameworks/<name>/index.ts`), as CONTRIBUTING allows.
     const file = existsSync(join(FRAMEWORKS, `${adapter}.ts`)) ? join(FRAMEWORKS, `${adapter}.ts`) : join(FRAMEWORKS, adapter, "index.ts");
     const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);

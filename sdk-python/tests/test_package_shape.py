@@ -590,6 +590,7 @@ def test_every_adapter_entry_point_takes_its_positional_arguments_then_slot_or_s
     missing = []
     for key, row in table.items():
         adapter = key.split("#")[0]  # a second entry point in one adapter has its own row, keyed <file>#<entry>
+        assert "#" not in key or key.split("#")[1] == row["entry"], f"{key}: the key names its entry"
         assert row["module"] == f"airprompter_agent.frameworks.{adapter}", f"{adapter}: the row names its module"
         module = imported(row["module"])
         if module is None:
@@ -606,8 +607,8 @@ def test_every_adapter_entry_point_takes_its_positional_arguments_then_slot_or_s
         option = named[row["option"]]
         assert option.kind is inspect.Parameter.KEYWORD_ONLY, f"{adapter}: `{row['option']}` is keyword-only"
         assert (option.default is inspect.Parameter.empty) == row["required"], f"{adapter}: `{row['option']}` required is {row['required']}"
-        annotation = str(option.annotation).replace("typing.", "").replace("_Slots", "Union[str, Mapping[str, str]]")
-        assert annotation in (("str", "Optional[str]") if row["option"] == "slot" else ("Union[str, Mapping[str, str]]",)), f"{adapter}: `{row['option']}` has the rule's type, not {annotation}"
+        annotation = str(option.annotation).replace("typing.", "")
+        assert annotation in (("str", "Optional[str]", "str | None") if row["option"] == "slot" else ("Union[str, Mapping[str, str]]",)), f"{adapter}: `{row['option']}` is written as CONTRIBUTING gives it (Optional[str] / Union[str, Mapping[str, str]]), not {annotation}"
     if missing:  # the extras are installed in the CI lane that runs with WRAP_LIVE=1, so there every row is checked
         (pytest.fail if os.environ.get("WRAP_LIVE") == "1" else pytest.skip)(f"framework not installed: {', '.join(missing)}")
 

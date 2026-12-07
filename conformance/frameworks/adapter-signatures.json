@@ -2,10 +2,11 @@
   "version": 1,
   "note": "Every framework adapter's entry point, in both SDKs: its positional arguments in order, then its one slot option. `slot` (one slot name) when the framework gives the adapter no name to route by at call time; `slots` (one slot, or a map from the framework's agent, node or step name to a slot, `default` for the rest) when it names the step at each call. Options come last: an options object in TypeScript, keyword-only in Python. CONTRIBUTING.md \u203a Adding a framework adapter. Checked by sdk-typescript/test/adapterSignatures.test.ts and sdk-python/tests/test_package_shape.py.",
   "fields": {
+    "version": "Bumped when a field is added, renamed or changes meaning; adding or changing a row does not bump it.",
     "key": "The adapter's file (or folder) under frameworks/; a second entry point in one adapter gets its own row, keyed <file>#<entry>.",
     "module": "The import specifier the entry point is exported from.",
     "entry": "The exported function (TypeScript: an `export function` declaration) or class (Python).",
-    "positional": "Its positional arguments, in order, before the options.",
+    "positional": "Its positional arguments, in order, before the options. For a Python class, its __init__ without self.",
     "option": "`slot` (one slot name) or `slots` (one slot, or a map from the framework's agent, node or step name to a slot, `default` for the rest).",
     "required": "Whether that option must be given."
   },

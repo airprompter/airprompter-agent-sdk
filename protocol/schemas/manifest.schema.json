@@ -1735,7 +1735,7 @@
       ]
     },
     "segments": {
-      "description": "4.8.0: 1 to 8 attributes, keys unique. Every bucket id and unknownId is unique across the block. Buckets of one attribute never overlap: no value in two buckets, no two ranges sharing a number (a reader refuses either, schema_invalid; JSON Schema cannot express it). At most 64 KiB of canonical JSON (a writer's bound).",
+      "description": "4.8.0: 1 to 8 attributes, keys unique. Every bucket id and unknownId is unique across the block. Buckets of one attribute never overlap: no value in two buckets, no two ranges sharing a number (a reader measures that attribute as nothing; JSON Schema cannot express it). At most 64 KiB of canonical JSON (a writer's bound).",
       "type": "object",
       "additionalProperties": false,
       "required": [

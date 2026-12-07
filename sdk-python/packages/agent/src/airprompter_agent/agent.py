@@ -49,7 +49,7 @@ from airprompter_agent.core._util import iso_ms, now_ms, parse_json, random_id
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
-from airprompter_agent.core import SUPPORTED_CAPABILITIES, read_segments, segments_readable
+from airprompter_agent.core import SUPPORTED_CAPABILITIES
 from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, held_grace_days_left, hosted_environment_of_root, is_expiry_refusal, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_disables_manifest, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
@@ -2126,9 +2126,7 @@ class AirPrompterAgent:
         cached = self._resolver_for
         if cached is not None and cached[0] is release and cached[1] is self._standing_directives:
             return cached[2]
-        # 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per activation.
-        if (cached is None or cached[0] is not release) and not segments_readable(read_segments(release.manifest["payload"].get("segments"))):
-            self._log({"event": "segments_unreadable", "generation": release.generation})
+        activation = cached is None or cached[0] is not release
         resolver = ReleaseResolver(
             release=release,
             run_ref_key=self._run_ref_key,
@@ -2143,6 +2141,10 @@ class AirPrompterAgent:
             auto_advance=lambda: self._o.get("auto_advance") or "on",
             ramp_steps=self._ramp_steps,
         )
+        # 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
+        # activation from the block the resolver has read: ``block`` when nothing could be measured, ``attribute`` when some was.
+        if activation and resolver.segments_unreadable is not None:
+            self._log({"event": "segments_unreadable", "generation": release.generation, "unreadable": resolver.segments_unreadable})
         self._resolver_for = (release, self._standing_directives, resolver)
         return resolver
 

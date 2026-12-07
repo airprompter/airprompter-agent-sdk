@@ -6,7 +6,7 @@
 //   $ node conformance/harness.mjs --adapter conformance/adapters/reference.mjs
 //   $ node conformance/harness.mjs --adapter conformance/adapters/reference.mjs --only canonical-json,trust-manifest --json
 
-import { audiencePredicate, audienceValidator, bySegment, segmentIds } from "../reference.mjs";
+import { audiencePredicate, audienceValidator, segmentIds } from "../reference.mjs";
 import { AssignmentError, CanonicalJsonError, assignArm, canonicalJson, effectiveArms, heldRampStep, liveRampStep, mintRunRef, resolveVariant, orderedSteps, parseRunRef, rampWeightsAt, runRefKeyFrom, sha256Prefixed, validateRamp } from "../reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, experimentConflict, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "../trust.mjs";
 import { SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName } from "../spool.mjs";
@@ -74,13 +74,6 @@ export const ops = {
   },
   segmentIds({ segments, tags, observationIds }) {
     return segmentIds({ segments, tags, observationIds: observationIds ?? [] });
-  },
-  bySegment({ segments, block, branches, default: fallback }) {
-    try {
-      return { value: bySegment(segments, block, branches, fallback) };
-    } catch (error) {
-      refusal(error);
-    }
   },
   verifyRootMetadata({ candidate, trusted, pinned, now }) {
     const trustedRoot = trusted ?? trustedRootFromPinnedKey({ purpose: pinned.purpose, environment: pinned.environment, pinnedRootJwk: pinned.pinnedRoot });

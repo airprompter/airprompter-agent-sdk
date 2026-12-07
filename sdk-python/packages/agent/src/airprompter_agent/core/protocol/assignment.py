@@ -462,9 +462,8 @@ def captured_audience_ids(observations: Sequence[Mapping[str, Any]], tag: str, t
 
 
 # 4.8.0: sealed segments (``audiences.md`` › Segments).
-SEGMENT_LIMITS = {"maxAttributes": 8, "maxBuckets": 16, "maxValues": 64}
+_SEGMENT_LIMITS = {"maxAttributes": 8, "maxBuckets": 16, "maxValues": 64}
 _AUDIENCE_ID = re.compile(r"aud_[A-Za-z0-9_-]{22}")
-_NO_MEMBERSHIPS: Mapping[str, "SegmentMembership"] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -485,21 +484,11 @@ class _SealedAttribute:
 
 @dataclass(frozen=True)
 class SealedSegments:
-    """A ``segments`` block as read once per release. ``absent``: no block, ``None``, or an empty ``attributes`` list (a
-    writer omits the block instead). ``unreadable``: a fault in the block as a whole, so nothing is measured. ``read``:
-    the attributes this reader can measure, compiled; ``whole`` is False when it skipped one it could not read."""
-    state: str
-    attributes: tuple[_SealedAttribute, ...] = ()
-    whole: bool = True
-
-
-_SEGMENTS_ABSENT = SealedSegments("absent")
-_SEGMENTS_UNREADABLE = SealedSegments("unreadable")
-
-
-def segments_readable(sealed: SealedSegments) -> bool:
-    """Whether every part of the block was read: False is a release to log ``segments_unreadable`` for, once per activation."""
-    return sealed.state == "absent" or (sealed.state == "read" and sealed.whole)
+    """A ``segments`` block as read once per release (``read_segments`` gives None when there is none): the attributes
+    this reader measures, compiled, and whether it read the whole block (False: log ``segments_unreadable``). A block
+    unreadable as a whole is ``SealedSegments((), False)``."""
+    attributes: tuple[_SealedAttribute, ...]
+    whole: bool
 
 
 def _sealed_attribute(attribute: Any) -> Optional[_SealedAttribute]:
@@ -508,7 +497,7 @@ def _sealed_attribute(attribute: Any) -> Optional[_SealedAttribute]:
         return None
     member = attribute["match"]
     unknown_id, buckets = attribute.get("unknownId"), attribute.get("buckets")
-    if not isinstance(unknown_id, str) or not _AUDIENCE_ID.fullmatch(unknown_id) or not isinstance(buckets, list) or not 1 <= len(buckets) <= SEGMENT_LIMITS["maxBuckets"]:
+    if not isinstance(unknown_id, str) or not _AUDIENCE_ID.fullmatch(unknown_id) or not isinstance(buckets, list) or not 1 <= len(buckets) <= _SEGMENT_LIMITS["maxBuckets"]:
         return None
     # Exactly ``{id, <the match's member>}``: a bucket carrying both members, or the other match's, is unread.
     if not all(isinstance(bucket, Mapping) and isinstance(bucket.get("id"), str) and _AUDIENCE_ID.fullmatch(bucket["id"]) and member in bucket and set(bucket) <= {"id", member} for bucket in buckets):
@@ -517,7 +506,7 @@ def _sealed_attribute(attribute: Any) -> Optional[_SealedAttribute]:
         by_value: dict[str, str] = {}
         for bucket in buckets:
             listed = bucket["values"]
-            if not isinstance(listed, list) or not 1 <= len(listed) <= SEGMENT_LIMITS["maxValues"] or not all(_audience_string(value, 256) for value in listed):
+            if not isinstance(listed, list) or not 1 <= len(listed) <= _SEGMENT_LIMITS["maxValues"] or not all(_audience_string(value, 256) for value in listed):
                 return None
             # A value in two buckets (or twice in one) is an overlap.
             for value in listed:
@@ -541,25 +530,19 @@ def _sealed_attribute(attribute: Any) -> Optional[_SealedAttribute]:
     return _SealedAttribute(attribute["key"], unknown_id, None, tuple(spans))
 
 
-def read_segments(segments: Any = None) -> SealedSegments:
-    """Reads a block once, checking and compiling it in one pass. Segments only drive measurement, so nothing here
-    refuses a manifest: what this reader cannot read, it does not measure. Absent (``None``) and ``{"attributes": []}``
-    are no block. The block is unreadable as a whole when it is not a mapping with an ``attributes`` list, holds more than
-    8 attributes, repeats an attribute key, or repeats an id (a bucket ``id`` or an ``unknownId``) anywhere in it.
-    Otherwise each attribute is read alone: 1–16 buckets, every id an ``aud_`` id, a ``match`` it knows, each bucket
-    exactly ``{id, values}`` or ``{id, range}`` as the match names, 1–64 unique values of at most 256 characters or a
-    range of safe-integer bounds (at least one, ``gte`` below ``lt``), no two buckets overlapping, and no member it does
-    not know. One that fails is skipped (``whole=False``). An unknown member on the block itself is ignored. Order is not
-    checked. Numbers are read as JavaScript reads them (1.0 is 1), without copying the block."""
+def read_segments(segments: Any = None) -> Optional[SealedSegments]:
+    """Reads a block once, checking and compiling it in one pass (``audiences.md`` › Segments › What a reader cannot
+    read). Numbers are read as JavaScript reads them (1.0 is 1), without copying the block."""
+    unreadable = SealedSegments((), False)
     if segments is None:
-        return _SEGMENTS_ABSENT
+        return None
     attributes = segments.get("attributes") if isinstance(segments, Mapping) else None
     if not isinstance(attributes, list):
-        return _SEGMENTS_UNREADABLE
+        return unreadable
     if not attributes:
-        return _SEGMENTS_ABSENT
-    if len(attributes) > SEGMENT_LIMITS["maxAttributes"]:
-        return _SEGMENTS_UNREADABLE
+        return None
+    if len(attributes) > _SEGMENT_LIMITS["maxAttributes"]:
+        return unreadable
     # Block-wide: keys and ids are unique across the block, whatever else an attribute holds.
     keys: set[str] = set()
     ids: set[str] = set()
@@ -576,12 +559,12 @@ def read_segments(segments: Any = None) -> SealedSegments:
         if not isinstance(attribute, Mapping):
             continue
         if not once(keys, attribute.get("key")) or not once(ids, attribute.get("unknownId")):
-            return _SEGMENTS_UNREADABLE
+            return unreadable
         buckets = attribute.get("buckets")
         if isinstance(buckets, list) and not all(once(ids, bucket.get("id")) for bucket in buckets if isinstance(bucket, Mapping)):
-            return _SEGMENTS_UNREADABLE
+            return unreadable
     sealed = tuple(compiled for compiled in (_sealed_attribute(attribute) for attribute in attributes) if compiled is not None)
-    return SealedSegments("read", sealed, len(sealed) == len(attributes))
+    return SealedSegments(sealed, len(sealed) == len(attributes))
 
 
 def _sealed_bucket(attribute: _SealedAttribute, value: str) -> Optional[str]:
@@ -601,30 +584,23 @@ def _sealed_bucket(attribute: _SealedAttribute, value: str) -> Optional[str]:
     return None
 
 
-def measure_segments(sealed: SealedSegments, tags: Mapping[str, str]) -> Mapping[str, SegmentMembership]:
+def measure_segments(sealed: Optional[SealedSegments], tags: Mapping[str, str]) -> Mapping[str, SegmentMembership]:
     """A run's bucket per measured attribute of a block read once (``read_segments``), keyed by the attribute's ``key``:
     the matching bucket's id, else the attribute's ``unknownId`` (``unknown=True``). It matches as the leaf
     ``{key, in: values}`` or ``{key, range}`` would under ``matches_audience``, so a missing tag, a word against a range
     or an exponent is Unknown. Ids only: tags and labels never leave this call."""
-    if sealed.state != "read":
-        return _NO_MEMBERSHIPS
     out: dict[str, SegmentMembership] = {}
-    for attribute in sealed.attributes:
+    for attribute in sealed.attributes if sealed is not None else ():
         value = tags.get(attribute.key)
         hit = _sealed_bucket(attribute, value) if value is not None and _audience_string(value, 256) else None
         out[attribute.key] = SegmentMembership(hit if hit is not None else attribute.unknown_id, hit is None)
     return MappingProxyType(out)
 
 
-def segment_ids_for(segments: Any, tags: Mapping[str, str]) -> Mapping[str, SegmentMembership]:
-    """A run's bucket per sealed attribute (``measure_segments``) of a block read on this call. For adapters and one-off
-    reads; the resolver reads its release's block once and measures each run from that."""
-    return measure_segments(read_segments(segments), tags)
-
-
 def run_audience_ids(segment_ids: Sequence[str], observation_ids: Sequence[str]) -> tuple[str, ...]:
     """The run's ``audienceIds``: the sealed segment ids and the matching observation ids, unique and sorted, at most 8.
     When the two together pass 8, every segment id stays and the lowest observation ids fill what is left."""
-    segments = sorted(set(segment_ids))[:8]
-    observed = sorted(set(observation_ids) - set(segments))[: 8 - len(segments)]
+    # A block holds at most 8 attributes, so the segment ids alone never pass 8.
+    segments = sorted(set(segment_ids))
+    observed = sorted(set(observation_ids) - set(segments))[: max(0, 8 - len(segments))]
     return tuple(sorted(segments + observed))

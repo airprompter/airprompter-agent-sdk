@@ -18,10 +18,10 @@ import pytest
 from airprompter_agent.agent import AirPrompterAgent
 from airprompter_agent.core._util import b64url_encode, iso_ms, now_ms
 from airprompter_agent.core.bundle.apbundle import create_plaintext_bundle
-from airprompter_agent.core.protocol.assignment import measure_segments, read_segments, run_audience_ids, segment_ids_for, segments_readable, valid_audience_manifest
+from airprompter_agent.core.protocol.assignment import measure_segments, read_segments, run_audience_ids, valid_audience_manifest
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
 from airprompter_agent.core.protocol.capabilities import SUPPORTED_CAPABILITIES
-from airprompter_agent.core.protocol.trust import public_jwk_of, release_digest, release_digest_input, trusted_root_from_pinned_key, verify_manifest
+from airprompter_agent.core.protocol.trust import public_jwk_of, release_digest, release_digest_input, trusted_root_from_pinned_key
 from airprompter_agent.core.release.bundle_release import BundleRelease
 from airprompter_agent.core.render.run_ref import parse_run_ref, run_ref_key_from
 from airprompter_agent.runtime.release.resolver import ReleaseResolver
@@ -53,17 +53,10 @@ def test_segments_vectors_each_run_bucket_per_attribute_and_its_audience_ids_by_
     assert len(VECTORS["cases"]) >= 60
     for c in VECTORS["cases"]:
         sealed = read_segments(c.get("segments"))
-        assert segments_readable(sealed) == c["expected"]["readable"], f"{c['name']}: readable"
+        assert (sealed is None or sealed.whole) == c["expected"]["readable"], f"{c['name']}: readable"
         memberships = measure_segments(sealed, c["tags"])
-        assert dict(segment_ids_for(c.get("segments"), c["tags"])) == dict(memberships), f"{c['name']}: segment_ids_for reads the same"
         assert as_json(memberships) == c["expected"]["segments"], f"{c['name']}: segments"
         assert list(run_audience_ids([m.id for m in memberships.values()], c.get("observationIds") or [])) == c["expected"]["audienceIds"], f"{c['name']}: audienceIds"
-
-
-def test_segments_vectors_signed_manifests_load_whatever_their_block_holds_only_signatures_refuse():
-    for c in VECTORS["manifests"]:
-        verdict = verify_manifest(manifest=c["manifest"], root=c["root"], now=c["now"], scope=c["scope"], stored_generation=c["storedGeneration"], payloads=None, countersign_root=c.get("countersignRoot"))
-        assert (verdict.ok, None if verdict.ok else verdict.reason) == (c["expected"]["ok"], None if c["expected"]["ok"] else c["expected"]["reason"]), c["name"]
 
 
 def test_the_digest_input_is_segments_and_slots_with_the_block_as_carried_and_without_a_block_the_bare_pins():
@@ -118,8 +111,17 @@ def test_the_resolver_exposes_ids_per_attribute_from_the_served_block_and_audien
     assert facts is not None and facts.entries[0]["audienceIds"] == [seg("Pe"), seg("Sa")], "the reference carries the ids"
 
 
-@pytest.mark.parametrize("segments", [None, {"attributes": []}], ids=["no block", "an empty attributes list"])
-def test_a_release_without_a_block_exposes_no_segments_and_keeps_audience_ids_as_the_observations_alone(segments: Any):
+@pytest.mark.parametrize(
+    "segments",
+    [
+        None,
+        {"attributes": []},
+        {"attributes": [BLOCK["attributes"][1], {"key": "tier", "match": "values", "unknownId": seg("Tu"), "buckets": [{"id": seg("Pe"), "values": ["gold"]}]}]},
+        {"attributes": [{**BLOCK["attributes"][1], "match": "later_match"}]},
+    ],
+    ids=["no block", "an empty attributes list", "a block unreadable as a whole", "a block whose every attribute is skipped"],
+)
+def test_a_release_that_measures_nothing_exposes_no_segments_and_no_audience_ids(segments: Any):
     plane = FakeControlPlane(SCOPE)
     slot = plane.slot(tag="support.reply", text="Reply", version_id="ver_1")
     plane.promote([slot], segments=segments)
@@ -176,7 +178,34 @@ def test_a_block_this_host_cannot_read_is_served_the_readable_part_is_measured_a
     try:
         assert ap.prompt(slot["tag"]).render({}).audience_ids == (seg("Sa"),)
         assert ap.prompt(slot["tag"]).render({}).audience_ids == (seg("Sa"),)
-        assert [event.get("generation") for event in events if event.get("event") == "segments_unreadable"] == [plane.manifest["payload"]["generation"]]
+        assert [(event.get("generation"), event.get("unreadable")) for event in events if event.get("event") == "segments_unreadable"] == [(plane.manifest["payload"]["generation"], "attribute")]
+    finally:
+        ap.stop()
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
+def test_the_pin_a_run_holds_carries_the_slots_segments_as_the_resolver_measured_them():
+    """``ap.run``: AIR-2683 reads ``run.segment`` from the pin, so the facade's path and ``place`` both keep ``segments``."""
+    plane = FakeControlPlane(SCOPE)
+    slot = plane.slot(tag="support.reply", text="Reply", version_id="ver_1")
+    plane.promote([slot], segments=BLOCK)
+    state_dir = tempfile.mkdtemp(prefix="ap-segments-")
+    ap = AirPrompterAgent.start(
+        organization_id=SCOPE["organizationId"], agent_id=SCOPE["agentId"], target=SCOPE["target"], api_key=plane.api_key, base_url="https://api.test",
+        state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)},
+        sync={"mode": "resident", "poll_seconds": 3600, "root_url": "https://edge.test/roots/prod/root.json"},
+        transport=plane.transport(), telemetry={"sink": "memory"}, tags={"plan": "enterprise", "company_size": "7"},
+    )
+    expected = {"company_size": {"id": seg("Su"), "unknown": True}, "plan": {"id": seg("Pe"), "unknown": False}}
+    try:
+        with ap.run(subject="ann", tags={"company_size": "many"}) as run:
+            ap.prompt(slot["tag"]).render({})
+            via_facade = run._resolved[slot["tag"]].segments
+        with ap.run(subject="ann", tags={"company_size": "many"}) as run:
+            run.place(slot["tag"])
+            via_place = run._resolved[slot["tag"]].segments
+        assert as_json(via_facade) == expected, "the run's merged tags, read once at the first place"
+        assert as_json(via_place) == expected
     finally:
         ap.stop()
         shutil.rmtree(state_dir, ignore_errors=True)

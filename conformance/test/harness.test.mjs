@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { OPERATIONS, PENDING_SECTIONS, PROTOCOL_OPERATIONS, PROTOCOL_SECTIONS, SECTIONS, commandAdapter, moduleAdapter, runHarness, vectorsDir } from "../harness.mjs";
+import { OPERATIONS, PROTOCOL_OPERATIONS, PROTOCOL_SECTIONS, SECTIONS, commandAdapter, moduleAdapter, runHarness, vectorsDir } from "../harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const harnessPath = join(here, "..", "harness.mjs");
@@ -51,11 +51,10 @@ export const ops = { ...reference, assignArm: (args) => ({ ...reference.assignAr
     assert.ok(failed.some((c) => c.label.startsWith("refused: ") && c.label.includes("arm") && /answered .* instead of refusing/.test(c.detail)), "a refusal vector answered instead of refused is a failure");
     assert.equal(report.sections.find((s) => s.name === "checks").checks.every((c) => c.ok), true, "the untouched section still passes");
 
-    // Partial: no spool, no otel — those sections skip; the run is incomplete unless skips are allowed. No bySegment
-    // either: a pending section (PENDING_SECTIONS) is noted, never skipped and never a failure.
+    // Partial: no spool, no otel — those sections skip; the run is incomplete unless skips are allowed.
     const partialPath = join(work, "partial.mjs");
     writeFileSync(partialPath, `import { ops as reference } from ${JSON.stringify(referencePath)};
-const { planSegments, aggregateWindows, spoolRowsToOtlp, bySegment, ...rest } = reference;
+const { planSegments, aggregateWindows, spoolRowsToOtlp, ...rest } = reference;
 export const ops = rest;
 `);
     const partial = await moduleAdapter(partialPath);
@@ -67,10 +66,6 @@ export const ops = rest;
       { section: "otel", missing: ["spoolRowsToOtlp"] },
     ]);
     assert.equal(incomplete.ok, false, "a skipped section is never a pass");
-    assert.deepEqual(incomplete.pending, [{ section: "by-segment", missing: ["bySegment"], note: PENDING_SECTIONS["by-segment"] }]);
-    const pendingOnly = await runHarness({ adapter: partial, vectors: vectorsDir(), only: "segments,by-segment", log: quiet });
-    assert.equal(pendingOnly.ok, true, "a pending section does not fail the run");
-    assert.deepEqual(pendingOnly.skipped, []);
     const allowed = await runHarness({ adapter: partial, vectors: vectorsDir(), allowSkips: true, log: quiet });
     assert.equal(allowed.ok, true);
     // The command line: 0 / 1 / 2.

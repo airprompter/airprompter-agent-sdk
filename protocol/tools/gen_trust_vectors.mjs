@@ -82,6 +82,16 @@ const segmentsBlock = { attributes: [
 const segmentsDigest = releaseDigest(slots, segmentsBlock);
 if (segmentsDigest === digest) throw new Error("a segments block must change the release digest");
 if (releaseDigest(slots, undefined) !== digest || releaseDigest(slots, null) !== digest) throw new Error("a release without segments keeps its digest");
+// The block as carried: a reader never reorders it, so a block out of canonical order (attributes not by key, buckets
+// not by id, values unsorted) has its own digest, and every SDK reproduces it from the bytes it was given.
+const segmentsOutOfOrder = { attributes: [
+  { key: "plan", match: "values", unknownId: segmentId("Pu"), buckets: [{ id: segmentId("Pe"), values: ["enterprise", "business"] }] },
+  { key: "company_size", match: "range", unknownId: segmentId("Su"), buckets: [{ id: segmentId("Sb"), range: { gte: 11 } }, { id: segmentId("Sa"), range: { gte: 1, lt: 11 } }] },
+] };
+const segmentsOutOfOrderDigest = releaseDigest(slots, segmentsOutOfOrder);
+if (segmentsOutOfOrderDigest === segmentsDigest) throw new Error("the digest covers the block as carried, not a reordered copy");
+// A block a reader cannot read as a whole (an id repeated across attributes): the manifest loads, nothing is measured.
+const segmentsUnreadable = { attributes: [segmentsBlock.attributes[1], { key: "tier", match: "values", unknownId: segmentId("Tu"), buckets: [{ id: segmentId("Pe"), values: ["gold"] }] }] };
 // T15: a slot whose model is required — the flag is part of the digest input only when true, so this release has a
 // different digest from the plain one and every SDK must reproduce it from the pins.
 const requiredSlots = [slots[0], { ...slots[1], modelRequired: true }];
@@ -323,6 +333,9 @@ const manifestCases = [
   { name: "a carrier goes without a payload named only under requires", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a carrier refuses a missing payload the release needs", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({})), payloads: [], expected: { ok: false, reason: "payload_missing" } },
   { name: "without absentRequires, M9 is strict even for a carrier", carrying: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: false, reason: "payload_missing" } },
+  // 4.8.0: segments never refuse a manifest (audiences.md › What a reader cannot read): a block loads, read or not.
+  { name: "a manifest with a segments block loads (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "a manifest with a segments block a reader cannot read loads, unmeasured (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsUnreadable, releaseDigest: releaseDigest(slots, segmentsUnreadable) })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // A stage is a slug: one agent's own stage name loads like any other, and an SDK never branches on it.
   { name: "a custom stage: a manifest for target qa verifies for a runtime on qa", ...base, scope: { ...SCOPE, target: "qa" }, root: rootV1, manifest: manifest(payload({ target: "qa" })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
 ];
@@ -355,6 +368,7 @@ const doc = {
     { name: "a release with a segments block: the input is { segments, slots }, the block as carried (4.8.0)", slots, segments: segmentsBlock, releaseDigest: segmentsDigest },
     { name: "an arm beside a segments block: its override in place, the manifest's block unchanged (4.8.0)", slots: [slots[0], candidateTriage], segments: segmentsBlock, releaseDigest: segmentsArmDigest },
     { name: "the same pins without a segments block: the bare pins array, the digest they always had (4.8.0)", slots, releaseDigest: digest },
+    { name: "a segments block out of canonical order: the digest covers the block as carried, never reordered (4.8.0)", slots, segments: segmentsOutOfOrder, releaseDigest: segmentsOutOfOrderDigest },
   ],
 };
 const out = process.argv[2];

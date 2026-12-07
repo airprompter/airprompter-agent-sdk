@@ -191,8 +191,12 @@ class ReleaseResolver:
         self._auto_advance = auto_advance
         #: 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
         self._ramp_steps = ramp_steps
-        #: 4.8.0: the release's ``segments`` block, checked and compiled once; one this reader cannot read measures nothing.
-        self._sealed: SealedSegments = read_segments(self._payload.get("segments"))
+        #: 4.8.0: the release's ``segments`` block, checked and compiled once (None: none); what this reader cannot read it
+        #: does not measure.
+        self._sealed: Optional[SealedSegments] = read_segments(self._payload.get("segments"))
+        #: 4.8.0: what of that block went unread, for the host's one ``segments_unreadable`` line per activation:
+        #: ``"block"`` when nothing could be measured, ``"attribute"`` when the rest was; None when it read it all.
+        self.segments_unreadable: Optional[str] = None if self._sealed is None or self._sealed.whole else ("attribute" if self._sealed.attributes else "block")
 
     @property
     def _payload(self) -> Mapping[str, Any]:
@@ -273,7 +277,8 @@ class ReleaseResolver:
             return ResolveOutcome(False, reason="no_slot", tag=tag)
         now = self._now_ms()
         # 4.8.0: the sealed segments and the observations read one tag snapshot, the one the variant and the audience read below.
-        segments = measure_segments(self._sealed, local_tags) if self._sealed.state == "read" else None
+        # Absent exactly when nothing is measured: no block, a block unreadable as a whole, or every attribute skipped.
+        segments = measure_segments(self._sealed, local_tags) if self._sealed is not None and self._sealed.attributes else None
         observed = captured_audience_ids(payload["observations"], tag, local_tags, now) if "observations" in payload else None
         audience_ids = run_audience_ids([membership.id for membership in segments.values()] if segments is not None else [], observed or ()) if segments is not None or observed is not None else None
         cohort: dict[str, Any] = {"run_minute": minute_of(now), **({"audience_ids": audience_ids} if audience_ids is not None else {}), **({"segments": segments} if segments is not None else {})}

@@ -70,6 +70,9 @@ jobs:
           diff -u protocol/vectors/no-stranding.json /tmp/no-stranding.json
           node protocol/tools/gen_stop_upload_vectors.mjs /tmp/stop-upload.json >/dev/null
           diff -u protocol/vectors/stop-upload.json /tmp/stop-upload.json
+          # segments.json is unsigned (its signed manifests live in manifest-verify.json), so it regenerates byte for byte.
+          node protocol/tools/gen_segment_vectors.mjs /tmp/segments.json >/dev/null
+          diff -u protocol/vectors/segments.json /tmp/segments.json
       - name: Trust-chain vectors verify with fresh signatures too
         # ECDSA signatures are randomised; generate fresh ones and verify them.
         run: |

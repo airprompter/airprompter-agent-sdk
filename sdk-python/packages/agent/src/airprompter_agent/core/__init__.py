@@ -123,7 +123,7 @@ except Exception:
 
 
 from .protocol.assignment import matches_audience, captured_audience_ids, valid_audience_selector, copy_audience_tags
-from .protocol.assignment import SealedSegments, SegmentMembership, measure_segments, read_segments, run_audience_ids, segments_readable
+from .protocol.assignment import SealedSegments, SegmentMembership, measure_segments, read_segments, run_audience_ids
 from .protocol.assignment import DEFAULT_VARIANT, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
 from ._util import instant
 from .protocol.assignment import valid_audience_ids, valid_audience_label, valid_audience_minute
@@ -241,7 +241,6 @@ _FOR_THE_LAYERS_ABOVE = (
     measure_segments,
     read_segments,
     run_audience_ids,
-    segments_readable,
     rubric_from_list,
     DEFAULT_VARIANT,
     servable_pins,

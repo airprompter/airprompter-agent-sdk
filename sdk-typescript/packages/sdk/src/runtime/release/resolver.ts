@@ -90,7 +90,7 @@ export interface ResolverInput {
 /**
  * `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`).
  * `segments` (4.8.0): the slot's bucket per sealed attribute of the served release (ids only, never labels), from the
- * same tag snapshot as the variant; absent when the release carries no `segments` block (or a null or empty one). It is
+ * same tag snapshot as the variant; absent exactly when nothing is measured (no block, or none of it readable). It is
  * per slot: a run reads it through the slot's pin, never by measuring the tags again.
  */
 export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; segments?: Readonly<Record<string, SegmentMembership>> } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
@@ -103,11 +103,14 @@ export function newSubject(): string {
 }
 
 export class ReleaseResolver {
-  /** 4.8.0: the release's `segments` block, checked and compiled once; one this reader cannot read measures nothing. */
+  /** 4.8.0: the release's `segments` block, read once (null: none). */
   private readonly sealed: SealedSegments;
+  /** 4.8.0: for `segments_unreadable`: `block` (nothing measured), `attribute` (part), or null (all read). */
+  readonly segmentsUnreadable: "block" | "attribute" | null;
 
   constructor(private readonly input: ResolverInput) {
     this.sealed = readSegments(input.release.manifest.payload.segments);
+    this.segmentsUnreadable = this.sealed === null || this.sealed.whole ? null : this.sealed.attributes.length === 0 ? "block" : "attribute";
   }
 
   get release(): LoadedRelease {
@@ -190,7 +193,8 @@ export class ReleaseResolver {
     if (!slot || !present(slot)) return { ok: false, reason: "no_slot", tag };
     const now = this.input.nowMs();
     // 4.8.0: the sealed segments and the observations read one tag snapshot, the one the variant and the audience read below.
-    const segments = this.sealed.state === "read" ? measureSegments(this.sealed, tags) : undefined;
+    // Absent exactly when nothing is measured.
+    const segments = this.sealed && this.sealed.attributes.length > 0 ? measureSegments(this.sealed, tags) : undefined;
     const observed = payload.observations ? capturedAudienceIds(payload.observations, tag, tags, now) : undefined;
     const audienceIds = segments || observed ? runAudienceIds(Object.values(segments ?? {}).map((membership) => membership.id), observed ?? []) : undefined;
     const cohort = { runMinute: minuteOf(now), ...(audienceIds ? { audienceIds: Object.freeze(audienceIds) } : {}), ...(segments ? { segments } : {}) };

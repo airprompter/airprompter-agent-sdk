@@ -33,6 +33,9 @@ import {
   heldRampStep,
   newestHoldRead,
   resolveVariant,
+  bySegment,
+  segmentKeyIds,
+  segmentOfVariant,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
 import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_4_5_0 } from "./spool.mjs";
@@ -128,11 +131,13 @@ for (const vector of audienceVectors.manifests.filter((entry) => typeof entry.sc
   else fail(vector.name, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
 }
 
-section("segment vectors: the schema takes what a writer emits (every manifest loads either way)");
-for (const vector of readJson(join(protocolDir, "vectors", "segments.json")).manifests) {
-  const accepted = validateManifest(vector.manifest);
-  if (accepted === vector.schemaOk) ok(vector.name);
-  else fail(vector.name, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
+section("segment vectors: the schema describes the block a writer emits (a reader loads every one either way)");
+const segmentVectors = readJson(join(protocolDir, "vectors", "segments.json"));
+const validateSegments = ajv.getSchema("https://airprompter.com/protocol/4/manifest.schema.json#/$defs/segments");
+for (const vector of segmentVectors.schema) {
+  const accepted = validateSegments(vector.block);
+  if (accepted === vector.schemaOk) ok(`segments schema: ${vector.name}`);
+  else fail(`segments schema: ${vector.name}`, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +328,29 @@ for (const c of variantVectors.cases) {
   const got = resolveVariant(c.slot, c.tags, c.capabilities ?? []);
   if (got.variantId === c.expect.variantId && got.pin.versionId === c.expect.versionId) ok(`variant: ${c.name}`);
   else fail(`variant: ${c.name}`, `${got.variantId} ${got.pin.versionId} ≠ ${c.expect.variantId} ${c.expect.versionId}`);
+}
+
+section("vectors: by_segment and the served segment (4.8.0), against the reference (no adapter operation until AIR-2683)");
+for (const c of segmentVectors.bySegment) {
+  const wrong = [];
+  for (const [form, branches] of [["ids", c.branches], ["key", c.branches.map((branch) => ({ ...branch, ids: segmentKeyIds(branch.key) }))]]) {
+    if (c.branches.some((branch) => branch.key !== branch.ids.join("&"))) wrong.push("a key is not its ids joined by &");
+    let got;
+    try {
+      got = bySegment(c.segments, c.block, branches, c.default);
+    } catch (error) {
+      got = { refused: error.reason };
+    }
+    const expected = c.expected.refused ? { refused: c.expected.refused } : { value: c.expected.value, ignored: c.expected.ignored ?? null };
+    if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`${form}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+  }
+  if (wrong.length === 0) ok(`by_segment: ${c.name}`);
+  else fail(`by_segment: ${c.name}`, wrong.join("; "));
+}
+for (const c of segmentVectors.segmentOfVariant) {
+  const got = segmentOfVariant(c.variantId);
+  if (got === c.expected.segment) ok(`segment of variant: ${c.name}`);
+  else fail(`segment of variant: ${c.name}`, `got ${got}, expected ${c.expected.segment}`);
 }
 
 section("vectors: ramp plan (S9)");

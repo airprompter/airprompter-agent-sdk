@@ -13,10 +13,7 @@ npx airprompter-conformance --adapter-command "./my-sdk-adapter" --only trust-ma
 
 Exit `0` only when every section that ran passed and none was skipped;
 `--allow-skips` accepts a partial adapter (a section skipped is reported,
-never counted as passed); `1` on any failure; `2` on a usage error. A
-section whose operation the SDKs are still building (`by-segment`, until
-AIR-2683) is reported as pending when the adapter lacks it, and does not fail
-the run; an adapter that has the operation runs it in full.
+never counted as passed); `1` on any failure; `2` on a usage error.
 `--json` prints the report as one document; `--compare <report.json>` holds the
 run-session rows to another adapter's report; `--framework <name>` runs one
 framework's fixtures. The vectors are bundled with
@@ -73,7 +70,6 @@ bytes travel base64url. `→` is the arguments object, `←` the result object;
 | rollout-holds | `heldRampStep` | `{ experiment, nowMs, observation: { holds, readAtMs } \| null, autoAdvance: "on" \| "off", lastIndex }` | `{ step, weightBps }` — the step served (-1: the arms' own weights) from the newest hold read the harness merged (4.2.0) |
 | variants | `resolveVariant` | `{ slot, tags, capabilities: [name…] }` | `{ variantId, versionId }` — the first rule of `slot.variants` whose `when` matches `tags` (`"default"` and the slot's own `versionId` when none does, at a rule whose `when` the reader cannot read, or when the matching pin `requires` a name not in `capabilities`) (4.4.0) |
 | segments | `segmentIds` | `{ segments?, tags, observationIds: [id…] }` — `segments` absent when the case has no block, and `null` or `{ attributes: [] }` read as none | `{ readable, segments: { key: { id, unknown } }, audienceIds: [id…] }`: whether a 4.8.0 reader reads every part of the block (false is a `segments_unreadable` log line, never a refusal), the run's bucket per attribute it can read (`unknown: true` for the attribute's `unknownId`; an attribute it cannot read is left out, and a block it cannot read as a whole gives none), and the segment ids with the observation ids, sorted, at most 8, segment ids kept first (4.8.0, `audiences.md` › Segments) |
-| by-segment | `bySegment` | `{ segments?, block?, branches: [{ ids: [id…], value }], default }` — `segments` the slot's id per attribute key (`{ key: id }`), `block` the served release's `segments` block; either absent when the case has none | `{ value }`: the `value` of the branch whose every id is in `segments`, else `default` (no match, no readable block, no segments, or an id the block does not hold); refuses `segment_key_invalid` when a branch is not a non-empty list of `aud_` ids, or, against the block, names two ids of one attribute or another attribute set than the other branches (4.8.0, `audiences.md` › Segments › Choosing a value by segment). Pending: the SDKs add it with AIR-2683 |
 | trust-root | `verifyRootMetadata` | `{ candidate, now, trusted? , pinned?: { purpose, environment, pinnedRoot } }` — one of `trusted` (a root document) or `pinned` (derive the trusted root from the pinned key) | `{ ok, reason? }` |
 | trust-carry | `carriedPayloads` | `{ payload }` | `{ carried: [[contentHash, byteLength]…], optional: [contentHash…] }`, sorted by hash: every pair anywhere under the payload, and those named only under `requires` |
 | trust-manifest | `verifyManifest` | `{ manifest, root, now, scope, storedGeneration, payloads: [{ contentHash, bytes }] \| null, countersignRoot \| null, requireCountersign, carrying, absentRequires }` | `{ ok, signingKeyId?, generation?, reason? }` |

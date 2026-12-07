@@ -11,10 +11,10 @@ import test from "node:test";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { createPlaintextBundle } from "../packages/sdk/src/core/bundle/apbundle.js";
-import { measureSegments, readSegments, runAudienceIds, segmentIdsFor, segmentsReadable, validAudienceManifest, type ManifestSegments } from "../packages/sdk/src/core/protocol/assignment.js";
+import { measureSegments, readSegments, runAudienceIds, validAudienceManifest, type ManifestSegments } from "../packages/sdk/src/core/protocol/assignment.js";
 import { SUPPORTED_CAPABILITIES } from "../packages/sdk/src/core/protocol/capabilities.js";
 import { canonicalJson, sha256Prefixed } from "../packages/sdk/src/core/protocol/canonicalJson.js";
-import { publicJwkOf, releaseDigest, releaseDigestInput, trustedRootFromPinnedKey, verifyManifest } from "../packages/sdk/src/core/protocol/trust.js";
+import { publicJwkOf, releaseDigest, releaseDigestInput, trustedRootFromPinnedKey } from "../packages/sdk/src/core/protocol/trust.js";
 import type { ManifestPayload } from "../packages/sdk/src/core/protocol/types.js";
 import { parseRunRef, runRefKeyFrom } from "../packages/sdk/src/core/render/runRef.js";
 import { BundleRelease } from "../packages/sdk/src/core/release/bundleRelease.js";
@@ -24,7 +24,6 @@ import { ReleaseResolver } from "../packages/sdk/src/runtime/release/resolver.js
 const protocolPath = (path: string) => new URL(`../../protocol/${path}`, import.meta.url);
 const vectors = JSON.parse(readFileSync(protocolPath("vectors/segments.json"), "utf8")) as {
   cases: Array<{ name: string; segments?: ManifestSegments; tags: Record<string, string>; observationIds?: string[]; expected: { readable: boolean; segments: Record<string, { id: string; unknown: boolean }>; audienceIds: string[] } }>;
-  manifests: Array<Parameters<typeof verifyManifest>[0] & { name: string; expected: { ok: boolean; reason?: string } }>;
 };
 const scope = { organizationId: "org_1", agentId: "agt_segments", target: "prod" as const };
 const id = (label: string) => `aud_${label.padEnd(22, "0")}`;
@@ -39,18 +38,10 @@ test("segments.json: each run's bucket per attribute and its audienceIds, by han
   assert.ok(vectors.cases.length >= 60);
   for (const c of vectors.cases) {
     const sealed = readSegments(c.segments);
-    assert.equal(segmentsReadable(sealed), c.expected.readable, `${c.name}: readable`);
+    assert.equal(sealed === null || sealed.whole, c.expected.readable, `${c.name}: readable`);
     const memberships = measureSegments(sealed, c.tags);
-    assert.deepEqual(segmentIdsFor(c.segments, c.tags), memberships, `${c.name}: segmentIdsFor reads the same`);
     assert.deepEqual({ ...memberships }, c.expected.segments, `${c.name}: segments`);
     assert.deepEqual(runAudienceIds(Object.values(memberships).map((m) => m.id), c.observationIds ?? []), c.expected.audienceIds, `${c.name}: audienceIds`);
-  }
-});
-
-test("segments.json: signed manifests load whatever their block holds; only the signature and countersignatures refuse", () => {
-  for (const c of vectors.manifests) {
-    const verdict = verifyManifest(c);
-    assert.deepEqual([verdict.ok, verdict.ok ? null : verdict.reason], [c.expected.ok, c.expected.ok ? null : c.expected.reason], c.name);
   }
 });
 
@@ -106,11 +97,17 @@ test("the resolver exposes ids per attribute from the served release's block, an
   assert.deepEqual(parseRunRef(rendered.runRef, Buffer.alloc(32, 7))?.entries[0]?.audienceIds, [id("Pe"), id("Sa")], "the reference carries the ids");
 });
 
-for (const [label, segments] of [["no block", undefined], ["an empty attributes list", { attributes: [] }]] as const) {
-  test(`a release with ${label} exposes no segments and keeps audienceIds as the observations alone`, () => {
+const nothingMeasured = [
+  ["no block", undefined],
+  ["an empty attributes list", { attributes: [] }],
+  ["a block unreadable as a whole", { attributes: [block.attributes[1]!, { key: "tier", match: "values", unknownId: id("Tu"), buckets: [{ id: id("Pe"), values: ["gold"] }] }] }],
+  ["a block whose every attribute is skipped", { attributes: [{ ...block.attributes[1]!, match: "later_match" }] }],
+] as const;
+for (const [label, segments] of nothingMeasured) {
+  test(`a release with ${label} measures nothing: no segments and no audienceIds`, () => {
     const plane = new FakeControlPlane(scope);
     const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
-    plane.promote([slot], segments ? { segments } : {});
+    plane.promote([slot], segments ? { segments: segments as ManifestSegments } : {});
     const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-12-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
     const loaded = BundleRelease.load({ bundle, root: trustedRootFromPinnedKey({ purpose: "platform", environment: "prod", pinnedRoot: publicJwkOf(plane.rootKey) }), scope, now: new Date().toISOString() });
     assert.ok(loaded.ok);
@@ -167,7 +164,35 @@ test("a block this host cannot read is served: the readable part is measured, an
   try {
     assert.deepEqual(ap.prompt(slot.tag).render({}).audienceIds, [id("Sa")]);
     assert.deepEqual(ap.prompt(slot.tag).render({}).audienceIds, [id("Sa")]);
-    assert.deepEqual(events.filter((event) => event.event === "segments_unreadable").map((event) => event.generation), [plane.manifest!.payload.generation]);
+    assert.deepEqual(events.filter((event) => event.event === "segments_unreadable").map((event) => [event.generation, event.unreadable]), [[plane.manifest!.payload.generation, "attribute"]]);
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("the pin a run holds carries the slot's segments, as the resolver measured them (ap.run, AIR-2683 reads run.segment from it)", async () => {
+  const plane = new FakeControlPlane(scope);
+  const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
+  plane.promote([slot], { segments: block });
+  const ap = await AirPrompterAgent.start({
+    ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-segments-")),
+    root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" },
+    fetch: plane.fetch(), telemetry: { sink: "memory" }, tags: { plan: "enterprise", company_size: "7" },
+  });
+  try {
+    const pinOf = (run: unknown) => (run as { resolved: Map<string, { segments?: unknown }> }).resolved.get(slot.tag)?.segments;
+    // The facade's path (a render inside the run resolves through the facade) and the runtime's (`place`) pin the same.
+    const viaFacade = await ap.run({ subject: "ann", tags: { company_size: "many" } }, (run) => {
+      ap.prompt(slot.tag).render({});
+      return pinOf(run);
+    });
+    const viaPlace = await ap.run({ subject: "ann", tags: { company_size: "many" } }, async (run) => {
+      await run.place(slot.tag);
+      return pinOf(run);
+    });
+    const expected = { company_size: { id: id("Su"), unknown: true }, plan: { id: id("Pe"), unknown: false } };
+    assert.deepEqual(viaFacade, expected, "the run's merged tags, read once at the first place");
+    assert.deepEqual(viaPlace, expected);
   } finally {
     await ap.stop();
   }

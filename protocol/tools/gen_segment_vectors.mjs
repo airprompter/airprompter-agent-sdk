@@ -1,33 +1,25 @@
 /** Deterministic review-owned sealed-segment vectors (4.8.0, audiences.md › Segments). Every expected answer is written
- * here by hand, never computed by an implementation under test; manifests are signed with the published test keys,
- * and their releaseDigest covers the block (canonical-json.md).
+ * here by hand, never computed by an implementation under test. Nothing here is signed, so the file regenerates byte
+ * for byte (CI diffs it); the signed manifests with a block live in manifest-verify.json (gen_trust_vectors.mjs).
  *
  * Usage:
- *   $ node protocol/tools/gen_segment_vectors.mjs
+ *   $ node protocol/tools/gen_segment_vectors.mjs [out.json]   # default: protocol/vectors/segments.json
  */
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { canonicalJson, releaseDigest, sha256Prefixed } from "../../conformance/reference.mjs";
-import { jwkThumbprint, publicJwkOf, signBytes } from "../../conformance/trust.mjs";
 
 const PROTOCOL = readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim();
-// The published test keys of gen_trust_vectors.mjs and gen_audience_vectors.mjs: deliberately public test material.
-const signer = { kty: "EC", crv: "P-256", x: "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo", y: "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho", d: "suiXAnwPf-Gk1JvX1m2PHRVKuL0iSXfIakwiFef6b5g" };
-const rootSigner = { kty: "EC", crv: "P-256", x: "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4", y: "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU", d: "hUxny0ocprVEGy2YVbwSFp3-SDNGSaZ2CEtyPISSNx8" };
-// The customer countersign key and its root's key, also from gen_trust_vectors.mjs.
-const customer = { kty: "EC", crv: "P-256", x: "KzsmGuM-Z53x0MWWsHgFHIsdG_b9cFKjSnAMbzY7oBw", y: "DVgFOkksqri95aXKTV6K5K19EPjmVtEEakm12yo70VY", d: "x78RSsCI0IyvrCrvYPCQeI-VeAxtEXEU3yT9eISUoM8" };
-const customerRootSigner = { kty: "EC", crv: "P-256", x: "hOULaRqrgyc2St_4ql3hM3izY_z_LQttTS86ttFtrog", y: "DMcYKS3vcb6f87MfX9LMswbwb1GHmP4nGdRAn2l_9II", d: "hdViynm0uZGus5CvdSmMOZhmasQlv79Hh8zCLiTafbM" };
-const signerId = jwkThumbprint(signer);
-const rootSignerId = jwkThumbprint(rootSigner);
-const customerId = jwkThumbprint(customer);
-const customerRootSignerId = jwkThumbprint(customerRootSigner);
 
-// Ids: `aud_` and 22 characters. Segment ids start with an upper-case letter and observation ids with `o`, so every
-// segment id sorts before every observation id (UTF-16: `A`–`Z` < `_` < `a`–`z`); the expected lists below are
-// written in that order by hand.
+// Ids: canonical `aud_` ids, the base64url of 16 bytes, as AirPrompter mints them (22 characters whose last carries 4
+// zero bits). Each starts with its label, the rest filled from a hash of the label and closed with `A`, so the ids look
+// minted and still sort by label. Segment ids start with an upper-case letter and observation ids with `o`, so every
+// segment id sorts before every observation id (UTF-16: `A`–`Z` < `_` < `a`–`z`); the expected lists below are written
+// in that order by hand.
 const id = (label) => {
-  const value = `aud_${label.padEnd(22, "0")}`;
-  if (!/^aud_[A-Za-z0-9_-]{22}$/.test(value)) throw new Error(`segment_vector_id: ${label}`);
-  return value;
+  const body = `${label}${createHash("sha256").update(`segment-vector:${label}`).digest("base64url")}`.slice(0, 21) + "A";
+  const bytes = Buffer.from(body, "base64url");
+  if (!/^[A-Za-z0-9_-]{22}$/.test(body) || bytes.length !== 16 || bytes.toString("base64url") !== body) throw new Error(`segment_vector_id: ${label}`);
+  return `aud_${body}`;
 };
 const PLAN = { ent: id("Pe"), pro: id("Pp"), unknown: id("Pu") };
 const SIZE = { small: id("Sa"), mid: id("Sb"), large: id("Sc"), unknown: id("Su") };
@@ -156,19 +148,26 @@ for (const entry of cases) {
 
 // ------------------------------------------------------------------------------------------- by_segment
 // A branch is a set of ids, at most one per attribute, matched with AND against the slot's segments (attribute key →
-// id). Every branch of one call names the same attribute set, read from the served block, so at most one matches.
-// Expected answers by hand: `{ value }`, or `{ refused: "segment_key_invalid" }` when the call is malformed.
+// id). In the customer's code a branch is one string, its ids joined by `&` (`key`); each case carries both, the `ids`
+// and the `key`. Refused `segment_key_invalid` only for what the code shows alone: an id that is not an `aud_` id, a
+// branch with no ids, an id twice in a branch, two branches with one id set. What depends on the served block (an id it
+// does not hold, two ids of one attribute, branches naming different attribute sets) sets branches aside, never checked
+// further: the call answers from the rest, else the default, and `ignored` names the reason a host logs
+// `by_segment_ignored` for. Expected answers by hand: `{ value, ignored? }`, or `{ refused: "segment_key_invalid" }`.
 const REGION = { eu: id("Re"), us: id("Rs"), unknown: id("Ru") };
 const region = values("region", REGION.unknown, [[REGION.eu, ["eu"]], [REGION.us, ["us"]]]);
 const three = { attributes: [size, plan, region] };
-const STALE = id("Px"); // an aud_ id the served block does not hold (from another release, say)
-const b = (ids, value) => ({ ids, value });
-const value = (v) => ({ value: v });
+const STALE = id("Px"); // a canonical id the served block does not hold (retired, or from another release)
+const b = (ids, value) => ({ ids, key: ids.join("&"), value });
+const value = (v, ignored) => ({ value: v, ...(ignored ? { ignored } : {}) });
 const refused = { refused: "segment_key_invalid" };
-const by = (name, block_, segments, branches, expected) => ({ name, ...(block_ === undefined ? {} : { block: block_ }), ...(segments === undefined ? {} : { segments }), branches, default: "default", expected });
+const by = (name, block_, segments, branches, expected, fallback = "default") => ({ name, ...(block_ === undefined ? {} : { block: block_ }), ...(segments === undefined ? {} : { segments }), branches, default: fallback, expected });
 const runEntSmall = { company_size: SIZE.small, plan: PLAN.ent };
 const planBranches = [b([PLAN.ent], "enterprise"), b([PLAN.pro], "pro")];
 const comboBranches = [b([PLAN.ent, SIZE.large], "enterprise and large"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.pro, SIZE.large], "pro and large")];
+const NOT_IN_BLOCK = "id_not_in_block";
+const REPEATED = "attribute_repeated";
+const DIFFER = "attribute_sets_differ";
 
 const bySegment = [
   // One attribute.
@@ -186,23 +185,42 @@ const bySegment = [
   // Order is immaterial: of the branches, and of the ids in a branch.
   by("branch order is immaterial", block, { company_size: SIZE.large, plan: PLAN.ent }, [...comboBranches].reverse(), value("enterprise and large")),
   by("id order inside a branch is immaterial", block, { company_size: SIZE.large, plan: PLAN.ent }, comboBranches.map((branch) => b([...branch.ids].reverse(), branch.value)), value("enterprise and large")),
-  // Refused when the call is made: segment_key_invalid.
-  by("mixed attribute sets: one branch names plan, another plan and size", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([PLAN.ent, SIZE.small], "enterprise and small")], refused),
-  by("mixed attribute sets: one branch names plan, another size", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([SIZE.small], "small")], refused),
-  by("mixed attribute sets are refused even when no branch would match", block, { company_size: SIZE.mid, plan: PLAN.unknown }, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], refused),
-  by("mixed attribute sets are refused even when the run has no segments", block, undefined, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], refused),
-  by("two ids of one attribute in a branch", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro")], refused),
-  by("a bucket id and its attribute's Unknown in one branch", block, runEntSmall, [b([PLAN.ent, PLAN.unknown], "enterprise or unknown")], refused),
-  by("one id twice in a branch", block, runEntSmall, [b([PLAN.ent, PLAN.ent], "enterprise")], refused),
+  // Values are returned as given: null, false, 0 and an object are values, never "no match".
+  by("a matching branch's null is the value", block, runEntSmall, [b([PLAN.ent], null), b([PLAN.pro], "pro")], value(null)),
+  by("a matching branch's false is the value", block, runEntSmall, [b([PLAN.ent], false), b([PLAN.pro], true)], value(false), true),
+  by("a matching branch's 0 is the value", block, runEntSmall, [b([PLAN.ent], 0), b([PLAN.pro], 1)], value(0), 2),
+  by("a matching branch's object is the value", block, runEntSmall, [b([PLAN.ent], { model: "claude-opus-5", tools: ["crm"] }), b([PLAN.pro], { model: "claude-sonnet-5", tools: [] })], value({ model: "claude-opus-5", tools: ["crm"] }), { model: "claude-haiku-5", tools: [] }),
+  by("no match: a null default is the value", block, { company_size: SIZE.small, plan: PLAN.unknown }, planBranches, value(null), null),
+  by("no match: a 0 default is the value", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.ent], 1)], value(0), 0),
+  by("no match: an object default is the value", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.ent], { tools: ["crm"] })], value({ tools: [] }), { tools: [] }),
+  // Refused when the call is made, whatever the block: only what the code shows alone.
   by("a key that is not an aud_ id: a label", block, runEntSmall, [b(["enterprise"], "enterprise")], refused),
   by("a key that is not an aud_ id: too short", block, runEntSmall, [b(["aud_Pe"], "enterprise")], refused),
   by("a key that is not an aud_ id is refused with no block too", undefined, runEntSmall, [b(["plan:enterprise"], "enterprise")], refused),
-  by("a branch with no ids", block, runEntSmall, [b([], "everyone")], refused),
-  // Ids the served block does not hold, and no block: default, never a refusal.
-  by("an id not in the served block never matches, even when the run's segments carry it", block, { company_size: SIZE.small, plan: STALE }, [b([STALE], "stale"), ...planBranches], value("default")),
-  by("a branch with an id not in the block is set aside; the others still match", block, runEntSmall, [b([STALE], "stale"), ...planBranches], value("enterprise")),
-  by("a branch with an id not in the block takes no part in the attribute-set check", block, runEntSmall, [b([STALE, SIZE.small, REGION.eu], "stale"), ...planBranches], value("enterprise")),
-  by("an id of an attribute the reader cannot read is not in the block", { attributes: [{ ...plan, match: "later_match" }, size] }, { company_size: SIZE.small }, planBranches, value("default")),
+  by("a branch with no ids (the empty key)", block, runEntSmall, [b([], "everyone")], refused),
+  by("one id twice in a branch", block, runEntSmall, [b([PLAN.ent, PLAN.ent], "enterprise")], refused),
+  by("one id twice in a branch is refused with no block too", undefined, runEntSmall, [b([PLAN.ent, PLAN.ent], "enterprise")], refused),
+  by("two branches with one id set", block, runEntSmall, [b([PLAN.ent], "first"), b([PLAN.ent], "second")], refused),
+  by("two branches with one id set in another order", block, runEntSmall, [b([PLAN.ent, SIZE.small], "first"), b([SIZE.small, PLAN.ent], "second")], refused),
+  by("two branches with one id set are refused with no block too", undefined, undefined, [b([STALE], "first"), b([STALE], "second")], refused),
+  // Faults that depend on the served block: set aside, never refused, so a deploy never breaks a call.
+  by("mixed attribute sets: one branch names plan, another plan and size: default", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([PLAN.ent, SIZE.small], "enterprise and small")], value("default", DIFFER)),
+  by("mixed attribute sets: one branch names plan, another size: default", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([SIZE.small], "small")], value("default", DIFFER)),
+  by("mixed attribute sets with no branch that would match: default", block, { company_size: SIZE.mid, plan: PLAN.unknown }, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], value("default", DIFFER)),
+  by("mixed attribute sets with no segments: default, still noted", block, undefined, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], value("default", DIFFER)),
+  by("two ids of one attribute: that branch is set aside", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro")], value("default", REPEATED)),
+  by("two ids of one attribute: the other branches still match", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro"), b([PLAN.ent], "enterprise")], value("enterprise", REPEATED)),
+  by("a bucket id and its attribute's Unknown in one branch: set aside", block, runEntSmall, [b([PLAN.ent, PLAN.unknown], "enterprise or unknown")], value("default", REPEATED)),
+  by("an id not in the served block never matches, even when the run's segments carry it", block, { company_size: SIZE.small, plan: STALE }, [b([STALE], "retired"), ...planBranches], value("default", NOT_IN_BLOCK)),
+  by("a branch with an id not in the block is set aside; the others still match", block, runEntSmall, [b([STALE], "retired"), ...planBranches], value("enterprise", NOT_IN_BLOCK)),
+  by("a set-aside branch takes no part in the attribute-set check", block, runEntSmall, [b([STALE, SIZE.small, REGION.eu], "retired"), ...planBranches], value("enterprise", NOT_IN_BLOCK)),
+  by("a set-aside branch is not checked further: an id not in the block beside two ids of one attribute", block, runEntSmall, [b([STALE, PLAN.ent, PLAN.pro], "retired"), ...planBranches], value("enterprise", NOT_IN_BLOCK)),
+  by("an id of an attribute the reader cannot read is not in the block", { attributes: [{ ...plan, match: "later_match" }, size] }, { company_size: SIZE.small }, planBranches, value("default", NOT_IN_BLOCK)),
+  // A deploy that adds an attribute: the same call answers from the branches it can read before, and falls to the
+  // default after (the attribute sets now differ), never a refusal.
+  by("a deploy adds an attribute: before it, the branch naming the new attribute is set aside", block, { company_size: SIZE.small, plan: PLAN.ent }, [b([PLAN.ent, REGION.eu], "enterprise eu"), b([PLAN.ent], "enterprise")], value("enterprise", NOT_IN_BLOCK)),
+  by("a deploy adds an attribute: after it, the attribute sets differ and the call gives the default", three, { company_size: SIZE.small, plan: PLAN.ent, region: REGION.eu }, [b([PLAN.ent, REGION.eu], "enterprise eu"), b([PLAN.ent], "enterprise")], value("default", DIFFER)),
+  // No block, no segments, no branches: default.
   by("an unreadable block: default", "plan", runEntSmall, planBranches, value("default")),
   by("a block unreadable as a whole (an id repeated): default", { attributes: [plan, values("tier", id("Tu"), [[PLAN.pro, ["gold"]]])] }, runEntSmall, planBranches, value("default")),
   by("no block: default", undefined, runEntSmall, planBranches, value("default")),
@@ -212,53 +230,67 @@ const bySegment = [
   by("no branches: default", block, runEntSmall, [], value("default")),
 ];
 
-// ------------------------------------------------------------------------------------------- manifests
-const slotOf = (versionId, text) => ({ tag: "support.reply", kind: "prompt", artifactId: "art_support.reply", versionId, versionOrdinal: 1, contentHash: sha256Prefixed(Buffer.from(text, "utf8")), byteLength: Buffer.byteLength(text), model: "claude-sonnet-5", variables: [] });
-const base = slotOf("ver_base", "base text");
-const candidate = slotOf("ver_candidate", "candidate");
-const defined = (value) => Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
-// The release digest covers the block as carried (canonical-json.md); an arm's uses the manifest's block unchanged.
-const payload = (segments, overrides = {}) => defined({ protocol: PROTOCOL, organizationId: "org_1", agentId: "agt_1", target: "prod", generation: 1, releaseDigest: releaseDigest([base], segments), issuedAt: "2026-10-05T02:23:52.295Z", leaseSeconds: 3600, applyPolicy: "auto", requireCountersign: false, slots: [base], directives: [], segments, ...overrides });
-const withExperiment = (segments) => payload(segments, { experiments: [{ tag: "support.reply", experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([base], segments), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([candidate], segments), overrides: [candidate] }] }] });
-const signedRoot = { type: "root", protocol: PROTOCOL, purpose: "platform", environment: "prod", version: 1, expires: "2027-12-11T00:00:00Z", keys: { [rootSignerId]: { keyType: "ecdsa-p256", scheme: "ES256", publicKey: publicJwkOf(rootSigner) }, [signerId]: { keyType: "ecdsa-p256", scheme: "ES256", publicKey: publicJwkOf(signer) } }, roles: { root: { keyIds: [rootSignerId], threshold: 1 }, targets: { keyIds: [signerId], threshold: 1 } } };
-const root = { signed: signedRoot, signatures: [{ keyId: rootSignerId, alg: "ES256", sig: signBytes(Buffer.from(canonicalJson(signedRoot), "utf8"), rootSigner) }] };
-const signedCustomerRoot = { type: "root", protocol: PROTOCOL, purpose: "countersign", environment: "prod", version: 1, expires: "2027-12-11T00:00:00Z", keys: { [customerRootSignerId]: { keyType: "ecdsa-p256", scheme: "ES256", publicKey: publicJwkOf(customerRootSigner) }, [customerId]: { keyType: "ecdsa-p256", scheme: "ES256", publicKey: publicJwkOf(customer) } }, roles: { root: { keyIds: [customerRootSignerId], threshold: 1 }, targets: { keyIds: [customerId], threshold: 1 } } };
-const customerRoot = { signed: signedCustomerRoot, signatures: [{ keyId: customerRootSignerId, alg: "ES256", sig: signBytes(Buffer.from(canonicalJson(signedCustomerRoot), "utf8"), customerRootSigner) }] };
-const countersign = (digest) => ({ keyId: customerId, alg: "ES256", releaseDigest: digest, sig: signBytes(Buffer.from(digest, "utf8"), customer), signedAt: "2026-10-05T02:30:00Z" });
-const sign = (p, countersignatures) => ({ payload: p, signatures: [{ keyId: signerId, alg: "ES256", sig: signBytes(Buffer.from(canonicalJson(p), "utf8"), signer) }], ...(countersignatures ? { countersignatures } : {}) });
-const manifestCase = (name, p, expected, schemaOk, countersignatures) => ({ name, manifest: sign(p, countersignatures), root, ...(countersignatures ? { countersignRoot: customerRoot } : {}), now: "2026-10-05T03:00:00Z", scope: { organizationId: "org_1", agentId: "agt_1", target: "prod" }, storedGeneration: 0, payloads: null, expected, schemaOk });
-const accepted = { ok: true };
-
-const manifests = [
-  manifestCase("a manifest with a segments block loads", payload(block), accepted, true),
-  manifestCase("a manifest without one loads, its digest the bare pins'", payload(undefined), accepted, true),
-  manifestCase("an experiment beside a segments block loads; each arm's digest covers the manifest's block", withExperiment(block), accepted, true),
-  manifestCase("eight attributes load", payload(eight), accepted, true),
-  manifestCase("an unknown match loads: that attribute is measured as nothing", payload({ attributes: [{ key: "plan", match: "later_match", unknownId: PLAN.unknown, buckets: [{ id: PLAN.pro, later_match: "pr" }] }, size] }), accepted, false),
-  manifestCase("an unknown bucket member loads: that attribute is measured as nothing", payload({ attributes: [{ ...plan, buckets: [{ ...plan.buckets[0], laterBucketMember: 2 }, plan.buckets[1]] }, size] }), accepted, false),
-  manifestCase("an unknown member on the block loads", payload({ ...block, laterMember: 1 }), accepted, false),
-  // Segments never refuse a manifest: a block, or an attribute, a reader cannot read loads and is not measured.
-  // JSON Schema cannot see an overlap or a range's order, so it takes those; it refuses the other shapes.
-  manifestCase("buckets overlapping on a value load, the attribute not measured", payload({ attributes: [values("plan", PLAN.unknown, [[PLAN.ent, ["enterprise", "team"]], [PLAN.pro, ["pro", "team"]]])] }), accepted, true),
-  manifestCase("overlapping ranges load, the attribute not measured", payload({ attributes: [range("company_size", SIZE.unknown, [[SIZE.small, { gte: 1, lt: 12 }], [SIZE.mid, { gte: 11, lt: 1001 }]])] }), accepted, true),
-  manifestCase("an id repeated across the block loads, the block not measured", payload({ attributes: [plan, values("tier", id("Tu"), [[PLAN.pro, ["gold"]]])] }), accepted, true),
-  manifestCase("gte not below lt loads, the attribute not measured", payload({ attributes: [range("company_size", SIZE.unknown, [[SIZE.small, { gte: 5, lt: 5 }]])] }), accepted, true),
-  // A reader takes an empty attributes list and null as no block; the schema, which describes the writer, refuses both.
-  manifestCase("an empty attributes list loads as no block", payload({ attributes: [] }), accepted, false),
-  manifestCase("nine attributes load, the block not measured", payload({ attributes: [...eight.attributes, values("k8", id("U8"), [[id("K8"), ["v"]]])] }), accepted, false),
-  manifestCase("a bucket without its match's member loads, the attribute not measured", payload({ attributes: [{ ...plan, buckets: [{ id: PLAN.pro, range: { gte: 1 } }] }] }), accepted, false),
-  manifestCase("a bucket with both values and range loads, the attribute not measured", payload({ attributes: [{ ...plan, buckets: [{ id: PLAN.pro, values: ["pro"], range: { gte: 1 } }] }, size] }), accepted, false),
-  manifestCase("a null block loads as no block", payload(undefined, { segments: null }), accepted, false),
-  // A countersignature covers the block: it signs the digests, and every digest the manifest names covers it.
-  manifestCase("countersigned with segments: the release's digest and the candidate arm's both cover the block", { ...withExperiment(block), requireCountersign: true }, accepted, true, [countersign(releaseDigest([base], block)), countersign(releaseDigest([candidate], block))]),
-  manifestCase("countersigned with segments: a countersignature over the pins alone does not cover the release", { ...payload(block), requireCountersign: true }, { ok: false, reason: "countersign_missing" }, true, [countersign(releaseDigest([base]))]),
-  (() => {
-    const entry = manifestCase("a block changed after signing fails the signature", payload(block), { ok: false, reason: "signature_invalid" }, true);
-    entry.manifest.payload = { ...entry.manifest.payload, segments: { attributes: [plan] } };
-    return entry;
-  })(),
+// ------------------------------------------------------------------------------------------- segment of a variant
+// A segment rule seals under the variant id `s` + the lowercase, unpadded RFC 4648 base32 of the 16 bytes its `aud_` id
+// encodes (AirPrompter's agentSegmentVariantId). The served `segment` is decoded from the variant id alone, with no
+// block lookup: `aud_` + the base64url of those 16 bytes, else null ("default", or not such an encoding of exactly 16
+// bytes). A retired id, or a block the reader cannot read, still gives the segment: it reports what was served.
+const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
+const variantIdOf = (audienceId) => {
+  let out = "s";
+  for (const byte of Buffer.from(audienceId.slice(4), "base64url")) out += byte.toString(2).padStart(8, "0");
+  const bits = out.slice(1).padEnd(130, "0");
+  return `s${Array.from({ length: 26 }, (_, n) => BASE32[parseInt(bits.slice(n * 5, n * 5 + 5), 2)]).join("")}`;
+};
+// Two hand-written pairs anchor the encoder: AirPrompter's documented all-zero id, and all-ones (`_` is 63 in base64url
+// and `7` is 31 in base32; the last character of each carries the zero padding bits: `w` is 48, `4` is 28).
+const ZERO = { id: `aud_${"A".repeat(22)}`, variantId: `s${"a".repeat(26)}` };
+const ONES = { id: `aud_${"_".repeat(21)}w`, variantId: `s${"7".repeat(25)}4` };
+if (variantIdOf(ZERO.id) !== ZERO.variantId) throw new Error("segment_variant_anchor: zero");
+if (variantIdOf(ONES.id) !== ONES.variantId) throw new Error("segment_variant_anchor: ones");
+const ov = (name, variantId, segment, block_) => ({ name, variantId, ...(block_ === undefined ? {} : { block: block_ }), expected: { segment } });
+const segmentOfVariant = [
+  ov("all zero bytes", ZERO.variantId, ZERO.id),
+  ov("all one bytes", ONES.variantId, ONES.id),
+  ov("a bucket of the served block", variantIdOf(PLAN.ent), PLAN.ent, block),
+  ov("an Unknown of the served block", variantIdOf(SIZE.unknown), SIZE.unknown, block),
+  ov("a retired id, not in the served block, still decodes", variantIdOf(STALE), STALE, block),
+  ov("a block the reader cannot read: the id still decodes", variantIdOf(PLAN.pro), PLAN.pro, "plan"),
+  ov("no block: the id still decodes", variantIdOf(REGION.eu), REGION.eu),
+  ov("default", "default", null, block),
+  ov("a hand-written variant id", "enterprise", null, block),
+  ov("s and 25 characters: not 16 bytes", variantIdOf(PLAN.ent).slice(0, 26), null),
+  ov("s and 27 characters: not 16 bytes", `${variantIdOf(PLAN.ent)}a`, null),
+  ov("upper case is not the alphabet", variantIdOf(PLAN.ent).toUpperCase(), null),
+  ov("1 is not in the alphabet", `${variantIdOf(PLAN.ent).slice(0, 10)}1${variantIdOf(PLAN.ent).slice(11)}`, null),
+  ov("padding bits that are not zero", `s${"a".repeat(25)}b`, null),
+  ov("padding characters", `${variantIdOf(PLAN.ent)}======`, null),
+  ov("no s prefix", variantIdOf(PLAN.ent).slice(1), null),
+  ov("the empty string", "", null),
 ];
 
-const vectors = { $comment: "Generated by protocol/tools/gen_segment_vectors.mjs. Expected answers are written there by hand. See audiences.md › Segments.", protocol: PROTOCOL, cases, bySegment, manifests };
-writeFileSync(new URL("../vectors/segments.json", import.meta.url), `${JSON.stringify(vectors, null, 2)}\n`);
-console.log(`${cases.length} cases, ${bySegment.length} by_segment cases, ${manifests.length} manifests`);
+// ------------------------------------------------------------------------------------------- the writer's schema
+// `manifest.schema.json#/$defs/segments` describes what a writer emits, checked on the bare block. A reader loads every
+// one of these blocks either way (audiences.md › What a reader cannot read): the schema is not the reading rule.
+const sb = (name, block_, schemaOk) => ({ name, block: block_, schemaOk });
+const schema = [
+  sb("the shared block", block, true),
+  sb("eight attributes", eight, true),
+  sb("buckets overlapping on a value: the schema cannot see it", { attributes: [values("plan", PLAN.unknown, [[PLAN.ent, ["enterprise", "team"]], [PLAN.pro, ["pro", "team"]]])] }, true),
+  sb("overlapping ranges: the schema cannot see it", { attributes: [range("company_size", SIZE.unknown, [[SIZE.small, { gte: 1, lt: 12 }], [SIZE.mid, { gte: 11, lt: 1001 }]])] }, true),
+  sb("an id repeated across the block: the schema cannot see it", { attributes: [plan, values("tier", id("Tu"), [[PLAN.pro, ["gold"]]])] }, true),
+  sb("gte not below lt: the schema cannot see it", { attributes: [range("company_size", SIZE.unknown, [[SIZE.small, { gte: 5, lt: 5 }]])] }, true),
+  sb("an unknown match", { attributes: [{ key: "plan", match: "later_match", unknownId: PLAN.unknown, buckets: [{ id: PLAN.pro, later_match: "pr" }] }, size] }, false),
+  sb("an unknown bucket member", { attributes: [{ ...plan, buckets: [{ ...plan.buckets[0], laterBucketMember: 2 }, plan.buckets[1]] }, size] }, false),
+  sb("an unknown member on the block", { ...block, laterMember: 1 }, false),
+  sb("an empty attributes list (a writer omits the block)", { attributes: [] }, false),
+  sb("nine attributes", { attributes: [...eight.attributes, values("k8", id("U8"), [[id("K8"), ["v"]]])] }, false),
+  sb("a bucket without its match's member", { attributes: [{ ...plan, buckets: [{ id: PLAN.pro, range: { gte: 1 } }] }] }, false),
+  sb("a bucket with both values and range", { attributes: [{ ...plan, buckets: [{ id: PLAN.pro, values: ["pro"], range: { gte: 1 } }] }, size] }, false),
+  sb("null (a writer omits the block)", null, false),
+];
+
+const vectors = { $comment: "Generated by protocol/tools/gen_segment_vectors.mjs. Expected answers are written there by hand. See audiences.md › Segments.", protocol: PROTOCOL, cases, bySegment, segmentOfVariant, schema };
+const out = process.argv[2] ?? new URL("../vectors/segments.json", import.meta.url);
+writeFileSync(out, `${JSON.stringify(vectors, null, 2)}\n`);
+console.log(`${cases.length} cases, ${bySegment.length} by_segment cases, ${segmentOfVariant.length} segment-of-variant cases, ${schema.length} schema blocks`);

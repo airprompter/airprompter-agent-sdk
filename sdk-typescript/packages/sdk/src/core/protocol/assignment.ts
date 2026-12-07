@@ -391,27 +391,20 @@ export interface SegmentMembership { readonly id: string; readonly unknown: bool
 
 const SEGMENT_LIMITS = { maxAttributes: 8, maxBuckets: 16, maxValues: 64 } as const;
 const AUDIENCE_ID = /^aud_[A-Za-z0-9_-]{22}$/;
-const SEGMENT_MEMBER: Readonly<Record<string, string>> = { values: "values", range: "range" };
 
 /** One attribute this reader measures, compiled once: a value → bucket id map, or half-open spans sorted by their low end. */
 interface SealedAttribute { readonly key: string; readonly unknownId: string; readonly values: ReadonlyMap<string, string> | null; readonly spans: ReadonlyArray<readonly [number, number, string]> }
 /**
- * A `segments` block as read once per release. `absent`: no block, `null`, or an empty `attributes` list (a writer
- * omits the block instead). `unreadable`: a fault in the block as a whole, so nothing is measured. `read`: the
- * attributes this reader can measure, compiled; `whole` is false when it skipped one it could not read.
+ * A `segments` block as read once per release: null when there is none, else the attributes this reader measures,
+ * compiled, and whether it read the whole block (false: log `segments_unreadable`). A block unreadable as a whole is
+ * `{ attributes: [], whole: false }`.
  */
-export type SealedSegments = { readonly state: "absent" } | { readonly state: "unreadable" } | { readonly state: "read"; readonly attributes: readonly SealedAttribute[]; readonly whole: boolean };
-const SEGMENTS_ABSENT: SealedSegments = Object.freeze({ state: "absent" });
-const SEGMENTS_UNREADABLE: SealedSegments = Object.freeze({ state: "unreadable" });
-const NO_MEMBERSHIPS: Readonly<Record<string, SegmentMembership>> = Object.freeze({});
-
-/** Whether every part of the block was read: false is a release to log `segments_unreadable` for, once per activation. */
-export const segmentsReadable = (sealed: SealedSegments): boolean => sealed.state === "absent" || (sealed.state === "read" && sealed.whole);
+export type SealedSegments = null | { readonly attributes: readonly SealedAttribute[]; readonly whole: boolean };
 
 /** One attribute compiled, or null when this reader cannot read it: an unknown `match` or member, or any shape or bound it does not take. */
 function sealedAttribute(attribute: unknown): SealedAttribute | null {
-  if (!audienceObject(attribute) || !validAudienceKey(attribute.key) || typeof attribute.match !== "string" || !own(SEGMENT_MEMBER, attribute.match) || !audienceKeys(attribute, ["key", "match", "unknownId", "buckets"])) return null;
-  const member = SEGMENT_MEMBER[attribute.match]!;
+  if (!audienceObject(attribute) || !validAudienceKey(attribute.key) || (attribute.match !== "values" && attribute.match !== "range") || !audienceKeys(attribute, ["key", "match", "unknownId", "buckets"])) return null;
+  const member = attribute.match;
   const buckets = attribute.buckets;
   if (typeof attribute.unknownId !== "string" || !AUDIENCE_ID.test(attribute.unknownId) || !Array.isArray(buckets) || buckets.length < 1 || buckets.length > SEGMENT_LIMITS.maxBuckets) return null;
   // Exactly `{ id, <the match's member> }`: a bucket carrying both members, or the other match's, is unread.
@@ -445,36 +438,28 @@ function sealedAttribute(attribute: unknown): SealedAttribute | null {
   return Object.freeze({ key, unknownId, values: null, spans: Object.freeze(spans) });
 }
 
-/**
- * Reads a block once, checking and compiling it in one pass. Segments only drive measurement, so nothing here refuses
- * a manifest: what this reader cannot read, it does not measure. Absent, `null` and `{ attributes: [] }` are no block.
- * The block is unreadable as a whole when it is not an object with an `attributes` list, holds more than 8 attributes,
- * repeats an attribute key, or repeats an id (a bucket `id` or an `unknownId`) anywhere in it. Otherwise each attribute
- * is read alone: 1–16 buckets, every id an `aud_` id, a `match` it knows, each bucket exactly `{ id, values }` or
- * `{ id, range }` as the match names, 1–64 unique values of at most 256 characters or a range of safe-integer bounds
- * (at least one, `gte` below `lt`), no two buckets overlapping, and no member it does not know. One that fails is
- * skipped (`whole: false`). An unknown member on the block itself is ignored. Order is not checked.
- */
+/** Reads a block once, checking and compiling it in one pass (`audiences.md` › Segments › What a reader cannot read). */
 export function readSegments(segments: unknown): SealedSegments {
-  if (segments === undefined || segments === null) return SEGMENTS_ABSENT;
-  if (!audienceObject(segments) || !Array.isArray(segments.attributes)) return SEGMENTS_UNREADABLE;
+  const unreadable = Object.freeze({ attributes: Object.freeze([]), whole: false });
+  if (segments === undefined || segments === null) return null;
+  if (!audienceObject(segments) || !Array.isArray(segments.attributes)) return unreadable;
   const listed = segments.attributes as unknown[];
-  if (listed.length === 0) return SEGMENTS_ABSENT;
-  if (listed.length > SEGMENT_LIMITS.maxAttributes) return SEGMENTS_UNREADABLE;
+  if (listed.length === 0) return null;
+  if (listed.length > SEGMENT_LIMITS.maxAttributes) return unreadable;
   // Block-wide: keys and ids are unique across the block, whatever else an attribute holds.
   const keys = new Set<string>(), ids = new Set<string>();
   const once = (seen: Set<string>, value: unknown) => typeof value !== "string" || (!seen.has(value) && (seen.add(value), true));
   for (const attribute of listed) {
     if (!audienceObject(attribute)) continue;
-    if (!once(keys, attribute.key) || !once(ids, attribute.unknownId)) return SEGMENTS_UNREADABLE;
-    if (Array.isArray(attribute.buckets)) for (const bucket of attribute.buckets as unknown[]) if (audienceObject(bucket) && !once(ids, bucket.id)) return SEGMENTS_UNREADABLE;
+    if (!once(keys, attribute.key) || !once(ids, attribute.unknownId)) return unreadable;
+    if (Array.isArray(attribute.buckets)) for (const bucket of attribute.buckets as unknown[]) if (audienceObject(bucket) && !once(ids, bucket.id)) return unreadable;
   }
   const attributes: SealedAttribute[] = [];
   for (const attribute of listed) {
     const sealed = sealedAttribute(attribute);
     if (sealed) attributes.push(sealed);
   }
-  return Object.freeze({ state: "read", attributes: Object.freeze(attributes), whole: attributes.length === listed.length });
+  return Object.freeze({ attributes: Object.freeze(attributes), whole: attributes.length === listed.length });
 }
 
 /** The bucket id a tag value falls in, by exact value or by the audience decimal test against the sorted spans. */
@@ -497,9 +482,8 @@ function sealedBucket(attribute: SealedAttribute, value: string): string | undef
  * Ids only: tags and labels never leave this call.
  */
 export function measureSegments(sealed: SealedSegments, tags: Readonly<Record<string, string>>): Readonly<Record<string, SegmentMembership>> {
-  if (sealed.state !== "read") return NO_MEMBERSHIPS;
   const entries: Array<[string, SegmentMembership]> = [];
-  for (const attribute of sealed.attributes) {
+  for (const attribute of sealed?.attributes ?? []) {
     const value = own(tags, attribute.key) ? tags[attribute.key] : undefined;
     const hit = value !== undefined && audienceString(value, 256) ? sealedBucket(attribute, value) : undefined;
     entries.push([attribute.key, Object.freeze({ id: hit ?? attribute.unknownId, unknown: hit === undefined })]);
@@ -509,20 +493,13 @@ export function measureSegments(sealed: SealedSegments, tags: Readonly<Record<st
 }
 
 /**
- * A run's bucket per sealed attribute (`measureSegments`) of a block read on this call. For adapters and one-off reads;
- * the resolver reads its release's block once and measures each run from that.
- */
-export function segmentIdsFor(segments: ManifestSegments | null | undefined, tags: Readonly<Record<string, string>>): Readonly<Record<string, SegmentMembership>> {
-  return measureSegments(readSegments(segments), tags);
-}
-
-/**
  * The run's `audienceIds`: the sealed segment ids and the matching observation ids, unique and sorted, at most 8. When
  * the two together pass 8, every segment id stays and the lowest observation ids fill what is left.
  */
 export function runAudienceIds(segmentIds: readonly string[], observationIds: readonly string[]): string[] {
-  const segments = [...new Set(segmentIds)].sort().slice(0, 8);
-  const observed = [...new Set(observationIds)].filter((id) => !segments.includes(id)).sort().slice(0, 8 - segments.length);
+  // A block holds at most 8 attributes, so the segment ids alone never pass 8.
+  const segments = [...new Set(segmentIds)].sort();
+  const observed = [...new Set(observationIds)].filter((id) => !segments.includes(id)).sort().slice(0, Math.max(0, 8 - segments.length));
   return [...segments, ...observed].sort();
 }
 

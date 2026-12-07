@@ -43,7 +43,7 @@ except ImportError as error:  # pragma: no cover - the message is the test
 
 #: Sealed settings under LangChain's call-option names: a chat model's call kwargs override its own fields on the wire.
 SETTINGS_KEYS = {"temperatureMilli": "temperature", "topPBps": "top_p", "maxOutputTokens": "max_tokens", "stopSequences": "stop", "reasoningEffort": "reasoning_effort"}
-Slots = Union[str, Mapping[str, str]]
+_Slots = Union[str, Mapping[str, str]]
 #: The inner model's config: this wrapper reports the call; the inner model reporting it too streams every token twice.
 _QUIET: dict = {"callbacks": []}
 
@@ -51,7 +51,7 @@ _QUIET: dict = {"callbacks": []}
 class _Shared:
     """What one wrapper and every ``bind_tools`` copy of it share: caches, and the once-only logs."""
 
-    def __init__(self, ap: AgentRuntime, base: Any, slots: Slots, model_for: Optional[Callable[[str, Any], Any]], now: Optional[Callable[[], float]]):
+    def __init__(self, ap: AgentRuntime, base: Any, slots: _Slots, model_for: Optional[Callable[[str, Any], Any]], now: Optional[Callable[[], float]]):
         self.ap, self.base, self.slots, self.model_for, self.now = ap, base, slots, model_for, now
         self.built: dict[str, Any] = {}  # release model id → the model that serves it
         self.said: set = set()  # once-only log keys
@@ -290,7 +290,7 @@ class AirPrompterChatModel(BaseChatModel):
         return RunnableLambda(call, afunc=acall, name="AirPrompterStructuredOutput")
 
 
-def airprompter_chat_model(ap: AgentRuntime, model: Any, *, slots: Slots, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None) -> AirPrompterChatModel:
+def airprompter_chat_model(ap: AgentRuntime, model: Any, *, slots: _Slots, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None) -> AirPrompterChatModel:
     """The caller's chat model, on AirPrompter: use it where the graph used the model. ``slots``: one slot for every node,
     or a map from node name to slot (``"default"`` for the rest). ``model_for(release_model_id, caller_model)`` answers a
     chat model, or an id for ``init_chat_model``; None declines. ``now`` is the agent's clock for latencies."""

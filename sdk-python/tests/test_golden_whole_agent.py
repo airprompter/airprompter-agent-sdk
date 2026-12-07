@@ -482,7 +482,7 @@ def test_a_forced_runs_render_observed_outside_the_run_is_never_counted(state_di
     from airprompter_agent.frameworks.openai import instrument
 
     reply = lambda **params: SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(role="assistant", content="refund guaranteed"))], usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
-    openai = instrument(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=reply))), ap)
+    openai = instrument(ap, SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=reply))))
 
     def inside() -> tuple:
         rendered = ap.prompt("support.reply").render(team="Ops")
@@ -532,7 +532,7 @@ def test_a_forced_render_observed_inside_a_production_run_is_never_folded_into_i
     ap.sync_now()
     big = lambda **_: SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(role="assistant", content="x"))], usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=7))
     small = {"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 5, "completion_tokens": 6}}
-    openai = instrument(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=big))), ap)
+    openai = instrument(ap, SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=big))))
     forced, forced_flow = testing(ap).run({"support.reply": "ver_2"}, lambda: (ap.prompt("support.reply").render(team="Ops"), ap.workflow("docs.flow")), variables={"team": "Ops"})
     callback = AirPrompterLiteLLMCallback(ap)
     start_at = dt.datetime(2026, 9, 12, 14, 3, 10)

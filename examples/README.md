@@ -167,7 +167,7 @@ release that ships the adapter), with:
 ## Other examples
 
 - [`python-worker/`](python-worker/): a queue worker that calls Anthropic
-  directly, with `instrument(client, ap, slot=…)` from
+  directly, with `instrument(ap, client, slot=…)` from
   `airprompter_agent.frameworks.anthropic`.
 - [`spool-writer/`](spool-writer/): writing telemetry windows to the spool
   **without** the SDK, in TypeScript and Python, for teams that instrument

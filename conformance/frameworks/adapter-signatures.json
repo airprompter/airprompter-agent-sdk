@@ -1,0 +1,21 @@
+{
+  "note": "Every framework adapter's entry point, in both SDKs: its positional arguments in order, then its one slot option. `slot` (one slot name) when the framework gives the adapter no name to route by at call time; `slots` (one slot, or a map from the framework's agent, node or step name to a slot, `default` for the rest) when it names the step at each call. Options come last: an options object in TypeScript, keyword-only in Python. CONTRIBUTING.md › Adding a framework adapter. Checked by sdk-typescript/test/adapterSignatures.test.ts and sdk-python/tests/test_package_shape.py.",
+  "typescript": {
+    "ai-sdk": { "entry": "airprompterMiddleware", "positional": ["ap"], "option": "slot", "required": true },
+    "anthropic": { "entry": "instrument", "positional": ["ap", "client"], "option": "slot", "required": false },
+    "langchain": { "entry": "airprompter", "positional": ["ap"], "option": "slots", "required": true },
+    "langgraph": { "entry": "airprompterChatModel", "positional": ["ap", "model"], "option": "slots", "required": true },
+    "mastra": { "entry": "airprompterProcessor", "positional": ["ap"], "option": "slots", "required": true },
+    "openai": { "entry": "instrument", "positional": ["ap", "client"], "option": "slot", "required": false },
+    "openai-agents": { "entry": "governAgent", "positional": ["ap", "agent"], "option": "slots", "required": true }
+  },
+  "python": {
+    "anthropic": { "entry": "instrument", "positional": ["ap", "client"], "option": "slot", "required": false },
+    "langchain": { "entry": "airprompter", "positional": ["ap"], "option": "slots", "required": true },
+    "langgraph": { "entry": "airprompter_chat_model", "positional": ["ap", "model"], "option": "slots", "required": true },
+    "litellm": { "entry": "instrument", "positional": ["ap", "litellm"], "option": "slot", "required": false },
+    "openai": { "entry": "instrument", "positional": ["ap", "client"], "option": "slot", "required": false },
+    "openai_agents": { "entry": "govern_agent", "positional": ["ap", "agent"], "option": "slots", "required": true },
+    "pydantic_ai": { "entry": "AirPrompter", "positional": ["ap"], "option": "slots", "required": true }
+  }
+}

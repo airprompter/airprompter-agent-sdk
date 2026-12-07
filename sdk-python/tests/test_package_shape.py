@@ -576,6 +576,43 @@ def test_the_stability_page_promises_each_pinned_module_and_puts_the_contract_ou
         assert f"`{name}`" in outside and name not in inside, f"docs/stability.md puts {name} outside the promise"
 
 
+
+def test_every_adapter_entry_point_takes_its_positional_arguments_then_slot_or_slots_keyword_only():
+    """``conformance/frameworks/adapter-signatures.json`` (CONTRIBUTING.md › Adding a framework adapter), the table the
+    TypeScript suite checks too: ``ap`` and the object wrapped, in order, then ``slot`` or ``slots``, keyword-only."""
+    import inspect
+
+    with open(os.path.join(SDK_PY, "..", "conformance", "frameworks", "adapter-signatures.json"), encoding="utf-8") as f:
+        table = json.load(f)["python"]
+    frameworks = os.path.join(SRC, "frameworks")
+    adapters = sorted(path[:-3] for path in os.listdir(frameworks) if path.endswith(".py") and path not in ("__init__.py", "contract.py"))
+    assert adapters == sorted(table), "a new adapter adds its row to adapter-signatures.json"
+    for adapter, row in table.items():
+        module = imported(f"airprompter_agent.frameworks.{adapter}")
+        if module is None:
+            continue
+        entry = getattr(module, row["entry"])
+        parameters = list(inspect.signature(entry.__init__ if inspect.isclass(entry) else entry).parameters.values())
+        parameters = parameters[1:] if inspect.isclass(entry) else parameters  # self
+        positional = [p.name for p in parameters if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD]
+        assert positional == row["positional"], f"{adapter}: {row['entry']}({', '.join(row['positional'])}, *, ...)"
+        named = {p.name: p for p in parameters}
+        other = "slots" if row["option"] == "slot" else "slot"
+        assert row["option"] in named and other not in named, f"{adapter}: `{row['option']}`, never `{other}`"
+        option = named[row["option"]]
+        assert option.kind is inspect.Parameter.KEYWORD_ONLY, f"{adapter}: `{row['option']}` is keyword-only"
+        assert (option.default is inspect.Parameter.empty) == row["required"], f"{adapter}: `{row['option']}` required is {row['required']}"
+
+
+def test_instrument_in_the_rc8_order_raises_a_type_error_naming_the_new_order():
+    from types import SimpleNamespace
+
+    from airprompter_agent.frameworks.openai import instrument
+
+    with pytest.raises(TypeError, match=r"instrument\(ap, client"):
+        instrument(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: None))), SimpleNamespace(log=print, open_run=lambda *a, **k: None), slot="s")
+
+
 def test_a_layer_names_every_other_import_as_internal_and_never_as_both():
     # A layer's barrel imports more than it promises: the layers above use those names. Each one is named once in
     # `_FOR_THE_LAYERS_ABOVE`, so a reader (and pyflakes) sees it is on purpose, and none of them is in `__all__`.

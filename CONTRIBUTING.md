@@ -83,28 +83,34 @@ release. The rules are in the header of
 - `sdk-typescript/packages/sdk/src/frameworks/<name>.ts` (or a folder
   `frameworks/<name>/`), with a header and an `@example`, up to 300 lines in
   all (`npm run size` fails past 300).
-- The same entry point and option names in both languages, by one rule:
-  - **`slot`** when the adapter wraps one call site (a provider client, one
-    AI SDK model): a single slot name, `string`. Today: `instrument` (OpenAI,
+- The same entry point and option names in both languages, by one rule,
+  pinned for every adapter in `conformance/frameworks/adapter-signatures.json`
+  (checked by `sdk-typescript/test/adapterSignatures.test.ts` and
+  `sdk-python/tests/test_package_shape.py`; a new adapter adds its row):
+  - **`slot`** when the framework gives the adapter no name to route by at
+    call time (a provider client, one AI SDK model), however many places
+    call it: one slot name, `string`. Optional only where the adapter can
+    measure without one (`instrument`: inside `ap.attribute`), else
+    required (`airprompterMiddleware`). Today: `instrument` (OpenAI,
     Anthropic, LiteLLM) and `airprompterMiddleware`.
-  - **`slots`** when the adapter routes several agents, nodes or steps: one
-    slot for all of them, or a map from the framework's own name (agent
-    `name`, graph node, Mastra agent id) to a slot, with `default` for the
-    rest; an unmapped name passes through. Always the full type `string |
-    Readonly<Record<string, string>>` (Python `Union[str, Mapping[str,
-    str]]`), resolved with `run.slotFor` / `run.slot_for`. Today:
-    `airprompter` (LangChain), `airprompterChatModel` /
+  - **`slots`** when the framework names the step at each call (agent
+    `name`, graph node `langgraph_node`, Mastra agent id, else name), even
+    if the adapter wraps a single model (LangGraph): one slot for all of
+    them, or a map from that name to a slot, with `default` for the rest;
+    an unmapped name passes through. Always required, always the full type
+    `string | Readonly<Record<string, string>>` (Python `Union[str,
+    Mapping[str, str]]`), resolved with `run.slotFor` / `run.slot_for`.
+    Today: `airprompter` (LangChain), `airprompterChatModel` /
     `airprompter_chat_model` (LangGraph), `airprompterProcessor` (Mastra),
     `governAgent` / `govern_agent` (OpenAI Agents) and `AirPrompter`
     (Pydantic AI).
   - Never both, and no alias for the other spelling: the name says whether
     the adapter routes.
-  - Positional arguments first, options last: an options object in
-    TypeScript, keyword-only arguments in Python, so the order is the same
-    in both. `ap` comes first, then the framework object the adapter wraps
-    or copies (`governAgent(ap, agent, { slots })`,
-    `airprompterChatModel(ap, model, { slots })`). `instrument(client, ap,
-    { slot })` keeps the client first, as a provider wrapper reads.
+  - `ap` first, then the framework object the adapter wraps or copies, if
+    any, then the options: an options object in TypeScript, keyword-only
+    arguments in Python, so the order is the same in both
+    (`instrument(ap, client, { slot })`, `governAgent(ap, agent, { slots })`,
+    `airprompterChatModel(ap, model, { slots })`, `airprompter(ap, { slots })`).
 - Imports of the contract, its own folder and the framework only, with an
   entry in `ADAPTERS` in `sdk-typescript/scripts/lint-imports.mjs` and in
   `sdk-python/tools/lint_imports.py`. Log with `ADAPTER_EVENTS`, and take a

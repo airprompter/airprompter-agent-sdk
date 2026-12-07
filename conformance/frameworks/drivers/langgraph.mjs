@@ -1,8 +1,8 @@
 // The LangGraph driver (TypeScript): a hand-built `StateGraph` over
-// `MessagesAnnotation`, each node calling `airprompterChatModel(ap,
-// new ChatOpenAI(...), { slots, modelFor, now })`, with a `ToolNode` loop per node that
-// has tools, over the real `ChatOpenAI` and a recorded fetch, as a developer
-// would wire it. `ap.run` around `graph.invoke` is the run; a graph that
+// `MessagesAnnotation`, each node calling `airprompterChatModel(ap, new
+// ChatOpenAI(...), { slots, modelFor, now })`, with a `ToolNode` loop per
+// node that has tools, over the real `ChatOpenAI` and a recorded fetch, as a
+// developer would wire it. `ap.run` around `graph.invoke` is the run; a graph that
 // interrupts opens its run with `ap.openRun` and parks it, as the adapter's
 // header says.
 //

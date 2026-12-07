@@ -1,4 +1,4 @@
-"""The ``anthropic`` client (``Anthropic`` or ``AsyncAnthropic``) as an adapter. ``instrument(client, ap, slot=...)``
+"""The ``anthropic`` client (``Anthropic`` or ``AsyncAnthropic``) as an adapter. ``instrument(ap, client, slot=...)``
 puts the approved instructions in ``system``, the release's model and its sealed settings on every Messages call, and
 measures the call into the run. Without a slot the client only measures, inside ``with ap.attribute(rendered):`` where
 the caller placed the text; outside any scope a call passes through unobserved. The ``anthropic`` package is never
@@ -16,7 +16,7 @@ Example::
     from anthropic import Anthropic
     from airprompter_agent.frameworks.anthropic import instrument
 
-    anthropic = instrument(Anthropic(), ap, slot="support.reply")
+    anthropic = instrument(ap, Anthropic(), slot="support.reply")
     with ap.run(subject=user_id):
         reply = anthropic.messages.create(model="claude-haiku-4-5", max_tokens=1024, messages=[{"role": "user", "content": question}])
     # ``system`` is the approved text; one run row
@@ -102,7 +102,7 @@ def _refused_by_api_version(client: Any, kwargs: Mapping[str, Any]) -> frozenset
     return refused_at_api_version(version if version is not None else _api_version(getattr(client, "default_headers", None)))
 
 
-def instrument(client: Any, ap: InstrumentRuntime, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
+def instrument(ap: InstrumentRuntime, client: Any, *, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None) -> Any:
     """``client`` with its model calls placed and measured. ``model_for(release_model_id, caller_model)`` maps the
     release's id onto the one this client sends (a Bedrock or Vertex id, a gateway alias); None declines. ``now`` is the agent's clock for latencies.
     Instrumenting twice is once: the first slot stays."""

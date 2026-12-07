@@ -114,7 +114,7 @@ r = ap.prompt("support.triage").render(team="Billing", ticket=user_message)
 # objects), classifies a failure into the closed error set, and returns the result unchanged.
 reply = ap.observe(r, lambda: openai.chat.completions.create(model=r.model, messages=[{"role": "system", "content": r.text}, {"role": "user", "content": user_message}]))
 # …or let an adapter place the approved text, model and settings for you (see "Use with your framework"):
-client = instrument(OpenAI(), ap, slot="support.triage")
+client = instrument(ap, OpenAI(), slot="support.triage")
 with ap.run(subject=user_id, variables={"team": "Billing", "ticket": user_message}):
     reply = client.chat.completions.create(model="gpt-5", messages=[{"role": "user", "content": user_message}])
 # …or report by hand:
@@ -470,17 +470,18 @@ Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every
 run for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost.
 The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`, `[openai-agents]`, `[pydantic-ai]`): nothing else imports it.
 
-An adapter that wraps one call site (a client, LiteLLM) takes `slot=`, one slot name. An adapter that routes several
-agents, nodes or steps takes `slots=`: one slot for all of them, or a map from the framework's name for each to its slot
-(`"default"` for the rest; an unmapped name passes through). Options are keyword-only, after the object the adapter wraps.
+Every adapter takes `ap` first, then the object it wraps (if any), then its options, keyword-only. An adapter over one
+call site (a client, LiteLLM) takes `slot=`, one slot name (optional on `instrument`: without it the client only measures,
+inside `with ap.attribute(...)`). An adapter for a framework that names its agents, nodes or steps takes `slots=`: one
+slot for all of them, or a map from each name to its slot (`"default"` for the rest; an unmapped name passes through).
 
 | Framework | Import | One line |
 | --- | --- | --- |
-| `openai` (`OpenAI` / `AsyncOpenAI`) | `airprompter_agent.frameworks.openai` | `openai = instrument(OpenAI(), ap, slot="support.reply")` |
-| `anthropic` (`Anthropic` / `AsyncAnthropic`) | `airprompter_agent.frameworks.anthropic` | `anthropic = instrument(Anthropic(), ap, slot="support.reply")` |
+| `openai` (`OpenAI` / `AsyncOpenAI`) | `airprompter_agent.frameworks.openai` | `openai = instrument(ap, OpenAI(), slot="support.reply")` |
+| `anthropic` (`Anthropic` / `AsyncAnthropic`) | `airprompter_agent.frameworks.anthropic` | `anthropic = instrument(ap, Anthropic(), slot="support.reply")` |
 | LangChain (`create_agent`) | `airprompter_agent.frameworks.langchain` | `create_agent(model, tools, middleware=[airprompter(ap, slots="support.reply")])`, listed last |
 | LangGraph, a hand-built graph | `airprompter_agent.frameworks.langgraph` | `model = airprompter_chat_model(ap, ChatOpenAI(model="gpt-5"), slots="support.reply")` ([below](#langgraph)) |
-| LiteLLM (`completion` / `acompletion`) | `airprompter_agent.frameworks.litellm` | `llm = instrument(litellm, ap, slot="support.reply")` ([below](#litellm)) |
+| LiteLLM (`completion` / `acompletion`) | `airprompter_agent.frameworks.litellm` | `llm = instrument(ap, litellm, slot="support.reply")` ([below](#litellm)) |
 | OpenAI Agents SDK (`openai-agents`) | `airprompter_agent.frameworks.openai_agents` | `governed = govern_agent(ap, triage, slots={"triage": "triage", "billing": "billing-reply"})` (below) |
 | Pydantic AI (`pydantic-ai-slim`) | `airprompter_agent.frameworks.pydantic_ai` | `Agent(model, capabilities=[AirPrompter(ap, slots="support.reply")])` ([below](#pydantic-ai)) |
 
@@ -488,7 +489,7 @@ agents, nodes or steps takes `slots=`: one slot for all of them, or a map from t
 from openai import OpenAI
 from airprompter_agent.frameworks.openai import instrument
 
-openai = instrument(OpenAI(), ap, slot="support.reply")
+openai = instrument(ap, OpenAI(), slot="support.reply")
 with ap.run(subject=user_id):
     reply = openai.chat.completions.create(model="gpt-5", messages=[{"role": "user", "content": question}])
 # the system message is the approved text, on the release's model and settings: one run row
@@ -580,7 +581,7 @@ middleware, joins the run; it never ends it.
 import litellm
 from airprompter_agent.frameworks.litellm import instrument
 
-llm = instrument(litellm, ap, slot="support.reply")
+llm = instrument(ap, litellm, slot="support.reply")
 with ap.run(subject=user_id):
     reply = llm.completion(model="gpt-5", messages=[{"role": "user", "content": question}])
 

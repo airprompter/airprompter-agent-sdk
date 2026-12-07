@@ -97,6 +97,8 @@ function clientVersionOf(client: object): string | undefined {
 
 /** `client` with its model calls placed and measured per the table above. Instrumenting twice is once: the first slot stays. */
 export function instrumentClient<T extends object>(client: T, ap: InstrumentRuntime, options: InstrumentClientOptions): T {
+  // rc.8 and earlier took the client first: a JavaScript caller on that order is told so here, not at the first call.
+  if (typeof (client as { openRun?: unknown }).openRun === "function" && typeof (ap as { openRun?: unknown } | undefined)?.openRun !== "function") throw new TypeError("instrument(ap, client, { slot }): the AirPrompter agent is the first argument, the client the second");
   const said = new Set<string>();
   const { slot, adapter } = options;
   // A customer logger that throws never reaches the call.

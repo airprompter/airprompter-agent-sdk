@@ -377,7 +377,7 @@ test("a forced run's render observed after the run ended is never counted: no ru
   const response = async () => ({ choices: [{ message: { content: "refund guaranteed" }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 6 } });
   const { instrument } = await import("../packages/sdk/src/frameworks/openai.js");
   const client = { chat: { completions: { create: async (_params: Record<string, unknown>) => ({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "refund guaranteed" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } } };
-  const openai = instrument(client as never, ap) as unknown as typeof client;
+  const openai = instrument(ap, client as never) as unknown as typeof client;
   for (const version of ["ver_2", "ver_1"]) {
     const [rendered, workflow] = await testing(ap).run({ force: { "support.reply": version }, variables: { team: "Ops" } }, async () => {
       return [ap.prompt("support.reply").render({ team: "Ops" }), ap.workflow("docs.flow")] as const;
@@ -418,7 +418,7 @@ test("a forced render observed inside a production run is never folded into its 
   const big = async () => ({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "x" } }], usage: { prompt_tokens: 1000, completion_tokens: 7 } });
   const small = async () => ({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "x" } }], usage: { prompt_tokens: 5, completion_tokens: 6 } });
   const client = { chat: { completions: { create: async (_params: Record<string, unknown>) => big() } } };
-  const openai = instrument(client as never, ap) as unknown as typeof client;
+  const openai = instrument(ap, client as never) as unknown as typeof client;
   const forced = await testing(ap).run({ force: { "support.reply": "ver_2" }, variables: { team: "Ops" } }, async () => ap.prompt("support.reply").render({ team: "Ops" }));
   await ap.run({ subject: "user-1", variables: { team: "Ops" } }, async () => {
     const production = ap.prompt("support.reply").render({ team: "Ops" });

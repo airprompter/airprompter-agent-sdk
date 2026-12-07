@@ -40,7 +40,7 @@ Everything else is a subpath, and a subpath you do not import is not loaded:
 | `/runtime` | Render and assign over a release you hold, the run session |
 | `/telemetry` | The spool and its uploader |
 | `/testing` | The CI kit: `FakeControlPlane`, `MemoryFs`, `FakeClock` |
-| `/frameworks/openai`, `/frameworks/anthropic` | `instrument(client, ap, { slot })`: the approved text, model and settings on every call; the provider package is an optional peer |
+| `/frameworks/openai`, `/frameworks/anthropic` | `instrument(ap, client, { slot })`: the approved text, model and settings on every call; the provider package is an optional peer |
 | `/frameworks/ai-sdk` | `airprompterMiddleware(ap, { slot })` for `wrapLanguageModel`; `ai` is an optional peer |
 | `/frameworks/langchain` | LangChain middleware (one slot, or a map from agent name to slot; list it last); `langchain`, `@langchain/core` and `zod` are optional peers |
 | `/frameworks/langgraph` | `airprompterChatModel(ap, model, { slots })` for a hand-built LangGraph graph; `@langchain/core` (and `langchain` to build the release's model) are optional peers |

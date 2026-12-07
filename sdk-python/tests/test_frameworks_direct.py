@@ -71,9 +71,9 @@ def test_the_agent_is_an_instrument_runtime(state_dir):
 def test_a_slot_inside_a_run_places_the_text_and_the_release_model_on_a_copy_and_writes_one_run_row(state_dir):
     ap, rows = start_agent(state_dir, support)
     client = FakeOpenAI()
-    openai = instrument_openai(client, ap, slot="support.triage")
+    openai = instrument_openai(ap, client, slot="support.triage")
     assert isinstance(openai, FakeOpenAI)
-    assert instrument_openai(openai, ap, slot="support.reply") is openai, "instrumenting twice is once: the first slot stays"
+    assert instrument_openai(ap, openai, slot="support.reply") is openai, "instrumenting twice is once: the first slot stays"
     messages = [{"role": "system", "content": "my own prompt"}, {"role": "user", "content": "hi"}]
     with ap.run(subject="u1", variables={"team": "Billing"}):
         reply = openai.chat.completions.create(model="gpt-5", messages=messages)
@@ -91,7 +91,7 @@ def test_a_slot_inside_a_run_places_the_text_and_the_release_model_on_a_copy_and
 
 def test_no_run_open_each_call_is_a_one_call_run(state_dir):
     ap, rows = start_agent(state_dir, support)
-    openai = instrument_openai(FakeOpenAI(), ap, slot="support.reply")
+    openai = instrument_openai(ap, FakeOpenAI(), slot="support.reply")
     openai.chat.completions.create(model="claude-haiku-4-5", messages=[])
     openai.chat.completions.create(messages=[])
     out = rows()
@@ -104,10 +104,10 @@ def test_a_different_model_declines_and_sends_the_callers_request_and_model_for_
     client = FakeOpenAI()
     params = {"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]}
     with ap.run(variables={"team": "Billing"}):
-        instrument_openai(client, ap, slot="support.triage").chat.completions.create(**params)
+        instrument_openai(ap, client, slot="support.triage").chat.completions.create(**params)
     assert client.calls[0] == params
     assert [e for e in events if e.get("event") == ADAPTER_EVENTS["model_unresolved"]][0]["adapter"] == "openai"
-    mapped = instrument_openai(client, ap, slot="support.triage", model_for=lambda release, caller: f"azure-{release}-for-{caller}")
+    mapped = instrument_openai(ap, client, slot="support.triage", model_for=lambda release, caller: f"azure-{release}-for-{caller}")
     with ap.run(variables={"team": "Billing"}):
         mapped.chat.completions.create(**params)
     assert client.calls[1]["model"] == "azure-gpt-5-for-gpt-4o"
@@ -120,7 +120,7 @@ def test_a_stream_inside_the_run_is_measured_to_its_end_and_a_stream_helper_pass
     events: list = []
     ap, rows = start_agent(state_dir, support, events)
     client = FakeOpenAI()
-    openai = instrument_openai(client, ap, slot="support.triage")
+    openai = instrument_openai(ap, client, slot="support.triage")
     with ap.run(variables={"team": "Billing"}):
         text = "".join(getattr(chunk.choices[0].delta, "content", None) or "" for chunk in openai.chat.completions.create(model="gpt-5", stream=True, messages=[]) if chunk.choices)
     assert text == "streamed answer 1 refund guaranteed"
@@ -137,7 +137,7 @@ def test_a_stream_inside_the_run_is_measured_to_its_end_and_a_stream_helper_pass
 def test_async_clients_place_with_place_async_and_measure(state_dir):
     ap, rows = start_agent(state_dir, support)
     client = FakeAsyncOpenAI()
-    openai = instrument_openai(client, ap, slot="support.triage")
+    openai = instrument_openai(ap, client, slot="support.triage")
 
     async def go():
         async with ap.run(variables={"team": "Billing"}):
@@ -157,12 +157,12 @@ def test_a_passthrough_is_untouched_and_a_failure_is_classified_and_raised(state
     client = FakeOpenAI()
     params = {"model": "gpt-5", "messages": [{"role": "user", "content": "hi"}]}
     with ap.run():
-        instrument_openai(client, ap, slot="not.released").chat.completions.create(**params)
+        instrument_openai(ap, client, slot="not.released").chat.completions.create(**params)
     assert client.calls[0] == params
     client.fail = type("RateLimit", (Exception,), {"status_code": 429})("rate limited")
     with pytest.raises(Exception, match="rate limited"):
         with ap.run():
-            instrument_openai(client, ap, slot="support.reply").chat.completions.create(messages=[])
+            instrument_openai(ap, client, slot="support.reply").chat.completions.create(messages=[])
     out = rows()
     assert [(r["tag"], r["status"], r.get("errorClass")) for r in out] == [("support.reply", "error", "provider_rate_limited")]
 
@@ -188,7 +188,7 @@ def test_nothing_the_adapter_does_fails_the_call(state_dir):
             log.append(event)
 
     client = FakeOpenAI()
-    completion = instrument_openai(client, Runtime(), slot="s").chat.completions.create(model="gpt-5", messages=[])  # type: ignore[arg-type]
+    completion = instrument_openai(Runtime(), client, slot="s").chat.completions.create(model="gpt-5", messages=[])  # type: ignore[arg-type]
     assert completion.choices[0].message.content == "answer 1 refund guaranteed"
     assert client.calls[0] == {"model": "gpt-5", "messages": []}
     assert [e["event"] for e in log] == [ADAPTER_EVENTS["placement_failed"]]
@@ -202,7 +202,7 @@ def test_no_slot_no_scope_is_untouched_and_in_a_scope_the_release_model_gets_the
 
     ap, rows = start_agent(state_dir, slots, events)
     client = FakeOpenAI()
-    openai = instrument_openai(client, ap)
+    openai = instrument_openai(ap, client)
     params = {"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]}
     openai.chat.completions.create(**params)
     openai.chat.completions.create(**params)
@@ -224,7 +224,7 @@ def test_responses_take_the_instructions(state_dir):
     ap, rows = start_agent(state_dir, support)
     client = FakeOpenAI()
     with ap.run(variables={"team": "Billing"}):
-        instrument_openai(client, ap, slot="support.triage").responses.create(model="gpt-5", instructions="mine", input="hi")
+        instrument_openai(ap, client, slot="support.triage").responses.create(model="gpt-5", instructions="mine", input="hi")
     assert client.calls[0]["instructions"] == "Triage for Billing."
     out = rows()
     assert (out[0].get("errorClass"), out[0]["tokens"]) == ("truncated", {"input": 45, "cachedInput": 5, "output": 10})
@@ -233,14 +233,14 @@ def test_responses_take_the_instructions(state_dir):
 def test_anthropic_system_and_settings_one_sampling_parameter_none_beside_thinking_and_async_streams(state_dir):
     ap, rows = start_agent(state_dir, sealed)
     client = FakeAnthropic()
-    anthropic = instrument_anthropic(client, ap, slot="support.reply")
+    anthropic = instrument_anthropic(ap, client, slot="support.reply")
     with ap.run():
         anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, temperature=1, system="mine", messages=[{"role": "user", "content": "hi"}])
         anthropic.messages.create(max_tokens=100, thinking={"type": "enabled", "budget_tokens": 1024}, messages=[])
     sent, thought = client.calls
     assert (sent["system"], sent["temperature"], "top_p" in sent, sent["max_tokens"], sent["stop_sequences"]) == ("Reply politely.", 0.2, False, 800, ["\n\nHuman:"])
     assert ("temperature" in thought, "top_p" in thought, thought["model"]) == (False, False, "claude-haiku-4-5")
-    aclient = instrument_anthropic(FakeAsyncAnthropic(), ap, slot="support.reply")
+    aclient = instrument_anthropic(ap, FakeAsyncAnthropic(), slot="support.reply")
 
     async def go():
         async with ap.run():
@@ -258,7 +258,7 @@ def test_a_sealed_setting_the_installed_client_does_not_take_is_left_off_once_lo
     events: list = []
     ap, rows = start_agent(state_dir, sealed, events)
     client = StrictAnthropic()
-    anthropic = instrument_anthropic(client, ap, slot="support.reply")
+    anthropic = instrument_anthropic(ap, client, slot="support.reply")
     with ap.run():
         for _ in range(2):
             reply = anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[{"role": "user", "content": "hi"}])
@@ -268,7 +268,7 @@ def test_a_sealed_setting_the_installed_client_does_not_take_is_left_off_once_lo
     every = [{"setting": "temperatureMilli", "reason": "client"}, {"setting": "topPBps", "reason": "one_sampling_parameter"}, {"setting": "reasoningEffort", "reason": "shape"}]
     assert [(e["adapter"], e["slot"], e["method"], e["settings"]) for e in refused] == [("anthropic", "support.reply", "messages.create", every)], "every setting left off, logged once, not per call"
     aclient = StrictAsyncAnthropic()
-    instrumented = instrument_anthropic(aclient, ap, slot="support.reply")
+    instrumented = instrument_anthropic(ap, aclient, slot="support.reply")
 
     async def go():
         async with ap.run():
@@ -295,7 +295,7 @@ def test_in_slot_mode_every_sealed_setting_left_off_is_logged_once_per_slot_meth
     # AIR-2567: shape, one_sampling_parameter and thinking drops were silent in slot mode.
     events: list = []
     ap, _rows = start_agent(state_dir, sealed, events)
-    anthropic = instrument_anthropic(FakeAnthropic(), ap, slot="support.reply")
+    anthropic = instrument_anthropic(ap, FakeAnthropic(), slot="support.reply")
     with ap.run():
         for _ in range(2):
             anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
@@ -313,7 +313,7 @@ def test_an_anthropic_client_on_api_version_2026_10_21_or_later_gets_no_sampling
     events: list = []
     ap, _rows = start_agent(state_dir, sealed, events)
     new, old = VersionedAnthropic("2026-10-21"), VersionedAnthropic("2023-06-01")
-    on_new, on_old = instrument_anthropic(new, ap, slot="support.reply"), instrument_anthropic(old, ap, slot="support.reply")
+    on_new, on_old = instrument_anthropic(ap, new, slot="support.reply"), instrument_anthropic(ap, old, slot="support.reply")
     with ap.run():
         for _ in range(2):
             on_new.messages.create(model="claude-haiku-4-5", max_tokens=100, temperature=1, messages=[])
@@ -334,7 +334,7 @@ def test_in_a_scope_an_api_version_that_refuses_sampling_is_logged_once_per_slot
     events: list = []
     ap, _rows = start_agent(state_dir, sealed, events)
     client = VersionedAnthropic("2026-11-02")
-    anthropic = instrument_anthropic(client, ap)
+    anthropic = instrument_anthropic(ap, client)
     for _ in range(2):
         rendered = ap.prompt("support.reply").render()
         with ap.attribute(rendered):
@@ -352,7 +352,7 @@ def test_in_a_scope_a_setting_the_client_refuses_is_left_off_and_logged_once_per
 
     ap, rows = start_agent(state_dir, two, events)
     client = StrictAnthropic()
-    anthropic = instrument_anthropic(client, ap)
+    anthropic = instrument_anthropic(ap, client)
     for tag in ("support.reply", "support.other", "support.reply"):
         rendered = ap.prompt(tag).render()
         with ap.attribute(rendered):
@@ -371,7 +371,7 @@ def test_a_keyword_only_the_caller_wrote_is_theirs_even_when_the_client_refuses_
     events: list = []
     ap, rows = start_agent(state_dir, cap_only, events)
     strict = StrictAnthropic()
-    anthropic = instrument_anthropic(strict, ap, slot="support.reply")
+    anthropic = instrument_anthropic(ap, strict, slot="support.reply")
     with ap.run():
         # The slot seals no temperature: the caller's own is the caller's, and the client refuses it as it would bare.
         with pytest.raises(TypeError, match="temperature"):
@@ -380,7 +380,7 @@ def test_a_keyword_only_the_caller_wrote_is_theirs_even_when_the_client_refuses_
     other_dir = tempfile.mkdtemp(prefix="ap-frameworks-")
     try:
         ap2, rows2 = start_agent(other_dir, sealed, events)
-        anthropic2 = instrument_anthropic(strict, ap2, slot="support.reply")
+        anthropic2 = instrument_anthropic(ap2, strict, slot="support.reply")
         with ap2.run():
             # The sealed temperature is not applied beside `thinking`, so the caller's own is theirs here too.
             with pytest.raises(TypeError, match="temperature"):
@@ -410,7 +410,7 @@ def test_a_signature_that_cannot_be_read_is_read_once_and_leaves_the_placement_w
     create = Create()
     client = SimpleNamespace(messages=SimpleNamespace(create=create))
     ap, rows = start_agent(state_dir, sealed)
-    anthropic = instrument_anthropic(client, ap, slot="support.reply")
+    anthropic = instrument_anthropic(ap, client, slot="support.reply")
     with ap.run():
         for _ in range(2):
             anthropic.messages.create(model="claude-haiku-4-5", max_tokens=100, messages=[])
@@ -435,7 +435,7 @@ def test_an_openai_release_without_max_completion_tokens_gets_the_sealed_cap_as_
     ap, rows = start_agent(state_dir, capped, events)
     completions = OldCompletions()
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
-    openai = instrument_openai(client, ap, slot="support.reply")
+    openai = instrument_openai(ap, client, slot="support.reply")
     with ap.run():
         openai.chat.completions.create(model="gpt-4o", max_tokens=900, messages=[{"role": "user", "content": "hi"}])
     assert completions.sent == [{"model": "gpt-4o", "max_tokens": 300, "temperature": 0.2}], "the release's cap, on the lever this release has"
@@ -456,8 +456,8 @@ def test_two_instrumented_clients_with_different_slots_in_one_run_give_two_run_r
         return [plane.slot(tag="support.triage", text="Triage.", model="gpt-5", variables=[]), plane.slot(tag="support.reply", text="Reply.", model="gpt-5", variables=[])]
 
     ap, rows = start_agent(state_dir, slots)
-    triage = instrument_openai(FakeOpenAI(), ap, slot="support.triage")
-    reply = instrument_openai(FakeOpenAI(), ap, slot="support.reply")
+    triage = instrument_openai(ap, FakeOpenAI(), slot="support.triage")
+    reply = instrument_openai(ap, FakeOpenAI(), slot="support.reply")
     with ap.run():
         triage.chat.completions.create(messages=[])
         reply.chat.completions.create(messages=[])
@@ -468,7 +468,7 @@ def test_two_instrumented_clients_with_different_slots_in_one_run_give_two_run_r
 
 def test_a_stream_the_caller_breaks_out_of_settles_and_ends_the_run_it_opened(state_dir):
     ap, rows = start_agent(state_dir, support)
-    openai = instrument_openai(FakeOpenAI(), ap, slot="support.reply")
+    openai = instrument_openai(ap, FakeOpenAI(), slot="support.reply")
     for _ in openai.chat.completions.create(stream=True, messages=[]):
         break  # never closed, never exhausted
     assert ap._runs.open_runs == 0, "the one-call run ended when the loop left"
@@ -479,7 +479,7 @@ def test_a_stream_the_caller_breaks_out_of_settles_and_ends_the_run_it_opened(st
 def test_a_cancelled_async_placement_ends_the_run_it_opened(state_dir):
     ap, rows = start_agent(state_dir, support)
     client = FakeAsyncOpenAI()
-    openai = instrument_openai(client, ap, slot="support.reply")
+    openai = instrument_openai(ap, client, slot="support.reply")
 
     async def go():
         task = asyncio.ensure_future(openai.chat.completions.create(messages=[]))
@@ -498,7 +498,7 @@ def test_scope_mode_never_fails_the_call_when_observing_fails(state_dir):
     events: list = []
     ap, rows = start_agent(state_dir, support, events)
     client = FakeOpenAI()
-    openai = instrument_openai(client, ap)
+    openai = instrument_openai(ap, client)
     rendered = ap.prompt("support.reply").render()
     original = ap._begin_observation
     ap._begin_observation = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("spool exploded"))  # type: ignore[method-assign]
@@ -516,7 +516,7 @@ def test_the_intercepted_method_keeps_its_name_and_an_async_one_reads_as_a_corou
     import inspect
 
     ap, rows = start_agent(state_dir, support)
-    sync, asynchronous = instrument_openai(FakeOpenAI(), ap, slot="support.reply"), instrument_openai(FakeAsyncOpenAI(), ap, slot="support.reply")
+    sync, asynchronous = instrument_openai(ap, FakeOpenAI(), slot="support.reply"), instrument_openai(ap, FakeAsyncOpenAI(), slot="support.reply")
     assert sync.chat.completions.create.__name__ == "_chat_create"
     assert not inspect.iscoroutinefunction(sync.chat.completions.create)
     if hasattr(inspect, "markcoroutinefunction"):

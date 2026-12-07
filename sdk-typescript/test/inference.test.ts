@@ -94,7 +94,7 @@ test("0.3.2: a workflow step carries its own settings — in the release digest,
 
   const calls: Record<string, unknown>[] = [];
   const client = { chat: { completions: { create: async (params: Record<string, unknown>) => { calls.push(params); return { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }; } } } };
-  const openai = instrument(client, ap);
+  const openai = instrument(ap, client);
   await ap.attribute(flow.steps[0]!, () => openai.chat.completions.create({ model: "gpt-5", temperature: 1, messages: [{ role: "system", content: flow.steps[0]!.text }] }));
   assert.equal(calls[0]!.temperature, 0, "attribute() on a workflow step carries the step's own temperature");
   assert.equal(calls[0]!.max_completion_tokens, 1200);

@@ -13,10 +13,12 @@ import shutil
 import tempfile
 from typing import Any
 
+import pytest
+
 from airprompter_agent.agent import AirPrompterAgent
 from airprompter_agent.core._util import b64url_encode, iso_ms, now_ms
 from airprompter_agent.core.bundle.apbundle import create_plaintext_bundle
-from airprompter_agent.core.protocol.assignment import run_audience_ids, segment_ids_for, valid_audience_manifest, valid_segments
+from airprompter_agent.core.protocol.assignment import measure_segments, read_segments, run_audience_ids, segment_ids_for, segments_readable, valid_audience_manifest
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
 from airprompter_agent.core.protocol.capabilities import SUPPORTED_CAPABILITIES
 from airprompter_agent.core.protocol.trust import public_jwk_of, release_digest, release_digest_input, trusted_root_from_pinned_key, verify_manifest
@@ -50,16 +52,17 @@ def as_json(memberships: Any) -> dict[str, Any]:
 def test_segments_vectors_each_run_bucket_per_attribute_and_its_audience_ids_by_hand():
     assert len(VECTORS["cases"]) >= 60
     for c in VECTORS["cases"]:
-        absent = "segments" not in c
-        assert (True if absent else valid_segments(c["segments"])) == c["expected"]["valid"], f"{c['name']}: valid"
-        memberships = segment_ids_for(None if absent else c["segments"], c["tags"])
+        sealed = read_segments(c.get("segments"))
+        assert segments_readable(sealed) == c["expected"]["readable"], f"{c['name']}: readable"
+        memberships = measure_segments(sealed, c["tags"])
+        assert dict(segment_ids_for(c.get("segments"), c["tags"])) == dict(memberships), f"{c['name']}: segment_ids_for reads the same"
         assert as_json(memberships) == c["expected"]["segments"], f"{c['name']}: segments"
         assert list(run_audience_ids([m.id for m in memberships.values()], c.get("observationIds") or [])) == c["expected"]["audienceIds"], f"{c['name']}: audienceIds"
 
 
-def test_segments_vectors_signed_manifests_load_tolerate_a_later_minor_and_refuse_a_malformed_block_schema_invalid():
+def test_segments_vectors_signed_manifests_load_whatever_their_block_holds_only_signatures_refuse():
     for c in VECTORS["manifests"]:
-        verdict = verify_manifest(manifest=c["manifest"], root=c["root"], now=c["now"], scope=c["scope"], stored_generation=c["storedGeneration"], payloads=None)
+        verdict = verify_manifest(manifest=c["manifest"], root=c["root"], now=c["now"], scope=c["scope"], stored_generation=c["storedGeneration"], payloads=None, countersign_root=c.get("countersignRoot"))
         assert (verdict.ok, None if verdict.ok else verdict.reason) == (c["expected"]["ok"], None if c["expected"]["ok"] else c["expected"]["reason"]), c["name"]
 
 
@@ -73,12 +76,15 @@ def test_the_digest_input_is_segments_and_slots_with_the_block_as_carried_and_wi
     assert release_digest([slot], BLOCK) != release_digest([slot]), "a segment-only change is a new release"
 
 
-def test_valid_audience_manifest_reads_the_block_malformed_is_refused_a_later_match_is_not():
+def test_valid_audience_manifest_never_reads_the_block_segments_a_reader_cannot_read_are_not_measured_never_refused():
     plane = FakeControlPlane(SCOPE)
     payload = plane.promote([plane.slot(tag="support.reply", text="Hello", version_id="ver_1")], segments=BLOCK)["payload"]
     assert valid_audience_manifest(payload) is True
-    assert valid_audience_manifest({**payload, "segments": {"attributes": []}}) is False
-    assert valid_audience_manifest({**payload, "segments": {"attributes": [{"key": "plan", "match": "prefix", "unknownId": seg("Pu"), "buckets": [{"id": seg("Pp"), "prefix": "p"}]}]}}) is True
+    assert valid_audience_manifest({**payload, "segments": {"attributes": []}}) is True, "an empty list is no block"
+    assert valid_audience_manifest({**payload, "segments": None}) is True, "null is no block"
+    assert valid_audience_manifest({**payload, "segments": {"attributes": [{**BLOCK["attributes"][1], "buckets": [{"id": seg("Pe"), "values": ["pro"]}, {"id": seg("Pp"), "values": ["pro"]}]}]}}) is True, "an overlap is not measured, never refused"
+    assert valid_audience_manifest({**payload, "segments": "plan"}) is True, "nor is a block of the wrong shape"
+    assert valid_audience_manifest({**payload, "segments": {"attributes": [{"key": "plan", "match": "later_match", "unknownId": seg("Pu"), "buckets": [{"id": seg("Pp"), "later_match": "p"}]}]}}) is True
     assert "segments" in SUPPORTED_CAPABILITIES, "advisory: reported on the heartbeat, never asked for"
 
 
@@ -112,10 +118,11 @@ def test_the_resolver_exposes_ids_per_attribute_from_the_served_block_and_audien
     assert facts is not None and facts.entries[0]["audienceIds"] == [seg("Pe"), seg("Sa")], "the reference carries the ids"
 
 
-def test_a_release_without_a_block_exposes_no_segments_and_keeps_audience_ids_as_the_observations_alone():
+@pytest.mark.parametrize("segments", [None, {"attributes": []}], ids=["no block", "an empty attributes list"])
+def test_a_release_without_a_block_exposes_no_segments_and_keeps_audience_ids_as_the_observations_alone(segments: Any):
     plane = FakeControlPlane(SCOPE)
     slot = plane.slot(tag="support.reply", text="Reply", version_id="ver_1")
-    plane.promote([slot])
+    plane.promote([slot], segments=segments)
     outcome = ReleaseResolver(release=loaded_release(plane), run_ref_key=b"\x07" * 32, agent_id=SCOPE["agentId"], target="prod", instance_id="host-1", now_ms=now_ms).resolve(slot["tag"], None, {"plan": "team"})
     assert outcome.slot is not None and outcome.slot.segments is None and outcome.slot.audience_ids is None
 
@@ -147,6 +154,29 @@ def test_an_agent_on_a_sealed_block_ids_ride_the_reference_and_the_window_row_an
         assert "segments" in heartbeat["capabilities"]
         text = json.dumps(heartbeat)
         assert "enterprise" not in text and '"7"' not in text, "no tag value"
+    finally:
+        ap.stop()
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
+def test_a_block_this_host_cannot_read_is_served_the_readable_part_is_measured_and_segments_unreadable_is_logged_once_per_activation():
+    plane = FakeControlPlane(SCOPE)
+    slot = plane.slot(tag="support.reply", text="Reply", version_id="ver_1")
+    # ``plan`` carries a bucket with both members, so it goes unread; ``company_size`` is still measured.
+    partly = {"attributes": [BLOCK["attributes"][0], {**BLOCK["attributes"][1], "buckets": [{"id": seg("Pe"), "values": ["enterprise"], "range": {"gte": 1}}]}]}
+    plane.promote([slot], segments=partly)
+    events: list[dict[str, Any]] = []
+    state_dir = tempfile.mkdtemp(prefix="ap-segments-")
+    ap = AirPrompterAgent.start(
+        organization_id=SCOPE["organizationId"], agent_id=SCOPE["agentId"], target=SCOPE["target"], api_key=plane.api_key, base_url="https://api.test",
+        state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)},
+        sync={"mode": "resident", "poll_seconds": 3600, "root_url": "https://edge.test/roots/prod/root.json"},
+        transport=plane.transport(), telemetry={"sink": "memory"}, tags={"plan": "enterprise", "company_size": "7"}, logger=events.append,
+    )
+    try:
+        assert ap.prompt(slot["tag"]).render({}).audience_ids == (seg("Sa"),)
+        assert ap.prompt(slot["tag"]).render({}).audience_ids == (seg("Sa"),)
+        assert [event.get("generation") for event in events if event.get("event") == "segments_unreadable"] == [plane.manifest["payload"]["generation"]]
     finally:
         ap.stop()
         shutil.rmtree(state_dir, ignore_errors=True)

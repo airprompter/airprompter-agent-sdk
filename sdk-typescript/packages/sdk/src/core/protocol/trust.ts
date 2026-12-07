@@ -15,7 +15,7 @@
 
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, type JsonWebKeyInput } from "node:crypto";
 
-import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, validateRamp, validAudienceManifest, validSegments, type ManifestSegments } from "./assignment.js";
+import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, validateRamp, validAudienceManifest, type ManifestSegments } from "./assignment.js";
 import { canonicalBytes, canonicalJson, sha256Prefixed } from "./canonicalJson.js";
 import { PROTOCOL_VERSION } from "./version.js";
 import { DIRECTIVE_KINDS, experimentConflict, type HostedEnvironment, type Manifest, type ManifestPayload, type ManifestSlot, type P256PrivateJwk, type P256PublicJwk, type RefusalCode, type RootMetadata, type RootMetadataSigned, type Signature, type SlotInference, type Target } from "./types.js";
@@ -349,7 +349,7 @@ function verifyManifestWith(input: VerifyManifestInput, graceless: boolean): Ver
   if (payload.requiredCapabilities !== undefined && !Array.isArray(payload.requiredCapabilities)) return { ok: false, reason: "protocol_unsupported" };
   // A manifest asking for a capability this SDK lacks may use shapes it cannot read, so only the envelope is checked.
   const capable = capabilitiesImplemented(payload);
-  if (capable && !validAudienceManifest(payload)) return { ok: false, reason: validSegments(payload.segments) ? "protocol_unsupported" : "schema_invalid" };
+  if (capable && !validAudienceManifest(payload)) return { ok: false, reason: "protocol_unsupported" };
 
   const targets = root.signed.roles.targets;
   const named = manifest.signatures.filter((signature) => targets.keyIds.includes(signature.keyId) && root.signed.keys[signature.keyId]);

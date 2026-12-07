@@ -308,7 +308,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       const file = readJson("segments.json");
       for (const c of file.cases) {
         const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), tags: c.tags, observationIds: c.observationIds ?? [] };
-        await expectOk(`segments: ${c.name}`, "segmentIds", args, (r) => (r.valid === c.expected.valid && sameJson(r.segments, c.expected.segments) && sameJson(r.audienceIds, c.expected.audienceIds) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+        await expectOk(`segments: ${c.name}`, "segmentIds", args, (r) => (r.readable === c.expected.readable && sameJson(r.segments, c.expected.segments) && sameJson(r.audienceIds, c.expected.audienceIds) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
       }
       for (const c of file.manifests) await expectOk(`segments: ${c.name}`, "verifyManifest", c, (r) => (r.ok === c.expected.ok && (r.ok || r.reason === c.expected.reason)) || `got ${short(r)}`);
     },

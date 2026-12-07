@@ -33,7 +33,6 @@ import {
   heldRampStep,
   newestHoldRead,
   resolveVariant,
-  segmentsValid,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
 import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_4_5_0 } from "./spool.mjs";
@@ -114,13 +113,6 @@ for (const file of readdirSync(refusedDir).filter((f) => f.endsWith(".json")).so
   const name = { manifest: "manifest", "key-set": "key-set", bundle: "bundle", "heartbeat-request": "heartbeat#/$defs/request", "heartbeat-response": "heartbeat#/$defs/response", "edge-pointer": "edge-pointer", store: "store", daemon: "daemon", "spool-manifest": "spool-manifest" }[entry.schema];
   const validate = validatorFor(name);
   // Refused for the reason it names: the schema's error sits at the path the fixture says, not just anywhere.
-  // 4.8.0: a fault beyond JSON Schema (overlapping segment buckets): the schema takes it, and a reader refuses it with `code`.
-  if (entry.schemaAccepts === true) {
-    if (!validate(entry.document)) fail(file, `the schema refuses it, but it says the schema cannot: ${ajv.errorsText(validate.errors)}`);
-    else if (entry.code !== "schema_invalid" || !entry.at.startsWith("/payload/segments") || segmentsValid(entry.document.payload.segments)) fail(file, `the reference reader takes it, or it names ${entry.code} at ${entry.at}`);
-    else ok(`${file} — ${entry.reason} (beyond the schema: ${entry.code})`);
-    continue;
-  }
   if (validate(entry.document)) fail(file, `accepted, but: ${entry.reason}`);
   else if (typeof entry.code !== "string" || typeof entry.at !== "string") fail(file, "names no code and path");
   else if (!validate.errors.some((error) => error.instancePath.startsWith(entry.at))) fail(file, `refused elsewhere than ${entry.at}: ${ajv.errorsText(validate.errors)}`);
@@ -136,7 +128,7 @@ for (const vector of audienceVectors.manifests.filter((entry) => typeof entry.sc
   else fail(vector.name, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
 }
 
-section("segment schemas match what a 4.8.0 reader takes");
+section("segment vectors: the schema takes what a writer emits (every manifest loads either way)");
 for (const vector of readJson(join(protocolDir, "vectors", "segments.json")).manifests) {
   const accepted = validateManifest(vector.manifest);
   if (accepted === vector.schemaOk) ok(vector.name);

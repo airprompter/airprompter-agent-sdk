@@ -36,7 +36,7 @@ import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/ind
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
 import { EXPIRY_WARNING_DAYS, heldGraceDaysLeft, hostedEnvironmentOfRoot, instant, isExpiryRefusal, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
-import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
+import { copyAudienceTags, readSegments, segmentsReadable, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
@@ -1992,6 +1992,8 @@ export class AirPrompterAgent implements AgentRuntime {
     const release = this.active;
     if (!release) throw new AgentStartError("no_verified_release", this.stagedManifest ? `no active release: generation ${this.stagedManifest.payload.generation} is staged under unlock_required and waiting for an unlock` : "no active release");
     if (this.resolverFor?.release === release && this.resolverFor.standing === this.standingDirectives) return this.resolverFor.resolver;
+    // 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per activation.
+    if (this.resolverFor?.release !== release && !segmentsReadable(readSegments(release.manifest.payload.segments))) this.log({ event: "segments_unreadable", generation: release.generation });
     const resolver = new ReleaseResolver({
       release,
       runRefKey: this.runRefKey,

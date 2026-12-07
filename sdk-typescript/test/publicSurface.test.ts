@@ -220,8 +220,6 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "RunRating",
       "RunRefEntry",
       "RunTotals",
-      "SegmentAttribute",
-      "SegmentBucket",
       "SegmentMembership",
       "Sha256",
       "Signature",

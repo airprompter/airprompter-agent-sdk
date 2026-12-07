@@ -60,7 +60,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -135,7 +135,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pe00000000000000000000",
@@ -210,7 +210,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pu00000000000000000000",
@@ -284,7 +284,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pu00000000000000000000",
@@ -359,7 +359,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pu00000000000000000000",
@@ -434,7 +434,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pu00000000000000000000",
@@ -509,7 +509,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pu00000000000000000000",
@@ -581,7 +581,7 @@
       },
       "tags": {},
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pu00000000000000000000",
@@ -656,7 +656,7 @@
         "company_size": "11"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -731,7 +731,7 @@
         "company_size": "1001"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -806,7 +806,7 @@
         "company_size": "1000"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -881,7 +881,7 @@
         "company_size": "10.5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -956,7 +956,7 @@
         "company_size": "1001.01"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1031,7 +1031,7 @@
         "company_size": "0"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1106,7 +1106,7 @@
         "company_size": "9007199254740991"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1181,7 +1181,7 @@
         "company_size": "large"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1256,7 +1256,7 @@
         "company_size": "1e3"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1331,7 +1331,7 @@
         "company_size": "+5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1406,7 +1406,7 @@
         "company_size": ""
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1481,7 +1481,7 @@
         "company_size": "5."
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -1534,7 +1534,7 @@
         "delta": "-0"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "delta": {
             "id": "aud_Dz00000000000000000000",
@@ -1582,7 +1582,7 @@
         "delta": "0"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "delta": {
             "id": "aud_Dz00000000000000000000",
@@ -1630,7 +1630,7 @@
         "delta": "-0.5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "delta": {
             "id": "aud_Dn00000000000000000000",
@@ -1678,7 +1678,7 @@
         "delta": "0.999"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "delta": {
             "id": "aud_Dz00000000000000000000",
@@ -1726,7 +1726,7 @@
         "delta": "-1e-3"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "delta": {
             "id": "aud_Du00000000000000000000",
@@ -1823,7 +1823,7 @@
         "delta": "3"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pe00000000000000000000",
@@ -1930,7 +1930,7 @@
         "delta": "3"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pe00000000000000000000",
@@ -2011,7 +2011,7 @@
         "region": "eu-west-1"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -2086,7 +2086,7 @@
         "company_size": "1001"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -2113,7 +2113,7 @@
         "aud_oa00000000000000000000"
       ],
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {},
         "audienceIds": [
           "aud_oa00000000000000000000",
@@ -2183,7 +2183,7 @@
         "aud_oa00000000000000000000"
       ],
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -2264,7 +2264,7 @@
         "aud_Pp00000000000000000000"
       ],
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -2403,7 +2403,7 @@
         "k7": "v"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "k0": {
             "id": "aud_K000000000000000000000",
@@ -2575,7 +2575,7 @@
         "aud_ob00000000000000000000"
       ],
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "k0": {
             "id": "aud_K000000000000000000000",
@@ -2723,7 +2723,7 @@
         "aud_oa00000000000000000000"
       ],
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "k0": {
             "id": "aud_K000000000000000000000",
@@ -2853,7 +2853,7 @@
         "aud_oa00000000000000000000"
       ],
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "k0": {
             "id": "aud_U000000000000000000000",
@@ -2898,12 +2898,12 @@
         "attributes": [
           {
             "key": "plan",
-            "match": "prefix",
+            "match": "later_match",
             "unknownId": "aud_Pu00000000000000000000",
             "buckets": [
               {
                 "id": "aud_Pp00000000000000000000",
-                "prefix": "pr"
+                "later_match": "pr"
               }
             ]
           },
@@ -2941,7 +2941,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": false,
         "segments": {
           "company_size": {
             "id": "aud_Sa00000000000000000000",
@@ -2967,7 +2967,7 @@
                 "values": [
                   "enterprise"
                 ],
-                "weight": 2
+                "laterBucketMember": 2
               },
               {
                 "id": "aud_Pp00000000000000000000",
@@ -3012,7 +3012,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": false,
         "segments": {
           "company_size": {
             "id": "aud_Sa00000000000000000000",
@@ -3047,7 +3047,7 @@
                 ]
               }
             ],
-            "caseFold": true
+            "laterAttributeMember": true
           },
           {
             "key": "company_size",
@@ -3083,7 +3083,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": false,
         "segments": {
           "company_size": {
             "id": "aud_Sa00000000000000000000",
@@ -3128,7 +3128,7 @@
                 "id": "aud_Sa00000000000000000000",
                 "range": {
                   "gte": 1,
-                  "lte": 10
+                  "laterBound": 10
                 }
               },
               {
@@ -3153,7 +3153,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": false,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -3226,7 +3226,7 @@
         "company_size": "5"
       },
       "expected": {
-        "valid": true,
+        "readable": true,
         "segments": {
           "plan": {
             "id": "aud_Pp00000000000000000000",
@@ -3273,39 +3273,72 @@
         "plan": "pro"
       },
       "expected": {
-        "valid": true,
+        "readable": false,
         "segments": {},
         "audienceIds": []
       }
     },
     {
-      "name": "malformed: no attributes",
+      "name": "an empty attributes list is no block: only the observation ids",
       "segments": {
         "attributes": []
       },
       "tags": {
         "plan": "pro"
       },
+      "observationIds": [
+        "aud_oa00000000000000000000"
+      ],
       "expected": {
-        "valid": false,
+        "readable": true,
         "segments": {},
-        "audienceIds": []
+        "audienceIds": [
+          "aud_oa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: not an object",
+      "name": "a null block is no block",
       "segments": null,
       "tags": {
         "plan": "pro"
       },
       "expected": {
-        "valid": false,
+        "readable": true,
         "segments": {},
         "audienceIds": []
       }
     },
     {
-      "name": "malformed: nine attributes",
+      "name": "block: not an object",
+      "segments": "plan",
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "expected": {
+        "readable": false,
+        "segments": {},
+        "audienceIds": []
+      }
+    },
+    {
+      "name": "block: no attributes list",
+      "segments": {
+        "laterMember": []
+      },
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "expected": {
+        "readable": false,
+        "segments": {},
+        "audienceIds": []
+      }
+    },
+    {
+      "name": "block: nine attributes",
       "segments": {
         "attributes": [
           {
@@ -3428,16 +3461,292 @@
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
+        "readable": false,
         "segments": {},
         "audienceIds": []
       }
     },
     {
-      "name": "malformed: seventeen buckets",
+      "name": "block: a bucket id repeated across attributes",
+      "segments": {
+        "attributes": [
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "tier",
+            "match": "values",
+            "unknownId": "aud_Tu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "gold"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "expected": {
+        "readable": false,
+        "segments": {},
+        "audienceIds": []
+      }
+    },
+    {
+      "name": "block: an unknownId that is also a bucket id",
+      "segments": {
+        "attributes": [
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pp00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "expected": {
+        "readable": false,
+        "segments": {},
+        "audienceIds": []
+      }
+    },
+    {
+      "name": "block: an id repeated across attributes even when one of them is unreadable",
+      "segments": {
+        "attributes": [
+          {
+            "key": "plan",
+            "match": "later_match",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "tier",
+            "match": "values",
+            "unknownId": "aud_Tu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "gold"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "expected": {
+        "readable": false,
+        "segments": {},
+        "audienceIds": []
+      }
+    },
+    {
+      "name": "block: two attributes with one key",
+      "segments": {
+        "attributes": [
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Tu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Tg00000000000000000000",
+                "values": [
+                  "gold"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "expected": {
+        "readable": false,
+        "segments": {},
+        "audienceIds": []
+      }
+    },
+    {
+      "name": "block: the observation ids still count alone",
+      "segments": "plan",
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "observationIds": [
+        "aud_oa00000000000000000000"
+      ],
+      "expected": {
+        "readable": false,
+        "segments": {},
+        "audienceIds": [
+          "aud_oa00000000000000000000"
+        ]
+      }
+    },
+    {
+      "name": "attribute: seventeen buckets",
       "segments": {
         "attributes": [
           {
@@ -3446,122 +3755,157 @@
             "unknownId": "aud_Un00000000000000000000",
             "buckets": [
               {
-                "id": "aud_B000000000000000000000",
+                "id": "aud_Ba00000000000000000000",
                 "values": [
                   "v0"
                 ]
               },
               {
-                "id": "aud_B100000000000000000000",
+                "id": "aud_Bb00000000000000000000",
                 "values": [
                   "v1"
                 ]
               },
               {
-                "id": "aud_B200000000000000000000",
+                "id": "aud_Bc00000000000000000000",
                 "values": [
                   "v2"
                 ]
               },
               {
-                "id": "aud_B300000000000000000000",
+                "id": "aud_Bd00000000000000000000",
                 "values": [
                   "v3"
                 ]
               },
               {
-                "id": "aud_B400000000000000000000",
+                "id": "aud_Be00000000000000000000",
                 "values": [
                   "v4"
                 ]
               },
               {
-                "id": "aud_B500000000000000000000",
+                "id": "aud_Bf00000000000000000000",
                 "values": [
                   "v5"
                 ]
               },
               {
-                "id": "aud_B600000000000000000000",
+                "id": "aud_Bg00000000000000000000",
                 "values": [
                   "v6"
                 ]
               },
               {
-                "id": "aud_B700000000000000000000",
+                "id": "aud_Bh00000000000000000000",
                 "values": [
                   "v7"
                 ]
               },
               {
-                "id": "aud_B800000000000000000000",
+                "id": "aud_Bi00000000000000000000",
                 "values": [
                   "v8"
                 ]
               },
               {
-                "id": "aud_B900000000000000000000",
+                "id": "aud_Bj00000000000000000000",
                 "values": [
                   "v9"
                 ]
               },
               {
-                "id": "aud_B100000000000000000000",
+                "id": "aud_Bk00000000000000000000",
                 "values": [
                   "v10"
                 ]
               },
               {
-                "id": "aud_B110000000000000000000",
+                "id": "aud_Bl00000000000000000000",
                 "values": [
                   "v11"
                 ]
               },
               {
-                "id": "aud_B120000000000000000000",
+                "id": "aud_Bm00000000000000000000",
                 "values": [
                   "v12"
                 ]
               },
               {
-                "id": "aud_B130000000000000000000",
+                "id": "aud_Bn00000000000000000000",
                 "values": [
                   "v13"
                 ]
               },
               {
-                "id": "aud_B140000000000000000000",
+                "id": "aud_Bo00000000000000000000",
                 "values": [
                   "v14"
                 ]
               },
               {
-                "id": "aud_B150000000000000000000",
+                "id": "aud_Bp00000000000000000000",
                 "values": [
                   "v15"
                 ]
               },
               {
-                "id": "aud_B160000000000000000000",
+                "id": "aud_Bq00000000000000000000",
                 "values": [
                   "v16"
                 ]
+              }
+            ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
               }
             ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: no buckets",
+      "name": "attribute: no buckets",
       "segments": {
         "attributes": [
           {
@@ -3569,20 +3913,55 @@
             "match": "values",
             "unknownId": "aud_Pu00000000000000000000",
             "buckets": []
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: sixty-five values",
+      "name": "attribute: sixty-five values",
       "segments": {
         "attributes": [
           {
@@ -3661,20 +4040,55 @@
                 ]
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: an empty values list",
+      "name": "attribute: an empty values list",
       "segments": {
         "attributes": [
           {
@@ -3687,20 +4101,55 @@
                 "values": []
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a value repeated in one bucket",
+      "name": "attribute: a value repeated in one bucket",
       "segments": {
         "attributes": [
           {
@@ -3716,20 +4165,55 @@
                 ]
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: buckets overlap on a value",
+      "name": "attribute: buckets overlap on a value",
       "segments": {
         "attributes": [
           {
@@ -3752,20 +4236,55 @@
                 ]
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: ranges overlap",
+      "name": "attribute: ranges overlap",
       "segments": {
         "attributes": [
           {
@@ -3788,20 +4307,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: two ranges open below overlap",
+      "name": "attribute: two ranges open below overlap",
       "segments": {
         "attributes": [
           {
@@ -3822,20 +4369,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a range inside another",
+      "name": "attribute: a range inside another",
       "segments": {
         "attributes": [
           {
@@ -3857,20 +4432,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: gte equal to lt",
+      "name": "attribute: gte equal to lt",
       "segments": {
         "attributes": [
           {
@@ -3886,20 +4489,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: gte above lt",
+      "name": "attribute: gte above lt",
       "segments": {
         "attributes": [
           {
@@ -3915,20 +4546,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a range with no bound",
+      "name": "attribute: a range with no bound",
       "segments": {
         "attributes": [
           {
@@ -3941,20 +4600,48 @@
                 "range": {}
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a fractional bound",
+      "name": "attribute: a fractional bound",
       "segments": {
         "attributes": [
           {
@@ -3969,20 +4656,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a bound past the safe integers",
+      "name": "attribute: a bound past the safe integers",
       "segments": {
         "attributes": [
           {
@@ -3997,20 +4712,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a string bound",
+      "name": "attribute: a string bound",
       "segments": {
         "attributes": [
           {
@@ -4025,20 +4768,48 @@
                 }
               }
             ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a bucket without its match's member",
+      "name": "attribute: a bucket without its match's member",
       "segments": {
         "attributes": [
           {
@@ -4053,22 +4824,140 @@
                 }
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a bucket id repeated across attributes",
+      "name": "attribute: a bucket with both values and range",
       "segments": {
         "attributes": [
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro"
+                ],
+                "range": {
+                  "gte": 1
+                }
+              }
+            ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "tags": {
+        "plan": "pro",
+        "company_size": "5"
+      },
+      "expected": {
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
+      }
+    },
+    {
+      "name": "attribute: a range bucket with both range and values",
+      "segments": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                },
+                "values": [
+                  "5"
+                ]
+              }
+            ]
+          },
           {
             "key": "plan",
             "match": "values",
@@ -4088,61 +4977,28 @@
                 ]
               }
             ]
-          },
-          {
-            "key": "tier",
-            "match": "values",
-            "unknownId": "aud_Tu00000000000000000000",
-            "buckets": [
-              {
-                "id": "aud_Pp00000000000000000000",
-                "values": [
-                  "gold"
-                ]
-              }
-            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
-      }
-    },
-    {
-      "name": "malformed: an unknownId that is also a bucket id",
-      "segments": {
-        "attributes": [
-          {
-            "key": "plan",
-            "match": "values",
-            "unknownId": "aud_Pp00000000000000000000",
-            "buckets": [
-              {
-                "id": "aud_Pp00000000000000000000",
-                "values": [
-                  "pro"
-                ]
-              }
-            ]
+        "readable": false,
+        "segments": {
+          "plan": {
+            "id": "aud_Pp00000000000000000000",
+            "unknown": false
           }
+        },
+        "audienceIds": [
+          "aud_Pp00000000000000000000"
         ]
-      },
-      "tags": {
-        "plan": "pro"
-      },
-      "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
       }
     },
     {
-      "name": "malformed: an id that is not an aud_ id",
+      "name": "attribute: an id that is not an aud_ id",
       "segments": {
         "attributes": [
           {
@@ -4157,68 +5013,118 @@
                 ]
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: two attributes with one key",
+      "name": "attribute: an unknownId that is not an aud_ id",
       "segments": {
         "attributes": [
           {
             "key": "plan",
             "match": "values",
-            "unknownId": "aud_Pu00000000000000000000",
+            "unknownId": "plan-unknown",
             "buckets": [
-              {
-                "id": "aud_Pe00000000000000000000",
-                "values": [
-                  "enterprise"
-                ]
-              },
               {
                 "id": "aud_Pp00000000000000000000",
                 "values": [
-                  "pro",
-                  "team"
+                  "pro"
                 ]
               }
             ]
           },
           {
-            "key": "plan",
-            "match": "values",
-            "unknownId": "aud_Tu00000000000000000000",
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
             "buckets": [
               {
-                "id": "aud_Tg00000000000000000000",
-                "values": [
-                  "gold"
-                ]
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
               }
             ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: an empty key",
+      "name": "attribute: an empty key",
       "segments": {
         "attributes": [
           {
@@ -4233,20 +5139,55 @@
                 ]
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a match that is not a string",
+      "name": "attribute: a match that is not a string",
       "segments": {
         "attributes": [
           {
@@ -4268,20 +5209,55 @@
                 ]
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a value with a control character",
+      "name": "attribute: a value with a control character",
       "segments": {
         "attributes": [
           {
@@ -4296,20 +5272,55 @@
                 ]
               }
             ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: a value over 256 characters",
+      "name": "attribute: a value over 256 characters",
       "segments": {
         "attributes": [
           {
@@ -4324,60 +5335,101 @@
                 ]
               }
             ]
-          }
-        ]
-      },
-      "tags": {
-        "plan": "pro"
-      },
-      "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
-      }
-    },
-    {
-      "name": "malformed: an id in another shape is still checked under an unknown match",
-      "segments": {
-        "attributes": [
+          },
           {
-            "key": "plan",
-            "match": "prefix",
-            "unknownId": "aud_Pu00000000000000000000",
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
             "buckets": [
               {
-                "id": "plan-pro",
-                "prefix": "pr"
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
               }
             ]
           }
         ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
       "expected": {
-        "valid": false,
-        "segments": {},
-        "audienceIds": []
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
+        "audienceIds": [
+          "aud_Sa00000000000000000000"
+        ]
       }
     },
     {
-      "name": "malformed: the observation ids still count alone",
+      "name": "attribute: not an object",
       "segments": {
-        "attributes": []
+        "attributes": [
+          "plan",
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          }
+        ]
       },
       "tags": {
-        "plan": "pro"
+        "plan": "pro",
+        "company_size": "5"
       },
-      "observationIds": [
-        "aud_oa00000000000000000000"
-      ],
       "expected": {
-        "valid": false,
-        "segments": {},
+        "readable": false,
+        "segments": {
+          "company_size": {
+            "id": "aud_Sa00000000000000000000",
+            "unknown": false
+          }
+        },
         "audienceIds": [
-          "aud_oa00000000000000000000"
+          "aud_Sa00000000000000000000"
         ]
       }
     }
@@ -4467,7 +5519,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "B-GD1IHtSZqPQzyQ9eU4NEZS5ijtbQe1E-qFPn5FOooyvwYT8j6Zi23JvFMDEwvPNESeSqNSImaNdeM_kZtPEA"
+            "sig": "tNvvBJcDZ87QxkC4J6pt20NsOwxqUFnfqAZjQzzhISl9VtSLGklVKB6eBxarYKhvo0BLdPegLd7yLSkl_AvH6g"
           }
         ]
       },
@@ -4520,7 +5572,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -4570,7 +5622,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "yocK64ldwqYA6yTR1fnD69ZE4aXeCePdL0X-0F-_nUKGA7h09ij6ZgruY54Ljcm--KKpLKEXkj_T1Jt3wWx82A"
+            "sig": "C5wqvx7lvxV-r4dj_NyS7CjR7_jdIBgNeBP9rK2XHnV-QEL_Wjpzx0B7X8HlDDEblT7egd-h8e6HvMhSs-3TTw"
           }
         ]
       },
@@ -4623,7 +5675,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -4758,7 +5810,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "QSwrU-L_Z8kSsWrr6bpY9tx9y8gaiCG3hGAxqhrvGAVZ7iBueOn86jZ3bITyl3EakmAVJn4GfxNjjskjYHceXg"
+            "sig": "yCa0PDXnAA9la8vt7xX2HYDxNTFgFnoTaS_t4fknSZA9_xixOvw4q-zSzn5VmdjMTgbdYYygjYq0ScFSmPI5_Q"
           }
         ]
       },
@@ -4811,7 +5863,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -4969,7 +6021,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "SXCRCEQhzsDCJsF7EQwM3IjTZd-2lvaMtpVf7xamEx_sTAvAD-m2Ag18ySX2FCn3ceMq6ErExUqa9x0onPIT_g"
+            "sig": "pzmDqmQuVlz-e5TfrJClrtFTdSRxm_PJhdiutX4shX2ann6iF2w1A7c6p-c_kaosFJhuq6p9l4M2ivDH1N0Gow"
           }
         ]
       },
@@ -5022,7 +6074,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -5048,7 +6100,7 @@
           "agentId": "agt_1",
           "target": "prod",
           "generation": 1,
-          "releaseDigest": "sha256:9d0efe692c45b9720d1d747146fc783b82111ad1a34e2846de7661a8b59710a7",
+          "releaseDigest": "sha256:f1120c68e513f3a4f3f8b1c845253fcd8a492670793bbe5a8b8adb0eb688253f",
           "issuedAt": "2026-10-05T02:23:52.295Z",
           "leaseSeconds": 3600,
           "applyPolicy": "auto",
@@ -5071,12 +6123,12 @@
             "attributes": [
               {
                 "key": "plan",
-                "match": "prefix",
+                "match": "later_match",
                 "unknownId": "aud_Pu00000000000000000000",
                 "buckets": [
                   {
                     "id": "aud_Pp00000000000000000000",
-                    "prefix": "pr"
+                    "later_match": "pr"
                   }
                 ]
               },
@@ -5114,7 +6166,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "zdmY5jt_isg5I1MYydEPh9TyZifRwU4u6CTiBwCOaa-lIwyQof60eBjcka8XXJgMRaY0t2D983iIZQMygPTHtA"
+            "sig": "LrFFY6RuHzP3gFX2Vj0cJInvn01ScI_IZd-zwXYqUnlfxYJ_SjDFTT2SlV5rTqRQhXnhv6nBEF7JGMl55JyBMA"
           }
         ]
       },
@@ -5167,7 +6219,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -5193,7 +6245,7 @@
           "agentId": "agt_1",
           "target": "prod",
           "generation": 1,
-          "releaseDigest": "sha256:68adf784c4c03aec3a9bda52dba66c5a99d566d1d3b7e1edef494c5014d9f025",
+          "releaseDigest": "sha256:61df237b392523985a78324ee2fab9e22dfab8d902941edee637edbecfbcc682",
           "issuedAt": "2026-10-05T02:23:52.295Z",
           "leaseSeconds": 3600,
           "applyPolicy": "auto",
@@ -5224,7 +6276,7 @@
                     "values": [
                       "enterprise"
                     ],
-                    "weight": 2
+                    "laterBucketMember": 2
                   },
                   {
                     "id": "aud_Pp00000000000000000000",
@@ -5269,7 +6321,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "cGzHlgZC-kmXhYWx7O2S-FoFXUr6F-EhR6VvK5WbJv1PEAtgEVagSS_gWHnasJZOOqa207gfA5EWdBcNub2tLw"
+            "sig": "4yuncVflk2vzz6SqAWfRrqSw6VNHpPPlPcg6T94cTMxAUo2p2F6fHz52aLJbcdnMiukdkTprXbyy6zYa0oFeCw"
           }
         ]
       },
@@ -5322,7 +6374,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -5424,7 +6476,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "Gj7ssNA-YvtNLkQv5ZJGwvnkDQpr83MS_fbSbvgdT6afOkX33ix3QDbEP_KmRBCszFWhnBCoULM-dwO2ooSRnQ"
+            "sig": "v_j0Kuu5apjOAbQAFWScNBFdtElrPdMXQc6Kd8kHYdkC8XfpEwD7_BoU5rwIYs0wxdP3Ghq1-USuqY4AgCNC-w"
           }
         ]
       },
@@ -5477,7 +6529,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -5495,7 +6547,7 @@
       "schemaOk": false
     },
     {
-      "name": "buckets overlapping on a value are schema_invalid",
+      "name": "buckets overlapping on a value load, the attribute not measured",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -5552,7 +6604,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "Znwbtmsty1a7yZ2mrEUWUDWOb0Wuh37_uh0oBAr2sC-l9J2nWqUr1A6PEhF-MmbxdMaK5htlyopIEN5dcLC45g"
+            "sig": "tliFsf9EAY-V-SoonsahonqdjRa92oZsDE0NYNlKmg2J9l441nj-XMdoM_I-IBOBF935jzARoMPPBdg5zmtXFg"
           }
         ]
       },
@@ -5605,7 +6657,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -5618,13 +6670,12 @@
       "storedGeneration": 0,
       "payloads": null,
       "expected": {
-        "ok": false,
-        "reason": "schema_invalid"
+        "ok": true
       },
       "schemaOk": true
     },
     {
-      "name": "overlapping ranges are schema_invalid",
+      "name": "overlapping ranges load, the attribute not measured",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -5681,7 +6732,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "zNjsxDsDTgYU6t9v_H_5L62PXu-bg7fw1EEOSiAxy5GnY6eRBzFKtMUkO49hAt6hign4J4w7HtvNlQDQzEHx7Q"
+            "sig": "4dzCGVDH_kOfCSlOx-t_JN-rCBf7JyBDq9464z6ZXRWo0pWKwO7mOmR5dVWfrZQfhw6GWs7QbhKMkiOnSA_QUQ"
           }
         ]
       },
@@ -5734,7 +6785,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -5747,13 +6798,12 @@
       "storedGeneration": 0,
       "payloads": null,
       "expected": {
-        "ok": false,
-        "reason": "schema_invalid"
+        "ok": true
       },
       "schemaOk": true
     },
     {
-      "name": "an id repeated across the block is schema_invalid",
+      "name": "an id repeated across the block loads, the block not measured",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -5822,7 +6872,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "0HwwWnDvNN4zf_esHFJG0l7Fi_Xprd1g1WlUHOw7HuOS4QK8KL6GY4DQlfqBQON1E_KqC0KI9dYwHLiIC0HwOQ"
+            "sig": "TwVQ3TVkaS5Tgy-bsnRKYCxmkbRA4ZLSHjPgNT0F5tr4KI74lyZxUwqYt4f_4-uW9kfXjIXM-MecL1QE4LLm9A"
           }
         ]
       },
@@ -5875,7 +6925,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -5888,13 +6938,12 @@
       "storedGeneration": 0,
       "payloads": null,
       "expected": {
-        "ok": false,
-        "reason": "schema_invalid"
+        "ok": true
       },
       "schemaOk": true
     },
     {
-      "name": "gte not below lt is schema_invalid",
+      "name": "gte not below lt loads, the attribute not measured",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -5944,7 +6993,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "UHEa--nDwS6rCSG8Q2xwtBH1037gE1GtGaBZD8ibKZPn5IYIS_G3d--_ocHKiCww5oqeT59sOneHq72Pz0RS-Q"
+            "sig": "5zqmcXHrbsYOtZVwLP1iCM-oi1IwvQMTQSV0Ck9cXipsnp6e52X7wom10LAa5KfcJ1-34lL_9nZxo7iC1RGcgw"
           }
         ]
       },
@@ -5997,7 +7046,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -6010,13 +7059,12 @@
       "storedGeneration": 0,
       "payloads": null,
       "expected": {
-        "ok": false,
-        "reason": "schema_invalid"
+        "ok": true
       },
       "schemaOk": true
     },
     {
-      "name": "an empty attributes list is schema_invalid",
+      "name": "an empty attributes list loads as no block",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -6051,7 +7099,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "8OctZAZCAlhwdPu3VWydLeSVQtkFUQs4n5-2jMnsGIc-EQ027Ze6B9plpLVdLax5MM7bDkbd2-rzZyB6NFQ1tg"
+            "sig": "pIZ8Syzg2viQnh6unn6QX-SdaC3fmHnR-ASIw14wGhBUt8ZMktTnXuB590qrc0BeClB43RJY3IKDyktgP0Mv_A"
           }
         ]
       },
@@ -6104,7 +7152,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -6117,13 +7165,12 @@
       "storedGeneration": 0,
       "payloads": null,
       "expected": {
-        "ok": false,
-        "reason": "schema_invalid"
+        "ok": true
       },
       "schemaOk": false
     },
     {
-      "name": "nine attributes are schema_invalid",
+      "name": "nine attributes load, the block not measured",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -6276,7 +7323,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "0WIqf3BFm5ib_6MxIw7EQAAt8fG6a2ovnZWyucuQ-7LmmAC1E7AENx5jTxkgW-djmVossNgiCpAqh-m0jUwiDw"
+            "sig": "9KuyV8VFSUupIAeXAXspj5HI7jhTYeKGGR-L0vuFM2hPFZRgkuiMPv-Ohrjowt4bMtA0gs0VFLmb2f5u_TWBVA"
           }
         ]
       },
@@ -6329,7 +7376,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -6342,13 +7389,12 @@
       "storedGeneration": 0,
       "payloads": null,
       "expected": {
-        "ok": false,
-        "reason": "schema_invalid"
+        "ok": true
       },
       "schemaOk": false
     },
     {
-      "name": "a bucket without its match's member is schema_invalid",
+      "name": "a bucket without its match's member loads, the attribute not measured",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -6397,7 +7443,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "rrSfNh8wjEho7MTiZGAOgRj9-BDfzCKgThzqKvqtolJrjGrilukKHNd7Bv9W-Hx-V8Hrk_8BW-etFBPqDvwL9A"
+            "sig": "SE1YXQAT_HLWuUkF7AcZcwWXHvFt_78h5Sz_1HjAj5LwYSRb9do4KfhTBGMEazpVTjdrtgpcCZBIvTy-IhWEpg"
           }
         ]
       },
@@ -6450,7 +7496,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },
@@ -6463,13 +7509,162 @@
       "storedGeneration": 0,
       "payloads": null,
       "expected": {
-        "ok": false,
-        "reason": "schema_invalid"
+        "ok": true
       },
       "schemaOk": false
     },
     {
-      "name": "a null block is schema_invalid",
+      "name": "a bucket with both values and range loads, the attribute not measured",
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_1",
+          "agentId": "agt_1",
+          "target": "prod",
+          "generation": 1,
+          "releaseDigest": "sha256:00ad8ffde9e29bff4d2b2e03abd1e2b180b9a113b98cfc0f2e8e8ac390a74cae",
+          "issuedAt": "2026-10-05T02:23:52.295Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "auto",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_support.reply",
+              "versionId": "ver_base",
+              "versionOrdinal": 1,
+              "contentHash": "sha256:5abd7d8a083e4eb248080f52211eb15f3b785ef1bb1fd9117caa02d6ae81ba69",
+              "byteLength": 9,
+              "model": "claude-sonnet-5",
+              "variables": []
+            }
+          ],
+          "directives": [],
+          "segments": {
+            "attributes": [
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pp00000000000000000000",
+                    "values": [
+                      "pro"
+                    ],
+                    "range": {
+                      "gte": 1
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11,
+                      "lt": 1001
+                    }
+                  },
+                  {
+                    "id": "aud_Sc00000000000000000000",
+                    "range": {
+                      "gte": 1001
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "LJuOruIjoNcT-rDXjoXBIQrJ9v-CyB3htb1T6fMwnjej1fdWvrK4cyqW-kDUE5hyrHz50gIdf1n2In7ZwWQqvA"
+          }
+        ]
+      },
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2027-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
+          }
+        ]
+      },
+      "now": "2026-10-05T03:00:00Z",
+      "scope": {
+        "organizationId": "org_1",
+        "agentId": "agt_1",
+        "target": "prod"
+      },
+      "storedGeneration": 0,
+      "payloads": null,
+      "expected": {
+        "ok": true
+      },
+      "schemaOk": false
+    },
+    {
+      "name": "a null block loads as no block",
       "manifest": {
         "payload": {
           "protocol": "4.7.0",
@@ -6502,7 +7697,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "IzjprYoNsPazFsHFi3zW9An9LuIXT6snrt11Xcma8FAhmR4Qzf8Oow0vggaAbW6FWXrJ8ZEw0V6O1fx8ipjgkw"
+            "sig": "Cf_-tfNa86JqGRbb6lgpUuvu5RXg15PTgI0GDVlnQzNW8W3cF1imjt7xVBc6o9NEouVck48M7_3InYDCVSWjvg"
           }
         ]
       },
@@ -6555,7 +7750,480 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
+          }
+        ]
+      },
+      "now": "2026-10-05T03:00:00Z",
+      "scope": {
+        "organizationId": "org_1",
+        "agentId": "agt_1",
+        "target": "prod"
+      },
+      "storedGeneration": 0,
+      "payloads": null,
+      "expected": {
+        "ok": true
+      },
+      "schemaOk": false
+    },
+    {
+      "name": "countersigned with segments: the release's digest and the candidate arm's both cover the block",
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_1",
+          "agentId": "agt_1",
+          "target": "prod",
+          "generation": 1,
+          "releaseDigest": "sha256:ea3c827a311a939a09a1cf0ba33ce51b6813ea783d662fa4d4d32cd53cd15734",
+          "issuedAt": "2026-10-05T02:23:52.295Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "auto",
+          "requireCountersign": true,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_support.reply",
+              "versionId": "ver_base",
+              "versionOrdinal": 1,
+              "contentHash": "sha256:5abd7d8a083e4eb248080f52211eb15f3b785ef1bb1fd9117caa02d6ae81ba69",
+              "byteLength": 9,
+              "model": "claude-sonnet-5",
+              "variables": []
+            }
+          ],
+          "directives": [],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11,
+                      "lt": 1001
+                    }
+                  },
+                  {
+                    "id": "aud_Sc00000000000000000000",
+                    "range": {
+                      "gte": 1001
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "enterprise"
+                    ]
+                  },
+                  {
+                    "id": "aud_Pp00000000000000000000",
+                    "values": [
+                      "pro",
+                      "team"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "experiments": [
+            {
+              "tag": "support.reply",
+              "experimentId": "exp_1",
+              "salt": "AAECAwQFBgcICQoLDA0ODw",
+              "subjectKey": "request",
+              "arms": [
+                {
+                  "arm": "control",
+                  "weightBps": 5000,
+                  "releaseDigest": "sha256:ea3c827a311a939a09a1cf0ba33ce51b6813ea783d662fa4d4d32cd53cd15734",
+                  "overrides": []
+                },
+                {
+                  "arm": "candidate",
+                  "weightBps": 5000,
+                  "releaseDigest": "sha256:a5033f95cdf0e61fe1ab65a6e30571c2805470070b08301f9f78119f283893a7",
+                  "overrides": [
+                    {
+                      "tag": "support.reply",
+                      "kind": "prompt",
+                      "artifactId": "art_support.reply",
+                      "versionId": "ver_candidate",
+                      "versionOrdinal": 1,
+                      "contentHash": "sha256:dda18a0e21ae47c53b4309434cbc02ae8bf764fa83a6defbb719431242722aa7",
+                      "byteLength": 9,
+                      "model": "claude-sonnet-5",
+                      "variables": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "ur_fc21rsOqvE5ctMv4MR2St7EZjW07CFRN3omxaH8ejWDe1LSrjGReYnzMpKmcgL59ODwWwJZsO8H5-l1aP_A"
+          }
+        ],
+        "countersignatures": [
+          {
+            "keyId": "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d",
+            "alg": "ES256",
+            "releaseDigest": "sha256:ea3c827a311a939a09a1cf0ba33ce51b6813ea783d662fa4d4d32cd53cd15734",
+            "sig": "afo_kWY6vQtzUgQRgtvHctryDOB-50euS0bhW-m-eCDiRR6uBR2bPfdUPuRA80inJMOwAKiRRqU3XFYiujI7IA",
+            "signedAt": "2026-10-05T02:30:00Z"
+          },
+          {
+            "keyId": "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d",
+            "alg": "ES256",
+            "releaseDigest": "sha256:a5033f95cdf0e61fe1ab65a6e30571c2805470070b08301f9f78119f283893a7",
+            "sig": "eDYBL-kj6s4bBemxpYA9gqYjoSVjf9MqaZIzbB7G-mpVrCU4VbQS8zYmy1_BxU1IjJaNgyXBOkgo9CgeXFymYA",
+            "signedAt": "2026-10-05T02:30:00Z"
+          }
+        ]
+      },
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2027-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
+          }
+        ]
+      },
+      "countersignRoot": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "countersign",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2027-12-11T00:00:00Z",
+          "keys": {
+            "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "hOULaRqrgyc2St_4ql3hM3izY_z_LQttTS86ttFtrog",
+                "y": "DMcYKS3vcb6f87MfX9LMswbwb1GHmP4nGdRAn2l_9II"
+              }
+            },
+            "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "KzsmGuM-Z53x0MWWsHgFHIsdG_b9cFKjSnAMbzY7oBw",
+                "y": "DVgFOkksqri95aXKTV6K5K19EPjmVtEEakm12yo70VY"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
+            "alg": "ES256",
+            "sig": "YIpiAZc4P9_KfDIJmBrjowbuGa1ModdSsx2DI7JZtJzm6WiefjHGq9fjydWi4Xx7fVDUHmFHv1uo40jOve58FQ"
+          }
+        ]
+      },
+      "now": "2026-10-05T03:00:00Z",
+      "scope": {
+        "organizationId": "org_1",
+        "agentId": "agt_1",
+        "target": "prod"
+      },
+      "storedGeneration": 0,
+      "payloads": null,
+      "expected": {
+        "ok": true
+      },
+      "schemaOk": true
+    },
+    {
+      "name": "countersigned with segments: a countersignature over the pins alone does not cover the release",
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_1",
+          "agentId": "agt_1",
+          "target": "prod",
+          "generation": 1,
+          "releaseDigest": "sha256:ea3c827a311a939a09a1cf0ba33ce51b6813ea783d662fa4d4d32cd53cd15734",
+          "issuedAt": "2026-10-05T02:23:52.295Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "auto",
+          "requireCountersign": true,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_support.reply",
+              "versionId": "ver_base",
+              "versionOrdinal": 1,
+              "contentHash": "sha256:5abd7d8a083e4eb248080f52211eb15f3b785ef1bb1fd9117caa02d6ae81ba69",
+              "byteLength": 9,
+              "model": "claude-sonnet-5",
+              "variables": []
+            }
+          ],
+          "directives": [],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11,
+                      "lt": 1001
+                    }
+                  },
+                  {
+                    "id": "aud_Sc00000000000000000000",
+                    "range": {
+                      "gte": 1001
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "enterprise"
+                    ]
+                  },
+                  {
+                    "id": "aud_Pp00000000000000000000",
+                    "values": [
+                      "pro",
+                      "team"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "17yf78Yz3K_KZDTk4yi-ec62eUcJXmGEXAWufwVfgM0rBJNDoInVdwfF0Oyb_GmOjGE5ws0g26R-HfQ2hjUC7g"
+          }
+        ],
+        "countersignatures": [
+          {
+            "keyId": "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d",
+            "alg": "ES256",
+            "releaseDigest": "sha256:a60b5d488bc76b7c6fd183e24de7988ace87ee23fe47a272e2b1ef05f6c85bc7",
+            "sig": "LuUN2xGiomHY_1MG3sIwb_7LRS4ou6Rmc3iwjTRCCmh95-8t6d55HZj3Oa80hMZzFpXEHQntvhjl5-QZpz-j7w",
+            "signedAt": "2026-10-05T02:30:00Z"
+          }
+        ]
+      },
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2027-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
+          }
+        ]
+      },
+      "countersignRoot": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "countersign",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2027-12-11T00:00:00Z",
+          "keys": {
+            "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "hOULaRqrgyc2St_4ql3hM3izY_z_LQttTS86ttFtrog",
+                "y": "DMcYKS3vcb6f87MfX9LMswbwb1GHmP4nGdRAn2l_9II"
+              }
+            },
+            "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "KzsmGuM-Z53x0MWWsHgFHIsdG_b9cFKjSnAMbzY7oBw",
+                "y": "DVgFOkksqri95aXKTV6K5K19EPjmVtEEakm12yo70VY"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
+            "alg": "ES256",
+            "sig": "YIpiAZc4P9_KfDIJmBrjowbuGa1ModdSsx2DI7JZtJzm6WiefjHGq9fjydWi4Xx7fVDUHmFHv1uo40jOve58FQ"
           }
         ]
       },
@@ -6569,9 +8237,9 @@
       "payloads": null,
       "expected": {
         "ok": false,
-        "reason": "schema_invalid"
+        "reason": "countersign_missing"
       },
-      "schemaOk": false
+      "schemaOk": true
     },
     {
       "name": "a block changed after signing fails the signature",
@@ -6630,7 +8298,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "OUB7sTaTfjb6wxJWhdRux0APStvNWbZjgb71FLMnOPss3dISVqUkoa1pqSXTpX4ypjl4VjRyDW6y5Va9WyrSbA"
+            "sig": "YGKVtH58Ich6rzTcMVCJ4pDUNm7MQzIGW26zGuOAJWO_Z2GVaq3c10JHz8WVsUf9fkmYGFcsj3rUuZ7TLq-rFg"
           }
         ]
       },
@@ -6683,7 +8351,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "Mxd_VVBuzTkGIbBCHYld8B6-IEjAjkGX1yekODZF-9F0R6yssVQHe3zga_MnO3L1LVj8b8XGg2XTjjBBGASnsA"
+            "sig": "Pdv1N6Tkn4OwvbX83nnQ-VZhzLrLe0DhvPzPmSSc4J_pZHDrVPWyq8_wGFl9V4U9vfDzzrIrML2kT67eSu_pKw"
           }
         ]
       },

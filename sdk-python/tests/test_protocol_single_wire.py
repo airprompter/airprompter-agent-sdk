@@ -302,14 +302,10 @@ def test_every_refused_example_is_refused_for_the_code_it_names():
     for file in files:
         entry = json.loads(file.read_text(encoding="utf-8"))
         errors = list(schema(VALIDATORS[entry["schema"]]).iter_errors(entry["document"]))
-        if entry.get("schemaAccepts") is True:
-            # 4.8.0: a fault beyond JSON Schema (overlapping segment buckets): the schema takes it, the SDK refuses it.
-            assert not errors, f"{file.name}: the schema refuses what it says only a reader can see"
-        else:
-            assert errors, f"{file.name}: accepted"
-            assert any(pointer.startswith(entry["at"]) for error in errors for pointer in pointers(error)), f"{file.name}: refused elsewhere than {entry['at']}"
-            if entry["code"] == "schema_invalid":
-                continue
+        assert errors, f"{file.name}: accepted"
+        assert any(pointer.startswith(entry["at"]) for error in errors for pointer in pointers(error)), f"{file.name}: refused elsewhere than {entry['at']}"
+        if entry["code"] == "schema_invalid":
+            continue
         # A code an SDK answers with: sign the document so the check under test, not the placeholder signature, decides.
         payload = {**entry["document"]["payload"], "organizationId": SCOPE["organizationId"], "agentId": SCOPE["agentId"], "target": SCOPE["target"]}
         manifest = {"payload": payload, "signatures": [{"keyId": key_thumbprint(plane.signing_key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(payload), plane.signing_key)}]}

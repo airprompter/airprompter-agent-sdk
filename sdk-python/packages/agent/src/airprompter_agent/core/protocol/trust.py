@@ -27,8 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 from .._util import b64url_decode, b64url_encode, instant, js_numbers, strict_instant
-from .assignment import _ABSENT as _SEGMENTS_ABSENT
-from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, valid_audience_manifest, valid_segments, validate_ramp
+from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, valid_audience_manifest, validate_ramp
 from ._version import PROTOCOL_VERSION
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
@@ -446,7 +445,7 @@ def _verify_manifest(
     # A manifest asking for a capability this SDK lacks may use shapes it cannot read, so only the envelope is checked.
     capable = capabilities_implemented(payload)
     if capable and not valid_audience_manifest(payload):
-        return Verdict(False, "protocol_unsupported" if valid_segments(payload.get("segments", _SEGMENTS_ABSENT)) else "schema_invalid")
+        return Verdict(False, "protocol_unsupported")
 
     targets = root_signed["roles"]["targets"]
     keys = root_signed["keys"]

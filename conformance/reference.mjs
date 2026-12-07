@@ -356,76 +356,76 @@ export function audienceValidator({kind,value}) {
 // ---------------------------------------------------------------------------
 
 const SEGMENT_ID = /^aud_[A-Za-z0-9_-]{22}$/;
+const segmentObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const segmentString = (v, n) => typeof v === "string" && [...v].length <= n && !/[\u0000-\u001f\u007f]/u.test(v) && !/[\uD800-\uDFFF]/u.test(v);
 
-/** Whether this reader can measure the attribute: a known match, and nothing it does not know on it, a bucket or a bound. */
-function segmentReadable(attribute) {
-  const member = attribute.match === "values" || attribute.match === "range" ? attribute.match : null;
-  if (!member || Object.keys(attribute).some((name) => !["key", "match", "unknownId", "buckets"].includes(name))) return false;
-  for (const bucket of attribute.buckets) {
-    if (Object.keys(bucket).some((name) => name !== "id" && name !== member)) return false;
-    const bounds = bucket.range;
-    if (member === "range" && bounds !== null && typeof bounds === "object" && !Array.isArray(bounds) && Object.keys(bounds).some((name) => name !== "gte" && name !== "lt")) return false;
+/** The attributes a 4.8.0 reader measures, or null when it can read none of the block. Absent, null and an empty list are no block. */
+function segmentAttributes(segments) {
+  if (segments === undefined || segments === null) return { attributes: [], skipped: 0 };
+  if (!segmentObject(segments) || !Array.isArray(segments.attributes)) return null;
+  const listed = segments.attributes;
+  if (listed.length > 8) return null;
+  // Block-level: an attribute key or an id (bucket or Unknown) repeated anywhere in the block.
+  const keys = [];
+  const ids = [];
+  for (const attribute of listed.filter(segmentObject)) {
+    if (typeof attribute.key === "string") keys.push(attribute.key);
+    if (typeof attribute.unknownId === "string") ids.push(attribute.unknownId);
+    for (const bucket of Array.isArray(attribute.buckets) ? attribute.buckets.filter(segmentObject) : []) if (typeof bucket.id === "string") ids.push(bucket.id);
   }
-  return true;
+  if (new Set(keys).size !== keys.length || new Set(ids).size !== ids.length) return null;
+  const attributes = listed.filter(segmentAttributeReadable);
+  return { attributes, skipped: listed.length - attributes.length };
 }
 
-/** `segments` as a 4.8.0 reader takes it: false is malformed (`schema_invalid`); an attribute it cannot read is measured as nothing. */
-export function segmentsValid(segments) {
-  if (segments === undefined) return true;
-  const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-  const str = (v, n) => typeof v === "string" && [...v].length <= n && !/[\u0000-\u001f\u007f]/u.test(v) && !/[\uD800-\uDFFF]/u.test(v);
-  if (!object(segments) || !Array.isArray(segments.attributes) || segments.attributes.length === 0 || segments.attributes.length > 8) return false;
-  const ids = [];
-  const keys = [];
-  for (const attribute of segments.attributes) {
-    if (!object(attribute) || !str(attribute.key, 64) || !attribute.key.trim() || keys.includes(attribute.key) || typeof attribute.match !== "string") return false;
-    keys.push(attribute.key);
-    if (typeof attribute.unknownId !== "string" || !SEGMENT_ID.test(attribute.unknownId) || ids.includes(attribute.unknownId)) return false;
-    ids.push(attribute.unknownId);
-    if (!Array.isArray(attribute.buckets) || attribute.buckets.length === 0 || attribute.buckets.length > 16) return false;
-    for (const bucket of attribute.buckets) {
-      if (!object(bucket) || typeof bucket.id !== "string" || !SEGMENT_ID.test(bucket.id) || ids.includes(bucket.id)) return false;
-      ids.push(bucket.id);
-    }
-    if ((attribute.match === "values" || attribute.match === "range") && !attribute.buckets.every((bucket) => Object.hasOwn(bucket, attribute.match))) return false;
-    if (!segmentReadable(attribute)) continue;
-    if (attribute.match === "values") {
-      const all = attribute.buckets.flatMap((bucket) => (Array.isArray(bucket.values) ? bucket.values : [null]));
-      if (attribute.buckets.some((bucket) => !Array.isArray(bucket.values) || bucket.values.length === 0 || bucket.values.length > 64)) return false;
-      if (!all.every((value) => str(value, 256)) || new Set(all).size !== all.length) return false;
-    } else {
-      const spans = [];
-      for (const bucket of attribute.buckets) {
-        if (!object(bucket.range) || Object.keys(bucket.range).length === 0 || !Object.values(bucket.range).every((bound) => Number.isSafeInteger(bound))) return false;
-        const from = bucket.range.gte ?? -Infinity;
-        const to = bucket.range.lt ?? Infinity;
-        if (from >= to) return false;
-        spans.push([from, to]);
-      }
-      // Two half-open spans overlap when each starts before the other ends.
-      for (let i = 0; i < spans.length; i += 1) for (let j = i + 1; j < spans.length; j += 1) if (spans[i][0] < spans[j][1] && spans[j][0] < spans[i][1]) return false;
-    }
+/** One attribute alone: known match and members, bounds, ids, and no overlap. What fails is measured as nothing. */
+function segmentAttributeReadable(attribute) {
+  if (!segmentObject(attribute) || !segmentString(attribute.key, 64) || !attribute.key.trim()) return false;
+  if (attribute.match !== "values" && attribute.match !== "range") return false;
+  if (Object.keys(attribute).some((name) => !["key", "match", "unknownId", "buckets"].includes(name))) return false;
+  if (typeof attribute.unknownId !== "string" || !SEGMENT_ID.test(attribute.unknownId)) return false;
+  const buckets = attribute.buckets;
+  if (!Array.isArray(buckets) || buckets.length === 0 || buckets.length > 16) return false;
+  for (const bucket of buckets) {
+    if (!segmentObject(bucket) || typeof bucket.id !== "string" || !SEGMENT_ID.test(bucket.id)) return false;
+    const names = Object.keys(bucket);
+    if (names.length !== 2 || !names.includes("id") || !names.includes(attribute.match)) return false;
   }
+  if (attribute.match === "values") {
+    const all = buckets.flatMap((bucket) => (Array.isArray(bucket.values) ? bucket.values : [null]));
+    if (buckets.some((bucket) => !Array.isArray(bucket.values) || bucket.values.length === 0 || bucket.values.length > 64)) return false;
+    return all.every((value) => segmentString(value, 256)) && new Set(all).size === all.length;
+  }
+  const spans = [];
+  for (const bucket of buckets) {
+    const range = bucket.range;
+    if (!segmentObject(range) || Object.keys(range).length === 0 || Object.keys(range).some((name) => name !== "gte" && name !== "lt") || !Object.values(range).every((bound) => Number.isSafeInteger(bound))) return false;
+    const from = range.gte ?? -Infinity;
+    const to = range.lt ?? Infinity;
+    if (from >= to) return false;
+    spans.push([from, to]);
+  }
+  // Two half-open spans overlap when each starts before the other ends.
+  for (let i = 0; i < spans.length; i += 1) for (let j = i + 1; j < spans.length; j += 1) if (spans[i][0] < spans[j][1] && spans[j][0] < spans[i][1]) return false;
   return true;
 }
 
 /**
- * The run's memberships and `audienceIds`: per readable attribute, the bucket whose leaf matches the tags, else its
- * `unknownId`; then the segment ids with the observation ids, sorted, at most 8, segment ids kept first.
+ * The run's memberships and `audienceIds`: per attribute the reader can read, the bucket whose leaf matches the tags,
+ * else its `unknownId`; then the segment ids with the observation ids, sorted, at most 8, segment ids kept first.
+ * `readable` is false when any part of the block went unread (a reader logs `segments_unreadable`).
  */
 export function segmentIds({ segments, tags, observationIds = [] }) {
+  const read = segmentAttributes(segments);
   const memberships = {};
-  if (segments !== undefined && segmentsValid(segments)) {
-    for (const attribute of segments.attributes) {
-      if (!segmentReadable(attribute)) continue;
-      const leaf = (bucket) => (attribute.match === "values" ? { key: attribute.key, in: bucket.values } : { key: attribute.key, range: bucket.range });
-      const hit = attribute.buckets.find((bucket) => audiencePredicate({ selector: { mode: "when", when: leaf(bucket) }, tags }).matches);
-      Object.defineProperty(memberships, attribute.key, { value: { id: hit ? hit.id : attribute.unknownId, unknown: !hit }, enumerable: true, writable: true, configurable: true });
-    }
+  for (const attribute of read?.attributes ?? []) {
+    const leaf = (bucket) => (attribute.match === "values" ? { key: attribute.key, in: bucket.values } : { key: attribute.key, range: bucket.range });
+    const hit = attribute.buckets.find((bucket) => audiencePredicate({ selector: { mode: "when", when: leaf(bucket) }, tags }).matches);
+    Object.defineProperty(memberships, attribute.key, { value: { id: hit ? hit.id : attribute.unknownId, unknown: !hit }, enumerable: true, writable: true, configurable: true });
   }
   const sealed = [...new Set(Object.values(memberships).map((m) => m.id))].sort();
   const observed = [...new Set(observationIds)].filter((id) => !sealed.includes(id)).sort().slice(0, Math.max(0, 8 - sealed.length));
-  return { segments: memberships, audienceIds: [...sealed.slice(0, 8), ...observed].sort() };
+  return { readable: read !== null && read.skipped === 0, segments: memberships, audienceIds: [...sealed.slice(0, 8), ...observed].sort() };
 }
 
 // ---------------------------------------------------------------------------

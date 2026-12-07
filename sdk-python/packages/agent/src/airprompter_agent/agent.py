@@ -49,7 +49,7 @@ from airprompter_agent.core._util import iso_ms, now_ms, parse_json, random_id
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
-from airprompter_agent.core import SUPPORTED_CAPABILITIES
+from airprompter_agent.core import SUPPORTED_CAPABILITIES, read_segments, segments_readable
 from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, held_grace_days_left, hosted_environment_of_root, is_expiry_refusal, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_disables_manifest, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
 from airprompter_agent.core import copy_audience_tags, valid_audience_label
@@ -2126,6 +2126,9 @@ class AirPrompterAgent:
         cached = self._resolver_for
         if cached is not None and cached[0] is release and cached[1] is self._standing_directives:
             return cached[2]
+        # 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per activation.
+        if (cached is None or cached[0] is not release) and not segments_readable(read_segments(release.manifest["payload"].get("segments"))):
+            self._log({"event": "segments_unreadable", "generation": release.generation})
         resolver = ReleaseResolver(
             release=release,
             run_ref_key=self._run_ref_key,
@@ -3041,7 +3044,7 @@ class AirPrompterAgent:
         try:
             self.spool.observe(Observation(
                 tag=entry["tag"], artifact_id=entry["artifactId"], version_id=entry["versionId"], arm=entry["arm"], model=model,
-                audience_ids=tuple(entry["audienceIds"]) if entry.get("audienceIds") else None, run_minute=entry["runMinute"],
+                audience_ids=tuple(entry["audienceIds"]) if "audienceIds" in entry else None, run_minute=entry["runMinute"],
                 status="error" if error_class else "ok", error_class=error_class,
                 # The reference keeps its render minute and no finer time, so with no measured duration this is an upper bound.
                 latency_ms=latency if latency is not None else max(0, now - instant(entry["runMinute"])),

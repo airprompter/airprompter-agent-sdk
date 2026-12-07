@@ -11,7 +11,7 @@ import test from "node:test";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { createPlaintextBundle } from "../packages/sdk/src/core/bundle/apbundle.js";
-import { runAudienceIds, segmentIdsFor, validAudienceManifest, validSegments, type ManifestSegments } from "../packages/sdk/src/core/protocol/assignment.js";
+import { measureSegments, readSegments, runAudienceIds, segmentIdsFor, segmentsReadable, validAudienceManifest, type ManifestSegments } from "../packages/sdk/src/core/protocol/assignment.js";
 import { SUPPORTED_CAPABILITIES } from "../packages/sdk/src/core/protocol/capabilities.js";
 import { canonicalJson, sha256Prefixed } from "../packages/sdk/src/core/protocol/canonicalJson.js";
 import { publicJwkOf, releaseDigest, releaseDigestInput, trustedRootFromPinnedKey, verifyManifest } from "../packages/sdk/src/core/protocol/trust.js";
@@ -23,7 +23,7 @@ import { ReleaseResolver } from "../packages/sdk/src/runtime/release/resolver.js
 
 const protocolPath = (path: string) => new URL(`../../protocol/${path}`, import.meta.url);
 const vectors = JSON.parse(readFileSync(protocolPath("vectors/segments.json"), "utf8")) as {
-  cases: Array<{ name: string; segments?: ManifestSegments; tags: Record<string, string>; observationIds?: string[]; expected: { valid: boolean; segments: Record<string, { id: string; unknown: boolean }>; audienceIds: string[] } }>;
+  cases: Array<{ name: string; segments?: ManifestSegments; tags: Record<string, string>; observationIds?: string[]; expected: { readable: boolean; segments: Record<string, { id: string; unknown: boolean }>; audienceIds: string[] } }>;
   manifests: Array<Parameters<typeof verifyManifest>[0] & { name: string; expected: { ok: boolean; reason?: string } }>;
 };
 const scope = { organizationId: "org_1", agentId: "agt_segments", target: "prod" as const };
@@ -38,14 +38,16 @@ const block: ManifestSegments = {
 test("segments.json: each run's bucket per attribute and its audienceIds, by hand", () => {
   assert.ok(vectors.cases.length >= 60);
   for (const c of vectors.cases) {
-    assert.equal(validSegments(c.segments), c.expected.valid, `${c.name}: valid`);
-    const memberships = segmentIdsFor(c.segments, c.tags);
+    const sealed = readSegments(c.segments);
+    assert.equal(segmentsReadable(sealed), c.expected.readable, `${c.name}: readable`);
+    const memberships = measureSegments(sealed, c.tags);
+    assert.deepEqual(segmentIdsFor(c.segments, c.tags), memberships, `${c.name}: segmentIdsFor reads the same`);
     assert.deepEqual({ ...memberships }, c.expected.segments, `${c.name}: segments`);
     assert.deepEqual(runAudienceIds(Object.values(memberships).map((m) => m.id), c.observationIds ?? []), c.expected.audienceIds, `${c.name}: audienceIds`);
   }
 });
 
-test("segments.json: signed manifests load, tolerate what a later minor adds, and refuse a malformed block schema_invalid", () => {
+test("segments.json: signed manifests load whatever their block holds; only the signature and countersignatures refuse", () => {
   for (const c of vectors.manifests) {
     const verdict = verifyManifest(c);
     assert.deepEqual([verdict.ok, verdict.ok ? null : verdict.reason], [c.expected.ok, c.expected.ok ? null : c.expected.reason], c.name);
@@ -63,12 +65,15 @@ test("the digest input is { segments, slots } with the block as carried; without
   assert.notEqual(releaseDigest([slot], block), releaseDigest([slot]), "a segment-only change is a new release");
 });
 
-test("validAudienceManifest reads the block: malformed is refused, a later match is not", () => {
+test("validAudienceManifest never reads the block: segments a reader cannot read are not measured, never refused", () => {
   const plane = new FakeControlPlane(scope);
   const payload = plane.promote([plane.slot({ tag: "support.reply", text: "Hello", versionId: "ver_1", variables: [] })], { segments: block }).payload;
   assert.equal(validAudienceManifest(payload), true);
-  assert.equal(validAudienceManifest({ ...payload, segments: { attributes: [] } } as ManifestPayload), false);
-  assert.equal(validAudienceManifest({ ...payload, segments: { attributes: [{ key: "plan", match: "prefix", unknownId: id("Pu"), buckets: [{ id: id("Pp"), prefix: "p" }] }] } } as unknown as ManifestPayload), true);
+  assert.equal(validAudienceManifest({ ...payload, segments: { attributes: [] } } as ManifestPayload), true, "an empty list is no block");
+  assert.equal(validAudienceManifest({ ...payload, segments: null } as unknown as ManifestPayload), true, "null is no block");
+  assert.equal(validAudienceManifest({ ...payload, segments: { attributes: [{ ...block.attributes[1]!, buckets: [{ id: id("Pe"), values: ["pro"] }, { id: id("Pp"), values: ["pro"] }] }] } } as ManifestPayload), true, "an overlap is not measured, never refused");
+  assert.equal(validAudienceManifest({ ...payload, segments: "plan" } as unknown as ManifestPayload), true, "nor is a block of the wrong shape");
+  assert.equal(validAudienceManifest({ ...payload, segments: { attributes: [{ key: "plan", match: "later_match", unknownId: id("Pu"), buckets: [{ id: id("Pp"), later_match: "p" }] }] } } as unknown as ManifestPayload), true);
   assert.ok(SUPPORTED_CAPABILITIES.has("segments"), "advisory: reported on the heartbeat, never asked for");
 });
 
@@ -101,18 +106,20 @@ test("the resolver exposes ids per attribute from the served release's block, an
   assert.deepEqual(parseRunRef(rendered.runRef, Buffer.alloc(32, 7))?.entries[0]?.audienceIds, [id("Pe"), id("Sa")], "the reference carries the ids");
 });
 
-test("a release without a block exposes no segments and keeps audienceIds as the observations alone", () => {
-  const plane = new FakeControlPlane(scope);
-  const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
-  plane.promote([slot]);
-  const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-12-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
-  const loaded = BundleRelease.load({ bundle, root: trustedRootFromPinnedKey({ purpose: "platform", environment: "prod", pinnedRoot: publicJwkOf(plane.rootKey) }), scope, now: new Date().toISOString() });
-  assert.ok(loaded.ok);
-  const outcome = new ReleaseResolver({ release: loaded.release.current(), runRefKey: Buffer.alloc(32, 7), agentId: scope.agentId, target: scope.target, instanceId: "host-1", nowMs: () => Date.now() }).resolve(slot.tag, undefined, { plan: "team" });
-  assert.ok(outcome.ok);
-  assert.equal("segments" in outcome, false);
-  assert.equal("audienceIds" in outcome, false);
-});
+for (const [label, segments] of [["no block", undefined], ["an empty attributes list", { attributes: [] }]] as const) {
+  test(`a release with ${label} exposes no segments and keeps audienceIds as the observations alone`, () => {
+    const plane = new FakeControlPlane(scope);
+    const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
+    plane.promote([slot], segments ? { segments } : {});
+    const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-12-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
+    const loaded = BundleRelease.load({ bundle, root: trustedRootFromPinnedKey({ purpose: "platform", environment: "prod", pinnedRoot: publicJwkOf(plane.rootKey) }), scope, now: new Date().toISOString() });
+    assert.ok(loaded.ok);
+    const outcome = new ReleaseResolver({ release: loaded.release.current(), runRefKey: Buffer.alloc(32, 7), agentId: scope.agentId, target: scope.target, instanceId: "host-1", nowMs: () => Date.now() }).resolve(slot.tag, undefined, { plan: "team" });
+    assert.ok(outcome.ok);
+    assert.equal("segments" in outcome, false);
+    assert.equal("audienceIds" in outcome, false);
+  });
+}
 
 test("an agent on a sealed block: the run's ids ride the reference and the window row; the heartbeat lists segments and no tag value", async () => {
   const plane = new FakeControlPlane(scope);
@@ -140,6 +147,27 @@ test("an agent on a sealed block: the run's ids ride the reference and the windo
     assert.ok((heartbeat.capabilities as string[]).includes("segments"));
     const text = JSON.stringify(heartbeat);
     for (const value of ["enterprise", "\"7\""]) assert.equal(text.includes(value), false, `no tag value: ${value}`);
+  } finally {
+    await ap.stop();
+  }
+});
+
+test("a block this host cannot read is served: the readable part is measured, and segments_unreadable is logged once per activation", async () => {
+  const plane = new FakeControlPlane(scope);
+  const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
+  // `plan` carries a bucket with both members, so it goes unread; `company_size` is still measured.
+  const partly = { attributes: [block.attributes[0]!, { ...block.attributes[1]!, buckets: [{ id: id("Pe"), values: ["enterprise"], range: { gte: 1 } }] }] } as ManifestSegments;
+  plane.promote([slot], { segments: partly });
+  const events: Array<Record<string, unknown>> = [];
+  const ap = await AirPrompterAgent.start({
+    ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-segments-")),
+    root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" },
+    fetch: plane.fetch(), telemetry: { sink: "memory" }, tags: { plan: "enterprise", company_size: "7" }, logger: (event) => void events.push(event),
+  });
+  try {
+    assert.deepEqual(ap.prompt(slot.tag).render({}).audienceIds, [id("Sa")]);
+    assert.deepEqual(ap.prompt(slot.tag).render({}).audienceIds, [id("Sa")]);
+    assert.deepEqual(events.filter((event) => event.event === "segments_unreadable").map((event) => event.generation), [plane.manifest!.payload.generation]);
   } finally {
     await ap.stop();
   }

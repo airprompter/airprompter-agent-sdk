@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { audiencePredicate, canonicalJson, segmentsValid, sha256Prefixed } from "./reference.mjs";
+import { audiencePredicate, canonicalJson, sha256Prefixed } from "./reference.mjs";
 
 /** RFC 7638 thumbprint of a P-256 JWK: sha256 over canonical {crv,kty,x,y}, hex. */
 export function jwkThumbprint(jwk) {
@@ -251,8 +251,6 @@ export function verifyManifest({
   if (!version || !SUPPORTED_PROTOCOL_MAJORS.has(Number(version[1]))) return { ok: false, reason: "protocol_unsupported" };
   if (payload.requiredCapabilities !== undefined && !Array.isArray(payload.requiredCapabilities)) return { ok: false, reason: "protocol_unsupported" };
   const capable = (payload.requiredCapabilities ?? []).every((capability) => SUPPORTED_CAPABILITIES.has(capability));
-  // 4.8.0: a malformed segments block is schema_invalid; any other envelope fault protocol_unsupported.
-  if (capable && !segmentsValid(payload.segments)) return { ok: false, reason: "schema_invalid" };
   if (capable && !validAudiencePayload(payload)) return { ok: false, reason: "protocol_unsupported" };
 
   const targets = root.signed.roles.targets;

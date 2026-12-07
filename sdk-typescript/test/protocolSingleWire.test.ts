@@ -177,16 +177,11 @@ test("every refused example is refused for the code it names", async () => {
   const files = readdirSync(protocolPath("examples/refused")).filter((name) => name.endsWith(".json"));
   assert.ok(files.length >= 30);
   for (const file of files) {
-    const entry = example(`refused/${file}`) as { schema: string; code: string; at: string; schemaAccepts?: boolean; document: Manifest };
+    const entry = example(`refused/${file}`) as { schema: string; code: string; at: string; document: Manifest };
     const validate = schema(validators[entry.schema]!);
-    if (entry.schemaAccepts === true) {
-      // 4.8.0: a fault beyond JSON Schema (overlapping segment buckets): the schema takes it, the SDK refuses it.
-      assert.equal(validate(entry.document), true, `${file}: the schema refuses what it says only a reader can see`);
-    } else {
-      assert.equal(validate(entry.document), false, `${file}: accepted`);
-      assert.ok(validate.errors?.some((error: { instancePath: string }) => error.instancePath.startsWith(entry.at)), `${file}: refused elsewhere than ${entry.at}`);
-      if (entry.code === "schema_invalid") continue;
-    }
+    assert.equal(validate(entry.document), false, `${file}: accepted`);
+    assert.ok(validate.errors?.some((error: { instancePath: string }) => error.instancePath.startsWith(entry.at)), `${file}: refused elsewhere than ${entry.at}`);
+    if (entry.code === "schema_invalid") continue;
     // A code an SDK answers with: sign the document so the check under test, not the placeholder signature, decides.
     const payload = { ...entry.document.payload, organizationId: scope.organizationId, agentId: scope.agentId, target: scope.target };
     const manifest = { payload, signatures: [{ keyId: keyThumbprint(plane.signingKey), alg: "ES256" as const, sig: signBytes(canonicalBytes(payload), plane.signingKey) }] };

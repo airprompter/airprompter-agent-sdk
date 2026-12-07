@@ -177,10 +177,10 @@ function experimentFor(tag, experimentId) {
  * can recompute it. An override's tag is the experiment's (or another the manifest has); one of a tag the manifest
  * lacks joins the set.
  */
-function armDigest(baseSlots, overrides, segments) {
+function armDigest(baseSlots, overrides) {
   const byTag = new Map(baseSlots.map((slot) => [slot.tag, slot]));
   for (const override of overrides) byTag.set(override.tag, override);
-  return releaseDigest([...byTag.values()], segments);
+  return releaseDigest([...byTag.values()]);
 }
 
 function payload(overrides = {}) {
@@ -199,7 +199,7 @@ function payload(overrides = {}) {
   };
   // An experiment of a later shape (arms not a list) stays as written: the case is about that shape.
   if (Array.isArray(p.experiments)) {
-    p.experiments = p.experiments.map((experiment) => (!Array.isArray(experiment?.arms) ? experiment : { ...experiment, arms: experiment.arms.map((arm) => (arm.overrides?.length ? { ...arm, releaseDigest: armDigest(p.slots, arm.overrides, p.segments) } : arm)) }));
+    p.experiments = p.experiments.map((experiment) => (!Array.isArray(experiment?.arms) ? experiment : { ...experiment, arms: experiment.arms.map((arm) => (arm.overrides?.length ? { ...arm, releaseDigest: armDigest(p.slots, arm.overrides) } : arm)) }));
   }
   return p;
 }
@@ -323,12 +323,6 @@ const manifestCases = [
   { name: "a carrier goes without a payload named only under requires", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a carrier refuses a missing payload the release needs", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({})), payloads: [], expected: { ok: false, reason: "payload_missing" } },
   { name: "without absentRequires, M9 is strict even for a carrier", carrying: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: false, reason: "payload_missing" } },
-  // 4.8.0 (AIR-2694): sealed segments. The block is in every digest the manifest names; a malformed one is refused before the signature.
-  { name: "a manifest with a segments block verifies; its releaseDigest covers the block (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
-  { name: "countersigned with segments: the release's digest and the candidate arm's both cover the manifest's block (4.8.0)", ...base, root: rootV1, countersignRoot: customerRoot, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest, requireCountersign: true, experiments: [{ ...experimentFor("support.triage", "exp_segments"), arms: [{ arm: "control", weightBps: 9000, releaseDigest: segmentsDigest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage] }] }] }), ["targets"], [countersign(segmentsDigest), countersign(segmentsArmDigest)]), expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
-  { name: "countersigned with segments: a countersignature over the pins alone does not cover the release (4.8.0)", ...base, root: rootV1, countersignRoot: customerRoot, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest, requireCountersign: true }), ["targets"], [countersign(digest)]), expected: { ok: false, reason: "countersign_missing" } },
-  { name: "segments whose buckets overlap are refused before the signature: schema_invalid (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: { attributes: [{ ...segmentsBlock.attributes[0], buckets: [{ id: segmentId("Sa"), range: { gte: 1, lt: 12 } }, { id: segmentId("Sb"), range: { gte: 11 } }] }] } })), expected: { ok: false, reason: "schema_invalid" } },
-  { name: "a segments attribute of a match this reader does not know loads: it is measured as nothing (4.8.0)", ...base, root: rootV1, manifest: (() => { const later = { attributes: [{ key: "plan", match: "prefix", unknownId: segmentId("Pu"), buckets: [{ id: segmentId("Pe"), prefix: "ent" }] }] }; return manifest(payload({ segments: later, releaseDigest: releaseDigest(slots, later) })); })(), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // A stage is a slug: one agent's own stage name loads like any other, and an SDK never branches on it.
   { name: "a custom stage: a manifest for target qa verifies for a runtime on qa", ...base, scope: { ...SCOPE, target: "qa" }, root: rootV1, manifest: manifest(payload({ target: "qa" })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
 ];

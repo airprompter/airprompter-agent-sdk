@@ -77,7 +77,7 @@ export const ops = {
   },
   resolveVariant: ({ slot, tags, capabilities }) => {
     const chosen = core.resolveVariant(slot, tags, new Set(capabilities ?? []));
-    return { variantId: chosen.variantId, versionId: chosen.pin.versionId };
+    return { variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.segments ? [...chosen.segments] : null, overlap: chosen.overlap };
   },
   segmentIds: ({ segments, tags, observationIds }) => {
     const sealed = core.readSegments(segments);

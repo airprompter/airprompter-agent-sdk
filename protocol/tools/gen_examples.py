@@ -368,6 +368,9 @@ refused = {
     "manifest.variant-id-default.json": {"schema": "manifest", "reason": "default names the slot's own pin and is never a variantId (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "variantId": "default"}]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.variant-pin-with-variants.json": {"schema": "manifest", "reason": "a variant's pin carries no variants of its own (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "pin": {**reply_other, "variants": [variant_rule]}}]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.override-with-variants.json": {"schema": "manifest", "reason": "an arm override carries no variants (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "experiments": [manifest_payload["experiments"][0], {**manifest_payload["experiments"][1], "arms": [manifest_payload["experiments"][1]["arms"][0], {**manifest_payload["experiments"][1]["arms"][1], "overrides": [{**reply_other, "variants": [variant_rule]}]}]}]}}},
+    # 4.8.0: with a segments block every variant rule names its segment combination; without one, none does.
+    "manifest.segments-rule-without-segments.json": {"schema": "manifest", "reason": "with a segments block every variant rule names its segment combination in segments (4.8.0)", "document": {**manifest, "payload": {**segments_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [variant_rule]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    "manifest.rule-segments-without-block.json": {"schema": "manifest", "reason": "without a segments block no variant rule names segments (4.8.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "segments": [segment_id("planEnterprise")]}]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.slot-requires-empty.json": {"schema": "manifest", "reason": "a slot of another kind names at least one capability it requires", "document": {**manifest, "payload": {**manifest_payload, "slots": [{"tag": "support.triage", "kind": "later_kind", "requires": []}]}}},
     "key-set.wrong-curve.json": {"schema": "key-set", "reason": "only P-256 keys in this protocol major", "document": {**key_set, "signed": {**key_set["signed"], "keys": {key_root: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": {**jwk, "crv": "P-384"}}}}}},
     "key-set.non-thumbprint-key-id.json": {"schema": "key-set", "reason": "key ids are thumbprints, lowercase hex", "document": {**key_set, "signed": {**key_set["signed"], "keys": {**key_set["signed"]["keys"], "root-2026-09-prod": key_set["signed"]["keys"][key_root]}}}},
@@ -481,6 +484,8 @@ REFUSED_AT = {
     "manifest.variant-id-default.json": ("/payload/slots/1", "protocol_unsupported"),
     "manifest.variant-pin-with-variants.json": ("/payload/slots/1", "protocol_unsupported"),
     "manifest.override-with-variants.json": ("/payload/experiments/1/arms/1/overrides/0", "protocol_unsupported"),
+    "manifest.segments-rule-without-segments.json": ("/payload", "schema_invalid"),
+    "manifest.rule-segments-without-block.json": ("/payload", "schema_invalid"),
     "key-set.wrong-curve.json": ("/signed/keys", "schema_invalid"),
     "key-set.non-thumbprint-key-id.json": ("/signed/keys", "schema_invalid"),
     "key-set.missing-targets-role.json": ("/signed/roles", "schema_invalid"),

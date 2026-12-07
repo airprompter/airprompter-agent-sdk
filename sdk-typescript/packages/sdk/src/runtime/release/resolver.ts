@@ -85,15 +85,21 @@ export interface ResolverInput {
    * with no entry for an experiment keeps it there).
    */
   rampSteps?: Map<string, number>;
+  /**
+   * 4.8.0: called when more than one of a slot's variant rules matched a run's tags, a writer's bug served as the
+   * slot's own pin. The facade logs `variant_rules_overlap` once per distinct `{ tag, generation }`.
+   */
+  onVariantRulesOverlap?: (tag: string) => void;
 }
 
 /**
  * `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`).
- * `segments` (4.8.0): the slot's bucket per sealed attribute of the served release (ids only, never labels), from the
- * same tag snapshot as the variant; absent exactly when nothing is measured (no block, or none of it readable). It is
- * per slot: a run reads it through the slot's pin, never by measuring the tags again.
+ * `variantSegments` (4.8.0): that rule's segment combination, sorted `aud_` ids; absent with `variantId`, or when the
+ * rule names none. `segments` (4.8.0): the slot's bucket per sealed attribute of the served release (ids only, never
+ * labels), from the same tag snapshot as the variant; absent exactly when nothing is measured (no block, or none of it
+ * readable). Both are per slot: a run reads them through the slot's pin, never by measuring the tags again.
  */
-export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; segments?: Readonly<Record<string, SegmentMembership>> } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
+export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; variantSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
 
 export { disabledFrom } from "../../core/index.js";
 
@@ -191,20 +197,16 @@ export class ReleaseResolver {
     };
     let slot = servableSlots(payload).find((entry) => entry.tag === tag);
     if (!slot || !present(slot)) return { ok: false, reason: "no_slot", tag };
-    const now = this.input.nowMs();
-    // 4.8.0: the sealed segments and the observations read one tag snapshot, the one the variant and the audience read below.
-    // Absent exactly when nothing is measured.
-    const segments = this.sealed && this.sealed.attributes.length > 0 ? measureSegments(this.sealed, tags) : undefined;
-    const observed = payload.observations ? capturedAudienceIds(payload.observations, tag, tags, now) : undefined;
-    const audienceIds = segments || observed ? runAudienceIds(Object.values(segments ?? {}).map((membership) => membership.id), observed ?? []) : undefined;
-    const cohort = { runMinute: minuteOf(now), ...(audienceIds ? { audienceIds: Object.freeze(audienceIds) } : {}), ...(segments ? { segments } : {}) };
+    const cohort = this.cohort(tag, tags);
     // S16: the experiment for this slot — its own salt and arms, so two slots split independently.
     const experiment = this.experimentFor(tag);
     // 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
     // for this run (arm none, bucket null), so an experiment's freeze does not stop it; a slot disable still does
     // (above). A variant pin this release does not hold serves the slot, as no match would.
     const variant = resolveVariant(slot, tags);
-    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...cohort };
+    // 4.8.0: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
+    if (variant.overlap) this.input.onVariantRulesOverlap?.(tag);
+    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.segments ? { variantSegments: variant.segments } : {}), ...cohort };
     if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
     if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
@@ -216,6 +218,23 @@ export class ReleaseResolver {
     const override = assigned.arm.overrides.find((entry) => entry.tag === tag);
     if (override) slot = override;
     return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...cohort };
+  }
+
+  /**
+   * 4.8.0: what a run is measured in, from the tag snapshot the variant reads. Every run carries `runMinute`; it carries
+   * `audienceIds` and `segments` only when it was measured. `segments` is the slot's bucket per attribute this reader
+   * can read; `audienceIds` is those bucket ids with the ids of the observations the run matched (`runAudienceIds`).
+   */
+  private cohort(tag: string, tags: Readonly<Record<string, string>>): { runMinute: string; audienceIds?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } {
+    const now = this.input.nowMs();
+    // No block, or none of it readable: no segments, so nothing to attach.
+    const segments = this.sealed !== null && this.sealed.attributes.length > 0 ? measureSegments(this.sealed, tags) : undefined;
+    // No observations in the release: none to match.
+    const observed = this.payload.observations ? capturedAudienceIds(this.payload.observations, tag, tags, now) : undefined;
+    if (segments === undefined && observed === undefined) return { runMinute: minuteOf(now) };
+    const segmentIds = Object.values(segments ?? {}).map((membership) => membership.id);
+    const audienceIds = Object.freeze(runAudienceIds(segmentIds, observed ?? []));
+    return { runMinute: minuteOf(now), audienceIds, ...(segments ? { segments } : {}) };
   }
 
   /** A slot's verified payload as text. */

@@ -211,3 +211,34 @@ def test_the_pin_a_run_holds_carries_the_slots_segments_as_the_resolver_measured
     finally:
         ap.stop()
         shutil.rmtree(state_dir, ignore_errors=True)
+
+
+@pytest.mark.parametrize("label,segments,expected", [
+    ("no block", None, None),
+    ("a block none of which is readable", {"attributes": [BLOCK["attributes"][0], {**BLOCK["attributes"][1], "unknownId": BLOCK["attributes"][0]["unknownId"]}]}, None),
+    ("a block", BLOCK, [seg("Pe"), seg("Sa")]),
+])
+def test_every_run_is_collected_and_segments_attach_only_when_measured(label: str, segments: Any, expected: Any):
+    """With no block, or a block none of which is readable, every run's window row still goes out, with no ``audienceIds``."""
+    plane = FakeControlPlane(SCOPE)
+    slot = plane.slot(tag="support.reply", text="Reply", version_id="ver_1")
+    plane.promote([slot], **({"segments": segments} if segments is not None else {}))
+    state_dir = tempfile.mkdtemp(prefix="ap-segments-")
+    ap = AirPrompterAgent.start(
+        organization_id=SCOPE["organizationId"], agent_id=SCOPE["agentId"], target=SCOPE["target"], api_key=plane.api_key, base_url="https://api.test",
+        state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)},
+        sync={"mode": "resident", "poll_seconds": 3600, "root_url": "https://edge.test/roots/prod/root.json"},
+        transport=plane.transport(), telemetry={"sink": "memory"}, tags={"plan": "enterprise", "company_size": "7"},
+    )
+    try:
+        for subject in ("ann", "bob"):
+            with ap.run(subject=subject) as run:
+                run.place(slot["tag"])
+                run.record_model_call(slot["tag"], model=slot["model"], latency_ms=1, usage={"input_tokens": 1, "output_tokens": 1})
+        ap.spool.close_windows(ap._now_ms() + 120_000)
+        rows = [row for row in ap.drain_memory_sink() if row.get("type") == "window" and row.get("tag") == slot["tag"] and row.get("count", 0) > 0]
+        assert sum(row["count"] for row in rows) == 2, f"{label}: both runs counted"
+        assert [row.get("audienceIds") for row in rows] == [expected], f"{label}: audienceIds only when measured"
+    finally:
+        ap.stop()
+        shutil.rmtree(state_dir, ignore_errors=True)

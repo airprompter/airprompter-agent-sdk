@@ -686,7 +686,7 @@
               }
             },
             "variants": {
-              "description": "4.4.0 (`variant_rules`): rules evaluated in order at a run's first place of this slot against the run's merged tags; the first match serves its `pin` for the rest of the run, no match serves this slot (audiences.md › Variant rules). Top-level slots only: an arm override and a variant's pin carry none. In the digest input only when present, in this order. A manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`.",
+              "description": "4.4.0 (`variant_rules`): rules evaluated at a run's first place of this slot against the run's merged tags; the one rule that matches serves its `pin` for the rest of the run, and no match serves this slot (audiences.md › Variant rules). Order carries no meaning: a writer never seals two rules a run could both match, and a reader that finds more than one serves this slot. Top-level slots only: an arm override and a variant's pin carry none. In the digest input only when present, as carried. A manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`.",
               "type": "array",
               "minItems": 1,
               "maxItems": 16,
@@ -749,7 +749,7 @@
       ]
     },
     "slotVariant": {
-      "description": "4.4.0: one variant rule. `variantId` is unique within its slot and never `default` (which names the slot's own pin); `pin` has the slot's `tag` and `kind` (validAudienceManifest checks both, and the uniqueness). A `when` a reader cannot read is not malformed: that reader stops at the rule and serves the slot's own pin.",
+      "description": "4.4.0: one variant rule. `variantId` is unique within its slot and never `default` (which names the slot's own pin); `pin` has the slot's `tag` and `kind` (validAudienceManifest checks both, and the uniqueness). A `when` a reader cannot read is not malformed: it matches nothing. 4.8.0: `segments` names the segment combination the rule serves (audiences.md › Segments › Segment rules).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -763,6 +763,17 @@
           "pattern": "^[a-z0-9-]{1,32}$",
           "not": {
             "const": "default"
+          }
+        },
+        "segments": {
+          "description": "4.8.0: the segment combination this rule serves: 1 to 8 `aud_` ids of the release's `segments` block, sorted (UTF-16), at most one per attribute and never an attribute's `unknownId`; `when` is the AND of those buckets' leaves. Required on every rule of a release with a block, absent from every rule of one without (the payload's rule below). Readers check the shape (sorted, unique, `aud_` ids) and report it for the served rule; whether the ids are the block's is the writer's to keep. In the digest input when present.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^aud_[A-Za-z0-9_-]{22}$"
           }
         },
         "when": {
@@ -1344,6 +1355,61 @@
                 "type": "array",
                 "contains": {
                   "const": "scenario_repeats"
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "4.8.0: with a `segments` block every variant rule names its segment combination (`segments`); without one, no rule does (audiences.md › Segments › Segment rules). A reader does not check this.",
+          "if": {
+            "type": "object",
+            "required": [
+              "segments"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "segments"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "not": {
+                          "required": [
+                            "segments"
+                          ]
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }

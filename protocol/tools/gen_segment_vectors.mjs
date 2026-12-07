@@ -152,8 +152,9 @@ for (const entry of cases) {
 // by `&` (`key`); each case carries both, the `ids` and the `key`, except the key-only cases (a malformed key has no id
 // list). Refused `segment_key_invalid` only for what the code shows alone: an id that is not a canonical `aud_` id, a
 // branch with no ids, an id twice in a branch, branches naming different numbers of ids, two branches with one id set.
-// With a block, what depends on it (an id no readable attribute holds, two ids of one attribute, branches naming
-// different attribute sets) sets branches aside, never checked further: the call answers from the rest, else the
+// With a block, what depends on it sets branches aside, never checked further: a branch for the first of an id no
+// readable attribute holds, two ids of one attribute, or an attribute's Unknown id (so a run in Unknown always gets the
+// default); then every branch when the rest name different attribute sets. The call answers from the rest, else the
 // default, and `reasons` is the sorted set a host logs `by_segment_ignored` with. Expected answers by hand:
 // `{ value, reasons? }` (absent: none), or `{ refused: "segment_key_invalid" }`.
 const REGION = { eu: id("Re"), us: id("Rs"), unknown: id("Ru") };
@@ -173,19 +174,22 @@ const comboBranches = [b([PLAN.ent, SIZE.large], "enterprise and large"), b([PLA
 const NOT_IN_BLOCK = "id_not_in_block";
 const REPEATED = "attribute_repeated";
 const DIFFER = "attribute_sets_differ";
+const UNKNOWN = "unknown_segment";
 const planOnlyEnterprise = values("plan", PLAN.unknown, [[PLAN.ent, ["enterprise"]]]);
 
 const bySegment = [
   // One attribute.
   by("one attribute: the run's segment is a branch", block, runEntSmall, planBranches, value("enterprise")),
   by("one attribute: the run's segment is no branch", block, { company_size: SIZE.small, plan: PLAN.unknown }, planBranches, value("default")),
-  by("one attribute: Unknown is a branch id like any other", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.unknown], "ask for the plan"), ...planBranches], value("ask for the plan")),
+  by("one attribute: a branch naming Unknown is set aside, so a run in Unknown gets the default", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.unknown], "ask for the plan"), ...planBranches], value("default", [UNKNOWN])),
+  by("one attribute: a branch naming Unknown is set aside; a run in a bucket still gets its branch", block, runEntSmall, [b([PLAN.unknown], "ask for the plan"), ...planBranches], value("enterprise", [UNKNOWN])),
   by("one attribute: the other attribute does not matter", block, { company_size: SIZE.large, plan: PLAN.pro }, planBranches, value("pro")),
   by("an id matches only under its own attribute's key", block, { company_size: PLAN.ent, plan: PLAN.pro }, planBranches, value("pro")),
   // AND combinations.
   by("two attributes: the run is in both ids of a branch", block, { company_size: SIZE.large, plan: PLAN.ent }, comboBranches, value("enterprise and large")),
   by("two attributes: a partial match falls to default", block, { company_size: SIZE.mid, plan: PLAN.ent }, comboBranches, value("default")),
-  by("two attributes: Unknown in a combination", block, { company_size: SIZE.unknown, plan: PLAN.ent }, [b([PLAN.ent, SIZE.unknown], "enterprise, size unknown"), ...comboBranches], value("enterprise, size unknown")),
+  by("two attributes: a combination naming Unknown is set aside, so a run Unknown in one attribute gets the default", block, { company_size: SIZE.unknown, plan: PLAN.ent }, [b([PLAN.ent, SIZE.unknown], "enterprise, size unknown"), ...comboBranches], value("default", [UNKNOWN])),
+  by("two attributes: a run Unknown in one attribute matches no combination", block, { company_size: SIZE.unknown, plan: PLAN.ent }, comboBranches, value("default")),
   by("three attributes: the run is in all three ids of a branch", three, { company_size: SIZE.large, plan: PLAN.ent, region: REGION.eu }, [b([PLAN.ent, SIZE.large, REGION.us], "us"), b([PLAN.ent, SIZE.large, REGION.eu], "eu"), b([PLAN.pro, SIZE.small, REGION.eu], "small eu")], value("eu")),
   by("three attributes: two of three is no match", three, { company_size: SIZE.mid, plan: PLAN.ent, region: REGION.eu }, [b([PLAN.ent, SIZE.large, REGION.eu], "eu"), b([PLAN.pro, SIZE.mid, REGION.eu], "pro eu")], value("default")),
   by("a subset of the block's attributes: the third does not matter", three, { company_size: SIZE.small, plan: PLAN.pro, region: REGION.us }, [b([REGION.us, PLAN.pro], "pro us"), b([REGION.eu, PLAN.pro], "pro eu")], value("pro us")),
@@ -221,12 +225,14 @@ const bySegment = [
   by("mixed attribute sets with no segments: default, still noted", block, undefined, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], value("default", [DIFFER])),
   by("two ids of one attribute: that branch is set aside", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro")], value("default", [REPEATED])),
   by("two ids of one attribute: the other branches still match", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro"), b([PLAN.ent, SIZE.small], "enterprise and small")], value("enterprise and small", [REPEATED])),
-  by("a bucket id and its attribute's Unknown in one branch: set aside", block, runEntSmall, [b([PLAN.ent, PLAN.unknown], "enterprise or unknown")], value("default", [REPEATED])),
+  by("a bucket id and its attribute's Unknown in one branch: two ids of one attribute comes first", block, runEntSmall, [b([PLAN.ent, PLAN.unknown], "enterprise or unknown")], value("default", [REPEATED])),
+  by("an Unknown id beside an id not in the block: not in the block comes first", block, runEntSmall, [b([STALE, SIZE.unknown], "retired"), b([PLAN.ent, SIZE.small], "enterprise and small")], value("enterprise and small", [NOT_IN_BLOCK])),
+  by("a set-aside Unknown branch takes no part in the attribute-set check", three, runEntSmall, [b([REGION.unknown], "region unknown"), b([PLAN.ent], "enterprise"), b([PLAN.pro], "pro")], value("enterprise", [UNKNOWN])),
   by("an id not in the served block never matches, even when the run's segments carry it", block, { company_size: SIZE.small, plan: STALE }, [b([STALE], "retired"), ...planBranches], value("default", [NOT_IN_BLOCK])),
   by("a branch with an id not in the block is set aside; the others still match", block, runEntSmall, [b([STALE], "retired"), ...planBranches], value("enterprise", [NOT_IN_BLOCK])),
   by("a set-aside branch takes no part in the attribute-set check", block, runEntSmall, [b([STALE, SIZE.small], "retired"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.pro, SIZE.small], "pro and small")], value("enterprise and small", [NOT_IN_BLOCK])),
   by("a set-aside branch is not checked further: an id not in the block beside two ids of one attribute", three, { company_size: SIZE.small, plan: PLAN.ent, region: REGION.eu }, [b([STALE, PLAN.ent, PLAN.pro], "retired"), b([PLAN.ent, SIZE.small, REGION.eu], "enterprise small eu")], value("enterprise small eu", [NOT_IN_BLOCK])),
-  by("every reason at once, as a sorted set", three, runEntSmall, [b([STALE, PLAN.ent], "retired"), b([PLAN.ent, PLAN.pro], "enterprise or pro"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.ent, REGION.eu], "enterprise eu")], value("default", [REPEATED, DIFFER, NOT_IN_BLOCK])),
+  by("every reason at once, as a sorted set", three, runEntSmall, [b([STALE, PLAN.ent], "retired"), b([PLAN.ent, PLAN.pro], "enterprise or pro"), b([PLAN.ent, SIZE.unknown], "enterprise, size unknown"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.ent, REGION.eu], "enterprise eu")], value("default", [REPEATED, DIFFER, NOT_IN_BLOCK, UNKNOWN])),
   by("an id of an attribute the reader cannot read is not in the block", { attributes: [{ ...plan, match: "later_match" }, size] }, { company_size: SIZE.small }, planBranches, value("default", [NOT_IN_BLOCK])),
   by("an id of an attribute the reader cannot read is not in the block when no attribute is measured", { attributes: [{ ...plan, match: "later_match" }] }, undefined, planBranches, value("default", [NOT_IN_BLOCK])),
   by("a block unreadable as a whole holds no id", "plan", runEntSmall, planBranches, value("default", [NOT_IN_BLOCK])),
@@ -245,43 +251,6 @@ const bySegment = [
   by("absent segments: default", block, undefined, planBranches, value("default")),
   by("empty segments: default", block, {}, planBranches, value("default")),
   by("no branches: default", block, runEntSmall, [], value("default")),
-];
-
-// ------------------------------------------------------------------------------------------- segment of a variant
-// A segment rule seals under the variant id `s` + the lowercase, unpadded RFC 4648 base32 of the 16 bytes its `aud_` id
-// encodes (AirPrompter's agentSegmentVariantId). The served `segment` is decoded from the variant id alone, with no
-// block lookup (so a retired id, or one of a block the reader cannot read, still decodes): `aud_` + the base64url of
-// those 16 bytes, else null ("default", or not such an encoding of exactly 16 bytes).
-const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
-const variantIdOf = (audienceId) => {
-  if (!/^aud_[A-Za-z0-9_-]{21}[AQgw]$/.test(audienceId)) throw new Error(`segment_variant_not_canonical: ${audienceId}`);
-  let out = "";
-  for (const byte of Buffer.from(audienceId.slice(4), "base64url")) out += byte.toString(2).padStart(8, "0");
-  const bits = out.padEnd(130, "0");
-  return `s${Array.from({ length: 26 }, (_, n) => BASE32[parseInt(bits.slice(n * 5, n * 5 + 5), 2)]).join("")}`;
-};
-// Two hand-written pairs anchor the encoder: AirPrompter's documented all-zero id, and all-ones (`_` is 63 in base64url
-// and `7` is 31 in base32; the last character of each carries the zero padding bits: `w` is 48, `4` is 28).
-const ZERO = { id: `aud_${"A".repeat(22)}`, variantId: `s${"a".repeat(26)}` };
-const ONES = { id: `aud_${"_".repeat(21)}w`, variantId: `s${"7".repeat(25)}4` };
-if (variantIdOf(ZERO.id) !== ZERO.variantId) throw new Error("segment_variant_anchor: zero");
-if (variantIdOf(ONES.id) !== ONES.variantId) throw new Error("segment_variant_anchor: ones");
-const ov = (name, variantId, segment) => ({ name, variantId, expected: { segment } });
-const segmentOfVariant = [
-  ov("all zero bytes", ZERO.variantId, ZERO.id),
-  ov("all one bytes", ONES.variantId, ONES.id),
-  ov("a minted id", variantIdOf(PLAN.ent), PLAN.ent),
-  ov("another minted id", variantIdOf(SIZE.unknown), SIZE.unknown),
-  ov("default", "default", null),
-  ov("a hand-written variant id", "enterprise", null),
-  ov("s and 25 characters: not 16 bytes", variantIdOf(PLAN.ent).slice(0, 26), null),
-  ov("s and 27 characters: not 16 bytes", `${variantIdOf(PLAN.ent)}a`, null),
-  ov("upper case is not the alphabet", variantIdOf(PLAN.ent).toUpperCase(), null),
-  ov("1 is not in the alphabet", `${variantIdOf(PLAN.ent).slice(0, 10)}1${variantIdOf(PLAN.ent).slice(11)}`, null),
-  ov("padding bits that are not zero", `s${"a".repeat(25)}b`, null),
-  ov("padding characters", `${variantIdOf(PLAN.ent)}======`, null),
-  ov("no s prefix", variantIdOf(PLAN.ent).slice(1), null),
-  ov("the empty string", "", null),
 ];
 
 // ------------------------------------------------------------------------------------------- the writer's schema
@@ -305,7 +274,7 @@ const schema = [
   sb("null (a writer omits the block)", null, false),
 ];
 
-const vectors = { $comment: "Generated by protocol/tools/gen_segment_vectors.mjs. Expected answers are written there by hand. See audiences.md › Segments.", protocol: PROTOCOL, cases, bySegment, segmentOfVariant, schema };
+const vectors = { $comment: "Generated by protocol/tools/gen_segment_vectors.mjs. Expected answers are written there by hand. See audiences.md › Segments.", protocol: PROTOCOL, cases, bySegment, schema };
 const out = process.argv[2] ?? new URL("../vectors/segments.json", import.meta.url);
 writeFileSync(out, `${JSON.stringify(vectors, null, 2)}\n`);
-console.log(`${cases.length} cases, ${bySegment.length} by_segment cases, ${segmentOfVariant.length} segment-of-variant cases, ${schema.length} schema blocks`);
+console.log(`${cases.length} cases, ${bySegment.length} by_segment cases, ${schema.length} schema blocks`);

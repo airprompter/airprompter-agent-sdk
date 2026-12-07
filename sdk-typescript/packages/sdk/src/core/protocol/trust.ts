@@ -438,8 +438,8 @@ export function releaseDigestInput(slots: readonly ManifestSlot[], segments?: Ma
 }
 
 /**
- * One pin as the digest covers it. 4.4.0: `variants` only when present, in their given order (order is the rule), each
- * `{ variantId, when, pin }` with the pin projected exactly as a slot is.
+ * One pin as the digest covers it. 4.4.0: `variants` only when present, as carried, each `{ variantId, when, pin }`
+ * with the pin projected exactly as a slot is; 4.8.0: a rule's `segments` too, only when present.
  */
 export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
   const pin = {
@@ -461,7 +461,7 @@ export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
     ...(slot.steps
       ? { steps: slot.steps.map((s) => ({ stepId: s.stepId, ordinal: s.ordinal, promptArtifactId: s.promptArtifactId, promptVersionId: s.promptVersionId, contentHash: s.contentHash, byteLength: s.byteLength, ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}) })) }
       : {}),
-    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: slotDigestInput(rule.pin) })) } : {}),
+    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, ...(rule.segments !== undefined ? { segments: rule.segments } : {}), when: rule.when, pin: slotDigestInput(rule.pin) })) } : {}),
   };
   // An open slot projects the members it has: `canonical-json.md`.
   return Object.fromEntries(Object.entries(pin).filter(([, value]) => value !== undefined));

@@ -20,10 +20,11 @@ import type { Placement, UnavailableReason } from "./types.js";
 
 /**
  * A resolved slot: what `resolver.resolve` answers when it serves, and what the facade's `resolveSlot` returns.
- * `segments` (4.8.0): the slot's bucket per sealed attribute, measured once at its first place; read it here, through
- * the pin, never by measuring the tags again.
+ * `variantSegments` (4.8.0): the segment combination of the variant rule that served it, if any. `segments` (4.8.0):
+ * the slot's bucket per sealed attribute, measured once at its first place. Read both here, through the pin, never by
+ * measuring the tags again.
  */
-export type Resolved = ReleaseSlot & { audienceIds?: readonly string[]; runMinute?: string; variantId?: string; segments?: Readonly<Record<string, SegmentMembership>> };
+export type Resolved = ReleaseSlot & { audienceIds?: readonly string[]; runMinute?: string; variantId?: string; variantSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> };
 
 export interface SlotPin {
   placement: Placement;

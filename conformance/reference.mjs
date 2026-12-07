@@ -89,7 +89,7 @@ export function releaseDigestDocument(slots, segments) {
   return segments === undefined || segments === null ? pins : { segments, slots: pins };
 }
 
-/** One pin as the digest covers it; 4.4.0: `variants` only when present, in their order, each pin projected as a slot is. */
+/** One pin as the digest covers it; 4.4.0: `variants` only when present, as carried, each pin projected as a slot is. */
 function pinDigestInput(slot) {
   return {
     tag: slot.tag,
@@ -122,7 +122,8 @@ function pinDigestInput(slot) {
           })),
         }
       : {}),
-    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: present(pinDigestInput(rule.pin)) })) } : {}),
+    // 4.8.0: a rule's `segments` only when present, so a rule without them keeps its digest.
+    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, ...(rule.segments !== undefined ? { segments: rule.segments } : {}), when: rule.when, pin: present(pinDigestInput(rule.pin)) })) } : {}),
   };
 }
 
@@ -439,10 +440,11 @@ const SEGMENT_KEY_ID = /^aud_[A-Za-z0-9_-]{21}[AQgw]$/;
  * matched with AND when, for each id, the slot's `segments` (attribute key → id) hold it under its own attribute.
  * Refused (an error whose `reason` is `segment_key_invalid`) only for what the branches show alone: an id that is not a
  * canonical `aud_` id, a branch with no ids, an id twice in a branch, branches naming different numbers of ids, two
- * branches with one id set. No block: `fallback`. Otherwise a branch naming an id no readable attribute holds, or two
- * ids of one attribute, is set aside and not checked further; when the rest name different attribute sets, every
- * branch is set aside. Answers `{ value, reasons }`: the one branch the run is in, else `fallback`, and the sorted
- * reasons anything was set aside (`attribute_repeated`, `attribute_sets_differ`, `id_not_in_block`), else `[]`.
+ * branches with one id set. No block: `fallback`. Otherwise a branch is set aside, and not checked further, for the
+ * first of: an id no readable attribute holds, two ids of one attribute, an attribute's Unknown id (so a run in
+ * Unknown always gets `fallback`); when the rest name different attribute sets, every branch is set aside. Answers
+ * `{ value, reasons }`: the one branch the run is in, else `fallback`, and the sorted reasons anything was set aside
+ * (`attribute_repeated`, `attribute_sets_differ`, `id_not_in_block`, `unknown_segment`), else `[]`.
  */
 export function bySegment(segments, block, branches, fallback) {
   const refuse = () => {
@@ -465,12 +467,17 @@ export function bySegment(segments, block, branches, fallback) {
   if (read !== null && read.attributes.length === 0 && read.skipped === 0) return { value: fallback, reasons: [] };
   // Only the attributes this reader can read hold ids: one it cannot read, or a block it cannot read at all, holds none.
   const attributeOf = new Map();
-  for (const attribute of read?.attributes ?? []) for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
+  const unknownIds = new Set();
+  for (const attribute of read?.attributes ?? []) {
+    unknownIds.add(attribute.unknownId);
+    for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
+  }
   const reasons = new Set();
   let kept = branches.filter((branch) => {
     if (!branch.ids.every((id) => attributeOf.has(id))) return reasons.add("id_not_in_block") && false;
     const keys = branch.ids.map((id) => attributeOf.get(id));
     if (new Set(keys).size !== keys.length) return reasons.add("attribute_repeated") && false;
+    if (branch.ids.some((id) => unknownIds.has(id))) return reasons.add("unknown_segment") && false;
     return true;
   });
   if (new Set(kept.map((branch) => JSON.stringify(branch.ids.map((id) => attributeOf.get(id)).sort()))).size > 1) {
@@ -484,20 +491,6 @@ export function bySegment(segments, block, branches, fallback) {
 
 /** A `by_segment` key as the customer writes it: one string, the branch's ids joined by `&` (outside the id alphabet). */
 export const segmentKeyIds = (key) => key.split("&");
-
-/**
- * The served variant's `segment` (audiences.md › Segments › Which segment was served), from the variant id alone: a
- * segment rule seals under `s` + the lowercase, unpadded RFC 4648 base32 of the 16 bytes its `aud_` id encodes, so the
- * segment is `aud_` + the base64url of those bytes. Null for `"default"` and anything that is not such an encoding of
- * exactly 16 bytes (26 characters, the last 2 bits zero). No block is read: a retired id still decodes.
- */
-export function segmentOfVariant(variantId) {
-  if (typeof variantId !== "string" || !/^s[a-z2-7]{26}$/.test(variantId)) return null;
-  const bits = [...variantId.slice(1)].map((character) => "abcdefghijklmnopqrstuvwxyz234567".indexOf(character).toString(2).padStart(5, "0")).join("");
-  if (bits.slice(128) !== "00") return null;
-  const bytes = Buffer.from(Array.from({ length: 16 }, (_, n) => parseInt(bits.slice(n * 8, n * 8 + 8), 2)));
-  return `aud_${bytes.toString("base64url")}`;
-}
 
 // ---------------------------------------------------------------------------
 // Run references (spool-format.md › Run reference): an independent reference, written from the prose.
@@ -550,17 +543,18 @@ export function parseRunRef(token, keys) {
 // ---------------------------------------------------------------------------
 
 /**
- * First match wins over `slot.variants`. A `when` this reader cannot read stops the walk on the slot's own pin; a
- * matching rule whose pin `requires` a capability not in `capabilities` serves the slot's own pin too. No match: the slot.
+ * Order carries no meaning: a writer never seals two rules on one slot that a run could both match, so every rule is
+ * evaluated and a `when` this reader cannot read matches nothing. The one matching rule serves its pin, unless the pin
+ * `requires` a capability not in `capabilities` (then the slot's own pin). No match, or more than one (a writer's bug,
+ * `overlap`: a reader logs `variant_rules_overlap`), serves the slot's own pin; no winner is picked. Answers
+ * `{ variantId, pin, segments, overlap }`, `segments` the served rule's (null for the slot's own pin or a rule without).
  */
 export function resolveVariant(slot, tags, capabilities = []) {
-  const fallback = { variantId: "default", pin: slot };
-  for (const rule of Array.isArray(slot.variants) ? slot.variants : []) {
-    const verdict = audiencePredicate({ selector: { mode: "when", when: rule?.when }, tags });
-    if (!verdict.valid) return fallback;
-    if (!verdict.matches) continue;
-    const requires = rule.pin?.requires;
-    return requires === undefined || (Array.isArray(requires) && requires.every((name) => capabilities.includes(name))) ? { variantId: rule.variantId, pin: rule.pin } : fallback;
-  }
-  return fallback;
+  const matched = (Array.isArray(slot.variants) ? slot.variants : []).filter((rule) => audiencePredicate({ selector: { mode: "when", when: rule?.when }, tags }).matches);
+  const fallback = { variantId: "default", pin: slot, segments: null, overlap: matched.length > 1 };
+  if (matched.length !== 1) return fallback;
+  const [rule] = matched;
+  const requires = rule.pin?.requires;
+  const met = requires === undefined || (Array.isArray(requires) && requires.every((name) => capabilities.includes(name)));
+  return met ? { variantId: rule.variantId, pin: rule.pin, segments: rule.segments ?? null, overlap: false } : fallback;
 }

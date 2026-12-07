@@ -276,28 +276,36 @@ export const VARIANT_LIMITS = { maxVariants: 16 } as const;
 export const VARIANT_ID = /^[a-z0-9-]{1,32}$/;
 export const DEFAULT_VARIANT = "default";
 
-/** The variant a slot serves for these tags: a rule's id and pin, or `"default"` and the slot itself. */
-export interface ResolvedVariant<S> { variantId: string; pin: S }
-
 /**
- * First match wins over `slot.variants`, in order. A rule whose `when` this reader cannot read stops the walk on the
- * slot's own pin (never a later rule); a matching rule whose pin `requires` a capability this reader lacks also falls
- * back to the slot's own pin. No rule, or no match: the slot. Tags never leave this call.
+ * The variant a slot serves for these tags: a rule's id and pin (and its `segments`, when it names them), or
+ * `"default"` and the slot itself. `overlap`: more than one rule matched, a writer's bug the host logs.
  */
-export function resolveVariant<S extends { variants?: readonly { variantId: string; when: unknown; pin: S }[] | undefined }>(slot: S, tags: Readonly<Record<string, string>>, supported: ReadonlySet<string> = SUPPORTED_CAPABILITIES): ResolvedVariant<S> {
-  const fallback = { variantId: DEFAULT_VARIANT, pin: slot };
-  for (const rule of Array.isArray(slot.variants) ? slot.variants : []) {
-    const selector = { mode: "when", when: audienceObject(rule) ? rule.when : undefined } as AudienceSelector;
-    if (!validAudienceSelector(selector)) return fallback;
-    if (!matchesAudience(selector, tags)) continue;
-    const requires = audienceObject(rule.pin) ? (rule.pin as { requires?: unknown }).requires : undefined;
-    const met = requires === undefined || (Array.isArray(requires) && requires.every((name) => supported.has(name)));
-    return met ? { variantId: rule.variantId, pin: rule.pin } : fallback;
-  }
-  return fallback;
+export interface ResolvedVariant<S> { variantId: string; pin: S; segments?: readonly string[]; overlap: boolean }
+
+/** A rule's `when` matches the tags. One this reader cannot read (a later operator, past the limits) matches nothing. */
+function ruleMatches(rule: unknown, tags: Readonly<Record<string, string>>): boolean {
+  const selector = { mode: "when", when: audienceObject(rule) ? rule.when : undefined } as AudienceSelector;
+  return validAudienceSelector(selector) && matchesAudience(selector, tags);
 }
 
-/** A slot's variant pins this SDK can serve (their `requires` met), in rule order. */
+/**
+ * The one rule whose `when` matches the tags serves its pin (audiences.md › Variant rules). Order carries no meaning:
+ * a writer never seals two rules a run could both match, so every rule is evaluated, and two or more matches are a
+ * writer's bug answered with the slot's own pin and `overlap` (never a winner). A match whose pin `requires` a
+ * capability this reader lacks serves the slot's own pin too. Tags never leave this call.
+ */
+export function resolveVariant<S extends { variants?: readonly { variantId: string; segments?: readonly string[]; when: unknown; pin: S }[] | undefined }>(slot: S, tags: Readonly<Record<string, string>>, supported: ReadonlySet<string> = SUPPORTED_CAPABILITIES): ResolvedVariant<S> {
+  const matched = (Array.isArray(slot.variants) ? slot.variants : []).filter((rule) => ruleMatches(rule, tags));
+  const ownPin = { variantId: DEFAULT_VARIANT, pin: slot, overlap: matched.length > 1 };
+  if (matched.length !== 1) return ownPin;
+  const rule = matched[0]!;
+  const requires = audienceObject(rule.pin) ? (rule.pin as { requires?: unknown }).requires : undefined;
+  const met = requires === undefined || (Array.isArray(requires) && requires.every((name) => supported.has(name)));
+  if (!met) return ownPin;
+  return { variantId: rule.variantId, pin: rule.pin, ...(rule.segments ? { segments: rule.segments } : {}), overlap: false };
+}
+
+/** A slot's variant pins this SDK can serve (their `requires` met), as carried. */
 export function servableVariantPins<S extends { requires?: readonly string[]; variants?: readonly { pin: S }[] | undefined }>(slot: S): readonly S[] {
   return Array.isArray(slot.variants) ? slot.variants.filter((rule) => audienceObject(rule) && audienceObject(rule.pin) && capabilitiesMet(rule.pin)).map((rule) => rule.pin) : [];
 }
@@ -317,13 +325,18 @@ export function servablePins(payload: Pick<ManifestPayload, "slots" | "experimen
   return pins;
 }
 
-/** A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, pins of the slot's own tag and kind with no rules of their own. A `when` it cannot read is not malformed: `resolveVariant` stops there. */
+/**
+ * A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, `segments` (4.8.0) when present 1–8
+ * sorted unique `aud_` ids, pins of the slot's own tag and kind with no rules of their own. A `when` it cannot read is
+ * not malformed: it matches nothing. Whether `segments` name the release's block is the writer's to keep, not checked.
+ */
 function validVariants(slot: ManifestSlot): boolean {
   if (slot.variants === undefined) return true;
   if (!Array.isArray(slot.variants) || slot.variants.length < 1 || slot.variants.length > VARIANT_LIMITS.maxVariants) return false;
   const ids = new Set<string>();
   for (const rule of slot.variants) {
-    if (!audienceObject(rule) || !audienceKeys(rule, ["variantId", "when", "pin"]) || !own(rule, "when")) return false;
+    if (!audienceObject(rule) || !audienceKeys(rule, ["variantId", "segments", "when", "pin"]) || !own(rule, "when")) return false;
+    if (own(rule, "segments") && !(validAudienceIds(rule.segments) && rule.segments.length > 0)) return false;
     if (typeof rule.variantId !== "string" || !VARIANT_ID.test(rule.variantId) || rule.variantId === DEFAULT_VARIANT || ids.has(rule.variantId)) return false;
     ids.add(rule.variantId);
     if (!audienceObject(rule.pin) || rule.pin.tag !== slot.tag || rule.pin.kind !== slot.kind || own(rule.pin, "variants")) return false;
@@ -441,26 +454,36 @@ function sealedAttribute(attribute: unknown): SealedAttribute | null {
 /** A block this reader can read none of. */
 const UNREADABLE_SEGMENTS: SealedSegments = Object.freeze({ attributes: Object.freeze([]), whole: false });
 
+/** A key or an id seen twice anywhere in the block: then no part of it can be trusted to name one bucket. */
+function repeatsAKeyOrId(listed: readonly unknown[]): boolean {
+  const keys = new Set<string>(), ids = new Set<string>();
+  // A value that is not a string is the attribute's own fault (it is unread below), not a repeat.
+  const seenBefore = (seen: Set<string>, value: unknown): boolean => {
+    if (typeof value !== "string") return false;
+    if (seen.has(value)) return true;
+    seen.add(value);
+    return false;
+  };
+  for (const attribute of listed) {
+    if (!audienceObject(attribute)) continue;
+    if (seenBefore(keys, attribute.key) || seenBefore(ids, attribute.unknownId)) return true;
+    const buckets = Array.isArray(attribute.buckets) ? (attribute.buckets as unknown[]) : [];
+    if (buckets.some((bucket) => audienceObject(bucket) && seenBefore(ids, bucket.id))) return true;
+  }
+  return false;
+}
+
 /** Reads a block once, checking and compiling it in one pass (`audiences.md` › Segments › What a reader cannot read). */
 export function readSegments(segments: unknown): SealedSegments {
+  // Absent, null and an empty list are all "no block".
   if (segments === undefined || segments === null) return null;
   if (!audienceObject(segments) || !Array.isArray(segments.attributes)) return UNREADABLE_SEGMENTS;
   const listed = segments.attributes as unknown[];
   if (listed.length === 0) return null;
-  if (listed.length > SEGMENT_LIMITS.maxAttributes) return UNREADABLE_SEGMENTS;
-  // Block-wide: keys and ids are unique across the block, whatever else an attribute holds.
-  const keys = new Set<string>(), ids = new Set<string>();
-  const once = (seen: Set<string>, value: unknown) => typeof value !== "string" || (!seen.has(value) && (seen.add(value), true));
-  for (const attribute of listed) {
-    if (!audienceObject(attribute)) continue;
-    if (!once(keys, attribute.key) || !once(ids, attribute.unknownId)) return UNREADABLE_SEGMENTS;
-    if (Array.isArray(attribute.buckets)) for (const bucket of attribute.buckets as unknown[]) if (audienceObject(bucket) && !once(ids, bucket.id)) return UNREADABLE_SEGMENTS;
-  }
-  const attributes: SealedAttribute[] = [];
-  for (const attribute of listed) {
-    const sealed = sealedAttribute(attribute);
-    if (sealed) attributes.push(sealed);
-  }
+  // Faults of the whole block: nothing in it is measured.
+  if (listed.length > SEGMENT_LIMITS.maxAttributes || repeatsAKeyOrId(listed)) return UNREADABLE_SEGMENTS;
+  // Otherwise each attribute stands alone: one this reader cannot read is skipped, the rest are measured.
+  const attributes = listed.map(sealedAttribute).filter((attribute): attribute is SealedAttribute => attribute !== null);
   return Object.freeze({ attributes: Object.freeze(attributes), whole: attributes.length === listed.length });
 }
 
@@ -487,8 +510,10 @@ export function measureSegments(sealed: SealedSegments, tags: Readonly<Record<st
   const entries: Array<[string, SegmentMembership]> = [];
   for (const attribute of sealed?.attributes ?? []) {
     const value = own(tags, attribute.key) ? tags[attribute.key] : undefined;
-    const hit = value !== undefined && audienceString(value, 256) ? sealedBucket(attribute, value) : undefined;
-    entries.push([attribute.key, Object.freeze({ id: hit ?? attribute.unknownId, unknown: hit === undefined })]);
+    // A missing tag, or one no leaf could read, is in no bucket: the attribute's Unknown.
+    const bucketId = value !== undefined && audienceString(value, 256) ? sealedBucket(attribute, value) : undefined;
+    const membership = bucketId === undefined ? { id: attribute.unknownId, unknown: true } : { id: bucketId, unknown: false };
+    entries.push([attribute.key, Object.freeze(membership)]);
   }
   // fromEntries defines own properties, so a key such as `__proto__` is an entry, not a prototype.
   return Object.freeze(Object.fromEntries(entries));
@@ -500,9 +525,10 @@ export function measureSegments(sealed: SealedSegments, tags: Readonly<Record<st
  */
 export function runAudienceIds(segmentIds: readonly string[], observationIds: readonly string[]): string[] {
   // A block holds at most 8 attributes, so the segment ids alone never pass 8.
-  const segments = [...new Set(segmentIds)].sort();
-  const observed = [...new Set(observationIds)].filter((id) => !segments.includes(id)).sort().slice(0, Math.max(0, 8 - segments.length));
-  return [...segments, ...observed].sort();
+  const kept = [...new Set(segmentIds)].sort();
+  const room = Math.max(0, 8 - kept.length);
+  const observed = [...new Set(observationIds)].filter((id) => !kept.includes(id)).sort().slice(0, room);
+  return [...kept, ...observed].sort();
 }
 
 /** What `disable` directives say, as data. An arm-scoped disable always names its experiment (M15). */

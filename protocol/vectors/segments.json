@@ -5592,7 +5592,7 @@
       }
     },
     {
-      "name": "one attribute: Unknown is a branch id like any other",
+      "name": "one attribute: a branch naming Unknown is set aside, so a run in Unknown gets the default",
       "block": {
         "attributes": [
           {
@@ -5673,7 +5673,98 @@
       ],
       "default": "default",
       "expected": {
-        "value": "ask for the plan"
+        "value": "default",
+        "reasons": [
+          "unknown_segment"
+        ]
+      }
+    },
+    {
+      "name": "one attribute: a branch naming Unknown is set aside; a run in a bucket still gets its branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Sue9W1nDllq1e9PLvbCWNA",
+            "buckets": [
+              {
+                "id": "aud_SaZzHQZ6v7aJTMau72lDgA",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_SbH9s2ZCXkbwMNCm27cxUA",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_ScKwx2LyMPIdsv2jDeCkEA",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pui8f4dGH3HtRkJp4L_aJA",
+            "buckets": [
+              {
+                "id": "aud_PePY79gn1tb8BuqgSHUzuA",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pps6DHY_IvnUOAcvdEMQGA",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_SaZzHQZ6v7aJTMau72lDgA",
+        "plan": "aud_PePY79gn1tb8BuqgSHUzuA"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pui8f4dGH3HtRkJp4L_aJA"
+          ],
+          "key": "aud_Pui8f4dGH3HtRkJp4L_aJA",
+          "value": "ask for the plan"
+        },
+        {
+          "ids": [
+            "aud_PePY79gn1tb8BuqgSHUzuA"
+          ],
+          "key": "aud_PePY79gn1tb8BuqgSHUzuA",
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pps6DHY_IvnUOAcvdEMQGA"
+          ],
+          "key": "aud_Pps6DHY_IvnUOAcvdEMQGA",
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise",
+        "reasons": [
+          "unknown_segment"
+        ]
       }
     },
     {
@@ -6009,7 +6100,7 @@
       }
     },
     {
-      "name": "two attributes: Unknown in a combination",
+      "name": "two attributes: a combination naming Unknown is set aside, so a run Unknown in one attribute gets the default",
       "block": {
         "attributes": [
           {
@@ -6101,7 +6192,98 @@
       ],
       "default": "default",
       "expected": {
-        "value": "enterprise, size unknown"
+        "value": "default",
+        "reasons": [
+          "unknown_segment"
+        ]
+      }
+    },
+    {
+      "name": "two attributes: a run Unknown in one attribute matches no combination",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Sue9W1nDllq1e9PLvbCWNA",
+            "buckets": [
+              {
+                "id": "aud_SaZzHQZ6v7aJTMau72lDgA",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_SbH9s2ZCXkbwMNCm27cxUA",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_ScKwx2LyMPIdsv2jDeCkEA",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pui8f4dGH3HtRkJp4L_aJA",
+            "buckets": [
+              {
+                "id": "aud_PePY79gn1tb8BuqgSHUzuA",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pps6DHY_IvnUOAcvdEMQGA",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sue9W1nDllq1e9PLvbCWNA",
+        "plan": "aud_PePY79gn1tb8BuqgSHUzuA"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_PePY79gn1tb8BuqgSHUzuA",
+            "aud_ScKwx2LyMPIdsv2jDeCkEA"
+          ],
+          "key": "aud_PePY79gn1tb8BuqgSHUzuA&aud_ScKwx2LyMPIdsv2jDeCkEA",
+          "value": "enterprise and large"
+        },
+        {
+          "ids": [
+            "aud_PePY79gn1tb8BuqgSHUzuA",
+            "aud_SaZzHQZ6v7aJTMau72lDgA"
+          ],
+          "key": "aud_PePY79gn1tb8BuqgSHUzuA&aud_SaZzHQZ6v7aJTMau72lDgA",
+          "value": "enterprise and small"
+        },
+        {
+          "ids": [
+            "aud_Pps6DHY_IvnUOAcvdEMQGA",
+            "aud_ScKwx2LyMPIdsv2jDeCkEA"
+          ],
+          "key": "aud_Pps6DHY_IvnUOAcvdEMQGA&aud_ScKwx2LyMPIdsv2jDeCkEA",
+          "value": "pro and large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
       }
     },
     {
@@ -8332,7 +8514,7 @@
       }
     },
     {
-      "name": "a bucket id and its attribute's Unknown in one branch: set aside",
+      "name": "a bucket id and its attribute's Unknown in one branch: two ids of one attribute comes first",
       "block": {
         "attributes": [
           {
@@ -8403,6 +8585,196 @@
         "value": "default",
         "reasons": [
           "attribute_repeated"
+        ]
+      }
+    },
+    {
+      "name": "an Unknown id beside an id not in the block: not in the block comes first",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Sue9W1nDllq1e9PLvbCWNA",
+            "buckets": [
+              {
+                "id": "aud_SaZzHQZ6v7aJTMau72lDgA",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_SbH9s2ZCXkbwMNCm27cxUA",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_ScKwx2LyMPIdsv2jDeCkEA",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pui8f4dGH3HtRkJp4L_aJA",
+            "buckets": [
+              {
+                "id": "aud_PePY79gn1tb8BuqgSHUzuA",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pps6DHY_IvnUOAcvdEMQGA",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_SaZzHQZ6v7aJTMau72lDgA",
+        "plan": "aud_PePY79gn1tb8BuqgSHUzuA"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pxn56mXOMSGDduEImRbkBA",
+            "aud_Sue9W1nDllq1e9PLvbCWNA"
+          ],
+          "key": "aud_Pxn56mXOMSGDduEImRbkBA&aud_Sue9W1nDllq1e9PLvbCWNA",
+          "value": "retired"
+        },
+        {
+          "ids": [
+            "aud_PePY79gn1tb8BuqgSHUzuA",
+            "aud_SaZzHQZ6v7aJTMau72lDgA"
+          ],
+          "key": "aud_PePY79gn1tb8BuqgSHUzuA&aud_SaZzHQZ6v7aJTMau72lDgA",
+          "value": "enterprise and small"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise and small",
+        "reasons": [
+          "id_not_in_block"
+        ]
+      }
+    },
+    {
+      "name": "a set-aside Unknown branch takes no part in the attribute-set check",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Sue9W1nDllq1e9PLvbCWNA",
+            "buckets": [
+              {
+                "id": "aud_SaZzHQZ6v7aJTMau72lDgA",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_SbH9s2ZCXkbwMNCm27cxUA",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_ScKwx2LyMPIdsv2jDeCkEA",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pui8f4dGH3HtRkJp4L_aJA",
+            "buckets": [
+              {
+                "id": "aud_PePY79gn1tb8BuqgSHUzuA",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pps6DHY_IvnUOAcvdEMQGA",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "region",
+            "match": "values",
+            "unknownId": "aud_RunjZyVbksMhU7kDRCpweA",
+            "buckets": [
+              {
+                "id": "aud_ReH7iT0DXX4pq3OnPJ7BnA",
+                "values": [
+                  "eu"
+                ]
+              },
+              {
+                "id": "aud_Rs6UBJ67vHhNZ2Gx076EyA",
+                "values": [
+                  "us"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_SaZzHQZ6v7aJTMau72lDgA",
+        "plan": "aud_PePY79gn1tb8BuqgSHUzuA"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_RunjZyVbksMhU7kDRCpweA"
+          ],
+          "key": "aud_RunjZyVbksMhU7kDRCpweA",
+          "value": "region unknown"
+        },
+        {
+          "ids": [
+            "aud_PePY79gn1tb8BuqgSHUzuA"
+          ],
+          "key": "aud_PePY79gn1tb8BuqgSHUzuA",
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pps6DHY_IvnUOAcvdEMQGA"
+          ],
+          "key": "aud_Pps6DHY_IvnUOAcvdEMQGA",
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise",
+        "reasons": [
+          "unknown_segment"
         ]
       }
     },
@@ -8874,6 +9246,14 @@
         {
           "ids": [
             "aud_PePY79gn1tb8BuqgSHUzuA",
+            "aud_Sue9W1nDllq1e9PLvbCWNA"
+          ],
+          "key": "aud_PePY79gn1tb8BuqgSHUzuA&aud_Sue9W1nDllq1e9PLvbCWNA",
+          "value": "enterprise, size unknown"
+        },
+        {
+          "ids": [
+            "aud_PePY79gn1tb8BuqgSHUzuA",
             "aud_SaZzHQZ6v7aJTMau72lDgA"
           ],
           "key": "aud_PePY79gn1tb8BuqgSHUzuA&aud_SaZzHQZ6v7aJTMau72lDgA",
@@ -8894,7 +9274,8 @@
         "reasons": [
           "attribute_repeated",
           "attribute_sets_differ",
-          "id_not_in_block"
+          "id_not_in_block",
+          "unknown_segment"
         ]
       }
     },
@@ -9755,106 +10136,6 @@
       "default": "default",
       "expected": {
         "value": "default"
-      }
-    }
-  ],
-  "segmentOfVariant": [
-    {
-      "name": "all zero bytes",
-      "variantId": "saaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "expected": {
-        "segment": "aud_AAAAAAAAAAAAAAAAAAAAAA"
-      }
-    },
-    {
-      "name": "all one bytes",
-      "variantId": "s77777777777777777777777774",
-      "expected": {
-        "segment": "aud______________________w"
-      }
-    },
-    {
-      "name": "a minted id",
-      "variantId": "shxr5r36ye7lnn7ag5kqeq5jtxa",
-      "expected": {
-        "segment": "aud_PePY79gn1tb8BuqgSHUzuA"
-      }
-    },
-    {
-      "name": "another minted id",
-      "variantId": "sjlt32w2zyolfvnl32pf33mewgq",
-      "expected": {
-        "segment": "aud_Sue9W1nDllq1e9PLvbCWNA"
-      }
-    },
-    {
-      "name": "default",
-      "variantId": "default",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "a hand-written variant id",
-      "variantId": "enterprise",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "s and 25 characters: not 16 bytes",
-      "variantId": "shxr5r36ye7lnn7ag5kqeq5jtx",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "s and 27 characters: not 16 bytes",
-      "variantId": "shxr5r36ye7lnn7ag5kqeq5jtxaa",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "upper case is not the alphabet",
-      "variantId": "SHXR5R36YE7LNN7AG5KQEQ5JTXA",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "1 is not in the alphabet",
-      "variantId": "shxr5r36ye1lnn7ag5kqeq5jtxa",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "padding bits that are not zero",
-      "variantId": "saaaaaaaaaaaaaaaaaaaaaaaaab",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "padding characters",
-      "variantId": "shxr5r36ye7lnn7ag5kqeq5jtxa======",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "no s prefix",
-      "variantId": "hxr5r36ye7lnn7ag5kqeq5jtxa",
-      "expected": {
-        "segment": null
-      }
-    },
-    {
-      "name": "the empty string",
-      "variantId": "",
-      "expected": {
-        "segment": null
       }
     }
   ],

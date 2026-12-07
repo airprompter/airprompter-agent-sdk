@@ -114,8 +114,8 @@ export function verifyRootMetadata({ candidate, trusted, now }) {
 }
 
 const SUPPORTED_PROTOCOL_MAJORS = new Set([4]);
-/** capabilities.md: 3.0.0 registers none. */
-const SUPPORTED_CAPABILITIES = new Set();
+/** capabilities.md: the reference reads variant rules (`resolveVariant`, 4.4.0), so a release with them loads; no other. */
+const SUPPORTED_CAPABILITIES = new Set(["variant_rules"]);
 /** M13 (S4): the directive kinds a runtime honours. */
 const DIRECTIVE_KINDS = new Set(["request_unlock", "disable"]);
 

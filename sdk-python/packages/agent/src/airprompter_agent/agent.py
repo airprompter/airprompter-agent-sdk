@@ -633,6 +633,8 @@ class AirPrompterAgent:
         self._edge_holds: Optional[list[RolloutHold]] = None
         #: 4.2.0: the step last computed per hold-gated experiment; outlives each resolver.
         self._ramp_steps: dict[str, int] = {}
+        #: 4.8.0: the ``(generation, tag)`` a ``variant_rules_overlap`` line was logged for; cleared at 1024.
+        self._variant_overlaps_logged: set[tuple[int, str]] = set()
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
@@ -2140,6 +2142,7 @@ class AirPrompterAgent:
             hold_observation=lambda: self._hold_observation,
             auto_advance=lambda: self._o.get("auto_advance") or "on",
             ramp_steps=self._ramp_steps,
+            on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag),
         )
         # 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
         # activation from the block the resolver has read.
@@ -2902,7 +2905,18 @@ class AirPrompterAgent:
 
     def _resolver_over(self, release: Any) -> ReleaseResolver:
         """A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags."""
-        return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"))
+        return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"), on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag))
+
+    def _log_variant_rules_overlap(self, generation: int, tag: str) -> None:
+        """4.8.0: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
+        distinct ``{tag, generation}``, not once per run. The memory is capped, so a long-lived host cannot grow it unbounded."""
+        key = (generation, tag)
+        if key in self._variant_overlaps_logged:
+            return
+        if len(self._variant_overlaps_logged) >= 1024:
+            self._variant_overlaps_logged.clear()
+        self._variant_overlaps_logged.add(key)
+        self._log({"event": "variant_rules_overlap", "tag": tag, "generation": generation})
 
     def judge(self, run_ref: str, output: str, rubric: Union[Sequence[str], JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:
         """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is one of:

@@ -59,7 +59,7 @@ const slots = [
   { tag: "support.triage", kind: "prompt", artifactId: "prm_8b2f3c1d9e4a", versionId: "ver_01j9x4k2m7q8", versionOrdinal: 7, contentHash: sha256Prefixed(triage), byteLength: triage.length, model: "claude-sonnet-5", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
 ];
 const digest = releaseDigest(slots);
-// 4.4.0: a slot's variant rules are in its digest input when present, in rule order, each pin projected as a slot is.
+// 4.4.0: a slot's variant rules are in its digest input when present, as carried, each pin projected as a slot is.
 const variantText = (name) => Buffer.from(`Draft a reply for {{customer_name}} (${name}).\n`, "utf8");
 const variantPin = (versionId, versionOrdinal, name) => ({ ...slots[0], versionId, versionOrdinal, contentHash: sha256Prefixed(variantText(name)), byteLength: variantText(name).length });
 const variantRules = [
@@ -92,6 +92,28 @@ const segmentsOutOfOrderDigest = releaseDigest(slots, segmentsOutOfOrder);
 if (segmentsOutOfOrderDigest === segmentsDigest) throw new Error("the digest covers the block as carried, not a reordered copy");
 // A block a reader cannot read as a whole (an id repeated across attributes): the manifest loads, nothing is measured.
 const segmentsUnreadable = { attributes: [segmentsBlock.attributes[1], { key: "tier", match: "values", unknownId: segmentId("Tu"), buckets: [{ id: segmentId("Pe"), values: ["gold"] }] }] };
+// 4.8.0: segment rules (audiences.md › Segments › Segment rules). Each names its combination in `segments` (sorted ids),
+// its `when` the AND of those buckets' leaves; a rule's `segments` enter the digest input only when present.
+const planEnterprise = { key: "plan", in: ["business", "enterprise"] };
+const sizeSmall = { key: "company_size", range: { gte: 1, lt: 11 } };
+const sizeLarger = { key: "company_size", range: { gte: 11 } };
+const segmentRules = [
+  { variantId: "seg-ent-larger", segments: [segmentId("Pe"), segmentId("Sb")], when: { all: [planEnterprise, sizeLarger] }, pin: variantPin("ver_01j9x4k2n0dd", 11, "enterprise") },
+  { variantId: "seg-ent-small", segments: [segmentId("Pe"), segmentId("Sa")], when: { all: [planEnterprise, sizeSmall] }, pin: variantPin("ver_01j9x4k2n0ee", 12, "small") },
+];
+const segmentRuleSlots = [{ ...slots[0], variants: segmentRules }, slots[1]];
+const segmentRulesDigest = releaseDigest(segmentRuleSlots, segmentsBlock);
+const segmentRulesBare = segmentRules.map(({ segments: _segments, ...rule }) => rule);
+if (releaseDigest([{ ...slots[0], variants: segmentRulesBare }, slots[1]], segmentsBlock) === segmentRulesDigest) throw new Error("a rule's segments are part of the release digest");
+// Two rules a run can both match (Enterprise, and a small company): a writer's bug. The manifest loads, and a reader
+// serves the slot's own pin to a run in both, logging variant_rules_overlap; it never refuses the release for it.
+const overlapRules = [
+  { variantId: "seg-ent", segments: [segmentId("Pe")], when: planEnterprise, pin: segmentRules[0].pin },
+  { variantId: "seg-small", segments: [segmentId("Sa")], when: sizeSmall, pin: segmentRules[1].pin },
+];
+const overlapSlots = [{ ...slots[0], variants: overlapRules }, slots[1]];
+const overlapDigest = releaseDigest(overlapSlots, segmentsBlock);
+const segmentRulePayloads = segmentRules.map((rule, i) => ({ contentHash: rule.pin.contentHash, bytes: variantText(["enterprise", "small"][i]).toString("base64url") }));
 // T15: a slot whose model is required — the flag is part of the digest input only when true, so this release has a
 // different digest from the plain one and every SDK must reproduce it from the pins.
 const requiredSlots = [slots[0], { ...slots[1], modelRequired: true }];
@@ -335,6 +357,8 @@ const manifestCases = [
   { name: "without absentRequires, M9 is strict even for a carrier", carrying: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: false, reason: "payload_missing" } },
   // 4.8.0: segments never refuse a manifest (audiences.md › What a reader cannot read): a block loads, read or not.
   { name: "a manifest with a segments block loads (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "a manifest with segment rules beside its segments block loads; its digest covers each rule's segments (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["variant_rules"], segments: segmentsBlock, slots: segmentRuleSlots, releaseDigest: segmentRulesDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "segment rules that overlap (a writer's bug) never refuse a manifest: it loads, and a run in both gets the slot's own pin (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["variant_rules"], segments: segmentsBlock, slots: overlapSlots, releaseDigest: overlapDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a manifest with a segments block a reader cannot read loads, unmeasured (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsUnreadable, releaseDigest: releaseDigest(slots, segmentsUnreadable) })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // A stage is a slug: one agent's own stage name loads like any other, and an SDK never branches on it.
   { name: "a custom stage: a manifest for target qa verifies for a runtime on qa", ...base, scope: { ...SCOPE, target: "qa" }, root: rootV1, manifest: manifest(payload({ target: "qa" })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
@@ -359,7 +383,7 @@ const doc = {
     { name: "a variant pin without requires is required", payload: { slots: [{ tag: "a", kind: "prompt", contentHash: `sha256:${"c".repeat(64)}`, byteLength: 12, variants: [{ variantId: "v", when: { key: "plan", is: "enterprise" }, pin: { tag: "a", kind: "prompt", contentHash: `sha256:${"e".repeat(64)}`, byteLength: 14 } }] }] }, carried: [[`sha256:${"c".repeat(64)}`, 12], [`sha256:${"e".repeat(64)}`, 14]], optional: [] },
   ],
   digests: [
-    { name: "a slot with variant rules: variants enter its digest input in rule order, each pin projected as a slot (4.4.0)", slots: [variantSlot, slots[1]], releaseDigest: variantDigest },
+    { name: "a slot with variant rules: variants enter its digest input as carried, each pin projected as a slot (4.4.0)", slots: [variantSlot, slots[1]], releaseDigest: variantDigest },
     { name: "an open slot projects the listed members it has", slots: [laterSlot], releaseDigest: releaseDigest([laterSlot]) },
     { name: "an open slot with nothing but tag, kind and requires", slots: [{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }], releaseDigest: releaseDigest([{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }]) },
     { name: "a release beside an open slot", slots: [slots[0], laterSlot, slots[1]], releaseDigest: releaseDigest([slots[0], laterSlot, slots[1]]) },
@@ -369,6 +393,7 @@ const doc = {
     { name: "an arm beside a segments block: its override in place, the manifest's block unchanged (4.8.0)", slots: [slots[0], candidateTriage], segments: segmentsBlock, releaseDigest: segmentsArmDigest },
     { name: "the same pins without a segments block: the bare pins array, the digest they always had (4.8.0)", slots, releaseDigest: digest },
     { name: "a segments block out of canonical order: the digest covers the block as carried, never reordered (4.8.0)", slots, segments: segmentsOutOfOrder, releaseDigest: segmentsOutOfOrderDigest },
+    { name: "segment rules beside a segments block: each rule's segments enter the digest input (4.8.0)", slots: segmentRuleSlots, segments: segmentsBlock, releaseDigest: segmentRulesDigest },
   ],
 };
 const out = process.argv[2];

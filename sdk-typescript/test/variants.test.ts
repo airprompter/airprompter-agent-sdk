@@ -18,7 +18,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { resolveVariant, servablePins } from "../packages/sdk/src/core/protocol/assignment.js";
 import { publicJwkOf, referencedPayloads, optionalPayloads, releaseDigest, verifyManifest } from "../packages/sdk/src/core/protocol/trust.js";
-import type { Experiment, Manifest, ManifestSlot, SlotVariant } from "../packages/sdk/src/core/protocol/types.js";
+import type { Experiment, Manifest, ManifestPayload, ManifestSlot, SlotVariant } from "../packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane } from "../packages/sdk/src/core/testing/index.js";
 import { requiredModelsMissing } from "../packages/sdk/src/sync/sync/loop.js";
 
@@ -43,27 +43,30 @@ function fixture(processTags?: Readonly<Record<string, string>>) {
 const textOf = (placed: { kind: string; instructions?: string }) => (placed.kind === "approved" ? placed.instructions : `(${placed.kind})`);
 
 test("variants.json: every case through resolveVariant, at least 30", () => {
-  const file = JSON.parse(readFileSync(protocolPath("vectors/variants.json"), "utf8")) as { cases: Array<{ name: string; slot: ManifestSlot; tags: Record<string, string>; capabilities?: string[]; expect: { variantId: string; versionId: string } }> };
+  const file = JSON.parse(readFileSync(protocolPath("vectors/variants.json"), "utf8")) as { cases: Array<{ name: string; slot: ManifestSlot; tags: Record<string, string>; capabilities?: string[]; expect: { variantId: string; versionId: string; segments: string[] | null; overlap: boolean } }> };
   assert.ok(file.cases.length >= 30);
   for (const c of file.cases) {
     const chosen = resolveVariant(c.slot, c.tags, new Set(c.capabilities ?? []));
-    assert.deepEqual({ variantId: chosen.variantId, versionId: chosen.pin.versionId }, c.expect, c.name);
+    assert.deepEqual({ variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.segments ?? null, overlap: chosen.overlap }, c.expect, c.name);
   }
 });
 
-test("the digest: variants enter only when present, in rule order, and a slot without them keeps its digest", () => {
+test("the digest: variants enter only when present, as carried, a rule's segments only when present, and a slot without them keeps its digest", () => {
   const { slotOf, rule } = fixture();
   const base = slotOf(TAG, "Reply", "ver_1");
   const v7 = slotOf(TAG, "Reply for enterprise", "ver_7");
   const v9 = slotOf(TAG, "Reply for the young", "ver_9");
   const rules = [rule("enterprise", { key: "plan", is: "enterprise" }, v7), rule("young", { key: "age_band", range: { gte: 18, lt: 25 } }, v9)];
   assert.notEqual(releaseDigest([{ ...base, variants: rules }]), releaseDigest([base]));
-  assert.notEqual(releaseDigest([{ ...base, variants: rules }]), releaseDigest([{ ...base, variants: [...rules].reverse() }]), "order is the rule");
+  assert.notEqual(releaseDigest([{ ...base, variants: rules }]), releaseDigest([{ ...base, variants: [...rules].reverse() }]), "the rules as carried: order means nothing, but a writer keeps one");
   assert.equal(releaseDigest([{ ...base, variants: undefined } as unknown as ManifestSlot]), releaseDigest([base]), "an undefined member is absent");
-  const file = JSON.parse(readFileSync(protocolPath("vectors/manifest-verify.json"), "utf8")) as { digests: Array<{ name: string; slots: ManifestSlot[]; releaseDigest: string }> };
+  const named = rules.map((entry, i) => ({ ...entry, segments: [`aud_${String(i).padEnd(22, "0")}`] }));
+  assert.notEqual(releaseDigest([{ ...base, variants: named }]), releaseDigest([{ ...base, variants: rules }]), "a rule's segments are in the digest");
+  const file = JSON.parse(readFileSync(protocolPath("vectors/manifest-verify.json"), "utf8")) as { digests: Array<{ name: string; slots: ManifestSlot[]; segments?: ManifestPayload["segments"]; releaseDigest: string }> };
   const withVariants = file.digests.filter((c) => c.slots.some((slot) => slot.variants));
-  assert.ok(withVariants.length >= 1);
-  for (const c of withVariants) assert.equal(releaseDigest(c.slots), c.releaseDigest, c.name);
+  assert.ok(withVariants.length >= 2);
+  assert.ok(withVariants.some((c) => c.slots.some((slot) => slot.variants?.some((entry) => entry.segments))), "a digest case with segment rules");
+  for (const c of withVariants) assert.equal(releaseDigest(c.slots, c.segments), c.releaseDigest, c.name);
 });
 
 test("the manifest checks: malformed rules refuse the manifest, an unreadable when does not, and the schema agrees", async () => {
@@ -86,7 +89,14 @@ test("the manifest checks: malformed rules refuse the manifest, an unreadable wh
   assert.equal(reason({ ...base, variants: [rule("a", when, { ...v7, variants: [rule("b", when, v7)] })] }), "protocol_unsupported", "no nesting");
   assert.equal(reason({ ...base, variants: [] }), "protocol_unsupported", "one rule at least");
   assert.equal(reason({ ...base, variants: Array.from({ length: 17 }, (_, i) => rule(`r${i}`, when, v7)) }), "protocol_unsupported", "sixteen at most");
-  assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), weight: 1 } as SlotVariant] }), "protocol_unsupported", "a rule has three members");
+  assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), weight: 1 } as SlotVariant] }), "protocol_unsupported", "a rule has its listed members only");
+  // 4.8.0: a rule's `segments` is checked for shape (1–8 sorted unique aud_ ids), never against the block.
+  const [ent, eu] = [`aud_Pe${"0".repeat(20)}`, `aud_Re${"0".repeat(20)}`];
+  assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments: [ent, eu] }] }), "ok", "segments: sorted aud_ ids");
+  assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments: [ent] }] }), "ok", "segments not in any block load: the writer keeps that");
+  for (const [segments, why] of [[[], "at least one"], [[eu, ent], "sorted"], [[ent, ent], "unique"], [["plan:enterprise"], "aud_ ids"], [null, "a list"], [Array.from({ length: 9 }, (_, i) => `aud_${String(i).padEnd(22, "0")}`), "eight at most"]] as const) {
+    assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments } as unknown as SlotVariant] }), "protocol_unsupported", `segments: ${why}`);
+  }
   const experiment: Experiment = { experimentId: "exp_1", tag: TAG, salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([base]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([v7]), overrides: [{ ...v7, variants: [rule("a", when, v7)] }] }] };
   assert.equal(reason(base, { experiments: [experiment] }), "protocol_unsupported", "never on an arm override");
   assert.equal(verify(plane.promote([{ ...base, variants: [rule("enterprise", when, v7)] }])).ok, true, "variants without variant_rules: the schema refuses the writer's slip; a reader that can read the rules serves them");
@@ -103,6 +113,12 @@ test("the manifest checks: malformed rules refuse the manifest, an unreadable wh
   const promoted = plane.promote([{ ...base, variants: [rule("enterprise", when, v7)] }], { requiredCapabilities: CAPS });
   assert.equal(validate(promoted), true, JSON.stringify(validate.errors));
   assert.equal(validate(plane.promote([{ ...base, variants: [rule("enterprise", when, v7)] }])), false, "the schema asks for variant_rules");
+  // 4.8.0: with a segments block every rule names its combination; without one, none does. Only the schema says so.
+  const block = { attributes: [{ key: "plan", match: "values" as const, unknownId: `aud_Pu${"0".repeat(20)}`, buckets: [{ id: ent, values: ["enterprise"] }] }] };
+  assert.equal(validate(plane.promote([{ ...base, variants: [{ ...rule("enterprise", when, v7), segments: [ent] }] }], { requiredCapabilities: CAPS, segments: block })), true, JSON.stringify(validate.errors));
+  assert.equal(validate(plane.promote([{ ...base, variants: [rule("enterprise", when, v7)] }], { requiredCapabilities: CAPS, segments: block })), false, "a block: every rule names its segments");
+  assert.equal(validate(plane.promote([{ ...base, variants: [{ ...rule("enterprise", when, v7), segments: [ent] }] }], { requiredCapabilities: CAPS })), false, "no block: no rule names segments");
+  assert.equal(reason({ ...base, variants: [rule("enterprise", when, v7)] }, { segments: block }), "ok", "a reader does not check it");
 });
 
 test("every walker visits variant pins: payloads, required models, optional payloads, the pin walk", () => {
@@ -311,5 +327,70 @@ test("a re-place after a disabled arm reads the tags of the slot's first place, 
     });
   } finally {
     await ap.stop();
+  }
+});
+
+test("segment rules end to end: the served rule's segments ride the run's pin; overlapping rules serve the slot's own pin and log once per tag and generation", async () => {
+  const { plane, slotOf } = fixture();
+  const [ent, small, large] = [`aud_Pe${"0".repeat(20)}`, `aud_Sa${"0".repeat(20)}`, `aud_Sc${"0".repeat(20)}`];
+  const block = { attributes: [
+    { key: "company_size", match: "range" as const, unknownId: `aud_Su${"0".repeat(20)}`, buckets: [{ id: small, range: { gte: 1, lt: 11 } }, { id: large, range: { gte: 1001 } }] },
+    { key: "plan", match: "values" as const, unknownId: `aud_Pu${"0".repeat(20)}`, buckets: [{ id: ent, values: ["enterprise"] }] },
+  ] };
+  const planEnt = { key: "plan", in: ["enterprise"] };
+  const base = slotOf(TAG, "Reply politely.", "ver_1");
+  const entLarge = slotOf(TAG, "Reply to a large enterprise.", "ver_7");
+  const entSmall = slotOf(TAG, "Reply to a small enterprise.", "ver_8");
+  const rules: SlotVariant[] = [
+    { variantId: "ent-large", segments: [ent, large], when: { all: [planEnt, { key: "company_size", range: { gte: 1001 } }] }, pin: entLarge },
+    { variantId: "ent-small", segments: [ent, small], when: { all: [planEnt, { key: "company_size", range: { gte: 1, lt: 11 } }] }, pin: entSmall },
+  ];
+  plane.promote([{ ...base, variants: rules }], { requiredCapabilities: CAPS, segments: block });
+  const events: Array<Record<string, unknown>> = [];
+  const ap = await AirPrompterAgent.start({
+    ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-variants-")),
+    root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" },
+    fetch: plane.fetch(), telemetry: { sink: "memory" }, logger: (event) => void events.push(event),
+  });
+  try {
+    const pinOf = (run: unknown) => (run as { resolved: Map<string, { variantId?: string; variantSegments?: readonly string[] }> }).resolved.get(TAG);
+    const served = await ap.run({ subject: "ann", tags: { plan: "enterprise", company_size: "5000" } }, async (run) => {
+      const text = textOf(await run.place(TAG));
+      return { text, variantId: pinOf(run)?.variantId, variantSegments: pinOf(run)?.variantSegments };
+    });
+    assert.deepEqual(served, { text: "Reply to a large enterprise.", variantId: "ent-large", variantSegments: [ent, large] });
+    const viaFacade = await ap.run({ subject: "ann", tags: { plan: "enterprise", company_size: "3" } }, (run) => {
+      ap.prompt(TAG).render({});
+      return pinOf(run)?.variantSegments;
+    });
+    assert.deepEqual(viaFacade, [ent, small], "the facade's path pins the same");
+    const unknown = await ap.run({ subject: "ann", tags: { plan: "enterprise" } }, async (run) => [textOf(await run.place(TAG)), pinOf(run)?.variantSegments]);
+    assert.deepEqual(unknown, ["Reply politely.", undefined], "Unknown in one attribute: no rule, the slot's own pin");
+  } finally {
+    await ap.stop();
+  }
+
+  // A writer's bug: Enterprise, and a small company, both match a small enterprise. No winner.
+  const overlapping: SlotVariant[] = [
+    { variantId: "ent", segments: [ent], when: planEnt, pin: entLarge },
+    { variantId: "small", segments: [small], when: { key: "company_size", range: { gte: 1, lt: 11 } }, pin: entSmall },
+  ];
+  plane.promote([{ ...base, variants: overlapping }], { requiredCapabilities: CAPS, segments: block });
+  const generation = plane.manifest!.payload.generation;
+  const again = await AirPrompterAgent.start({
+    ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-variants-")),
+    root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" },
+    fetch: plane.fetch(), telemetry: { sink: "memory" }, logger: (event) => void events.push(event),
+  });
+  try {
+    const both = { plan: "enterprise", company_size: "3" };
+    assert.equal(again.prompt(TAG, { tags: both }).render({}).text, "Reply politely.", "two matching rules: the slot's own pin");
+    assert.equal(again.prompt(TAG, { tags: both }).render({}).variantId, undefined);
+    assert.equal(await again.run({ subject: "ann", tags: both }, async (run) => textOf(await run.place(TAG))), "Reply politely.");
+    assert.equal(again.prompt(TAG, { tags: { plan: "enterprise", company_size: "5000" } }).render({}).text, "Reply to a large enterprise.", "a run in one rule only is served it");
+    const lines = events.filter((event) => event.event === "variant_rules_overlap").map(({ sdk: _sdk, agentId: _agentId, target: _target, ...line }) => line);
+    assert.deepEqual(lines, [{ event: "variant_rules_overlap", tag: TAG, generation }], "once per distinct tag and generation, not once per run");
+  } finally {
+    await again.stop();
   }
 });

@@ -70,7 +70,7 @@ export const ops = {
   },
   resolveVariant({ slot, tags, capabilities }) {
     const chosen = resolveVariant(slot, tags, capabilities ?? []);
-    return { variantId: chosen.variantId, versionId: chosen.pin.versionId };
+    return { variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.segments, overlap: chosen.overlap };
   },
   segmentIds({ segments, tags, observationIds }) {
     return segmentIds({ segments, tags, observationIds: observationIds ?? [] });

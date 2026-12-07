@@ -37,7 +37,7 @@ goldenSet{ setId, cases, contentHash, byteLength, minPassBps, repeats (only when
 inference{ maxOutputTokens, reasoningEffort, stopSequences, temperatureMilli, topPBps }   (only when present; each key only when set),
 requires   (only when present; trust-chain.md › Slots a reader cannot serve),
 steps[{ stepId, ordinal, promptArtifactId, promptVersionId, contentHash, byteLength, inference{…} }]   (workflow pins only; a step's inference as above)
-variants[{ variantId, when, pin{ …this projection } }]   (only when present, in rule order, never sorted; 4.4.0, audiences.md › Variant rules)
+variants[{ variantId, segments (only when present; 4.8.0), when, pin{ …this projection } }]   (only when present, as carried, never sorted; 4.4.0, audiences.md › Variant rules)
 ```
 
 A minor adding a member that changes what runs lists it here, only when present. An unlisted member is covered by the manifest signature, not by the digest, so not by a countersignature or an unlock.
@@ -60,11 +60,16 @@ from the same pins without it (`vectors/manifest-verify.json`, "a slot
 whose model is required").
 
 `variants` (4.4.0) is projected only when the slot carries it, as the
-array in its given order: the order is the rule (first match wins), so
-reordering rules changes the digest. Each item is `{ variantId, when, pin }`:
-`when` as written, and `pin` projected with this same list, exactly as an arm
-override's slot would be. A slot without variants keeps its digest
-(`vectors/manifest-verify.json` › digests, "a slot with variant rules").
+array in its given order. Order carries no meaning (at most one rule
+matches), but the digest covers the rules as carried, so reordering them
+changes the digest and a writer emits them in one fixed order (by
+`variantId`). Each item is `{ variantId, when, pin }`: `when` as written,
+and `pin` projected with this same list, exactly as an arm override's slot
+would be. 4.8.0: a rule's `segments` (`audiences.md` › Segments › Segment
+rules) is projected as written, only when the rule carries it, so a rule
+without it keeps its digest. A slot without variants keeps its digest
+(`vectors/manifest-verify.json` › digests, "a slot with variant rules",
+"segment rules beside a segments block").
 
 **Segments (4.8.0).** When the manifest carries `segments` (`audiences.md` › Segments), the digest input is the object
 `{ "segments": <the block>, "slots": <the pins, sorted and projected as above> }`, the block exactly as the manifest

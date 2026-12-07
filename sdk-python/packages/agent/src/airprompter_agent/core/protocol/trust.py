@@ -552,8 +552,8 @@ def release_digest_input(slots: list[Mapping[str, Any]], segments: Optional[Mapp
 
 
 def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
-    """One pin as the digest covers it. 4.4.0: ``variants`` only when present, in their given order (order is the rule),
-    each ``{variantId, when, pin}`` with the pin projected exactly as a slot is."""
+    """One pin as the digest covers it. 4.4.0: ``variants`` only when present, as carried, each ``{variantId, when, pin}``
+    with the pin projected exactly as a slot is; 4.8.0: a rule's ``segments`` too, only when present."""
     entry: dict[str, Any] = {key: slot[key] for key in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model") if key in slot}
     if slot.get("variables") is not None:
         # `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
@@ -578,7 +578,7 @@ def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
     if slot.get("steps") is not None:
         entry["steps"] = [_step_digest_input(s) for s in slot["steps"]]
     if slot.get("variants") is not None:
-        entry["variants"] = [{"variantId": rule["variantId"], "when": rule["when"], "pin": slot_digest_input(rule["pin"])} for rule in slot["variants"]]
+        entry["variants"] = [{"variantId": rule["variantId"], **({"segments": rule["segments"]} if "segments" in rule else {}), "when": rule["when"], "pin": slot_digest_input(rule["pin"])} for rule in slot["variants"]]
     return entry
 
 

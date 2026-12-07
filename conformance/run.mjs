@@ -35,7 +35,6 @@ import {
   resolveVariant,
   bySegment,
   segmentKeyIds,
-  segmentOfVariant,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
 import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_4_5_0 } from "./spool.mjs";
@@ -320,17 +319,18 @@ for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
   else fail(`holds: ${c.name}`, wrong.join("; "));
 }
 
-section("vectors: variant rules (4.4.0)");
+section("vectors: variant rules (4.4.0; segment rules and overlap 4.8.0)");
 const variantVectors = readJson(join(protocolDir, "vectors", "variants.json"));
 if (variantVectors.cases.length >= 30) ok(`variants.json carries ${variantVectors.cases.length} cases (at least 30)`);
 else fail("variants.json", `${variantVectors.cases.length} cases, fewer than 30`);
 for (const c of variantVectors.cases) {
   const got = resolveVariant(c.slot, c.tags, c.capabilities ?? []);
-  if (got.variantId === c.expect.variantId && got.pin.versionId === c.expect.versionId) ok(`variant: ${c.name}`);
-  else fail(`variant: ${c.name}`, `${got.variantId} ${got.pin.versionId} ≠ ${c.expect.variantId} ${c.expect.versionId}`);
+  const answer = { variantId: got.variantId, versionId: got.pin.versionId, segments: got.segments, overlap: got.overlap };
+  if (JSON.stringify(answer) === JSON.stringify(c.expect)) ok(`variant: ${c.name}`);
+  else fail(`variant: ${c.name}`, `${JSON.stringify(answer)} ≠ ${JSON.stringify(c.expect)}`);
 }
 
-section("vectors: by_segment and the served segment (4.8.0), against the reference (the adapter operations come with AIR-2683)");
+section("vectors: by_segment (4.8.0), against the reference (the adapter operation comes with AIR-2683)");
 for (const c of segmentVectors.bySegment) {
   const wrong = [];
   // A case gives each branch's `ids` and its `key` (the ids joined by `&`), or the key alone (a malformed key).
@@ -349,11 +349,6 @@ for (const c of segmentVectors.bySegment) {
   }
   if (wrong.length === 0) ok(`by_segment: ${c.name}`);
   else fail(`by_segment: ${c.name}`, wrong.join("; "));
-}
-for (const c of segmentVectors.segmentOfVariant) {
-  const got = segmentOfVariant(c.variantId);
-  if (got === c.expected.segment) ok(`segment of variant: ${c.name}`);
-  else fail(`segment of variant: ${c.name}`, `got ${got}, expected ${c.expected.segment}`);
 }
 
 section("vectors: ramp plan (S9)");

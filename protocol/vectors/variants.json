@@ -20,7 +20,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -62,7 +64,9 @@
       "tags": {},
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -106,7 +110,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -171,7 +177,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -217,11 +225,13 @@
       },
       "expect": {
         "variantId": "enterprise",
-        "versionId": "ver_7"
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "order matters: two matching rules, the first wins",
+      "name": "two matching rules overlap: the slot's own pin, no winner",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -280,80 +290,152 @@
       "tags": {
         "plan": "enterprise",
         "age_band": "20"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": true
+      }
+    },
+    {
+      "name": "the same two rules reversed: still the slot's own pin",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "young",
+            "when": {
+              "key": "age_band",
+              "range": {
+                "gte": 18,
+                "lt": 25
+              }
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_9",
+              "versionOrdinal": 9,
+              "contentHash": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "enterprise",
+            "when": {
+              "key": "plan",
+              "in": [
+                "enterprise",
+                "business"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_7",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "age_band": "20"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": true
+      }
+    },
+    {
+      "name": "two rules a run could both match, this run matches one: that rule",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "enterprise",
+            "when": {
+              "key": "plan",
+              "in": [
+                "enterprise",
+                "business"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_7",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "young",
+            "when": {
+              "key": "age_band",
+              "range": {
+                "gte": 18,
+                "lt": 25
+              }
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_9",
+              "versionOrdinal": 9,
+              "contentHash": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "age_band": "40"
       },
       "expect": {
         "variantId": "enterprise",
-        "versionId": "ver_7"
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "order matters: the same two rules reversed, the other wins",
-      "slot": {
-        "tag": "support.reply",
-        "kind": "prompt",
-        "artifactId": "art_reply",
-        "versionId": "ver_1",
-        "versionOrdinal": 1,
-        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-        "byteLength": 32,
-        "model": "gpt-5-mini",
-        "variables": [],
-        "variants": [
-          {
-            "variantId": "young",
-            "when": {
-              "key": "age_band",
-              "range": {
-                "gte": 18,
-                "lt": 25
-              }
-            },
-            "pin": {
-              "tag": "support.reply",
-              "kind": "prompt",
-              "artifactId": "art_reply",
-              "versionId": "ver_9",
-              "versionOrdinal": 9,
-              "contentHash": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
-              "byteLength": 32,
-              "model": "gpt-5-mini",
-              "variables": []
-            }
-          },
-          {
-            "variantId": "enterprise",
-            "when": {
-              "key": "plan",
-              "in": [
-                "enterprise",
-                "business"
-              ]
-            },
-            "pin": {
-              "tag": "support.reply",
-              "kind": "prompt",
-              "artifactId": "art_reply",
-              "versionId": "ver_7",
-              "versionOrdinal": 7,
-              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-              "byteLength": 32,
-              "model": "gpt-5-mini",
-              "variables": []
-            }
-          }
-        ]
-      },
-      "tags": {
-        "plan": "enterprise",
-        "age_band": "20"
-      },
-      "expect": {
-        "variantId": "young",
-        "versionId": "ver_9"
-      }
-    },
-    {
-      "name": "the first rule misses, the second matches",
+      "name": "one rule misses, the other matches",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -415,7 +497,77 @@
       },
       "expect": {
         "variantId": "young",
-        "versionId": "ver_9"
+        "versionId": "ver_9",
+        "segments": null,
+        "overlap": false
+      }
+    },
+    {
+      "name": "the matching rule listed last of two is served",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "young",
+            "when": {
+              "key": "age_band",
+              "range": {
+                "gte": 18,
+                "lt": 25
+              }
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_9",
+              "versionOrdinal": 9,
+              "contentHash": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "enterprise",
+            "when": {
+              "key": "plan",
+              "in": [
+                "enterprise",
+                "business"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_7",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "business",
+        "age_band": "40"
+      },
+      "expect": {
+        "variantId": "enterprise",
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -726,7 +878,96 @@
       },
       "expect": {
         "variantId": "last",
-        "versionId": "ver_200"
+        "versionId": "ver_200",
+        "segments": null,
+        "overlap": false
+      }
+    },
+    {
+      "name": "three matching rules: the slot's own pin",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "enterprise",
+            "when": {
+              "key": "plan",
+              "in": [
+                "enterprise",
+                "business"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_7",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "young",
+            "when": {
+              "key": "age_band",
+              "range": {
+                "gte": 18,
+                "lt": 25
+              }
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_9",
+              "versionOrdinal": 9,
+              "contentHash": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "admin",
+            "when": {
+              "key": "roles",
+              "contains": "admin"
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_4",
+              "versionOrdinal": 4,
+              "contentHash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "age_band": "20",
+        "roles": "admin"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": true
       }
     },
     {
@@ -767,7 +1008,9 @@
       },
       "expect": {
         "variantId": "eu",
-        "versionId": "ver_3"
+        "versionId": "ver_3",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -808,7 +1051,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -849,7 +1094,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -893,7 +1140,9 @@
       },
       "expect": {
         "variantId": "enterprise",
-        "versionId": "ver_7"
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -937,7 +1186,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -978,7 +1229,9 @@
       },
       "expect": {
         "variantId": "admin",
-        "versionId": "ver_4"
+        "versionId": "ver_4",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1022,7 +1275,9 @@
       },
       "expect": {
         "variantId": "young",
-        "versionId": "ver_9"
+        "versionId": "ver_9",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1066,7 +1321,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1110,7 +1367,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1154,7 +1413,9 @@
       },
       "expect": {
         "variantId": "young",
-        "versionId": "ver_9"
+        "versionId": "ver_9",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1198,7 +1459,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1242,7 +1505,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1285,7 +1550,9 @@
       },
       "expect": {
         "variantId": "negative",
-        "versionId": "ver_5"
+        "versionId": "ver_5",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1326,7 +1593,9 @@
       },
       "expect": {
         "variantId": "tier7",
-        "versionId": "ver_6"
+        "versionId": "ver_6",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1367,7 +1636,9 @@
       },
       "expect": {
         "variantId": "beta",
-        "versionId": "ver_6"
+        "versionId": "ver_6",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1410,7 +1681,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1470,7 +1743,9 @@
       },
       "expect": {
         "variantId": "vip",
-        "versionId": "ver_8"
+        "versionId": "ver_8",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1530,7 +1805,9 @@
       },
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1582,7 +1859,9 @@
       },
       "expect": {
         "variantId": "either",
-        "versionId": "ver_8"
+        "versionId": "ver_8",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1625,7 +1904,9 @@
       },
       "expect": {
         "variantId": "no-region",
-        "versionId": "ver_8"
+        "versionId": "ver_8",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -1676,11 +1957,13 @@
       },
       "expect": {
         "variantId": "deep",
-        "versionId": "ver_8"
+        "versionId": "ver_8",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "an unreadable when before a matching rule: the slot's own pin, never the later rule",
+      "name": "an unreadable rule beside a matching rule: the matching rule",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -1737,12 +2020,14 @@
         "plan": "enterprise"
       },
       "expect": {
-        "variantId": "default",
-        "versionId": "ver_1"
+        "variantId": "enterprise",
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "a missed readable rule, then an unreadable one, then a matching one: the slot's own pin",
+      "name": "a missed readable rule, an unreadable one and a matching one: the matching rule",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -1821,12 +2106,14 @@
         "age_band": "40"
       },
       "expect": {
-        "variantId": "default",
-        "versionId": "ver_1"
+        "variantId": "enterprise",
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "a matching rule before an unreadable one wins: the walk never reaches it",
+      "name": "only an unreadable rule: the slot's own pin",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -1838,27 +2125,6 @@
         "model": "gpt-5-mini",
         "variables": [],
         "variants": [
-          {
-            "variantId": "enterprise",
-            "when": {
-              "key": "plan",
-              "in": [
-                "enterprise",
-                "business"
-              ]
-            },
-            "pin": {
-              "tag": "support.reply",
-              "kind": "prompt",
-              "artifactId": "art_reply",
-              "versionId": "ver_7",
-              "versionOrdinal": 7,
-              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-              "byteLength": 32,
-              "model": "gpt-5-mini",
-              "variables": []
-            }
-          },
           {
             "variantId": "later",
             "when": {
@@ -1883,12 +2149,14 @@
         "plan": "enterprise"
       },
       "expect": {
-        "variantId": "enterprise",
-        "versionId": "ver_7"
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "a tree past depth 4 is unreadable",
+      "name": "a tree past depth 4 is unreadable and matches nothing",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -1933,21 +2201,21 @@
             }
           },
           {
-            "variantId": "enterprise",
+            "variantId": "young",
             "when": {
-              "key": "plan",
-              "in": [
-                "enterprise",
-                "business"
-              ]
+              "key": "age_band",
+              "range": {
+                "gte": 18,
+                "lt": 25
+              }
             },
             "pin": {
               "tag": "support.reply",
               "kind": "prompt",
               "artifactId": "art_reply",
-              "versionId": "ver_7",
-              "versionOrdinal": 7,
-              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+              "versionId": "ver_9",
+              "versionOrdinal": 9,
+              "contentHash": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
               "byteLength": 32,
               "model": "gpt-5-mini",
               "variables": []
@@ -1956,15 +2224,18 @@
         ]
       },
       "tags": {
-        "plan": "enterprise"
+        "plan": "enterprise",
+        "age_band": "20"
       },
       "expect": {
-        "variantId": "default",
-        "versionId": "ver_1"
+        "variantId": "young",
+        "versionId": "ver_9",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "a tree past 32 leaves is unreadable",
+      "name": "a tree past 32 leaves is unreadable and matches nothing",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -2135,21 +2406,21 @@
             }
           },
           {
-            "variantId": "enterprise",
+            "variantId": "young",
             "when": {
-              "key": "plan",
-              "in": [
-                "enterprise",
-                "business"
-              ]
+              "key": "age_band",
+              "range": {
+                "gte": 18,
+                "lt": 25
+              }
             },
             "pin": {
               "tag": "support.reply",
               "kind": "prompt",
               "artifactId": "art_reply",
-              "versionId": "ver_7",
-              "versionOrdinal": 7,
-              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+              "versionId": "ver_9",
+              "versionOrdinal": 9,
+              "contentHash": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
               "byteLength": 32,
               "model": "gpt-5-mini",
               "variables": []
@@ -2158,15 +2429,18 @@
         ]
       },
       "tags": {
-        "plan": "enterprise"
+        "plan": "enterprise",
+        "age_band": "20"
       },
       "expect": {
-        "variantId": "default",
-        "versionId": "ver_1"
+        "variantId": "young",
+        "versionId": "ver_9",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "a when that is not a condition at all is unreadable",
+      "name": "a when that is not a condition at all is unreadable and matches nothing",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -2220,8 +2494,10 @@
         "plan": "enterprise"
       },
       "expect": {
-        "variantId": "default",
-        "versionId": "ver_1"
+        "variantId": "enterprise",
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -2266,7 +2542,9 @@
       "capabilities": [],
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
       }
     },
     {
@@ -2313,11 +2591,13 @@
       ],
       "expect": {
         "variantId": "held",
-        "versionId": "ver_13"
+        "versionId": "ver_13",
+        "segments": null,
+        "overlap": false
       }
     },
     {
-      "name": "an unmet matching rule stops the walk: a later matching rule is not taken",
+      "name": "an unmet matching rule overlapping another: the slot's own pin, still an overlap",
       "slot": {
         "tag": "support.reply",
         "kind": "prompt",
@@ -2379,7 +2659,9 @@
       "capabilities": [],
       "expect": {
         "variantId": "default",
-        "versionId": "ver_1"
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": true
       }
     },
     {
@@ -2445,7 +2727,1063 @@
       "capabilities": [],
       "expect": {
         "variantId": "enterprise",
-        "versionId": "ver_7"
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules: a run in a two-segment combination gets that rule and its segments",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent-small",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sa0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1,
+                    "lt": 11
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_22",
+              "versionOrdinal": 22,
+              "contentHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-pro",
+            "segments": [
+              "aud_Pp0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "pro",
+                "team"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_23",
+              "versionOrdinal": 23,
+              "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "company_size": "5000"
+      },
+      "expect": {
+        "variantId": "seg-ent-large",
+        "versionId": "ver_21",
+        "segments": [
+          "aud_Pe0000000000000000000A",
+          "aud_Sc0000000000000000000A"
+        ],
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules: the other combination of the same plan",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent-small",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sa0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1,
+                    "lt": 11
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_22",
+              "versionOrdinal": 22,
+              "contentHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-pro",
+            "segments": [
+              "aud_Pp0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "pro",
+                "team"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_23",
+              "versionOrdinal": 23,
+              "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "company_size": "3"
+      },
+      "expect": {
+        "variantId": "seg-ent-small",
+        "versionId": "ver_22",
+        "segments": [
+          "aud_Pe0000000000000000000A",
+          "aud_Sa0000000000000000000A"
+        ],
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules: a one-segment rule",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent-small",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sa0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1,
+                    "lt": 11
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_22",
+              "versionOrdinal": 22,
+              "contentHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-pro",
+            "segments": [
+              "aud_Pp0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "pro",
+                "team"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_23",
+              "versionOrdinal": 23,
+              "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "team",
+        "company_size": "5000"
+      },
+      "expect": {
+        "variantId": "seg-pro",
+        "versionId": "ver_23",
+        "segments": [
+          "aud_Pp0000000000000000000A"
+        ],
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules: a run in a segment no rule names gets the slot's own pin",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent-small",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sa0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1,
+                    "lt": 11
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_22",
+              "versionOrdinal": 22,
+              "contentHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-pro",
+            "segments": [
+              "aud_Pp0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "pro",
+                "team"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_23",
+              "versionOrdinal": 23,
+              "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "company_size": "50"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules: a run Unknown in one attribute (no size tag) matches nothing",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent-small",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sa0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1,
+                    "lt": 11
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_22",
+              "versionOrdinal": 22,
+              "contentHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-pro",
+            "segments": [
+              "aud_Pp0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "pro",
+                "team"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_23",
+              "versionOrdinal": 23,
+              "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules: a run Unknown in one attribute (a word for the size) matches nothing",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent-small",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sa0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1,
+                    "lt": 11
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_22",
+              "versionOrdinal": 22,
+              "contentHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-pro",
+            "segments": [
+              "aud_Pp0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "pro",
+                "team"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_23",
+              "versionOrdinal": 23,
+              "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "company_size": "large"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules: a run Unknown in the plan matches nothing",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent-small",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sa0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1,
+                    "lt": 11
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_22",
+              "versionOrdinal": 22,
+              "contentHash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-pro",
+            "segments": [
+              "aud_Pp0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "pro",
+                "team"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_23",
+              "versionOrdinal": 23,
+              "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "free",
+        "company_size": "5000"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": false
+      }
+    },
+    {
+      "name": "segment rules that overlap (a writer's bug): the slot's own pin, no segments",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent",
+            "segments": [
+              "aud_Pe0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "enterprise"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_24",
+              "versionOrdinal": 24,
+              "contentHash": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "company_size": "5000"
+      },
+      "expect": {
+        "variantId": "default",
+        "versionId": "ver_1",
+        "segments": null,
+        "overlap": true
+      }
+    },
+    {
+      "name": "segment rules that overlap, a run in only one of them: that rule",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "seg-ent-large",
+            "segments": [
+              "aud_Pe0000000000000000000A",
+              "aud_Sc0000000000000000000A"
+            ],
+            "when": {
+              "all": [
+                {
+                  "key": "plan",
+                  "in": [
+                    "enterprise"
+                  ]
+                },
+                {
+                  "key": "company_size",
+                  "range": {
+                    "gte": 1001
+                  }
+                }
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_21",
+              "versionOrdinal": 21,
+              "contentHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          },
+          {
+            "variantId": "seg-ent",
+            "segments": [
+              "aud_Pe0000000000000000000A"
+            ],
+            "when": {
+              "key": "plan",
+              "in": [
+                "enterprise"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_24",
+              "versionOrdinal": 24,
+              "contentHash": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise",
+        "company_size": "3"
+      },
+      "expect": {
+        "variantId": "seg-ent",
+        "versionId": "ver_24",
+        "segments": [
+          "aud_Pe0000000000000000000A"
+        ],
+        "overlap": false
+      }
+    },
+    {
+      "name": "a rule without segments reports none",
+      "slot": {
+        "tag": "support.reply",
+        "kind": "prompt",
+        "artifactId": "art_reply",
+        "versionId": "ver_1",
+        "versionOrdinal": 1,
+        "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "byteLength": 32,
+        "model": "gpt-5-mini",
+        "variables": [],
+        "variants": [
+          {
+            "variantId": "enterprise",
+            "when": {
+              "key": "plan",
+              "in": [
+                "enterprise",
+                "business"
+              ]
+            },
+            "pin": {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "art_reply",
+              "versionId": "ver_7",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+              "byteLength": 32,
+              "model": "gpt-5-mini",
+              "variables": []
+            }
+          }
+        ]
+      },
+      "tags": {
+        "plan": "enterprise"
+      },
+      "expect": {
+        "variantId": "enterprise",
+        "versionId": "ver_7",
+        "segments": null,
+        "overlap": false
       }
     }
   ]

@@ -78,19 +78,23 @@ def test_variants_json_every_case_through_resolve_variant():
     assert len(cases) >= 30
     for case in cases:
         chosen = resolve_variant(case["slot"], case["tags"], case.get("capabilities") or [])
-        assert {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId")} == case["expect"], case["name"]
+        got = {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId"), "segments": list(chosen.segments) if chosen.segments is not None else None, "overlap": chosen.overlap}
+        assert got == case["expect"], case["name"]
 
 
-def test_the_digest_variants_enter_only_when_present_in_rule_order(fx):
+def test_the_digest_variants_enter_only_when_present_as_carried_and_a_rules_segments_only_when_present(fx):
     base = fx.slot_of(TAG, "Reply", "ver_1")
     rules = [rule("enterprise", {"key": "plan", "is": "enterprise"}, fx.slot_of(TAG, "Reply for enterprise", "ver_7")), rule("young", {"key": "age_band", "range": {"gte": 18, "lt": 25}}, fx.slot_of(TAG, "Reply for the young", "ver_9"))]
     assert release_digest([{**base, "variants": rules}]) != release_digest([base])
-    assert release_digest([{**base, "variants": rules}]) != release_digest([{**base, "variants": list(reversed(rules))}]), "order is the rule"
+    assert release_digest([{**base, "variants": rules}]) != release_digest([{**base, "variants": list(reversed(rules))}]), "the rules as carried: order means nothing, but a writer keeps one"
+    named = [{**entry, "segments": ["aud_" + str(i).ljust(22, "0")]} for i, entry in enumerate(rules)]
+    assert release_digest([{**base, "variants": named}]) != release_digest([{**base, "variants": rules}]), "a rule's segments are in the digest"
     digests = json.loads((PROTOCOL / "vectors" / "manifest-verify.json").read_text(encoding="utf-8"))["digests"]
     with_variants = [case for case in digests if any("variants" in slot for slot in case["slots"])]
-    assert with_variants
+    assert len(with_variants) >= 2
+    assert any("segments" in entry for case in with_variants for slot in case["slots"] for entry in slot.get("variants", [])), "a digest case with segment rules"
     for case in with_variants:
-        assert release_digest(case["slots"]) == case["releaseDigest"], case["name"]
+        assert release_digest(case["slots"], case.get("segments")) == case["releaseDigest"], case["name"]
 
 
 def test_the_manifest_checks_malformed_rules_refuse_and_an_unreadable_when_does_not(fx):
@@ -113,7 +117,14 @@ def test_the_manifest_checks_malformed_rules_refuse_and_an_unreadable_when_does_
     assert reason({**base, "variants": [rule("a", when, {**v7, "variants": [rule("b", when, v7)]})]}) == "protocol_unsupported", "no nesting"
     assert reason({**base, "variants": []}) == "protocol_unsupported", "one rule at least"
     assert reason({**base, "variants": [rule(f"r{i}", when, v7) for i in range(17)]}) == "protocol_unsupported", "sixteen at most"
-    assert reason({**base, "variants": [{**rule("a", when, v7), "weight": 1}]}) == "protocol_unsupported", "a rule has three members"
+    assert reason({**base, "variants": [{**rule("a", when, v7), "weight": 1}]}) == "protocol_unsupported", "a rule has its listed members only"
+    # 4.8.0: a rule's ``segments`` is checked for shape (1–8 sorted unique aud_ ids), never against the block.
+    ent, eu = "aud_Pe" + "0" * 20, "aud_Re" + "0" * 20
+    assert reason({**base, "variants": [{**rule("a", when, v7), "segments": [ent, eu]}]}) == "ok", "segments: sorted aud_ ids"
+    assert reason({**base, "variants": [{**rule("a", when, v7), "segments": [ent]}]}) == "ok", "segments not in any block load: the writer keeps that"
+    assert reason({**base, "variants": [rule("a", when, v7)]}, segments={"attributes": [{"key": "plan", "match": "values", "unknownId": "aud_Pu" + "0" * 20, "buckets": [{"id": ent, "values": ["enterprise"]}]}]}) == "ok", "a rule without segments beside a block: a reader does not check it"
+    for segments, why in [([], "at least one"), ([eu, ent], "sorted"), ([ent, ent], "unique"), (["plan:enterprise"], "aud_ ids"), (None, "a list"), (["aud_" + str(i).ljust(22, "0") for i in range(9)], "eight at most")]:
+        assert reason({**base, "variants": [{**rule("a", when, v7), "segments": segments}]}) == "protocol_unsupported", f"segments: {why}"
     experiment = {"experimentId": "exp_1", "tag": TAG, "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([base]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([v7]), "overrides": [{**v7, "variants": [rule("a", when, v7)]}]}]}
     assert reason(base, experiments=[experiment]) == "protocol_unsupported", "never on an arm override"
 
@@ -276,3 +287,52 @@ def test_a_re_place_after_a_disabled_arm_reads_the_first_place_tags(fx):
         ap.sync_now()
         # With the late tag the run would be outside the audience (arm none); with its first-place tags it re-places to control.
         assert ap.prompt(TAG).render({}).arm == "control"
+
+
+def test_segment_rules_end_to_end_the_served_rules_segments_ride_the_pin_and_overlapping_rules_serve_the_slots_own_pin_and_log_once(fx):
+    """Parity with the TypeScript test of the same name."""
+    ent, small, large = "aud_Pe" + "0" * 20, "aud_Sa" + "0" * 20, "aud_Sc" + "0" * 20
+    block = {"attributes": [
+        {"key": "company_size", "match": "range", "unknownId": "aud_Su" + "0" * 20, "buckets": [{"id": small, "range": {"gte": 1, "lt": 11}}, {"id": large, "range": {"gte": 1001}}]},
+        {"key": "plan", "match": "values", "unknownId": "aud_Pu" + "0" * 20, "buckets": [{"id": ent, "values": ["enterprise"]}]},
+    ]}
+    plan_ent = {"key": "plan", "in": ["enterprise"]}
+    base = fx.slot_of(TAG, "Reply politely.", "ver_1")
+    ent_large = fx.slot_of(TAG, "Reply to a large enterprise.", "ver_7")
+    ent_small = fx.slot_of(TAG, "Reply to a small enterprise.", "ver_8")
+    rules = [
+        {"variantId": "ent-large", "segments": [ent, large], "when": {"all": [plan_ent, {"key": "company_size", "range": {"gte": 1001}}]}, "pin": ent_large},
+        {"variantId": "ent-small", "segments": [ent, small], "when": {"all": [plan_ent, {"key": "company_size", "range": {"gte": 1, "lt": 11}}]}, "pin": ent_small},
+    ]
+    fx.plane.promote([{**base, "variants": rules}], required_capabilities=CAPS, segments=block)
+    events: list[dict[str, Any]] = []
+    ap = fx.start(logger=events.append)
+    with ap.run(subject="ann", tags={"plan": "enterprise", "company_size": "5000"}) as run:
+        assert text_of(run.place(TAG)) == "Reply to a large enterprise."
+        pin = run._resolved[TAG]
+        assert (pin.variant_id, pin.variant_segments) == ("ent-large", (ent, large))
+    with ap.run(subject="ann", tags={"plan": "enterprise", "company_size": "3"}) as run:
+        ap.prompt(TAG).render({})
+        assert run._resolved[TAG].variant_segments == (ent, small), "the facade's path pins the same"
+    with ap.run(subject="ann", tags={"plan": "enterprise"}) as run:
+        assert text_of(run.place(TAG)) == "Reply politely.", "Unknown in one attribute: no rule, the slot's own pin"
+        assert run._resolved[TAG].variant_segments is None
+    ap.stop()
+
+    # A writer's bug: Enterprise, and a small company, both match a small enterprise. No winner.
+    overlapping = [
+        {"variantId": "ent", "segments": [ent], "when": plan_ent, "pin": ent_large},
+        {"variantId": "small", "segments": [small], "when": {"key": "company_size", "range": {"gte": 1, "lt": 11}}, "pin": ent_small},
+    ]
+    fx.plane.promote([{**base, "variants": overlapping}], required_capabilities=CAPS, segments=block)
+    generation = fx.plane.manifest["payload"]["generation"]
+    again = fx.start(logger=events.append)
+    both = {"plan": "enterprise", "company_size": "3"}
+    assert again.prompt(TAG, tags=both).render({}).text == "Reply politely.", "two matching rules: the slot's own pin"
+    assert again.prompt(TAG, tags=both).render({}).variant_id is None
+    with again.run(subject="ann", tags=both) as run:
+        assert text_of(run.place(TAG)) == "Reply politely."
+    assert again.prompt(TAG, tags={"plan": "enterprise", "company_size": "5000"}).render({}).text == "Reply to a large enterprise.", "a run in one rule only is served it"
+    host = {"sdk", "agentId", "target"}
+    lines = [{name: value for name, value in event.items() if name not in host} for event in events if event.get("event") == "variant_rules_overlap"]
+    assert lines == [{"event": "variant_rules_overlap", "tag": TAG, "generation": generation}], "once per distinct tag and generation, not once per run"

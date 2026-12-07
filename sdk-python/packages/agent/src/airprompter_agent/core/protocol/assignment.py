@@ -335,33 +335,44 @@ DEFAULT_VARIANT = "default"
 
 @dataclass(frozen=True)
 class ResolvedVariant:
-    """The variant a slot serves for some tags: a rule's id and pin, or ``"default"`` and the slot itself."""
+    """The variant a slot serves for some tags: a rule's id and pin (and its ``segments``, when it names them), or
+    ``"default"`` and the slot itself. ``overlap``: more than one rule matched, a writer's bug the host logs."""
     variant_id: str
     pin: Mapping[str, Any]
+    segments: Optional[tuple[str, ...]] = None
+    overlap: bool = False
+
+
+def _rule_matches(rule: Any, tags: Mapping[str, str]) -> bool:
+    """A rule's ``when`` matches the tags. One this reader cannot read (a later operator, past the limits) matches nothing."""
+    selector = {"mode": "when", "when": rule.get("when") if isinstance(rule, Mapping) else None}
+    return valid_audience_selector(selector) and matches_audience(selector, tags)
 
 
 def resolve_variant(slot: Mapping[str, Any], tags: Mapping[str, str], supported: Optional[Iterable[str]] = None) -> ResolvedVariant:
-    """First match wins over ``slot["variants"]``, in order. A rule whose ``when`` this reader cannot read stops the walk
-    on the slot's own pin (never a later rule); a matching rule whose pin ``requires`` a capability this reader lacks also
-    falls back to the slot's own pin. No rule, or no match: the slot. Tags never leave this call."""
+    """The one rule whose ``when`` matches the tags serves its pin (``audiences.md`` › Variant rules). Order carries no
+    meaning: a writer never seals two rules a run could both match, so every rule is evaluated, and two or more matches
+    are a writer's bug answered with the slot's own pin and ``overlap`` (never a winner). A match whose pin ``requires``
+    a capability this reader lacks serves the slot's own pin too. Tags never leave this call."""
     names = SUPPORTED_CAPABILITIES if supported is None else frozenset(supported)
-    fallback = ResolvedVariant(DEFAULT_VARIANT, slot)
     rules = slot.get("variants")
-    for rule in rules if isinstance(rules, list) else []:
-        selector = {"mode": "when", "when": rule.get("when") if isinstance(rule, Mapping) else None}
-        if not valid_audience_selector(selector):
-            return fallback
-        if not matches_audience(selector, tags):
-            continue
-        pin = rule.get("pin")
-        requires = pin.get("requires") if isinstance(pin, Mapping) else None
-        met = not isinstance(pin, Mapping) or "requires" not in pin or (isinstance(requires, list) and all(isinstance(name, str) and name in names for name in requires))
-        return ResolvedVariant(rule["variantId"], pin) if met and isinstance(pin, Mapping) else fallback
-    return fallback
+    matched = [rule for rule in (rules if isinstance(rules, list) else []) if _rule_matches(rule, tags)]
+    own_pin = ResolvedVariant(DEFAULT_VARIANT, slot, overlap=len(matched) > 1)
+    if len(matched) != 1:
+        return own_pin
+    rule = matched[0]
+    pin = rule.get("pin")
+    if not isinstance(pin, Mapping):
+        return own_pin
+    requires = pin.get("requires")
+    if "requires" in pin and not (isinstance(requires, list) and all(isinstance(name, str) and name in names for name in requires)):
+        return own_pin
+    segments = rule.get("segments")
+    return ResolvedVariant(rule["variantId"], pin, tuple(segments) if isinstance(segments, list) else None)
 
 
 def servable_variant_pins(slot: Mapping[str, Any]) -> list[Any]:
-    """A slot's variant pins this SDK can serve (their ``requires`` met), in rule order."""
+    """A slot's variant pins this SDK can serve (their ``requires`` met), as carried."""
     rules = slot.get("variants") if isinstance(slot, Mapping) else None
     return [rule["pin"] for rule in rules if isinstance(rule, Mapping) and isinstance(rule.get("pin"), Mapping) and _capabilities_met(rule["pin"])] if isinstance(rules, list) else []
 
@@ -382,8 +393,9 @@ def servable_pins(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], s
 
 
 def _valid_variants(slot: Mapping[str, Any]) -> bool:
-    """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, pins of the slot's own tag and
-    kind with no rules of their own. A ``when`` it cannot read is not malformed: ``resolve_variant`` stops there."""
+    """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, ``segments`` (4.8.0) when present
+    1–8 sorted unique ``aud_`` ids, pins of the slot's own tag and kind with no rules of their own. A ``when`` it cannot
+    read is not malformed: it matches nothing. Whether ``segments`` name the release's block is the writer's to keep."""
     if "variants" not in slot:
         return True
     rules = slot["variants"]
@@ -391,7 +403,9 @@ def _valid_variants(slot: Mapping[str, Any]) -> bool:
         return False
     ids: set[str] = set()
     for rule in rules:
-        if not isinstance(rule, Mapping) or set(rule) != {"variantId", "when", "pin"}:
+        if not isinstance(rule, Mapping) or not {"variantId", "when", "pin"} <= set(rule) <= {"variantId", "segments", "when", "pin"}:
+            return False
+        if "segments" in rule and not (valid_audience_ids(rule["segments"]) and len(rule["segments"]) > 0):
             return False
         variant_id = rule["variantId"]
         if not isinstance(variant_id, str) or not VARIANT_ID.fullmatch(variant_id) or variant_id == DEFAULT_VARIANT or variant_id in ids:
@@ -534,9 +548,35 @@ def _sealed_attribute(attribute: Any) -> Optional[_SealedAttribute]:
 _UNREADABLE_SEGMENTS = SealedSegments((), False)
 
 
+def _repeats_a_key_or_id(attributes: Sequence[Any]) -> bool:
+    """A key or an id seen twice anywhere in the block: then no part of it can be trusted to name one bucket."""
+    keys: set[str] = set()
+    ids: set[str] = set()
+
+    def seen_before(seen: set[str], value: Any) -> bool:
+        # A value that is not a string is the attribute's own fault (it is unread below), not a repeat.
+        if not isinstance(value, str):
+            return False
+        if value in seen:
+            return True
+        seen.add(value)
+        return False
+
+    for attribute in attributes:
+        if not isinstance(attribute, Mapping):
+            continue
+        if seen_before(keys, attribute.get("key")) or seen_before(ids, attribute.get("unknownId")):
+            return True
+        buckets = attribute.get("buckets")
+        if isinstance(buckets, list) and any(seen_before(ids, bucket.get("id")) for bucket in buckets if isinstance(bucket, Mapping)):
+            return True
+    return False
+
+
 def read_segments(segments: Any = None) -> Optional[SealedSegments]:
     """Reads a block once, checking and compiling it in one pass (``audiences.md`` › Segments › What a reader cannot
     read). Numbers are read as JavaScript reads them (1.0 is 1), without copying the block."""
+    # Absent, None and an empty list are all "no block".
     if segments is None:
         return None
     attributes = segments.get("attributes") if isinstance(segments, Mapping) else None
@@ -544,28 +584,10 @@ def read_segments(segments: Any = None) -> Optional[SealedSegments]:
         return _UNREADABLE_SEGMENTS
     if not attributes:
         return None
-    if len(attributes) > _SEGMENT_LIMITS["maxAttributes"]:
+    # Faults of the whole block: nothing in it is measured.
+    if len(attributes) > _SEGMENT_LIMITS["maxAttributes"] or _repeats_a_key_or_id(attributes):
         return _UNREADABLE_SEGMENTS
-    # Block-wide: keys and ids are unique across the block, whatever else an attribute holds.
-    keys: set[str] = set()
-    ids: set[str] = set()
-
-    def once(seen: set[str], value: Any) -> bool:
-        if not isinstance(value, str):
-            return True
-        if value in seen:
-            return False
-        seen.add(value)
-        return True
-
-    for attribute in attributes:
-        if not isinstance(attribute, Mapping):
-            continue
-        if not once(keys, attribute.get("key")) or not once(ids, attribute.get("unknownId")):
-            return _UNREADABLE_SEGMENTS
-        buckets = attribute.get("buckets")
-        if isinstance(buckets, list) and not all(once(ids, bucket.get("id")) for bucket in buckets if isinstance(bucket, Mapping)):
-            return _UNREADABLE_SEGMENTS
+    # Otherwise each attribute stands alone: one this reader cannot read is skipped, the rest are measured.
     sealed = tuple(compiled for compiled in (_sealed_attribute(attribute) for attribute in attributes) if compiled is not None)
     return SealedSegments(sealed, len(sealed) == len(attributes))
 
@@ -595,8 +617,9 @@ def measure_segments(sealed: Optional[SealedSegments], tags: Mapping[str, str]) 
     out: dict[str, SegmentMembership] = {}
     for attribute in sealed.attributes if sealed is not None else ():
         value = tags.get(attribute.key)
-        hit = _sealed_bucket(attribute, value) if value is not None and _audience_string(value, 256) else None
-        out[attribute.key] = SegmentMembership(hit if hit is not None else attribute.unknown_id, hit is None)
+        # A missing tag, or one no leaf could read, is in no bucket: the attribute's Unknown.
+        bucket_id = _sealed_bucket(attribute, value) if value is not None and _audience_string(value, 256) else None
+        out[attribute.key] = SegmentMembership(attribute.unknown_id, True) if bucket_id is None else SegmentMembership(bucket_id, False)
     return MappingProxyType(out)
 
 
@@ -604,6 +627,7 @@ def run_audience_ids(segment_ids: Sequence[str], observation_ids: Sequence[str])
     """The run's ``audienceIds``: the sealed segment ids and the matching observation ids, unique and sorted, at most 8.
     When the two together pass 8, every segment id stays and the lowest observation ids fill what is left."""
     # A block holds at most 8 attributes, so the segment ids alone never pass 8.
-    segments = sorted(set(segment_ids))
-    observed = sorted(set(observation_ids) - set(segments))[: max(0, 8 - len(segments))]
-    return tuple(sorted(segments + observed))
+    kept = sorted(set(segment_ids))
+    room = max(0, 8 - len(kept))
+    observed = sorted(set(observation_ids) - set(kept))[:room]
+    return tuple(sorted(kept + observed))

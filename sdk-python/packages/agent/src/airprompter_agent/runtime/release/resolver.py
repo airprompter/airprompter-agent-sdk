@@ -150,9 +150,11 @@ class AudienceReleaseSlot(ReleaseSlot):
     run_minute: Optional[str] = None
     #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
     variant_id: Optional[str] = None
+    #: 4.8.0: that rule's segment combination, sorted ``aud_`` ids; None with ``variant_id``, or when the rule names none.
+    variant_segments: Optional[tuple[str, ...]] = None
     #: 4.8.0: the slot's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
-    #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). It is per
-    #: slot: a run reads it through the slot's pin, never by measuring the tags again.
+    #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). Both are per
+    #: slot: a run reads them through the slot's pin, never by measuring the tags again.
     segments: Optional[Mapping[str, SegmentMembership]] = None
 
 
@@ -172,6 +174,7 @@ class ReleaseResolver:
         hold_observation: Optional[Callable[[], Optional[HoldObservation]]] = None,
         auto_advance: "str | Callable[[], str]" = "on",
         ramp_steps: Optional[dict[str, int]] = None,
+        on_variant_rules_overlap: Optional[Callable[[str], None]] = None,
     ):
         self._tags = tags or (lambda: {})
         self.release = release
@@ -191,6 +194,9 @@ class ReleaseResolver:
         self._auto_advance = auto_advance
         #: 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
         self._ramp_steps = ramp_steps
+        #: 4.8.0: called with the tag when more than one of a slot's variant rules matched a run (a writer's bug, served as
+        #: the slot's own pin); the facade logs ``variant_rules_overlap`` once per distinct ``{tag, generation}``.
+        self._on_variant_rules_overlap = on_variant_rules_overlap
         #: 4.8.0: the release's ``segments`` block, checked and compiled once (None: none); what this reader cannot read it
         #: does not measure.
         self._sealed: Optional[SealedSegments] = read_segments(self._payload.get("segments"))
@@ -275,21 +281,18 @@ class ReleaseResolver:
         slot = next((entry for entry in servable_slots(payload) if entry.get("tag") == tag), None)
         if slot is None or not present(slot):
             return ResolveOutcome(False, reason="no_slot", tag=tag)
-        now = self._now_ms()
-        # 4.8.0: the sealed segments and the observations read one tag snapshot, the one the variant and the audience read below.
-        # Absent exactly when nothing is measured: no block, a block unreadable as a whole, or every attribute skipped.
-        segments = measure_segments(self._sealed, local_tags) if self._sealed is not None and self._sealed.attributes else None
-        observed = captured_audience_ids(payload["observations"], tag, local_tags, now) if "observations" in payload else None
-        audience_ids = run_audience_ids([membership.id for membership in segments.values()] if segments is not None else [], observed or ()) if segments is not None or observed is not None else None
-        cohort: dict[str, Any] = {"run_minute": minute_of(now), **({"audience_ids": audience_ids} if audience_ids is not None else {}), **({"segments": segments} if segments is not None else {})}
+        cohort = self._cohort(tag, local_tags)
         # S16: the experiment for this slot — its own salt and arms, so two slots split independently.
         experiment = self.experiment_for(tag)
         # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
         # for this run (arm none, bucket None), so an experiment's freeze does not stop it; a slot disable still does
         # (above). A variant pin this release does not hold serves the slot, as no match would.
         variant = resolve_variant(slot, local_tags)
+        # 4.8.0: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
+        if variant.overlap and self._on_variant_rules_overlap is not None:
+            self._on_variant_rules_overlap(tag)
         if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
-            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id))
+            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id, variant_segments=variant.segments))
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
@@ -305,6 +308,22 @@ class ReleaseResolver:
         assigned = assign_arm(salt=experiment["salt"], subject=subject_value, arms=arms)
         override = next((entry for entry in assigned.arm.get("overrides", []) if entry["tag"] == tag), None)
         return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(assigned.arm["arm"]), assigned.bucket, **cohort))
+
+    def _cohort(self, tag: str, tags: Mapping[str, str]) -> dict[str, Any]:
+        """4.8.0: what a run is measured in, from the tag snapshot the variant reads, as ``AudienceReleaseSlot`` fields.
+        Every run carries ``run_minute``; it carries ``audience_ids`` and ``segments`` only when it was measured.
+        ``segments`` is the slot's bucket per attribute this reader can read; ``audience_ids`` is those bucket ids with
+        the ids of the observations the run matched (``run_audience_ids``)."""
+        now = self._now_ms()
+        # No block, or none of it readable: no segments, so nothing to attach.
+        segments = measure_segments(self._sealed, tags) if self._sealed is not None and self._sealed.attributes else None
+        # No observations in the release: none to match.
+        observed = captured_audience_ids(self._payload["observations"], tag, tags, now) if "observations" in self._payload else None
+        if segments is None and observed is None:
+            return {"run_minute": minute_of(now)}
+        segment_ids = [membership.id for membership in segments.values()] if segments is not None else []
+        audience_ids = run_audience_ids(segment_ids, observed or ())
+        return {"run_minute": minute_of(now), "audience_ids": audience_ids, **({"segments": segments} if segments is not None else {})}
 
     def text_of(self, slot: Mapping[str, Any]) -> str:
         """A slot's verified payload as text."""

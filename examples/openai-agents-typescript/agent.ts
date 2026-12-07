@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 
 import { AirPrompterAgent } from "@airprompter/agent-sdk";
 import { governAgent } from "@airprompter/agent-sdk/frameworks/openai-agents";
-import { Agent, run, tool } from "@openai/agents";
+import { Agent, Runner, tool } from "@openai/agents";
 import { z } from "zod";
 
 const registry = process.env.AIRPROMPTER_BASE_URL ?? "http://127.0.0.1:4180";
@@ -53,7 +53,9 @@ const support = new Agent({
 // The one line that adds AirPrompter: a governed copy of the agent and of every agent it can hand off to.
 const governed = governAgent(ap, support, { slots: "support.reply" });
 
-const result = await ap.run({ subject: "customer-42" }, () => run(governed, "Where is my order A-1001?")); // your user's id: each user stays on one version
+// The Agents SDK records the text it sends in its own trace spans unless told not to: keep that out of your traces.
+const runner = new Runner({ traceIncludeSensitiveData: false });
+const result = await ap.run({ subject: "customer-42" }, () => runner.run(governed, "Where is my order A-1001?")); // your user's id: each user stays on one version
 console.log(result.finalOutput);
 
 await ap.stop(); // writes this run's telemetry to the spool before the process exits

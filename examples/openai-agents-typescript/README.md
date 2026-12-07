@@ -9,7 +9,7 @@ one line that adds AirPrompter:
 const governed = governAgent(ap, support, { slots: "support.reply" });
 ```
 
-`run(governed, …)` then runs a copy of your agent: every model call carries
+`runner.run(governed, …)` then runs a copy of your agent: every model call carries
 the release's system text and model in place of your own, and `ap.run`
 around it counts the whole request as one run against one version, however
 many model and tool calls it makes. Your own agent is not changed.

@@ -18,7 +18,7 @@ import json
 import os
 from pathlib import Path
 
-from agents import Agent, Runner, function_tool
+from agents import Agent, RunConfig, Runner, function_tool
 
 from airprompter_agent import AirPrompterAgent
 from airprompter_agent.frameworks.openai_agents import govern_agent
@@ -54,8 +54,10 @@ support = Agent(
 # The one line that adds AirPrompter: a governed copy of the agent and of every agent it can hand off to.
 governed = govern_agent(ap, support, slots="support.reply")
 
+# The Agents SDK records the text it sends in its own trace spans unless told not to: keep that out of your traces.
+run_config = RunConfig(trace_include_sensitive_data=False)
 with ap.run(subject="customer-42"):  # your user's id: each user stays on one version
-    result = Runner.run_sync(governed, "Where is my order A-1001?")
+    result = Runner.run_sync(governed, "Where is my order A-1001?", run_config=run_config)
 print(result.final_output)
 
 ap.stop()  # writes this run's telemetry to the spool before the process exits

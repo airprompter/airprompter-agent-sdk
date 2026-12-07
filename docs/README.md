@@ -61,5 +61,6 @@ and anchor in these pages resolves. Both run in CI.
 ## What these pages will not say
 
 - Anything the [threat model](threat-model.md) does not defend.
-- A revision the design has not reached. When §1, §5, §6, §9 or §10 of the
-  design change, this folder and the one-pager are regenerated together.
+
+When §1, §5, §6, §9 or §10 of the design change, this folder and the
+one-pager are regenerated together.

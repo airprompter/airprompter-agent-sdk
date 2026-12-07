@@ -528,7 +528,7 @@ REFUSED_AT = {
     "manifest.override-with-variants.json": ("/payload/experiments/1/arms/1/overrides/0", "protocol_unsupported"),
     "manifest.segments-rule-without-segments.json": ("/payload", "schema_invalid"),
     "manifest.rule-segments-without-block.json": ("/payload", "schema_invalid"),
-    "manifest.segment-rules-without-capability.json": ("/payload", "schema_invalid"),
+    "manifest.segment-rules-without-capability.json": ("/payload", "protocol_unsupported"),
     "key-set.wrong-curve.json": ("/signed/keys", "schema_invalid"),
     "key-set.non-thumbprint-key-id.json": ("/signed/keys", "schema_invalid"),
     "key-set.missing-targets-role.json": ("/signed/roles", "schema_invalid"),

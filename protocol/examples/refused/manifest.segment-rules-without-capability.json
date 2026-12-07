@@ -381,6 +381,6 @@
       }
     ]
   },
-  "code": "schema_invalid",
+  "code": "protocol_unsupported",
   "at": "/payload"
 }

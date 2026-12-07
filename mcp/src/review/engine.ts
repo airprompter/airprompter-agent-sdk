@@ -161,11 +161,35 @@ export function skeleton(line: string): string {
   return out;
 }
 
-/** A key line: one that names an API or Agent key, in any case or spelling, after the skeleton. */
-export const KEY_LINE = /(?:api|agent)[_-]?key/i;
+/** The names a credential goes by: an API or Agent key (any separator), an auth token, a bearer, a secret, a password. */
+const KEY_NAME = String.raw`(?:(?:api|agent)[\s._-]?key|auth[_-]?token|bearer|secret|password|authorization)`;
 
-/** Where a key's value starts: the name (quoted or bare, any case or separator) then `:`, `=`, `:=` or `,`. */
-const KEY_VALUE = /(?:api|agent)[_-]?key\w*["']?\s*(?::\s*[\w.[\]|]+(?:\s*\|\s*None)?\s*)?(?:[:=,](?!=)|:=)\s*/gi;
+/** A key line: one that names a credential, in any case or spelling, after the skeleton. */
+export const KEY_LINE = new RegExp(KEY_NAME, "i");
+
+/**
+ * Where a key's value starts: the name (quoted or bare, any case or separator, also as an index such as
+ * `headers["x-api-key"]`) then `:`, `=`, `:=` or `,`.
+ */
+const KEY_VALUE = new RegExp(String.raw`${KEY_NAME}\w*["']?\s*(?:\]\s*(?:=(?!=)|:=)|(?::\s*[\w.[\]|]+(?:\s*\|\s*None)?\s*)?(?:=(?!=)|:=)|[:,])\s*`, "gi");
+
+/** A URL carrying a user and password (`scheme://user:pass@host`). */
+const URL_USERINFO = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`]*:[^\s/@"'`]+@/i;
+
+/** Literal text with `_` escapes decoded (`\u005f`, `\x5f`, `\137`), to see an `apa_` key split or escaped. */
+const unescapeUnderscore = (text: string) => text.replace(/\\(?:u005[fF]|u\{5[fF]\}|x5[fF]|137)/g, "_");
+
+/**
+ * Whether a line is a key line: it names a credential (also when the name is split across adjacent literals, as in
+ * `"api" "_key"` or `"api" + "_key"`), holds a literal that starts with `apa_` in any case (`"apa_"` included), or
+ * carries a URL with a user and password.
+ */
+function isKeyLine(line: string): boolean {
+  const sk = skeleton(line);
+  if (KEY_LINE.test(sk) || URL_USERINFO.test(sk)) return true;
+  if (KEY_LINE.test(sk.replace(/["']\s*\+?\s*[rRbBuUfF]{0,2}["']/g, ""))) return true;
+  return literalsOf(line).some((l) => /^apa_/i.test(unescapeUnderscore(l.content)));
+}
 
 /** Where the value expression starting at `start` ends: the next top-level `,`, `;`, `)` or `}`, literals skipped. */
 function valueEnd(line: string, start: number, byStart: ReadonlyMap<number, Literal>): number {
@@ -186,7 +210,18 @@ function valueEnd(line: string, start: number, byStart: ReadonlyMap<number, Lite
   return line.length;
 }
 
-const isUrl = (content: string) => /^https?:\/\/[^\s?#"'`]+$/.test(content);
+/** A plain http(s) URL: no query, no fragment, no user or password. */
+const isUrl = (content: string) => /^https?:\/\/[^\s?#"'`@]+$/.test(content);
+
+/** A kept URL with every path segment of 16 characters or more that holds a digit or a dash replaced. */
+const urlShape = (literal: Literal) => {
+  const [scheme, , host, ...path] = literal.content.split("/");
+  const segments = path.map((p) => (p.length >= 16 && /[\d-]/.test(p) ? "…redacted" : p));
+  return `${literal.quote}${[scheme, "", host, ...segments].join("/")}${literal.closed ? literal.quote : ""}`;
+};
+
+/** An env name that reads as a credential's name (`AIRPROMPTER_AGENT_KEY`): the only kind kept inside a key value. */
+const CREDENTIAL_ENV_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:KEY|TOKEN|SECRET|PASSWORD)$/;
 const NOT_NAMES = new Set(["None", "null", "undefined", "true", "false", "True", "False", "or", "and", "not", "await", "new", "if", "else"]);
 
 /**
@@ -233,7 +268,7 @@ function redactLine(line: string): string {
     if (inside(m.index!) && !byStart.has(m.index! - 1)) {
       // A quoted name ("api_key": …): the match starts inside its literal; the value is after it.
       const literal = literals.find((l) => m.index! > l.from && m.index! < l.to);
-      if (!literal || !/^\s*["']?\s*[:=,]/.test(sk.slice(literal.to - 1))) continue;
+      if (!literal || !/^\s*["']?\s*(?:\]\s*(?:=(?!=)|:=)|[:=,])/.test(sk.slice(literal.to - 1))) continue;
     }
     const start = m.index! + m[0].length;
     const end = valueEnd(line, start, byStart);
@@ -243,13 +278,20 @@ function redactLine(line: string): string {
   const inRange = (at: number) => ranges.some(([a, b]) => at >= a && at < b);
   const edits: Array<[number, number, string]> = [];
   for (const literal of literals) {
-    const keep = isUrl(literal.content) || literal.envName || (literal.content.length <= 7 && !inRange(literal.from));
+    // On a line with no key value to fence off, the short-literal exception goes too: fragments can add up to a key.
+    const outside = !inRange(literal.from);
+    if (isUrl(literal.content) && outside) {
+      const shaped = urlShape(literal);
+      if (shaped !== line.slice(literal.from, literal.to)) edits.push([literal.from, literal.to, shaped]);
+      continue;
+    }
+    const keep = (literal.envName && (outside || CREDENTIAL_ENV_NAME.test(literal.content))) || (literal.content.length <= 7 && outside && ranges.length > 0);
     if (!keep) edits.push([literal.from, literal.to, `${literal.quote}…redacted${literal.closed ? literal.quote : ""}`]);
   }
   // Unquoted values: `KEY=value` / `key: value` lines (.env, YAML, shell), and `--api-key <token>` / `--api-key=<token>`.
   // A whole-line `.env` assignment (`AIRPROMPTER_API_KEY=…`, no spaces) always; a `key: value` / `key = value` line
   // unless its value is plainly code (a name or a member chain with no digit or dash, as in `api_key = settings.key`).
-  const bare = /^(\s*(?:export\s+)?["']?[\w.-]*(?:api|agent)[_-]?key[\w.-]*["']?\s*[:=]\s*)([^\s"'`({[\]]+?)(?=[,;]?\s*(?:#.*|\/\/.*)?$)/i.exec(sk);
+  const bare = new RegExp(String.raw`^(\s*(?:export\s+)?["']?[\w.-]*${KEY_NAME}[\w.-]*["']?\s*[:=]\s*)` + /([^\s"'`({[\]]+?)(?=[,;]?\s*(?:#.*|\/\/.*)?$)/.source, "i").exec(sk);
   if (bare) {
     const envFile = /^\s*(?:export\s+)?[A-Za-z_][\w.-]*=\S/.test(sk);
     const code = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*!?$/.test(bare[2]!) && !/[\d-]/.test(bare[2]!) && bare[2]!.length <= 32;
@@ -289,16 +331,20 @@ function redactLine(line: string): string {
 }
 
 /**
- * An excerpt never repeats a key. Agent keys (`apa_…`) are replaced anywhere. A key line (one that names an API or
- * Agent key after NFKC normalisation and look-alike mapping, or carries `--api-key`) is redacted deny-by-default
- * (`redactLine`): what stays is the code's shape, URLs, env names and short literals outside the key's value.
+ * An excerpt never repeats a key. Agent keys (`apa_…`, any case), `Bearer` tokens, `sk-` keys and URL passwords are
+ * replaced anywhere. A key line (`isKeyLine`: it names a credential after NFKC normalisation and look-alike mapping,
+ * holds an `apa_` literal, or a URL with a password) is redacted deny-by-default (`redactLine`): what stays is the
+ * code's shape, plain URLs and env names outside the key's value, and short literals outside it when it has one.
  */
 export function redact(text: string): string {
   return text
     .split("\n")
-    .map((line) => (KEY_LINE.test(skeleton(line)) ? redactLine(line) : line))
+    .map((line) => (isKeyLine(line) ? redactLine(line) : line))
     .join("\n")
-    .replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted");
+    .replace(/apa_[A-Za-z0-9_-]{6,}/gi, "apa_…redacted")
+    .replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1…redacted")
+    .replace(/\bsk-(?:ant-)?[\w-]{8,}/g, "sk-…redacted")
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`]*:)[^\s/@"'`]+@/gi, "$1…redacted@");
 }
 const blank = (s: string) => s.replace(/[^\n]/g, " ");
 

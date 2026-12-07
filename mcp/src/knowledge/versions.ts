@@ -58,22 +58,42 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 | undefined {
   return x.pre.n === y.pre.n ? 0 : x.pre.n < y.pre.n ? -1 : 1;
 }
 
-/** Whether a version is on the 1.0.0 release-candidate line (`1.0.0-rc.8`, `1.0.0rc8`), which 0.x renumbers. */
-export const isRcLine = (text: string): boolean => {
-  const v = parseVersion(text);
-  return !!v && v.release.join(".") === "1.0.0" && v.pre !== undefined;
-};
+/**
+ * The SDK's version eras, from the facts (mcp/package.json's `airprompter` block): the legacy 0.x line (up to
+ * `legacyLineMax`), then the published 1.0.0 candidates (`rcLine`, listed one by one), then everything from
+ * `renumberedFrom` on (the renumbered line). Plain semver order does not hold across them.
+ */
+export interface SdkEras {
+  legacyLineMax: string;
+  rcLine: { typescript: readonly string[]; python: readonly string[] };
+  renumberedFrom: { typescript: string; python: string };
+}
+
+/** Whether a version is one of the published 1.0.0 candidates the facts list (`1.0.0-rc.8`, `1.0.0rc8`). */
+export function isRcLine(text: string, eras: SdkEras): boolean {
+  const v = normalizeVersion(text);
+  return v !== undefined && v !== normalizeVersion(eras.renumberedFrom.typescript) && eras.rcLine.typescript.some((r) => normalizeVersion(r) === v);
+}
+
+/** 0 legacy, 1 a listed candidate, 2 the renumbered line (and anything else, by plain semver); undefined if unreadable. */
+function eraOf(text: string, eras: SdkEras): 0 | 1 | 2 | undefined {
+  if (!parseVersion(text)) return undefined;
+  if (isRcLine(text, eras)) return 1;
+  const legacy = (compareVersions(text, eras.legacyLineMax) ?? 1) <= 0 && (compareVersions(text, eras.renumberedFrom.typescript) ?? 0) < 0;
+  return legacy ? 0 : 2;
+}
 
 /**
- * The AirPrompter SDK's own order: `compareVersions`, except that every `1.0.0` candidate sorts below every other
- * version, 0.x included (the candidates came first and were renumbered to 0.x). Use it only for AirPrompter SDK
- * versions; third-party floors use `compareVersions`.
+ * The AirPrompter SDK's own order: legacy 0.x (at most `legacyLineMax`, below `renumberedFrom`) before the listed
+ * 1.0.0 candidates, before everything from `renumberedFrom` on; within an era, plain order. A candidate the facts do
+ * not list (a future real `1.0.0-rc.N`) compares by plain semver. Only for AirPrompter SDK versions; third-party
+ * floors use `compareVersions`.
  */
-export function compareSdkVersions(a: string, b: string): -1 | 0 | 1 | undefined {
-  if (!parseVersion(a) || !parseVersion(b)) return undefined;
-  const x = isRcLine(a);
-  const y = isRcLine(b);
-  if (x !== y) return x ? -1 : 1;
+export function compareSdkVersions(a: string, b: string, eras: SdkEras): -1 | 0 | 1 | undefined {
+  const x = eraOf(a, eras);
+  const y = eraOf(b, eras);
+  if (x === undefined || y === undefined) return undefined;
+  if (x !== y) return x < y ? -1 : 1;
   return compareVersions(a, b);
 }
 

@@ -196,7 +196,8 @@ test("kept visible: env names, short arguments, and literals elsewhere on the li
   assert.equal(redact('api_key = os.environ["AIRPROMPTER_AGENT_KEY"]'), 'api_key = os.environ["AIRPROMPTER_AGENT_KEY"]');
   assert.equal(redact('const ap = await AirPrompterAgent.start({ apiKey: key, baseUrl: "https://api.example.com" });'), 'const ap = await AirPrompterAgent.start({ apiKey: key, baseUrl: "https://api.example.com" });');
   assert.equal(redact('api_key = os.environ.get("AIRPROMPTER_AGENT_KEY", "sk-live-123456")'), 'api_key = os.environ.get("AIRPROMPTER_AGENT_KEY", "…redacted")');
-  assert.equal(redact('api_key = os.getenv("K", "sk-live-123456")'), 'api_key = os.getenv("K", "…redacted")');
+  // Inside a key's value only an env name that reads as a credential's name stays (an upper-case literal there can be the key).
+  assert.equal(redact('api_key = os.getenv("K", "sk-live-123456")'), 'api_key = os.getenv("…redacted", "…redacted")');
 });
 
 /** Round 7's corpora (p1r7-adv, p1r7-e2e, p1r7-over): concatenation, f-strings, splats, env defaults, upper-case values, JSON / YAML / .env, comments, look-alike names, argv. */
@@ -280,4 +281,89 @@ test("argument order: an Optional-typed alias, and an item far below its call", 
   const far = run(`c = instrument(\n${"    OpenAI(),\n".slice(0, 0)}${Array.from({ length: 15 }, (_, i) => `    # line ${i}`).join("\n")}\n    OpenAI(),\n    ap,\n    slot="s",\n)`);
   assert.equal(far.findings.length, 1);
   assert.match(far.findings[0]!.excerpt, /^c = instrument\( .* … ap,$/);
+});
+
+/** Round 8's corpus (p1r8-adv): non-key lines with apa_ (split, escaped, any case), Bearer and sk- keys, URLs with passwords or key-like paths, short fragments, env-shaped values, unseen spellings. */
+const R8_LINES: string[] = [
+  // non key lines with apa_
+  'token = "apa_live_LEAKabcdef123"',
+  'secret="apa_live_LEAK12345678"',
+  'headers = {"Authorization": "Bearer apa_live_LEAKbearer1"}',
+  'headers = {"Authorization": "Bearer sk-LEAKthirdparty-123456"}',
+  'tok = "apa_" + "live_LEAKconcat123456"',
+  'tok = "apa_l" "ive_LEAKimplicit123456"',
+  'tok = "apa\\u005flive_LEAKescape123"',
+  'tok = "apa_live_LE"',
+  'tok = "APA_LIVE_LEAKUPPER123456"',
+  // URL exceptions on key lines
+  'ap = AirPrompterAgent.start(api_key=k, base_url="https://user:LEAKpass123@api.example.com")',
+  'ap = AirPrompterAgent.start(api_key="https://vault.example.com/LEAKsecretpath-123456")',
+  'api_key = "https://keys.example.com/v1/sk-LEAKinpath-1234567890"',
+  'proxy = "http://admin:LEAKproxy99@10.0.0.1:8080"; ap = AirPrompterAgent.start(api_key=k)',
+  'ap = AirPrompterAgent.start(api_key=k, base_url="https://api.example.com/key/apa_live_LEAKurlapa1")',
+  // short fragments
+  'ap.set_api_key("LEAK123" + "abcd567" + "efgh890")',
+  'ap = AirPrompterAgent.start(api_key=KA + KB); KA = "LEAK123"; KB = "xyz7890"',
+  'withApiKey("LEAK123", "def5678", "ghi9012")',
+  'headers["x-api-key"] = "LEAK123" + "4567890"',
+  'headers["x-api-key"] = "LEAKED-index-assign-123456"',
+  // env-shaped exception abuse
+  'api_key = os.getenv("AKIALEAKUPPERCASE123")',
+  'ap = AirPrompterAgent.start(api_key=os.environ["LEAKED_LITERAL_IN_INDEX"])',
+  // unseen spellings
+  'ap = AirPrompterAgent.start(**{"api" "_key": "LEAKED-split-name-123456"})',
+  'api key: LEAKED-space-name-123456',
+  'cfg.api.key = "LEAKED-dotted-123456"',
+  'apiKEY := "LEAKED-go-walrus-123456"',
+  'curl -H "X-Api-Key: LEAKED-curl-123456" https://api.example.com',
+  'curl -H "Authorization: Bearer LEAKED-curl-bearer-123" https://api.example.com --api-key',
+  'airprompter --api-key=LEAKED-eq-123456 run',
+  'airprompter --api-key LEAKED-space-123456 run',
+  "airprompter --api-key 'LEAKED-squote-123456' run",
+  // template and escapes
+  'const ap = await AirPrompterAgent.start({ apiKey: `LEAKED-${"x"}-tpl-123456` });',
+  'ap = AirPrompterAgent.start(api_key="LEAKED-esc\\"aped-123456")',
+  "ap = AirPrompterAgent.start(api_key='''LEAKED-triple-123456''')",
+  'ap = AirPrompterAgent.start(api_key=r"LEAKED-raw-123456")',
+  // number key
+  'api_key = 12345678901234567890',
+  'api_key = 0xDEADBEEFLEAK',
+];
+const R8_LEAK = /LEAK|AKIA|sk-(?!…)|xyz7890|def5678|abcd567|4567890|DEADBEEF|1234567890/;
+
+const R8_CODE: Array<[string, "python" | "typescript"]> = [
+  ['client = instrument(Anthropic(auth_token="sk-ant-LEAKauth-123456"), ap)', "python"],
+  ['client = instrument(OpenAI(default_headers={"Authorization": "Bearer sk-LEAKbearer-123456"}), ap, slot="a")', "python"],
+  ['client = instrument(\n    OpenAI(organization="org-LEAKorg123456", base_url="https://u:LEAKpw99@h"),\n    ap,\n)', "python"],
+  ['const client = instrument(new OpenAI({ apiKey: "sk-LEAKts-123456" }), ap);', "typescript"],
+  ['const client = instrument(new OpenAI({ defaultHeaders: { Authorization: "Bearer sk-LEAKtsbearer-1" } }), ap);', "typescript"],
+  ['const client = instrument(new Anthropic({ authToken: "sk-ant-LEAKts-auth-12" }), ap);', "typescript"],
+  ['print("token", "sk-LEAKprint-123456", api_key)', "python"],
+  ['logger.info("x %s", api_key)  # rotated from LEAKcomment-123', "python"],
+  ['client = instrument(litellm, ap) ; SECRET = "sk-LEAKsemicolon-123456"', "python"],
+];
+
+test("round 8: apa_ anywhere, third-party credentials, URL passwords and short fragments leak nothing", () => {
+  for (const line of R8_LINES) assert.doesNotMatch(redact(line), R8_LEAK, line);
+  for (const [code, language] of R8_CODE) {
+    const r = reviewCode(knowledge.rules, { code, language, frameworks: ["openai", "anthropic", "litellm"] });
+    assert.doesNotMatch(JSON.stringify(r.findings), /LEAK/, code);
+  }
+});
+
+test("round 8: what stays visible: the call shape, plain URLs outside a key value, credential env names", () => {
+  assert.equal(redact('ap = AirPrompterAgent.start(api_key=k, base_url="https://api.example.com/v1")'), 'ap = AirPrompterAgent.start(api_key=k, base_url="https://api.example.com/v1")');
+  assert.equal(redact('ap = AirPrompterAgent.start(api_key=k, base_url="https://api.example.com/tenants/acme-prod-0042-eu")'), 'ap = AirPrompterAgent.start(api_key=k, base_url="https://api.example.com/tenants/…redacted")');
+  assert.equal(redact('headers["x-api-key"] = os.environ["AIRPROMPTER_API_KEY"]'), 'headers["…redacted"] = os.environ["AIRPROMPTER_API_KEY"]');
+  assert.equal(redact('Authorization: Bearer abcdefgh12345'), 'Authorization: Bearer …redacted');
+  assert.equal(redact('tok = "apa_"'), 'tok = "…redacted"');
+  // p1r8-over: comments naming a key do not cost the call its shape.
+  const shape: Array<[string, "python" | "typescript", string]> = [
+    ["client = instrument(  # api_key comes from env\n    OpenAI(),\n    ap,\n)", "python", "client = instrument( OpenAI(), ap,"],
+    ["const client = instrument( // apiKey from env\n  new OpenAI(),\n  ap,\n);", "typescript", "const client = instrument( new OpenAI(), ap,"],
+  ];
+  for (const [code, language, excerpt] of shape) {
+    const r = reviewCode(knowledge.rules, { code, language, frameworks: ["openai"] });
+    assert.equal(r.findings.find((f) => f.ruleId === "sdk.adapter-argument-order")?.excerpt, excerpt);
+  }
 });

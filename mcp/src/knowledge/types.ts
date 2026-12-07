@@ -65,6 +65,12 @@ export interface SdkFacts {
   sdkVersion: { typescript: string; python: string };
   /** The release whose adapters take `ap` first, and the first this server is published with (`airprompter.signatureChange`). */
   signatureChange: { typescript: string; python: string };
+  /** The last version of the legacy 0.x line (`airprompter.legacyLineMax`); it sorts below the candidates. */
+  legacyLineMax: string;
+  /** The published 1.0.0 candidates, listed (`airprompter.rcLine`), in each spelling; they sort below `renumberedFrom`. */
+  rcLine: { typescript: string[]; python: string[] };
+  /** The first version of the renumbered line (`airprompter.renumberedFrom`), in each spelling. */
+  renumberedFrom: { typescript: string; python: string };
   /** The version the SDK packages on this branch carry: the last release, until the lockstep bump. */
   sdkPackageVersion: { typescript: string; python: string };
   /** AirPrompter's production root key, as both SDKs pin it (HOSTED_ROOTS.prod). */

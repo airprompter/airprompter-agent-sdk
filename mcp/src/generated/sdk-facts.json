@@ -8,6 +8,37 @@
     "typescript": "1.0.0-rc.9",
     "python": "1.0.0rc9"
   },
+  "legacyLineMax": "0.6.0",
+  "rcLine": {
+    "typescript": [
+      "1.0.0-rc.0",
+      "1.0.0-rc.1",
+      "1.0.0-rc.2",
+      "1.0.0-rc.3",
+      "1.0.0-rc.4",
+      "1.0.0-rc.5",
+      "1.0.0-rc.6",
+      "1.0.0-rc.7",
+      "1.0.0-rc.8",
+      "1.0.0-rc.9"
+    ],
+    "python": [
+      "1.0.0rc0",
+      "1.0.0rc1",
+      "1.0.0rc2",
+      "1.0.0rc3",
+      "1.0.0rc4",
+      "1.0.0rc5",
+      "1.0.0rc6",
+      "1.0.0rc7",
+      "1.0.0rc8",
+      "1.0.0rc9"
+    ]
+  },
+  "renumberedFrom": {
+    "typescript": "1.0.0-rc.9",
+    "python": "1.0.0rc9"
+  },
   "sdkPackageVersion": {
     "typescript": "1.0.0-rc.8",
     "python": "1.0.0rc8"

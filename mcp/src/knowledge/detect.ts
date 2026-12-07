@@ -222,7 +222,7 @@ export function detectStack(knowledge: Knowledge, manifests: ReadonlyArray<{ fil
   const sdk: SdkPin | undefined = sdkPkg ? { package: sdkPkg.name, spec: safeSpec(sdkPkg.spec), exact: isExact(sdkPkg.spec), version: versionOf(sdkPkg.spec) } : undefined;
   const satellites = chosen.filter((p) => SATELLITES.test(bare(p.name))).map((p) => ({ package: p.name, spec: safeSpec(p.spec), exact: isExact(p.spec), version: versionOf(p.spec) }));
   const notes: string[] = [];
-  if (sdk && !sdk.exact) notes.push(`${sdk.package} is not pinned exactly (${sdk.spec}). While the SDK is on a release candidate, pin every AirPrompter package exactly, all on one version.`);
+  if (sdk && !sdk.exact) notes.push(`${sdk.package} is not pinned exactly (${sdk.spec}). Pin every AirPrompter package exactly, all on one version: a range can take a later SDK release whose API still changes.`);
   const mismatch = language && sdk?.version ? noticeFor(knowledge, language, sdk, satellites, frameworks.map((f) => f.framework)) : undefined;
   return { language, frameworks, primary: frameworks[0]?.framework, sdk, satellites, mismatch, notes };
 }
@@ -233,10 +233,11 @@ function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satell
   const theirsNpm = sdk.version!; // npm spelling, validated by normalizeVersion
   const theirs = language === "typescript" ? theirsNpm : (pep440(theirsNpm) ?? theirsNpm);
   const change = knowledge.facts.signatureChange.typescript; // also the first published server
-  const order = compareSdkVersions(theirsNpm, oursNpm);
+  const eras = knowledge.facts;
+  const order = compareSdkVersions(theirsNpm, oursNpm, eras);
   if (order === 0) return undefined;
-  // A 1.0.0 candidate never had a server of its own on npm under that number: no matching-server line for it.
-  const served = isSemver(theirsNpm) && !isRcLine(theirsNpm) && (compareSdkVersions(theirsNpm, change) ?? -1) >= 0 ? `npx -y @airprompter/agent-sdk-mcp@${theirsNpm}` : undefined;
+  // A listed 1.0.0 candidate, or a version before the first published server, has no server of its own to name.
+  const served = isSemver(theirsNpm) && !isRcLine(theirsNpm, eras) && (compareSdkVersions(theirsNpm, change, eras) ?? -1) >= 0 ? `npx -y @airprompter/agent-sdk-mcp@${theirsNpm}` : undefined;
   if (order === undefined) return { theirs, ours, direction: "unknown", message: `Your manifest pins ${bare(sdk.package)} ${theirs}, which could not be compared with ${ours}, the version this content is for.` };
   if (order > 0) {
     return { theirs, ours, direction: "newer", ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}, newer than ${ours}, the version this content is for. Keep your pin${served ? `, and run the server that matches it: \`${served}\`` : ""}.` };
@@ -244,7 +245,7 @@ function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satell
   const upgrade = installLine(language, ours, { extras: extrasOf(sdk.package), satellites: satellites.map((s) => bare(s.package)) });
   // The one breaking change a customer upgrading across it must make in code (CHANGELOG, #205).
   // Named only for the adapters whose arguments moved, and only those the manifest shows.
-  const before = (compareSdkVersions(theirsNpm, change) ?? 0) < 0;
+  const before = (compareSdkVersions(theirsNpm, change, eras) ?? 0) < 0;
   const swaps: string[] = [];
   for (const [framework, wrapped] of [["openai", "client"], ["anthropic", "client"], ["litellm", "litellm"]] as const) {
     if (before && frameworks.includes(framework)) swaps.push(`instrument(ap, ${wrapped}, …) where you had instrument(${wrapped}, ap, …) (${framework})`);

@@ -54,6 +54,23 @@
     "knowledgeFor": "1.0.0-rc.9",
     "$knowledgeFor": "The SDK release this content ships with: the next release, while the code here has moved past the last one (the last release lacks ap.judge criteria lists and root grace). build-knowledge.mjs --check fails if it names a tagged release this tree differs from.",
     "signatureChange": "1.0.0-rc.9",
-    "$signatureChange": "The release whose adapters take ap first, and the first one this server is published with. The version notice, the matching-server line and rule texts ({{signatureChange}}) name it from here."
+    "$signatureChange": "The release whose adapters take ap first, and the first one this server is published with. The version notice, the matching-server line and rule texts ({{signatureChange}}) name it from here.",
+    "legacyLineMax": "0.6.0",
+    "$legacyLineMax": "The last release of the legacy 0.x line (npm 0.1.0 to 0.6.0; PyPI to 0.5.0). It sorts below every listed candidate.",
+    "rcLine": [
+      "1.0.0-rc.0",
+      "1.0.0-rc.1",
+      "1.0.0-rc.2",
+      "1.0.0-rc.3",
+      "1.0.0-rc.4",
+      "1.0.0-rc.5",
+      "1.0.0-rc.6",
+      "1.0.0-rc.7",
+      "1.0.0-rc.8",
+      "1.0.0-rc.9"
+    ],
+    "$rcLine": "The 1.0.0 candidates, listed one by one; they sort above the legacy line and below renumberedFrom. A candidate not listed compares by plain semver.",
+    "renumberedFrom": "1.0.0-rc.9",
+    "$renumberedFrom": "The first version of the renumbered line. Until the renumber it is knowledgeFor's value; set it then."
   }
 }

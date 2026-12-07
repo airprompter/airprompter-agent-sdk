@@ -63,7 +63,7 @@ function structures() {
 const facts = JSON.parse(read(join(out, "sdk-facts.json")));
 const VERSIONS = { signatureChange: facts.signatureChange.typescript, sdkVersion: facts.sdkVersion.typescript };
 function fill(text, file) {
-  return text.replace(/\{\{(\w+)\}\}/g, (whole, name) => {
+  return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, name) => {
     if (!(name in VERSIONS)) throw new Error(`knowledge/rules/${file}: unknown placeholder ${whole}; known: ${Object.keys(VERSIONS).join(", ")}`);
     return VERSIONS[name];
   });

@@ -15,6 +15,10 @@
 //   node scripts/version-lockstep.mjs             check
 //   node scripts/version-lockstep.mjs --expect V  check, and V must be the version
 //   node scripts/version-lockstep.mjs --set V     rewrite every package.json (and the workspace root) to V
+//
+// The SDK MCP server (`../mcp/`, @airprompter/agent-sdk-mcp) is released with the SDK on its version: `--set` moves
+// its version (and its npm-shrinkwrap.json) and `airprompter.knowledgeFor`, the release its content is for; the check
+// holds its version to the packages', and `--expect` holds both fields to the tag (setMcp / mcpProblems, below).
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -97,6 +101,7 @@ if (set) {
   workspace.version = set;
   write(join(root, "package.json"), workspace);
   writeVersions();
+  setMcp(set);
   console.log(`version-lockstep: every package is ${set}`);
 }
 
@@ -143,8 +148,43 @@ for (const path of DOCS) {
   const pinned = new RegExp(`(?:@|\\*\\*SDK )${versionToken(version).source}`);
   if (!pinned.test(text)) problems.push(`${path} does not name ${version}`);
 }
+problems.push(...mcpProblems(version, expect ? npmForm(expect) : null));
 if (problems.length) {
   for (const line of problems) console.error(`version-lockstep: ${line}`);
   process.exit(1);
 }
 console.log(`version-lockstep: ok (${version})`);
+
+/** mcp/package.json, when this checkout has the SDK MCP server. */
+function mcpManifestPath() {
+  const path = join(root, "..", "mcp", "package.json");
+  return existsSync(path) ? path : null;
+}
+
+/** `--set`: the MCP server's version (and its shrinkwrap's two fields) and `airprompter.knowledgeFor` become `version`. */
+function setMcp(version) {
+  const path = mcpManifestPath();
+  if (!path) return;
+  const manifest = read(path);
+  manifest.version = version;
+  manifest.airprompter = { ...manifest.airprompter, knowledgeFor: version };
+  write(path, manifest);
+  const shrinkwrap = join(root, "..", "mcp", "npm-shrinkwrap.json");
+  if (existsSync(shrinkwrap)) {
+    const lock = read(shrinkwrap);
+    lock.version = version;
+    if (lock.packages?.[""]) lock.packages[""].version = version;
+    write(shrinkwrap, lock);
+  }
+}
+
+/** The check: the MCP server is on the packages' version; with `--expect`, it and `knowledgeFor` are on the tag's. */
+function mcpProblems(version, expected) {
+  const path = mcpManifestPath();
+  if (!path) return [];
+  const manifest = read(path);
+  const problems = [];
+  if (manifest.version !== version) problems.push(`mcp/package.json is ${manifest.version}; the packages are ${version} (--set moves it)`);
+  if (expected && manifest.airprompter?.knowledgeFor !== expected) problems.push(`mcp/package.json's airprompter.knowledgeFor is ${manifest.airprompter?.knowledgeFor}; the tag says ${expected} (--set moves it)`);
+  return problems;
+}

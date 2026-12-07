@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -29,6 +29,22 @@ export function tsSdkImports(code: string): Array<{ specifier: string; names: st
 
 test("the generated SDK facts are current (build-knowledge --check)", () => {
   execFileSync(process.execPath, [join(repo, "scripts", "build-knowledge.mjs"), "--check"], { stdio: "pipe" });
+});
+
+test("knowledgeFor on a released SDK this tree differs from: a warning on a pull request, a failure in the release gates", (t) => {
+  const tags = execFileSync("git", ["-C", repo, "tag", "-l", "sdk-typescript/v*"], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
+  // The oldest tag: this tree has moved past it. CI's mcp-unit checks out with fetch-depth 0, so tags are there.
+  const released = tags.map((tag) => tag.slice("sdk-typescript/v".length)).sort()[0];
+  if (!released) return t.skip("no sdk-typescript/v* tags in this checkout");
+  const run = (...args: string[]) => spawnSync(process.execPath, [join(repo, "scripts", "build-knowledge.mjs"), "--check", ...args], { encoding: "utf8" });
+  const warned = run("--tag-tree-only", released);
+  assert.equal(warned.status, 0, warned.stderr);
+  assert.match(warned.stderr, new RegExp(`WARNING airprompter\\.knowledgeFor .* names ${released.replace(/\./g, "\\.")}, a released SDK`));
+  const strict = run("--release", "--tag-tree-only", released);
+  assert.equal(strict.status, 1);
+  assert.match(strict.stderr, /DISHONEST airprompter\.knowledgeFor/);
+  // A version with no tag (the release being prepared) passes in both modes.
+  for (const mode of [[], ["--release"]]) assert.equal(run(...mode, "--tag-tree-only", "99.0.0").status, 0);
 });
 
 test("every cited path exists, and every cited anchor is a docs section", () => {

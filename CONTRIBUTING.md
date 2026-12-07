@@ -240,12 +240,13 @@ examples, the tools and the scripts — and CI runs it.
    Python), the same run tags each agent SDK fork at the version it tested, as
    `compat/<version>`, and its `compat-tags` job fails if a tag the release
    certifies is missing; re-run that job once the cause is fixed
-   ([`forks/README.md`](forks/README.md)). Right after each SDK release, bump
-   `airprompter.knowledgeFor` in `mcp/package.json` to the next version: the SDK
-   MCP server's content on `main` describes that release, and
-   `node scripts/build-knowledge.mjs --check` fails while it names a release this
-   tree already differs from. You do not need to bump versions in a PR unless
-   asked.
+   ([`forks/README.md`](forks/README.md)). Release prep's `version-lockstep
+   --set X` (either SDK's) also moves the SDK MCP server (`mcp/package.json`'s
+   version and `airprompter.knowledgeFor`) to X, and the MCP server's gates run
+   before the SDK publishes. Between releases `knowledgeFor` stays on the last
+   one: `node scripts/build-knowledge.mjs --check` only warns that the tree has
+   moved past it, and fails on it only in the release gates (`--release`). You
+   do not need to bump versions in a PR unless asked.
 
 ## Releasing
 

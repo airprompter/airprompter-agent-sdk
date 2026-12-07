@@ -16,11 +16,13 @@
 #                          the dist-tag `next`, so `latest` does not move.
 #                          Then @airprompter/agent-sdk-mcp (mcp/), on the same
 #                          version and dist-tag, once mcp/package.json is no
-#                          longer "private": until then that job is a notice.
-#                          It also waits for airprompter-agent at the same
-#                          version on PyPI. Right after each SDK release, bump
-#                          airprompter.knowledgeFor in mcp/package.json to the
-#                          next version: the content on main is then for it.
+#                          longer "private": until then its gate is a notice.
+#                          Its gates (npm-mcp-gates: the versions, PyPI's
+#                          airprompter-agent at the same version, every test)
+#                          run BEFORE the SDK publishes, so a failing gate
+#                          publishes nothing. Release prep's version-lockstep
+#                          --set moves mcp/package.json's version and
+#                          airprompter.knowledgeFor with the packages.
 #                          npm registers a
 #                          trusted publisher only on a package that already
 #                          exists: a NEW package's first version is published
@@ -175,6 +177,9 @@ jobs:
 
   npm:
     name: Publish @airprompter/* (five packages, one tag)
+    # The MCP server's gates first: a failure there stops the SDK publish too, never a partial release. While
+    # mcp/package.json is private the gate passes at once with a notice.
+    needs: [npm-mcp-gates]
     if: startsWith(github.ref, 'refs/tags/sdk-typescript/v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -256,11 +261,11 @@ jobs:
 
   npm-mcp-gates:
     # @airprompter/agent-sdk-mcp (mcp/) is published after the SDK, on the same version and dist-tag, in two jobs: this
-    # one checks everything (builds, a hash-checked Python venv, every test) and holds no OIDC token; the publish job
-    # below only builds and publishes. Nothing is published while mcp/package.json says "private": true (a release
-    # pull request flips it). The first publish of a new name needs its npm trusted publisher configured by hand once.
+    # one checks everything (builds, a hash-checked Python venv, every test) and holds no OIDC token, and runs before
+    # the SDK's npm job, which needs it; the publish job below only builds and publishes, after the SDK. Nothing is
+    # published while mcp/package.json says "private": true (a release pull request flips it). The first publish of a
+    # new name needs its npm trusted publisher configured by hand once.
     name: Gate @airprompter/agent-sdk-mcp (versions, PyPI, every test)
-    needs: [npm]
     if: startsWith(github.ref, 'refs/tags/sdk-typescript/v')
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -271,7 +276,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # build-knowledge --check compares this tree with the release tag
+          fetch-depth: 0 # build-knowledge --check --release compares this tree with the release tag
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -287,7 +292,8 @@ jobs:
           v=$(node -p "require('../sdk-typescript/packages/sdk/package.json').version")
           test "$(node -p "require('./package.json').version")" = "$v" || { echo "mcp/package.json is not on $v"; exit 1; }
           test "$(node -p "require('./package.json').airprompter.knowledgeFor")" = "$v" || { echo "airprompter.knowledgeFor must name the release being published ($v)"; exit 1; }
-          first=$(sed -n 's/^export const FIRST_PUBLISHED_MCP_VERSION = "\(.*\)";$/\1/p' src/knowledge/detect.ts)
+          # FIRST_PUBLISHED_MCP_VERSION is the signatureChange fact (src/knowledge/detect.ts).
+          first=$(node -p "require('./src/generated/sdk-facts.json').signatureChange.typescript")
           earlier=$(npm view @airprompter/agent-sdk-mcp versions --json 2>/dev/null || echo "[]")
           FIRST="$first" V="$v" EARLIER="$earlier" node -e '
             const order = (a, b) => { const p = (s) => { const m = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$/.exec(s); return [+m[1], +m[2], +m[3], m[4] ? ["alpha", "beta", "rc"].indexOf(m[4]) : 3, m[5] ? +m[5] : 0]; }; const x = p(a), y = p(b); for (let i = 0; i < 5; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
@@ -322,7 +328,8 @@ jobs:
           MCP_SNIPPETS: "1"
           MCP_PYTHON: ${{ github.workspace }}/sdk-python/.venv/bin/python
         run: |
-          node ../scripts/build-knowledge.mjs --check
+          # --release: knowledgeFor names this release, whose tag is this tree; any difference fails here.
+          node ../scripts/build-knowledge.mjs --check --release
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
           npm test

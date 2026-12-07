@@ -767,6 +767,38 @@ def test_version_lockstep_set_a_candidate_pins_exactly_and_a_final_version_moves
     assert subprocess.run(tool, capture_output=True, text=True).returncode == 0, "the check passes on a 0.x version"
 
 
+def test_version_lockstep_moves_and_checks_the_mcp_server(tmp_path):
+    # A copy laid out as the repository is (sdk-python/ beside mcp/), so the tool finds the MCP server's package.json.
+    sdk = tmp_path / "sdk-python"
+    sdk.mkdir()
+    shutil.copy(os.path.join(SDK_PY, "README.md"), sdk / "README.md")
+    os.makedirs(sdk / "tools")
+    shutil.copy(os.path.join(SDK_PY, "tools", "version_lockstep.py"), sdk / "tools" / "version_lockstep.py")
+    for name in PACKAGES:
+        os.makedirs(sdk / "packages" / name)
+        for file in ("pyproject.toml", "README.md"):
+            shutil.copy(os.path.join(SDK_PY, "packages", name, file), sdk / "packages" / name / file)
+    os.makedirs(tmp_path / "mcp")
+    for file in ("package.json", "npm-shrinkwrap.json"):
+        shutil.copy(os.path.join(SDK_PY, "..", "mcp", file), tmp_path / "mcp" / file)
+    tool = [sys.executable, str(sdk / "tools" / "version_lockstep.py")]
+    run = lambda *args: subprocess.run([*tool, *args], capture_output=True, text=True)  # noqa: E731
+    done = run("--set", "1.0.0rc99")
+    assert done.returncode == 0, done.stderr
+    manifest = json.loads((tmp_path / "mcp" / "package.json").read_text())
+    assert [manifest["version"], manifest["airprompter"]["knowledgeFor"]] == ["1.0.0-rc.99", "1.0.0-rc.99"], "--set moves the MCP server in npm's form"
+    shrinkwrap = json.loads((tmp_path / "mcp" / "npm-shrinkwrap.json").read_text())
+    assert [shrinkwrap["version"], shrinkwrap["packages"][""]["version"]] == ["1.0.0-rc.99", "1.0.0-rc.99"]
+    assert run("--expect", "1.0.0rc99").returncode == 0
+    assert run("--expect", "1.0.0-rc.99").returncode == 0
+    text = (tmp_path / "mcp" / "package.json").read_text()
+    (tmp_path / "mcp" / "package.json").write_text(text.replace('"knowledgeFor": "1.0.0-rc.99"', '"knowledgeFor": "1.0.0-rc.100"'))
+    assert run().returncode == 0, "without --expect, knowledgeFor may lead the distributions"
+    assert "knowledgeFor is 1.0.0-rc.100; the tag says 1.0.0rc99" in run("--expect", "1.0.0rc99").stderr
+    (tmp_path / "mcp" / "package.json").write_text(text.replace('"version": "1.0.0-rc.99"', '"version": "1.0.0-rc.98"', 1))
+    assert "mcp/package.json is 1.0.0-rc.98; the distributions are 1.0.0rc99" in run().stderr
+
+
 def test_no_removed_name_is_left_under_sdk_python():
     # Assembled here so this file does not match itself.
     removed = re.compile("|".join(["airprompter_agent_(core|sync|runtime|telemetry)", "airprompter-agent-(core|sync|runtime|telemetry)", "otel" + "_bridge", "otel" + "-bridge", r"airprompter_agent\.core\." + "testing"]))

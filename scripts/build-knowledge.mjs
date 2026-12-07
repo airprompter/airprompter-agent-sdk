@@ -13,8 +13,15 @@
  * Plain Node, no dependencies:
  *
  *   $ node scripts/build-knowledge.mjs           # writes mcp/src/generated/sdk-facts.json
- *   $ node scripts/build-knowledge.mjs --check   # exit 1 when it differs from what the repository says now, or when
- *                                                # mcp/package.json's knowledgeFor names a release this tree is not
+ *   $ node scripts/build-knowledge.mjs --check   # exit 1 when it differs from what the repository says now; warn
+ *                                                # when mcp/package.json's knowledgeFor names a released SDK this
+ *                                                # tree differs from (main after a release: its content goes out only
+ *                                                # when release prep's version-lockstep --set moves knowledgeFor)
+ *   $ node scripts/build-knowledge.mjs --check --release
+ *                                                # the release gates: that tag-tree difference fails too (the tag is
+ *                                                # the release itself, so the tree must be it)
+ *   $ node scripts/build-knowledge.mjs --check [--release] --tag-tree-only <version>
+ *                                                # only the tag-tree comparison, for <version> (the tests use it)
  */
 
 import { execFileSync } from "node:child_process";
@@ -379,13 +386,29 @@ function build() {
   return { "sdk-facts.json": `${JSON.stringify(facts, null, 2)}\n` };
 }
 
+const strict = process.argv.includes("--release");
+/** The tag-tree comparison: a failure in the release gates (`--release`), a warning anywhere else. Returns the failures. */
+function honesty(version) {
+  let failures = 0;
+  for (const problem of releaseHonesty(version)) {
+    if (strict) {
+      failures += 1;
+      console.error(`DISHONEST ${problem}`);
+    } else {
+      console.warn(`WARNING ${problem}. Not an error outside the release gates (--release): release prep's version-lockstep --set moves knowledgeFor.`);
+    }
+  }
+  return failures;
+}
+const tagTreeOnly = process.argv.includes("--tag-tree-only") ? process.argv[process.argv.indexOf("--tag-tree-only") + 1] : null;
+if (tagTreeOnly) {
+  const failures = honesty(tagTreeOnly);
+  console.log(`build-knowledge --tag-tree-only ${tagTreeOnly}${strict ? " --release" : ""}: ${failures ? "fails" : "ok"}`);
+  process.exit(failures ? 1 : 0);
+}
 const outputs = build();
 if (process.argv.includes("--check")) {
-  let stale = 0;
-  for (const problem of releaseHonesty(knowledgeFor().typescript)) {
-    stale += 1;
-    console.error(`DISHONEST ${problem}`);
-  }
+  let stale = honesty(knowledgeFor().typescript);
   for (const [name, text] of Object.entries(outputs)) {
     const path = join(OUT_DIR, name);
     const current = existsSync(path) ? readFileSync(path, "utf8").replace(/\r\n/g, "\n") : "";

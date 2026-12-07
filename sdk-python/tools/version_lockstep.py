@@ -13,6 +13,10 @@ is, and ``--set`` moves them with the distributions, so an example never names a
 final version on, drops what sits between ``<!-- release-candidate -->`` and ``<!-- /release-candidate -->``: advice
 that only holds for a candidate. So a release is ``--set`` alone.
 
+The SDK MCP server (``mcp/``, ``@airprompter/agent-sdk-mcp``) is released with the SDK on its version: ``--set`` moves
+its version (and its ``npm-shrinkwrap.json``) and ``airprompter.knowledgeFor``, in npm's form; the check holds its
+version to the distributions', and ``--expect`` holds both fields to the tag (``set_mcp`` / ``mcp_problems``).
+
 Usage::
 
     $ python tools/version_lockstep.py             # check
@@ -22,6 +26,7 @@ Usage::
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -84,6 +89,54 @@ def status_for(version: str) -> str:
     return '"Development Status :: 4 - Beta"' if is_prerelease(version) or is_beta(version) else '"Development Status :: 5 - Production/Stable"'
 
 
+MCP = ROOT.parent.parent / "mcp"
+PEP440_PRERELEASE = re.compile(r"^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$")
+NPM_LABEL = {"a": "alpha", "b": "beta", "rc": "rc"}
+
+
+def npm_form(version: str) -> str:
+    """``1.0.0rc0`` as npm writes it, ``1.0.0-rc.0``; anything else unchanged."""
+    match = PEP440_PRERELEASE.match(version)
+    return f"{match.group(1)}-{NPM_LABEL[match.group(2)]}.{match.group(3)}" if match else version
+
+
+def _write_json(path: Path, value: dict) -> None:
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def set_mcp(version: str) -> None:
+    """``--set``: the MCP server's version (and its shrinkwrap's two fields) and ``airprompter.knowledgeFor``."""
+    path = MCP / "package.json"
+    if not path.exists():
+        return
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["version"] = npm_form(version)
+    manifest["airprompter"] = {**manifest.get("airprompter", {}), "knowledgeFor": npm_form(version)}
+    _write_json(path, manifest)
+    shrinkwrap = MCP / "npm-shrinkwrap.json"
+    if shrinkwrap.exists():
+        lock = json.loads(shrinkwrap.read_text(encoding="utf-8"))
+        lock["version"] = npm_form(version)
+        if "" in lock.get("packages", {}):
+            lock["packages"][""]["version"] = npm_form(version)
+        _write_json(shrinkwrap, lock)
+
+
+def mcp_problems(version: str | None, expected: str | None) -> list[str]:
+    """The MCP server is on the distributions' version; with ``--expect``, it and ``knowledgeFor`` are on the tag's."""
+    path = MCP / "package.json"
+    if not path.exists() or version is None:
+        return []
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    problems = []
+    if manifest.get("version") != npm_form(version):
+        problems.append(f"mcp/package.json is {manifest.get('version')}; the distributions are {version} (--set moves it)")
+    knowledge_for = manifest.get("airprompter", {}).get("knowledgeFor")
+    if expected and knowledge_for != npm_form(expected):
+        problems.append(f"mcp/package.json's airprompter.knowledgeFor is {knowledge_for}; the tag says {expected} (--set moves it)")
+    return problems
+
+
 def main() -> int:
     args = sys.argv[1:]
     set_to = pep440(args[args.index("--set") + 1]) if "--set" in args else None
@@ -106,6 +159,7 @@ def main() -> int:
             if not is_prerelease(set_to):
                 text = RC_BLOCK.sub("", text)
             path.write_text(text)
+        set_mcp(set_to)
         print(f"version_lockstep: every distribution is {set_to}")
     problems: list[str] = []
     versions: dict[str, str] = {}
@@ -151,6 +205,7 @@ def main() -> int:
         # Named where it counts: an install pin (``==V``), never prose.
         if version and not re.search("==" + version_token(version).pattern, text):
             problems.append(f"{path} does not name {version}")
+    problems.extend(mcp_problems(version, expect))
     if problems:
         for line in problems:
             print(f"version_lockstep: {line}", file=sys.stderr)

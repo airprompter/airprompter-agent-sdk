@@ -24,6 +24,7 @@
  */
 
 export { ReleaseResolver, disabledFrom, newSubject } from "./release/resolver.js";
+export { OnceLog } from "./onceLog.js";
 export { RunRegistry, DEFAULT_RUN_IDLE_TIMEOUT_MS } from "./run/index.js";
 export { MAX_OPEN_RUNS, pinVerdict, UNAVAILABLE_REASONS, type PinVerdict } from "./run/index.js";
 export { openForcedRun, forcedResolved, FORCED_RUN, ForceVersionUnknownError, type ForcedRunDoor } from "./run/index.js";

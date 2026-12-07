@@ -47,7 +47,9 @@ Both SDKs' inference tests read it.
 
 1. every `schemas/*.schema.json` compiles as JSON Schema 2020-12 (strict);
 2. every `examples/*.json` validates against its schema and every
-   `examples/refused/*.json` is refused;
+   `examples/refused/*.json` is refused (one marked `schemaAccepts` names a
+   rule the schema cannot say, such as a rule's `segments` sorted: the schema
+   takes it, its digest reproduces, and the SDKs refuse it for its code);
 3. the rules a schema cannot express hold on every example manifest and
    bundle — the release digest reproduces from the slots, each arm's digest
    reproduces from slots + overrides, countersignatures cover every arm on

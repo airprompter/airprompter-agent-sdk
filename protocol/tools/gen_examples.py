@@ -38,6 +38,10 @@ def digest_input(slots):
         if s.get("inference") is not None:
             # The inference block is digest-bound when present: its known keys, each only when set.
             p["inference"] = inference_input(s["inference"])
+        if s.get("variants") is not None:
+            # 4.4.0: the rules as carried, each pin projected as a slot is; 4.8.0: a rule's segments only when present.
+            # An independent witness that a rule's segments enter the digest as both SDKs and the reference put them.
+            p["variants"] = [{"variantId": r["variantId"], **({"segments": r["segments"]} if "segments" in r else {}), "when": r["when"], "pin": digest_input([r["pin"]])[0]} for r in s["variants"]]
         out.append(p)
     return out
 
@@ -227,6 +231,9 @@ manifest = {
     ],
 }
 
+# 4.8.0: a segment rule whose segments are out of order (size sorts after plan), for the refused example a reader refuses.
+unsorted_rule_slots = [{**s, "variants": [{**variant_rule, "segments": [segment_id("size1to10"), segment_id("planEnterprise")], "when": {"all": [{"key": "company_size", "range": {"gte": 1, "lt": 11}}, variant_rule["when"]]}}]} if s["tag"] == "support.reply" else s for s in slots]
+
 manifest_with_segments = {**manifest, "payload": segments_payload, "countersignatures": [{**c, "releaseDigest": segments_digests[c["releaseDigest"]]} for c in manifest["countersignatures"]]}
 
 jwk = jwk_root
@@ -371,6 +378,9 @@ refused = {
     # 4.8.0: with a segments block every variant rule names its segment combination; without one, none does.
     "manifest.segments-rule-without-segments.json": {"schema": "manifest", "reason": "with a segments block every variant rule names its segment combination in segments (4.8.0)", "document": {**manifest, "payload": {**segments_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [variant_rule]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.rule-segments-without-block.json": {"schema": "manifest", "reason": "without a segments block no variant rule names segments (4.8.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "segments": [segment_id("planEnterprise")]}]} if s["tag"] == "support.reply" else s for s in slots]}}},
+    # The schema cannot say "sorted": it takes this one, and a reader refuses it, as it would a bad variantId. Its digest
+    # is this encoder's, the rule's segments in it, so the reference reproducing it witnesses the projection.
+    "manifest.segments-unsorted.json": {"schema": "manifest", "schemaAccepts": True, "reason": "a rule's segments are sorted in UTF-16 code-unit order; the schema cannot tell, so a reader refuses an unsorted list (4.8.0)", "document": {**manifest_with_segments, "payload": {**segments_payload, "requiredCapabilities": ["variant_rules"], "releaseDigest": release_digest(unsorted_rule_slots, segments_block), "slots": unsorted_rule_slots}}},
     "manifest.slot-requires-empty.json": {"schema": "manifest", "reason": "a slot of another kind names at least one capability it requires", "document": {**manifest, "payload": {**manifest_payload, "slots": [{"tag": "support.triage", "kind": "later_kind", "requires": []}]}}},
     "key-set.wrong-curve.json": {"schema": "key-set", "reason": "only P-256 keys in this protocol major", "document": {**key_set, "signed": {**key_set["signed"], "keys": {key_root: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": {**jwk, "crv": "P-384"}}}}}},
     "key-set.non-thumbprint-key-id.json": {"schema": "key-set", "reason": "key ids are thumbprints, lowercase hex", "document": {**key_set, "signed": {**key_set["signed"], "keys": {**key_set["signed"]["keys"], "root-2026-09-prod": key_set["signed"]["keys"][key_root]}}}},
@@ -486,6 +496,7 @@ REFUSED_AT = {
     "manifest.override-with-variants.json": ("/payload/experiments/1/arms/1/overrides/0", "protocol_unsupported"),
     "manifest.segments-rule-without-segments.json": ("/payload", "schema_invalid"),
     "manifest.rule-segments-without-block.json": ("/payload", "schema_invalid"),
+    "manifest.segments-unsorted.json": ("/payload/slots/1/variants/0/segments", "protocol_unsupported"),
     "key-set.wrong-curve.json": ("/signed/keys", "schema_invalid"),
     "key-set.non-thumbprint-key-id.json": ("/signed/keys", "schema_invalid"),
     "key-set.missing-targets-role.json": ("/signed/roles", "schema_invalid"),

@@ -62,12 +62,12 @@ whose model is required").
 `variants` (4.4.0) is projected only when the slot carries it, as the
 array in its given order. Order carries no meaning (at most one rule
 matches), but the digest covers the rules as carried, so reordering them
-changes the digest and a writer emits them in one fixed order (by
-`variantId`). Each item is `{ variantId, when, pin }`: `when` as written,
-and `pin` projected with this same list, exactly as an arm override's slot
-would be. 4.8.0: a rule's `segments` (`audiences.md` › Segments › Segment
-rules) is projected as written, only when the rule carries it, so a rule
-without it keeps its digest. A slot without variants keeps its digest
+changes the digest and a writer emits them in one fixed order, sorted by
+`variantId` in UTF-16 code-unit order. Each item is `{ variantId, when,
+pin }`: `when` as written, and `pin` projected with this same list, exactly
+as an arm override's slot would be. 4.8.0: a rule's `segments`
+(`audiences.md` › Segments › Segment rules) is projected as written, only
+when the rule carries it, so a rule without it keeps its digest. A slot without variants keeps its digest
 (`vectors/manifest-verify.json` › digests, "a slot with variant rules",
 "segment rules beside a segments block").
 

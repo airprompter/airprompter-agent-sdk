@@ -177,10 +177,15 @@ test("every refused example is refused for the code it names", async () => {
   const files = readdirSync(protocolPath("examples/refused")).filter((name) => name.endsWith(".json"));
   assert.ok(files.length >= 30);
   for (const file of files) {
-    const entry = example(`refused/${file}`) as { schema: string; code: string; at: string; document: Manifest };
+    const entry = example(`refused/${file}`) as { schema: string; code: string; at: string; schemaAccepts?: boolean; document: Manifest };
     const validate = schema(validators[entry.schema]!);
-    assert.equal(validate(entry.document), false, `${file}: accepted`);
-    assert.ok(validate.errors?.some((error: { instancePath: string }) => error.instancePath.startsWith(entry.at)), `${file}: refused elsewhere than ${entry.at}`);
+    if (entry.schemaAccepts) {
+      // A rule the schema cannot say (a rule's segments sorted): it takes the document, and a reader refuses it below.
+      assert.equal(validate(entry.document), true, `${file}: the schema refuses what it says it cannot tell`);
+    } else {
+      assert.equal(validate(entry.document), false, `${file}: accepted`);
+      assert.ok(validate.errors?.some((error: { instancePath: string }) => error.instancePath.startsWith(entry.at)), `${file}: refused elsewhere than ${entry.at}`);
+    }
     if (entry.code === "schema_invalid") continue;
     // A code an SDK answers with: sign the document so the check under test, not the placeholder signature, decides.
     const payload = { ...entry.document.payload, organizationId: scope.organizationId, agentId: scope.agentId, target: scope.target };

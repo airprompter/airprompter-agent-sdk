@@ -11,11 +11,13 @@ import json
 import pathlib
 import shutil
 import tempfile
+import threading
 from typing import Any, Optional
 
 import pytest
 
 from airprompter_agent.agent import AirPrompterAgent, RenderRefusedError
+from airprompter_agent.core._util import OnceLog
 from airprompter_agent.core.protocol.assignment import resolve_variant, servable_pins
 from airprompter_agent.core.protocol.trust import optional_payloads, public_jwk_of, referenced_payloads, release_digest, verify_manifest
 from airprompter_agent.runtime.run import Approved, Passthrough
@@ -78,8 +80,30 @@ def test_variants_json_every_case_through_resolve_variant():
     assert len(cases) >= 30
     for case in cases:
         chosen = resolve_variant(case["slot"], case["tags"], case.get("capabilities") or [])
-        got = {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId"), "segments": list(chosen.segments) if chosen.segments is not None else None, "overlap": chosen.overlap}
+        got = {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId"), "segments": list(chosen.served_segments) if chosen.served_segments is not None else None, "overlap": chosen.overlap}
         assert got == case["expect"], case["name"]
+
+
+def test_the_served_segments_are_a_tuple_copy_of_the_rules():
+    segments = ["aud_Pe" + "0" * 20, "aud_Sa" + "0" * 20]
+    pin = {"tag": TAG, "kind": "prompt", "versionId": "ver_7"}
+    chosen = resolve_variant({"tag": TAG, "kind": "prompt", "versionId": "ver_1", "variants": [{"variantId": "ent-small", "segments": segments, "when": {"key": "plan", "is": "enterprise"}, "pin": pin}]}, {"plan": "enterprise"})
+    assert chosen.served_segments == tuple(segments), "an immutable copy: a reader of the run cannot change the release"
+
+
+def test_once_log_says_a_key_once_and_forgets_at_the_cap():
+    once = OnceLog(2)
+    assert [once.first((42, TAG)), once.first((42, TAG)), once.first((43, TAG)), once.first((42, TAG))] == [True, False, True, False]
+    assert once.first((44, TAG)) is True, "a third key at the cap clears the memory"
+    assert once.first((42, TAG)) is True, "so an earlier key is said again"
+    # Runs on several threads share one: exactly one of them is first.
+    shared, firsts = OnceLog(), []
+    threads = [threading.Thread(target=lambda: firsts.append(shared.first((1, TAG)))) for _ in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(firsts) == [False] * 15 + [True]
 
 
 def test_the_digest_variants_enter_only_when_present_as_carried_and_a_rules_segments_only_when_present(fx):
@@ -310,13 +334,13 @@ def test_segment_rules_end_to_end_the_served_rules_segments_ride_the_pin_and_ove
     with ap.run(subject="ann", tags={"plan": "enterprise", "company_size": "5000"}) as run:
         assert text_of(run.place(TAG)) == "Reply to a large enterprise."
         pin = run._resolved[TAG]
-        assert (pin.variant_id, pin.variant_segments) == ("ent-large", (ent, large))
+        assert (pin.variant_id, pin.served_segments) == ("ent-large", (ent, large))
     with ap.run(subject="ann", tags={"plan": "enterprise", "company_size": "3"}) as run:
         ap.prompt(TAG).render({})
-        assert run._resolved[TAG].variant_segments == (ent, small), "the facade's path pins the same"
+        assert run._resolved[TAG].served_segments == (ent, small), "the facade's path pins the same"
     with ap.run(subject="ann", tags={"plan": "enterprise"}) as run:
         assert text_of(run.place(TAG)) == "Reply politely.", "Unknown in one attribute: no rule, the slot's own pin"
-        assert run._resolved[TAG].variant_segments is None
+        assert run._resolved[TAG].served_segments is None
     ap.stop()
 
     # A writer's bug: Enterprise, and a small company, both match a small enterprise. No winner.

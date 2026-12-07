@@ -151,7 +151,7 @@ class AudienceReleaseSlot(ReleaseSlot):
     #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
     variant_id: Optional[str] = None
     #: 4.8.0: that rule's segment combination, sorted ``aud_`` ids; None with ``variant_id``, or when the rule names none.
-    variant_segments: Optional[tuple[str, ...]] = None
+    served_segments: Optional[tuple[str, ...]] = None
     #: 4.8.0: the slot's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
     #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). Both are per
     #: slot: a run reads them through the slot's pin, never by measuring the tags again.
@@ -292,7 +292,7 @@ class ReleaseResolver:
         if variant.overlap and self._on_variant_rules_overlap is not None:
             self._on_variant_rules_overlap(tag)
         if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
-            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id, variant_segments=variant.segments))
+            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id, served_segments=variant.served_segments))
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.

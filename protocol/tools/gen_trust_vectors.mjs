@@ -113,6 +113,21 @@ const overlapRules = [
 ];
 const overlapSlots = [{ ...slots[0], variants: overlapRules }, slots[1]];
 const overlapDigest = releaseDigest(overlapSlots, segmentsBlock);
+// A malformed rule refuses the manifest (protocol_unsupported), as a bad variantId always has: a rule's `segments` is
+// checked for shape (1–8 `aud_` ids, sorted in UTF-16 code-unit order, unique), never against the block.
+const malformedRules = [
+  ["segments unsorted", { segments: [segmentId("Sb"), segmentId("Pe")] }],
+  ["segments with an id twice", { segments: [segmentId("Pe"), segmentId("Pe")] }],
+  ["segments empty", { segments: [] }],
+  ["nine segments", { segments: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"].map(segmentId) }],
+  ["segments that are not aud_ ids", { segments: ["plan:enterprise"] }],
+  ["segments null", { segments: null }],
+  ["the variantId default", { variantId: "default" }],
+  ["a pin of another tag", { pin: { ...segmentRules[0].pin, tag: slots[1].tag } }],
+].map(([label, patch]) => {
+  const ruleSlots = [{ ...slots[0], variants: [{ ...segmentRules[0], ...patch }, segmentRules[1]] }, slots[1]];
+  return { label, slots: ruleSlots, releaseDigest: releaseDigest(ruleSlots, segmentsBlock) };
+});
 const segmentRulePayloads = segmentRules.map((rule, i) => ({ contentHash: rule.pin.contentHash, bytes: variantText(["enterprise", "small"][i]).toString("base64url") }));
 // T15: a slot whose model is required — the flag is part of the digest input only when true, so this release has a
 // different digest from the plain one and every SDK must reproduce it from the pins.
@@ -359,6 +374,7 @@ const manifestCases = [
   { name: "a manifest with a segments block loads (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a manifest with segment rules beside its segments block loads; its digest covers each rule's segments (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["variant_rules"], segments: segmentsBlock, slots: segmentRuleSlots, releaseDigest: segmentRulesDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "segment rules that overlap (a writer's bug) never refuse a manifest: it loads, and a run in both gets the slot's own pin (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["variant_rules"], segments: segmentsBlock, slots: overlapSlots, releaseDigest: overlapDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  ...malformedRules.map(({ label, slots: ruleSlots, releaseDigest: ruleDigest }) => ({ name: `a segment rule with ${label} is malformed: the manifest is refused (4.8.0)`, ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["variant_rules"], segments: segmentsBlock, slots: ruleSlots, releaseDigest: ruleDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: false, reason: "protocol_unsupported" } })),
   { name: "a manifest with a segments block a reader cannot read loads, unmeasured (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsUnreadable, releaseDigest: releaseDigest(slots, segmentsUnreadable) })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // A stage is a slug: one agent's own stage name loads like any other, and an SDK never branches on it.
   { name: "a custom stage: a manifest for target qa verifies for a runtime on qa", ...base, scope: { ...SCOPE, target: "qa" }, root: rootV1, manifest: manifest(payload({ target: "qa" })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },

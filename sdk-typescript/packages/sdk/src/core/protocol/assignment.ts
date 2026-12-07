@@ -277,15 +277,18 @@ export const VARIANT_ID = /^[a-z0-9-]{1,32}$/;
 export const DEFAULT_VARIANT = "default";
 
 /**
- * The variant a slot serves for these tags: a rule's id and pin (and its `segments`, when it names them), or
- * `"default"` and the slot itself. `overlap`: more than one rule matched, a writer's bug the host logs.
+ * The variant a slot serves for these tags: a rule's id and pin (and `servedSegments`, a frozen copy of the rule's
+ * `segments`, when it names them), or `"default"` and the slot itself. `overlap`: more than one rule matched, a
+ * writer's bug the host logs.
  */
-export interface ResolvedVariant<S> { variantId: string; pin: S; segments?: readonly string[]; overlap: boolean }
+export interface ResolvedVariant<S> { variantId: string; pin: S; servedSegments?: readonly string[]; overlap: boolean }
 
-/** A rule's `when` matches the tags. One this reader cannot read (a later operator, past the limits) matches nothing. */
+/**
+ * A rule's `when` matches the tags. One this reader cannot read (a later operator, past the limits) matches nothing:
+ * `matchesAudience` checks the selector before it matches, once.
+ */
 function ruleMatches(rule: unknown, tags: Readonly<Record<string, string>>): boolean {
-  const selector = { mode: "when", when: audienceObject(rule) ? rule.when : undefined } as AudienceSelector;
-  return validAudienceSelector(selector) && matchesAudience(selector, tags);
+  return matchesAudience({ mode: "when", when: audienceObject(rule) ? rule.when : undefined } as AudienceSelector, tags);
 }
 
 /**
@@ -302,7 +305,8 @@ export function resolveVariant<S extends { variants?: readonly { variantId: stri
   const requires = audienceObject(rule.pin) ? (rule.pin as { requires?: unknown }).requires : undefined;
   const met = requires === undefined || (Array.isArray(requires) && requires.every((name) => supported.has(name)));
   if (!met) return ownPin;
-  return { variantId: rule.variantId, pin: rule.pin, ...(rule.segments ? { segments: rule.segments } : {}), overlap: false };
+  // A copy: the run's pin holds it, so nothing that reads the run can change the release's rule.
+  return { variantId: rule.variantId, pin: rule.pin, ...(rule.segments ? { servedSegments: Object.freeze([...rule.segments]) } : {}), overlap: false };
 }
 
 /** A slot's variant pins this SDK can serve (their `requires` met), as carried. */
@@ -328,7 +332,8 @@ export function servablePins(payload: Pick<ManifestPayload, "slots" | "experimen
 /**
  * A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, `segments` (4.8.0) when present 1–8
  * sorted unique `aud_` ids, pins of the slot's own tag and kind with no rules of their own. A `when` it cannot read is
- * not malformed: it matches nothing. Whether `segments` name the release's block is the writer's to keep, not checked.
+ * not malformed: it matches nothing. Which ids `segments` name is the writer's to keep (normally the block's; a carried
+ * rule may keep a retired bucket's id): never checked against the block.
  */
 function validVariants(slot: ManifestSlot): boolean {
   if (slot.variants === undefined) return true;

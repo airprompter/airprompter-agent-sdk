@@ -78,7 +78,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -153,7 +153,7 @@
           {
             "keyId": "01546a47453d54c6cde77ddefd44f0e34d5e89c6ab8c6bfa83b1a78a358d5205",
             "alg": "ES256",
-            "sig": "BoJx6aarS2AAl2V7gBHWSQD-F02YrTv0L19_2uvGQ5x4wi9aFafajzjbcYQhbfpZS0j1FQircLoWpDj_1kMiTQ"
+            "sig": "N_qf3qDUUelURZnVc-Mgj0Vf9l1Dy89HQJ2HhnCRqdfcv2r4hOUe827Q2k11oo5dLVFBZ-jfXpkwWLOpyYSSAg"
           }
         ]
       },
@@ -229,7 +229,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "nK-c87GPDLqrKSpfMX1hMTm5gSuTvQ7GFiftiYtMjlM5VV_yRfww6BEnbdrBG8_eQaWA2iI4VjfWOGdHyGcGOg"
+            "sig": "rjWa2Hu8tgQERvYMVEf7rxXNTNoDUC6M9EwtADabw8UHDRKd7ddn-JRxkxD94ckQM19YEA_v3ZPanDND3u-VxA"
           }
         ]
       },
@@ -305,7 +305,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "pb9GEqC6C8P-rzaLqKeHB9E0aUE7bJhtrCOvKhN4Uv0zdWbzJZdT8LP-RLcAHv3l7W5maLmvBishlVDFXuaWvA"
+            "sig": "_tMrkh9courOImdPO_HLHcQXXHMIGTZzwivfi830plHgcrK18yuhiVemIuS6EP-Gn4Dat5Lq8aoiCo2I4u9K1Q"
           }
         ]
       },
@@ -381,7 +381,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "5czcsLLMFvr7gU0s9-dlDJjCyZSqLCDToFbbnoCKZ1_lc0ZnXqrYeL6szuiD0utxhBa_RuJJFQNBdLMYR91gAw"
+            "sig": "BWlib83p-A4rUt-Pq0UObabrauOVgn1dSRVyWJr_NWwQQRzrCp0yvWe-Y2zIHlobVf6zp3MlvwZrlx_xuy6UPA"
           }
         ]
       },
@@ -458,7 +458,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "OvcjkTRKiWyAaownNKsJkUyZrBYWa13l2WCMgo9QJ_IooeDwpu4f1q-dBZDH81YVDj1fyitVQTee0ua66awbmg"
+            "sig": "HN8w6yq5jGPTYTQP82aJzryIVFnfxJOjy0y4EjaxFTxOhMVIgvqP1Ty4-6fZvEORUSUny35yNl2s8gzn-wMyQg"
           }
         ]
       },
@@ -534,7 +534,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-yZ-plFdiLuC1BWrnFwN1z55UUhEyMlHnyFfZ_BzXIVyOhWlg5JMqkfpKkYNPEJk9HC5W35Djt-qXT_lfcf_3g"
+            "sig": "WK4qwWJmc_geiFa7LrljDH9pMHkVlLwYQ1ciTV0LCxLkbnl3IZu6FjvrwHIhB-YJq8XiadKxWp1DADOSwtPTxQ"
           }
         ]
       },
@@ -610,7 +610,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "ysQ5di6qRxyU3TcF5C3SMcyqQZquVpJj9iriloFFK_IrDb-JjSN-9RZiwCvwy2vR5DWRAM7ZYczXcTMG_HUVwg"
+            "sig": "TEWLXBaELRRZgkj5NX7HKhGVMHfMcu_vYFzJPh48CBKEJt7NCdwh2ub2Sr1CBJLusp8bl_FxE5s-KMSQfb2EAA"
           }
         ]
       },
@@ -663,7 +663,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -739,7 +739,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "DgB9rIFv-WTit-E_VQ-ubfF6BlsEKmjc1GxqzzmgHdLzU0QUrGPHNwbvJgB66344Jx3KjYTIEJo-NJuG4z-j2g"
+            "sig": "K4xCt9LFaLhIn4k5QQh5_Mk7Q4Odkt47qPCDsCeIicvh8iLK4B4KLDa1ZQAc18mRB1vJeMtoc0OY9oY25F4NYg"
           }
         ]
       },
@@ -815,7 +815,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -880,7 +880,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "igD1590_49UANkg9B1gguOCBiow6k7oyIixSwNqt302AAFZ9stg1lv35HdmA8Xlz1ju7LW6R-EIObX_6a6zHqQ"
+            "sig": "GIP8UfymP2efAdMQ29SegOg7uFZJ4oJvlOZ1AsJuCfJOWA_UciuUX20_OHaE2w9MmzdT0xFpm0EAVynGYUnTbQ"
           }
         ]
       },
@@ -957,7 +957,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -1015,7 +1015,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "LTKejAiwlICYpZrJb5Yl70Krq5Je5IK_X2E-9VR7nHJMHsEHn3aJdxJ_wp0kJmtY0TxstuEJ6wW8VZcI4dTIUA"
+            "sig": "TAG8LVHCErU_OU5M1nUeQRHBNkeJmdxavTDvCSPOepcmZONmzVt9GFLA6U3NJKIcxPRzcvM8aOe37I_s2mvE9Q"
           }
         ]
       },
@@ -1102,7 +1102,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -1160,7 +1160,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "wXLhkTkeNc41-GwgsHj--ooeYiBLJH8ZZiBwUNsCdlFggiWJ4LQbDf97z4yXN5t8ctx4qJhALCXOZlPmJIdB4w"
+            "sig": "CdZmiRBVvQkyZ01ENdHz6OVEz7Cdkn5-nGb7RSzfzZ91G8AxwSD8C61waH1LwaT7MzC16bN982yXAT24xvf8Zw"
           }
         ]
       },
@@ -1237,7 +1237,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -1295,12 +1295,12 @@
           {
             "keyId": "01546a47453d54c6cde77ddefd44f0e34d5e89c6ab8c6bfa83b1a78a358d5205",
             "alg": "ES256",
-            "sig": "t3V61vTsd-HsKLrHhU5glD6uHRNaleNZVjbXIzb9VCkIqAS9w1taFNtcMNbj3-1t8iuz4nZ4ZWK5GffQnAtmQQ"
+            "sig": "Ft0iq7xGVKGpehQXghAHCCRHxhM6cHm64Bw9CdOTjg3hqUiy0gT9Yc0aVd6qBsLpMxJSuZZyQhDwRRev-BKmfA"
           },
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "ZHG1-18PadOC45M_BjmedAfSS7qmSczVIeW930knVZFgnPiXY-Hy1K7QX5X4Ft-WZSVKiP8qXEF1OOagJFHm2A"
+            "sig": "Li1TjAcEBaG97n2VnU6S7iCcaO3Qto6_9ghR2yGBD7RmVj5jf9HBE1kmTmerM-jbuNQ6bLDhDXBq_mxPwBPOtQ"
           }
         ]
       },
@@ -1377,7 +1377,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -1435,7 +1435,7 @@
           {
             "keyId": "01546a47453d54c6cde77ddefd44f0e34d5e89c6ab8c6bfa83b1a78a358d5205",
             "alg": "ES256",
-            "sig": "1x9pcyr29Mf-tckK-XCZgQ5Og_JMVCYSmIj5gJbJ36bZG4v6KnTkMJFijLVfEXidHSCGNArVSruX4yXGJ98yYQ"
+            "sig": "-VfFSqcI8cFxMa1via_iHDVWkwT-mZw5uY3PdJ1jcjyWYYEM4MpV0qbVpmUjhti_IPixJVJ2gg-XaIcJD0QoNw"
           }
         ]
       },
@@ -1511,7 +1511,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -1569,7 +1569,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "5c8dhRviH9c5hDrCnrOYA3TrBtXDycFfxao0u2PQzwopFYEIzs5of_D4PBBwrNvG6OiVeXv62X3hlYHae8JFPw"
+            "sig": "35-JsO1MGm3scHqatCA6TffFlOrPOKlg6MkSN_2S-9TXzZRs-2yMtqeRKKBUNHOH77ZjX7RDDtPYekSSZ8ID4Q"
           }
         ]
       },
@@ -1645,7 +1645,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "I-EqIoTDXfCb04Ln2-vC9En5QoKjkbm0G5uGG8hfC-fKBnmCf6MrMIjDWmsWAkwFVuhtrA-RkgtAiAhghkfsvw"
+            "sig": "JYiFCsgoUi-BWvhzNAehQ0PEDuNpY2Kxt7avlzkMOnIf4JrtNtYf4HVES8_KDplRSXj6ymQYtcT2T76mG8jcQQ"
           }
         ]
       },
@@ -1703,7 +1703,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "wflQoXMFt9IeJOm1heKpUAXZFt3UsW9Z2dNMmTbq5RuAjkxDg44puSDDctGHMOmVhDYcni3sf1Rfl8yqANpSgg"
+            "sig": "yJD-KJCtb7M_KurTxARh9rP_jr9XulG4k2OUIEtSjX_fD0xzsI_z-3UX1svNjnVhkcwbWmk53X5XZgqgb3nijg"
           }
         ]
       },
@@ -1780,7 +1780,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -1838,7 +1838,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "GZxxtxUXqWBjYAYHb5Zud7YanWygu8V_UnYv1ldt43jCjHetHsafhrSfaB0sRuxgpn0aOnvW0d5gQgiulSVWBg"
+            "sig": "LNLTpRE5YPi2H_nAfz5I62iugHiFDy7_lw4vZ1thxgCbrdKWFrhhw6THryWck1bnL6tYVFvJZDDM1LXXPZbu6g"
           }
         ]
       },
@@ -1914,7 +1914,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -1972,7 +1972,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "AGCtTQPRfq5yP6GT4moTTlRVQ5LjhaTp5Gvb2ngV9ZLXSyO0b2--xDx0t6uV7PDi2cEcugS57KtX2t809piUWw"
+            "sig": "A5FXnHvCO6s7QiqdVZYYxLxzXBnoKe6jG1zR_UQQmH7wIa6-o3pbN4GoUv8CnPgubyQGb7OpKV-70bcceygAtQ"
           }
         ]
       },
@@ -2059,7 +2059,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "YoWFFmzqukdpZghl3wUQZA9DOP5cwtxIsrnA8GI84nTG-S8QbvdPP8KGgySr5-9_dDc0yDT8rEVgiTDdHvby6A"
+            "sig": "bbkyk__SNolDQNdywf_s6GZE_LSUQUj7wdU3o7ovacX28S3F33dom714gkGRT8XXVmUiaXwZFuDkuPCaC3O9IA"
           }
         ]
       },
@@ -2117,7 +2117,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "02IwiE8iGOSuLzQFhCWWArn3s1fgSfkIY54AJKnorONm-_mBb2Y8wwA-6ypXEmLBn13rba0OUBMyYqb1pMyKxQ"
+            "sig": "s-9W_gYFeXWi_Wv7QINGMxVr1zO-L_-oK7yvQk8QPSF5Hn8cFWtGyFEcuHJBGkg7E8EUVLSWItXzk_uI6HVkvA"
           }
         ]
       },
@@ -2204,7 +2204,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "qRRdWffFy6s0MnAiTD5guZE7kxjV-F6brnkQ-pfN2Pya8wBoRUrM-j-ibx_Gl7q32_jV0ows5CxXHpTNWFzWDg"
+            "sig": "ZF5WLsinfi7_wlb4R3JDDCPzwybH4ybDX1AQ5weaAcimZr1xzJWLmVHTR_nlpxM9NV2YGFN2baDoFapR_VDw2g"
           }
         ]
       },
@@ -2262,12 +2262,12 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "I-d06Vho6RUFcEJJ3L4p8N0FcDYD0EEE1FnP9rrDQW2aF4oMb_dCn4wdaj6aYooQ9gwgJzJZfccFFZAdf3kFzA"
+            "sig": "jvwYNY4W1Lkcmo9nfR-ikDXFMudRLfvUYxIso0Uhe-GIXNXktu4hDMhfUrJtwNsDkLaEm4SVdLnCkgg3Hi2Bhw"
           },
           {
             "keyId": "a2044129e2991e1095ad9e48f8648abd116c7558f759f1984a3c47dbf85251ea",
             "alg": "ES256",
-            "sig": "AddXHQCDAPq6sfi3rZG2MMwZgIMS8qUH91NG3g6qQwadId8DWMnFwkNS8s5ov3uf0SFSbtTG3CeUzzTzdDngLw"
+            "sig": "U_3QeZpD6SkLgnBxYE42vY0tzfrJwCrTC59c34awJ89sPp1-6Qmx8R_d1t7BPzF5HUPD_tUmVbvzrBGREi_ACQ"
           }
         ]
       },
@@ -2355,7 +2355,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "7wJCLby1W57BFWTQzTqZMgfWuYJCplF3pon3oNz9yxPm7JlX45cCDMi7P5tUIHRKJ2_nf_dQ-xZDzHsFURZMxA"
+            "sig": "Lnfqz6eMAV2CFl9-jsruGJLfckpwOsBIAEsb7zT3M7JkOd4XdFTf1YNvywO5YXcSGaMj7BJG47F5XfJx4FXXuw"
           }
         ]
       },
@@ -2413,12 +2413,12 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "hoEwoOxLnzcg0ELMRB_QHpksPDbr0PA7aBFaitmMHXg6t--WDLMjuFIVZINcPQYESc2WlNjiyernsFZknURL_w"
+            "sig": "FAvvsczXrQSfkgiALAOACPl9hRjKPBVMz7dkfSVjbsUa-rbil4e1o08L04ndYCAY7W8p31wv2KWT-93v4VCpqw"
           },
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "sgA4YX5jSiAvwa6HjYuJe5G4PBERhjKwOWfISBa11beuku6PyG4YpmXXNF1tUdyOchLMCFmpR2SVVFbY4nrPJA"
+            "sig": "cixlL_-owMb9nfq5r4MFEXvHtTlpmtS4ghWLRqppi8CWomyzCOJTTlJzFh92wVyHDoLm5--sQ_jmvLfJutxqnA"
           }
         ]
       },
@@ -2495,7 +2495,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "NF72vPG2FZvp80sj0dQTXtOlisC_VTIjotZ05Vknc-QAGHJK_GokwPAIt_C_yUhrHfV-KLHDPYC2yzJ5V5uz0A"
+            "sig": "PPAtNoHzjP9gFG2VsDachBIo56_zfQW2fEH2C9vS90S4nwgauY8B6H4xb_UkNbn-8KeIq1EmDz5ixbSt0aiFLQ"
           }
         ]
       },
@@ -2553,7 +2553,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "olS4zrrXQe5krMaiQPlFc_xo_PEq3Wk2qZSIjI0rl72cnBTWNHTW-zzTUrjUThOy2BM8kFTTZGCZOs0L2MB1-A"
+            "sig": "lTSgRwdTIbqtE3CRp2Sof9G5ri8MIuj-lzrPlpgoxiCnBc7nYplc6fnq53PwkhOZyREJpFAicwuiFna8N5JTeA"
           }
         ]
       },
@@ -2630,7 +2630,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "vZFHiqXW-JIt2_SbjmH5l1ia0NOl-zTWSc9lv3MisBVgdGT_VjSSJIiSRyH4DZ0FBEc0Z_LvFrgBmL0v3UekZw"
+            "sig": "IcG7fXw17Q8tkDVKgCx78nWS6rw5KgTvQkPkJloCJQ5VlDdp1FY5_lp4_Q8lTG4H9z8NSGFQum2sIPZqK7QLLQ"
           }
         ]
       },
@@ -2688,7 +2688,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "WWf1jBbys2QaA0Q6gZcHGSR34rxTbvS7EvFECpeyElzyf3kVsL_8zqk03a7RwIpIKhEevEIx8BuRVmUhlZQ5Cw"
+            "sig": "jHK5yqIi47HD7t9vHizrLfzuigpIzx9YGeUsXofkqXIgrfhIb1zzoJtpK4EUUee5MWgK3rJbzxWlIMmn5ikIDA"
           }
         ]
       },
@@ -2764,7 +2764,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "WYDHBjvVu6BbpmbxR1OwlTD9cnXcJ75rKJYDHWC4-veP3sxaOJWGS9OOWdHkZFz_C-wRHaG-Kv1s_-4HM6Gtvg"
+            "sig": "QmakKyD0Y-XCk7rPpCW0j3LJpf7wrVWjyeN_oHzEPfnDcJuHACCtRSPEvz9RaQea6W6uNcn1bbtizb5U25_2Ww"
           }
         ]
       },
@@ -2822,7 +2822,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "aQRDMewlP26l0oYDIn8uL9FIGt1ADi9WDFXelc40A93jG_0S_d9yIZ4BBjip6DXdqWnpZLG3c7pGkL1WaDbFiA"
+            "sig": "SCok5z0mPPSOAtUqln5-LpQo_5UEpRJX08xjkwAiPA--C_mqgNfBYwgqDxG8o6xoTvf36rfWbq8VBPXANBwEaA"
           }
         ]
       },
@@ -2898,7 +2898,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "wLOS4rYG7hOF5xEV83VrE9qUnsBiFsbraxZEbljcRnB5BMucnWOubVVFQLqI6vYgYbZwmnBMBZOg7PUP1nQsRw"
+            "sig": "mqQPhTrAEM4Gi7FYacoGzeWO6cQQGWXbbTCH7mt06jvB9bAlCZmXwmg_ImPA1bcVmLhCOYLt2GHbgZ_tRohKmA"
           }
         ]
       },
@@ -2956,7 +2956,7 @@
           {
             "keyId": "a2044129e2991e1095ad9e48f8648abd116c7558f759f1984a3c47dbf85251ea",
             "alg": "ES256",
-            "sig": "D41zUSO7dBuJQlg0kBiwrsTwMBTCkPSD1ply2Vy3YnwSQf1OULDrfSGQGlNAwqFyWJfvkpD5HSc4lHuW9XQIsQ"
+            "sig": "F0wz3zvZavIXoV6IC0FSE9uYkGUjiYMnIP-1uJbalqDKEL3ApxgREm_Kb3oeikITnwjuOkm7nsiwL7xxSNnpHw"
           }
         ]
       },
@@ -3033,7 +3033,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -3091,7 +3091,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "Am0WdZi1OZtfRXDYIrmxlcFTrV2pygmJB5RUC621ht1XooIJ_P70SB0qOldvZ2_-LYlgnMhgVIRlTOflsP-wFg"
+            "sig": "TYdw4C2Pv1fXnq41Ny9VdKCDjCT8OEegQg2xwsjb5aHU4zmEJlNX2G6RsI9yNMyJjPEoxuJvaL2KBgJLdIdC4Q"
           }
         ]
       },
@@ -3167,7 +3167,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -3225,7 +3225,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "cXHau8yqkLO9xEq6nDAClUbrTLVLkVRyCr6uaz-jpMKhyEtaGOMiuxijOUvdu9418x_uEiG6zG49xyG16YBrPw"
+            "sig": "1tfftogDADRR--6n6slGlMml9GOEfsFPNv4uXci-j-IpcrrIEZvePUEd9rnWQuzQX3HxXSTQ3_vVPMwqdfcS5A"
           }
         ]
       },
@@ -3301,7 +3301,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -3359,7 +3359,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "a3GO8I5j9581Ic6pBTa6nwHyymQ5LpuFGOEitoimmNFMjX9kudEFw5Mg11bMC8CiiaJ7avMt4_KGSKKpYKrmIA"
+            "sig": "X2-KQzr8xQmn4vWTEo4-Rt8tF36f-dxy2ca5l7piHAFDDlT62-064xGR6KCDvtAdnvB2AvPh0QVBlij1Nwifiw"
           }
         ]
       },
@@ -3435,7 +3435,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -3493,7 +3493,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "h9v5gHuu4f4mvRK2nBetoGhZ9ojb_TBx4E6NXcbVJRWr_BqJKBohPr-QJirmu2JW1bAxabWSHTTvbvMdab3ifw"
+            "sig": "avOeheE9InovpELGkcd-xD2DtrO0tY59mhNp5BUZLEVHU8AONvLjktkXg3CqHA6ke7NuG-P7AEPa19Hh_uIwJw"
           }
         ]
       },
@@ -3569,7 +3569,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -3627,7 +3627,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "1KheEIZKqwLfShbvSJA2z-MeqptqxO5u2yCAGJ6sEWEa0h-bYmeozNYLjlCHDdFBY74tZrMWme3GP844A52A6Q"
+            "sig": "tspGt1jY5AMr_f6kRAM1vblV29ZJOkCkmPzTxe0bmGYBDIESYXEv1EPM9FxIuC43kxRoQ_1DP-MYpQXeMadO4Q"
           }
         ]
       },
@@ -3709,7 +3709,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -3767,7 +3767,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "cPLqE18zQLNtKVvrJfU2Mio49Tl-yaWgsaJ5VpLsoQWUX7YujI-sbynHyzxqhlf4DF6Jvpafec1cQjJz6VpmJw"
+            "sig": "oLLHu81eNRg1xl-pfTXHzr11S67Tu7h1IZ1E7V7LcPrJYEWMtFygaPuMxqlxsK2LlEHcKqANEHpBZfNUOiZUCw"
           }
         ]
       },
@@ -3853,7 +3853,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -3911,7 +3911,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "p8-NFarabi6XoOvM3vuUcXj-SWWuSqNL04ytC7dhMYKnTFCDXISsbnTNZfFWA1iBhZSvIRh9i10aJ3lovYNpIw"
+            "sig": "2CKYzKxW9LTnpw7nVMHrtvw81kwG9TQJi2_chW6QpUYmFj1yf_7xkpVZAr0tu4DeRwJNpJ0usps28zV12-D9Zw"
           }
         ]
       },
@@ -3997,7 +3997,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -4055,7 +4055,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "yCHSZ07XltEBdOWrld0wrzkpAmbnY9hJG-DMtcCg2_C4WVpK5LR6OsI-bFG3lDpSnDidjtCJMh4tWGxjaJjOuQ"
+            "sig": "7ygVmS7pneilwMDS2UdueuPEVKQAReNb4S80Cgp3CsBE_gCpIod_02nEGh_FfwIlIokKphAoiSOqgklF88rBuQ"
           }
         ]
       },
@@ -4131,7 +4131,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -4184,7 +4184,7 @@
           {
             "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
             "alg": "ES256",
-            "sig": "F-QPVeRBRKLTw6N5ywGkMN0OXIxRTnW4ELy6exk9zJk2DXl7oFuCkgUVJ6oAsy2zMiHk5KUIFKnd1is-F5nblQ"
+            "sig": "owc7oXzXCU5cjEuraJUDhSQiZHiBNe3s8CLPJc6gq6bW_sQXoTWQQ5GgbvcM1uIgtEDzzYN4tiRgyneU52WwXw"
           }
         ]
       },
@@ -4242,7 +4242,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "49aK1VUuxvwVl-qbq-qMpgDflkibDAObrFSo4-gtRb6HBpWxVJdi82Tyfdm-d-v17tl5JO4dX5xqU2rRczlOKQ"
+            "sig": "GfAahkFb5bEUjo0OnRBPVKBIp-B-2dXD8CWybkEEiX9RZam3HYf2b7vSRGONTpeTVSaVpFudHUMeoxa4zeM9eg"
           }
         ]
       },
@@ -4318,7 +4318,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -4371,7 +4371,7 @@
           {
             "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
             "alg": "ES256",
-            "sig": "F-QPVeRBRKLTw6N5ywGkMN0OXIxRTnW4ELy6exk9zJk2DXl7oFuCkgUVJ6oAsy2zMiHk5KUIFKnd1is-F5nblQ"
+            "sig": "owc7oXzXCU5cjEuraJUDhSQiZHiBNe3s8CLPJc6gq6bW_sQXoTWQQ5GgbvcM1uIgtEDzzYN4tiRgyneU52WwXw"
           }
         ]
       },
@@ -4429,7 +4429,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "okvXY1zRhkr9LUzEAYzasCvXcptPpnTLBvoSobGXBYSFca8flLpu7q7jo1CC6Mm-tEMF5ROfIDqtY6b0V-nosQ"
+            "sig": "v8qYDWfb5NquO8Ux22pSCsVrK829LINwnS079pxgciH8pCWPEFCmALgQaGhPudWp9wFrXON07C67P0-jIAPZCw"
           }
         ],
         "countersignatures": [
@@ -4437,7 +4437,7 @@
             "keyId": "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d",
             "alg": "ES256",
             "releaseDigest": "sha256:14ca4c4e83374a6f8600d0498b77f458abe7b7772c17ad7abb673204f48abdc2",
-            "sig": "X0hDNqdo9EQ2qufl0R8qgNKZOpTrEO7StNqzjzeyvsXbG1AqJ7aCxieqk5jD-mqq-4D8EtFCi1waCywD9HHKjQ",
+            "sig": "OztaaQJ93V_IU_nLcoGIzb7wTq6D1uNTOaEmTiSlqN56-bl8s1jy60MNuAiSMNqLkk4Juq7yQcb7-zOZhSh_Gg",
             "signedAt": "2026-09-12T10:30:00Z"
           }
         ]
@@ -4515,7 +4515,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -4568,7 +4568,7 @@
           {
             "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
             "alg": "ES256",
-            "sig": "F-QPVeRBRKLTw6N5ywGkMN0OXIxRTnW4ELy6exk9zJk2DXl7oFuCkgUVJ6oAsy2zMiHk5KUIFKnd1is-F5nblQ"
+            "sig": "owc7oXzXCU5cjEuraJUDhSQiZHiBNe3s8CLPJc6gq6bW_sQXoTWQQ5GgbvcM1uIgtEDzzYN4tiRgyneU52WwXw"
           }
         ]
       },
@@ -4626,7 +4626,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "S3rRQ2NmW4XnNrSa8YNUQZGwNWEohWcXV9Artk1Bwcorou1KHSbf3kki5eRIzcrpeYCWuYnIeMj0lDSzgeWS1g"
+            "sig": "Zc-7CKJIXLiTfoGyScQ3sK3kqj-BpAw3tA_j2y9dlLPQzoni4ZMBdtLketSHqYu8qHzNdEwlJg0EinSEEfzdyw"
           }
         ],
         "countersignatures": [
@@ -4634,7 +4634,7 @@
             "keyId": "01546a47453d54c6cde77ddefd44f0e34d5e89c6ab8c6bfa83b1a78a358d5205",
             "alg": "ES256",
             "releaseDigest": "sha256:14ca4c4e83374a6f8600d0498b77f458abe7b7772c17ad7abb673204f48abdc2",
-            "sig": "uS2m3JEKGFLBdX3ZluFcqzEbsczRCFhKMXZnQIEsuY2sy_a2_Ej6cEGvbebZ1DIlQCejKsvYFcAmAIngTv3GqQ",
+            "sig": "pqq3kidYa5DU7EzAQKCG6RGh8DKn6N6zA2CzJ5VeTQ8JA6IWNCin6ymXcU8vwZMoiUj7DHUzUPOcx9l_tLyU_Q",
             "signedAt": "2026-09-12T10:30:00Z"
           }
         ]
@@ -4711,7 +4711,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -4764,7 +4764,7 @@
           {
             "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
             "alg": "ES256",
-            "sig": "F-QPVeRBRKLTw6N5ywGkMN0OXIxRTnW4ELy6exk9zJk2DXl7oFuCkgUVJ6oAsy2zMiHk5KUIFKnd1is-F5nblQ"
+            "sig": "owc7oXzXCU5cjEuraJUDhSQiZHiBNe3s8CLPJc6gq6bW_sQXoTWQQ5GgbvcM1uIgtEDzzYN4tiRgyneU52WwXw"
           }
         ]
       },
@@ -4822,7 +4822,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "3vmbPZJesBeKHLQj0ByzbVm7e9QzBm7zKT8kcCgooDRMOPaNopERYGf0kDxH3DR1OaQbsxrE-HvIJIzzL9hVfQ"
+            "sig": "KeXFLZxTSrUzDJB5k9x8bnGpUV7ykFzfeuyNsij-9N9nd6Eo19uKBmdoSDL2sBGHAoi8ie2PV5io0v7J6JXLgg"
           }
         ],
         "countersignatures": [
@@ -4830,7 +4830,7 @@
             "keyId": "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d",
             "alg": "ES256",
             "releaseDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "sig": "ibkYJnzr4gvg6cL-z-4XacvRrdeO-Tvp_uS6DCN4AiY51tStck3ROYLIWAaDuFv2fbyKoBt6fvuSI0YNlm8vow",
+            "sig": "Wg7OcuwQaVCfoRc_63D3aiZefpM7CcC4MEWrGifhtPF5j10Rwssbk97GFUWNvRCWWsLwak1KJZJ7Y7AkfT-OvA",
             "signedAt": "2026-09-12T10:30:00Z"
           }
         ]
@@ -4907,7 +4907,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -4960,7 +4960,7 @@
           {
             "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
             "alg": "ES256",
-            "sig": "F-QPVeRBRKLTw6N5ywGkMN0OXIxRTnW4ELy6exk9zJk2DXl7oFuCkgUVJ6oAsy2zMiHk5KUIFKnd1is-F5nblQ"
+            "sig": "owc7oXzXCU5cjEuraJUDhSQiZHiBNe3s8CLPJc6gq6bW_sQXoTWQQ5GgbvcM1uIgtEDzzYN4tiRgyneU52WwXw"
           }
         ]
       },
@@ -5018,7 +5018,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "8WRKJZ5am58zIRBpT_XI5BnTNHFLvJ9hp2-0rb6DcWbLiMwVpkMyqcxQXL1KHV0PjMFD-akxXe2ZOjzqF5SJFw"
+            "sig": "DM-cxVhEsnrC5BFN04GpFDRKkWNvmWVziGhMdV5_yAp6VAjyp-Odjh0D0r8rbSoVEMof7iOhq-LdbWYAsBTrWQ"
           }
         ],
         "countersignatures": [
@@ -5026,7 +5026,7 @@
             "keyId": "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d",
             "alg": "ES256",
             "releaseDigest": "sha256:14ca4c4e83374a6f8600d0498b77f458abe7b7772c17ad7abb673204f48abdc2",
-            "sig": "AFo2KOhLGDQ5Fnw9xt9QuIv6t2VUzvEZ1PBZ0oiTlNzCMhYxO-ONXwDEQpP1qhULTLB-6fomaOeyML7_xdTiJQ",
+            "sig": "AvPJnzTBs8mp89GApJx2xjWPPjqknLwjh_bdGJ4Mw3KCFGjaavlAQTie8bGcaej3f9E-eRTLXfJ-7atLtPkP6w",
             "signedAt": "2026-09-12T10:30:00Z"
           }
         ]
@@ -5104,7 +5104,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -5157,7 +5157,7 @@
           {
             "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
             "alg": "ES256",
-            "sig": "F-QPVeRBRKLTw6N5ywGkMN0OXIxRTnW4ELy6exk9zJk2DXl7oFuCkgUVJ6oAsy2zMiHk5KUIFKnd1is-F5nblQ"
+            "sig": "owc7oXzXCU5cjEuraJUDhSQiZHiBNe3s8CLPJc6gq6bW_sQXoTWQQ5GgbvcM1uIgtEDzzYN4tiRgyneU52WwXw"
           }
         ]
       },
@@ -5215,7 +5215,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "PUov7YLdlVEsj3zMn0ybSt0nl9cDUxKXXDWq18QgVDQelUbS7dH2326-bHzWqXt7HsC1alvxxogiEYe90GKgkQ"
+            "sig": "zetSn6dWG935bfxJ_QPjpJeaSP_ihH4zKJhr_9mQkg8dSBzto1NrF59ybSXNMFhJ9IJI3vwf-cTyZc0f_5WVGQ"
           }
         ]
       },
@@ -5291,7 +5291,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -5350,7 +5350,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "EDvCsn7LPZFmhBRihJoArHJI9RMUGsW50om0bVR6cOMG6H9nkdV2JNmxv1jpYXF3Ku00uWuTFzLx9hBuUJu5_A"
+            "sig": "d_-h0GkSPlCbB3DgY_br8vpPB4XKWOHkS9KWD_8U8jNp24A2htKlI_DcWtm65OQftGWEcyOurUmkukG8qYO6_A"
           }
         ]
       },
@@ -5437,7 +5437,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -5502,7 +5502,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "yGFjXLfE4wQpL-EhrcGwwVEDykEjpnrWwXK58Hmm2yQi18sjWQE1T1yZ985-6GoCxNU-vditz_zxUUWNxi9NIA"
+            "sig": "WCPJS7kTi9pwlLFJgGVh6AB-HgQgL2x8EpywAoOpnauH8Gi0X2l8GxNXsI6Adl4x50aWC4YcDzvKxcbOsCNehw"
           }
         ]
       },
@@ -5593,7 +5593,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -5658,7 +5658,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "6JZlJZ0PyqHy7TPiWF_iQJowjO191nGBLzkNRgAQcZ5B8QWgnMrZloIcnCDxePkYdShta4lQ5rbH4UFCgTN6iQ"
+            "sig": "qJDFs6yB9bPLuJb3RASKSQG5x0QI2mSKw1poJ6TcDBrMqd1x7cEo8D5kCLlY3_zRb4k2EC84XzQKT-YxjSjfzw"
           }
         ]
       },
@@ -5744,7 +5744,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -5809,7 +5809,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "7BHJ2qFlE1FAX84Z8XYwhypbJmNigSk2SF3iTxOWGX9l6AmmKfprMxT9bDUzwpFBZZrjHpdnzBidptuQd3c87w"
+            "sig": "121UGSkGFrcOqGKeS3L1lNHDqBq5cA66zXZYsp3vkWMlXyNd6qXLGL8Ky_bH-AWn5QS2PfCiF7nf2RFwCHdrVw"
           }
         ]
       },
@@ -5896,7 +5896,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -5985,7 +5985,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "fAKt1kuHg78bW4la2oQjTuUaWe6cejN7VKEtYUgMR0ZFX1y1dDN8Ii5p2oTLzBiltBxoxyWMnntoDGNlssZAfg"
+            "sig": "lQsx6cN5hMc7D6mzJs91bYLi3hseM65RRfQezkDnm_N-udpJxgkkByqglbGXveN5MZGws7sijviMd0u3ZDdOiw"
           }
         ]
       },
@@ -6076,7 +6076,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -6142,7 +6142,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "ME9oxji1atCfj1rgy9EWhXieAfS3TTFiS0ydN1J5mvUQq4i_NZqF7FTcnebOGMHAdzV9U0WaIvsPQb75gcuFHw"
+            "sig": "jOB7ainojgDFwemvUxmDG7jTQDJWbd6OP-Hstwed_RbPGnlkEkUyOXt3c4EDPe5MxnWb8EVQJgYiT-6AM-iq_g"
           }
         ]
       },
@@ -6229,7 +6229,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -6309,7 +6309,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "kdUST4F3HHZoTTI5HMG6cuC4to4Y6-4OikHDcfQbLMv5-0-wVbEH4iLtFENYGN5eRsU-xmZViCPOKC6kFnkeOg"
+            "sig": "EBWfKU5cD-0p3zD66mv1Fch1dT_pBrQUY-VPpr92tKKU8u3WqcoKwzjt4QDXt50x14JFLvvQLZ-hFuNqtNc3Hg"
           }
         ]
       },
@@ -6396,7 +6396,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -6464,7 +6464,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "OrYASR8nuf93gIHEiPcae8velXAaVOS7OiEIampy2o7d0y6Dr3RVEeEcLSks57eyrd9BW_7Hitml5Vu3mnksDA"
+            "sig": "JltuuQ3UI6CRVzFJcAU3bOXdbM1AjkH4P6pNZfQ5EAEvfu7IU1NGWHvf6hE4cflCm6bjHXgFNBEJyFelHlpwLw"
           }
         ]
       },
@@ -6550,7 +6550,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -6623,7 +6623,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "ip9si3Dy_ITTUCT3FLbB9VqLgLObMEiJKFFf-ROIg0ywbOhqZgJ7ZbAOP3yQL5sjzkmlJ02cavuQYVnjdOo35g"
+            "sig": "EB42c0ZZa1A5MOt1_1uGJKyj-HMN0mjaZ2-IQKQRWQn34WObQd97KSJ4JmnNOL9rtfgwGzQ_NxfM3cC0labs-Q"
           }
         ]
       },
@@ -6710,7 +6710,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -6846,7 +6846,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "Lba28TBjicxq6W9hWsPiw1r7zdmA0ancip21gLC0-cYQsObzl7EyUhxuNsiNfrUdspfjIMYQbC-Y7quPK9ieZg"
+            "sig": "OxjU19M2fthVze8kGYslIikv489cepbqVSYr0ORX4unSNMJMB883SbRPFb0MSl3sBW8Rq4B3hEk1uCpNQvKxhw"
           }
         ]
       },
@@ -6923,7 +6923,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -7059,7 +7059,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "9Fg5BK-mWGc-xgBXZF8ZOfYuAXyVl4MyjGJfi1PyadJZxJo8XX3J12jS73CWZUUFG-uSw9iX_72FoW4HX87U0g"
+            "sig": "X4L5ez3EvgBlMAjTb0ecQlHPyz7zBPgQ-p6yptkxN1-DMXekLDxYKJZITEJ8VBi7hAlOxqxx1xCBh0X5cV3jhw"
           }
         ]
       },
@@ -7135,7 +7135,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -7233,7 +7233,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "6CDyYPA66Bnmpz34Dhm4L-9zFKaWXPITmisyjl7ftlxjxXrQih07hxyPXzUVxnSiLdXVus0cRN45oGKoBKsMrw"
+            "sig": "QDAq2_3ELmah7pRzH87eSmNlt-2xfC7IYX43BS_aBqlRIh_xmd1VPScJpcfMPZQmn90Nejzfrsema4qABKzdIQ"
           }
         ]
       },
@@ -7309,7 +7309,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -7414,7 +7414,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "ZEUpY4ZzsMeuXqrp97yIaReq_2ejr2cLzCOLwfjmnTnJTwgI9-p5QOEwDVzH0eC6ZOr5YX2lwp7VoED_vz3Qyg"
+            "sig": "VCN6a1zJTO1k4j8cOC6_DP8wwEXxLNMkh-HGI2jo82FqahO7O3g4A-fK6SvJNF9iJWRVBhSHMl4YIBBpX_d34Q"
           }
         ]
       },
@@ -7490,7 +7490,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -7543,7 +7543,7 @@
           {
             "keyId": "2abbb7419c1f90f403e23371a71f81ca882efa9c789212e30f22ccd449c64062",
             "alg": "ES256",
-            "sig": "F-QPVeRBRKLTw6N5ywGkMN0OXIxRTnW4ELy6exk9zJk2DXl7oFuCkgUVJ6oAsy2zMiHk5KUIFKnd1is-F5nblQ"
+            "sig": "owc7oXzXCU5cjEuraJUDhSQiZHiBNe3s8CLPJc6gq6bW_sQXoTWQQ5GgbvcM1uIgtEDzzYN4tiRgyneU52WwXw"
           }
         ]
       },
@@ -7641,7 +7641,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "JZCAEltuGNZ4sbfsHClvMHd_FUW-RNBFhoWeivMqLPguraZADZrI3HCTa9vW9aRT4utEKp-URZBjCEysyENcBA"
+            "sig": "cJvfOdVWnFKiSoWSeOkqHYZwFG6uCQ6tG7qR0m15gqCH8FtzH2O030jjijcRwyZREHme-eUbiDEr-3gKUocV9w"
           }
         ],
         "countersignatures": [
@@ -7649,7 +7649,7 @@
             "keyId": "a087c9232f28547d46d3f2a1fe6bb2334c73ff3cb6054a5cd954e07ba2c2322d",
             "alg": "ES256",
             "releaseDigest": "sha256:14ca4c4e83374a6f8600d0498b77f458abe7b7772c17ad7abb673204f48abdc2",
-            "sig": "PgxL5mcQzEyWLzkdZRfKiJ5aWeZXmTndw9bD3ozGdQlofaN6nfEs19Sg-zs_U6sarcY0YCXoLG7likqJzp45Vw",
+            "sig": "pEhdvLXPxQYbzMcumcsFvsPvlm3CaJIfd0obk-1HQKE91yi4U091u9mdU9FUKz5-fLPDVn7Y2jkD3AmZwHuOfw",
             "signedAt": "2026-09-12T10:30:00Z"
           }
         ]
@@ -7726,7 +7726,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -7784,7 +7784,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "EtIHXqYndEmXddmy62I9C4wqKVWgDBrpPiaZ6VRngNou-FwEMyeAU5reb9iMr00tGzXulnXCBsCCO0Z7XQwvNw"
+            "sig": "-GwU-ii7Dke0l0VPhfNr1xNDWbkDCRO7s9sb8noIPwNgcHz6TMq5J7wfo89dP-Bzzt1qhhymyx02sA84mTMUpA"
           }
         ]
       },
@@ -7871,7 +7871,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -7929,7 +7929,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "lm5DRrX5A35YwBW5a4jkZGFK3WGOFcCcv9eDNh7PGZ7OWblruiZsKtLr5Cg1Fg0QsYeuHeTTvjDPyTdcveWzLQ"
+            "sig": "SrSV3qSHc_2hx5J6zxreAQyiTkEzHe6GJolGmPyUF38rcthHpEOWbKv3wLbN98qgtKCu5EsVmfY2KrSpF0VM5A"
           }
         ]
       },
@@ -8005,7 +8005,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -8063,7 +8063,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "JdkBEcmJiSy6rlV4yvqJjBwyM8kGs1xx3tPj_q4Rp0-rGsKHx5IqcVWyV5s7Ve578XUSheDjZNimWTjqBGdBHg"
+            "sig": "11V-NcVo3wegxc0Nl51-pu0yOrHYTAvTAxg_EBZVbmQZpn4-PbE33MGwSsJIG1UoD07_sVw_rigomQqTCkvChQ"
           }
         ]
       },
@@ -8139,7 +8139,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -8197,7 +8197,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "lVfNdsif6gi0dOa7o_JhpWNyqdj7AphSqaiPgWLpXoN2D1-zNOznoDhW7eHA-W7_Mf6nDr5lY7cCxcTgp2-UNw"
+            "sig": "AMb4X2BC0SpDLnXP8qNGWxkxw6_P2IbK72UniBmIIWeYThOajIvf8cT4sgS3qR9qf5mkcLta67e9UhansSk8UQ"
           }
         ]
       },
@@ -8273,7 +8273,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -8334,7 +8334,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "DXjmAyyijPBHQSksbOZtxq3RD0Xe3tp0A4o5GgwmvP0HZ67Tggd2K2mmk9vPVS7VG_SslnWRp-J9wGa6bEGo3Q"
+            "sig": "2p4s81hNV-7RDkZW6c8HV8XK_KukqLzNJUbtYEjajvO2bnTFXX0U0fNXSRN9ar5Glrzb9IZUEuNKtbETEjXfww"
           }
         ]
       },
@@ -8411,7 +8411,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -8469,7 +8469,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "9a0SOsbK8ZOu8B7Wb6nAzVXcXuBfD9FH3ADQfKPOEsZKum663RTfOAbjOLzrMrYRg4HfbInA96XUHVqKdU2fVg"
+            "sig": "BBYDJvCDgzQM1G5n1Cb49vRg6RUmcaU0lDr-UzOwKyD2CSuT5WEe-at9R3vXg6aqrx6pWTbMX_1Ong74g0zmdQ"
           }
         ]
       },
@@ -8556,7 +8556,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -8709,7 +8709,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "zQ_ffbbbH44ALuHol1e-oUTkEvOck8SaVDmcb51_2C-SO9qs8tDfDgcA4GKu9M17fJWTWb88mmDnQKbOQrYhZQ"
+            "sig": "j4M01ojwHbIojINMCS-kaAWXgU7T-ZVMKlibpHJ_2Vzl9zO3zp_Jrdu3geOKD67IlRWustHXQeDEoixjDEGSFw"
           }
         ]
       },
@@ -8810,7 +8810,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -8881,7 +8881,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "q8QKCWBrBIZ6wAgqz6NTZsvkxKbh3j-0kPvqxpc3zitmdKw61atxj71S7WFRqIV4-HDynqeHJhQOz9txTvXTSQ"
+            "sig": "-DS3Rj9VDwnD4Jovbob5mbjEtvSh9Xlv5Q5DsoGiF59PWdaCR1lg2YoS7W_KdEZIBC60XrsEsJObTj_YgCTgYg"
           }
         ]
       },
@@ -8958,7 +8958,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -9063,7 +9063,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "0j7by_tIZqwTZcLIox2RnJIutyT716I2BMo10yB6Iv9FecTtP64m6w0WyWUiPzHWPGh4bl-Ax6hkxh2JdodRCw"
+            "sig": "ZxEVmkoKl8RsCnwyUOufhE5fdA6_ubWe0Gn9VMd2Ox30hBFLN1dJNeGVsVQgA8LlTeom-xgWJi-ENYfhSIAcfw"
           }
         ]
       },
@@ -9168,7 +9168,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -9284,7 +9284,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "FNFcx1OdTUMpY0s42dCxF9AUZEkYnO-Hw9mUjS2S5BjUpyMWjeEkgPAgpCTceCxjymi56xDv9cPioEZHKbmwGg"
+            "sig": "zjVkNi58ZS7zkB7l0DGxAyEk5wC2gRhHufPQ7rCv_W87Dt-PkPFEsEeTDinT3lThw9KFgcDKK8uMQIwBbNLVkg"
           }
         ]
       },
@@ -9391,7 +9391,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -9481,7 +9481,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "KMYUVnyDAP8_kp1EFLUSmJfkTyLJcexVmQHlHygHwBpjxfJ9ItV4WZEegWORYH9rlhZlGRxxkpUV2WAEI4oiNg"
+            "sig": "uTLqAenbYUcgNG8XLcV6bR3gvYlZ7iE3P7V0RA7O0YRd2h5yilcBEkk9-kCkxc-NH6l2XfVrajVXZYJJWdNVDw"
           }
         ]
       },
@@ -9575,7 +9575,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -9673,7 +9673,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "hVtpTltTKvi4CYOG5fgm0ggVdKAyCxCl5vHzGKPTR-DAGIVorSJt6tPJJSh8PQog5flRtKi2YzTymL8iUEFUaw"
+            "sig": "W3ENy9gQ6tYKVVbj9psG6bvdcgIksPTExUCeayfLEUztgEDhMxXGEnjmbnAkjfQ68utXXyvPNQ8CY8n3QnkTHQ"
           }
         ]
       },
@@ -9749,7 +9749,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -9847,7 +9847,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "UqXoMboFFScJ-8ZxGFY1isl6W7Vjz_tokyj49i2704YHLV07G7abHLrPu81U2OxYuZy_gD3iKT7yIjSG2aWl2g"
+            "sig": "ebCbGJV1f0Es5MlZwL1mYs_hGDuFUEFKFKXpO-e44mjeHSCkIxnmYaU4CZYhGj0rlz7J4sVi7o6WordvngmwrQ"
           }
         ]
       },
@@ -9941,7 +9941,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -10044,7 +10044,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "Rew7LDAgd-ZiEDBefuk0Iu2eTryu-_19XBIFEH-Xzz_7_NmsVS1oibpnMNU559T01NXVgbDNsGCiUYO4dOAIIA"
+            "sig": "wyf5r18iSmS2E_B3NhE5GMVCzZpuOjRGRWN2csHi7RW46xsbsAGqRI3TWUjcEPc_2sem3gzZRTLwmiGaJDPWJg"
           }
         ]
       },
@@ -10141,7 +10141,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -10254,7 +10254,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "0xAoKg75n5qIqa_XdOqOz7hndG79IPH_-T_Ysd5k_d8xwSlJ7ET5Dtzk8l5rq-G9E8pQ-kV9eSaki0pwYoGCxg"
+            "sig": "ZU2coFb7e6cKMJuTLM5fE9mdeRSJkppBjfEvvunrd90YaNrEIJyIxoZIeAXbRDILqZEgVw1OJ4HPbf3QZJmMvQ"
           }
         ]
       },
@@ -10359,7 +10359,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -10472,7 +10472,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "9q9EwKFG_8sN5Cekn2E_tBKj8t8fuV1RH7SHJUM4R9Ek8q4tuIZWFyQZSY5Pzqcr6jzcfEJasnBBWrAZMyxe2A"
+            "sig": "ZZtXWin44equ0xysyInTg2VGFiJT604-fMtsZyiJmez_L5TvkUEgVW5l1WU3_SSwx3A6jUdGpo50xgtxuTmqsA"
           }
         ]
       },
@@ -10568,7 +10568,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -10672,7 +10672,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "KBabqB4dWWdm4YUDXShthm5jU7s0Q6rkUaUg7Ds5hvEA1yEMiejPfO9a3TAUUlgkV7td8BZIGvtO7ATo2SaXyw"
+            "sig": "QTNl3EUrDbedJKJoa3UGTWPP4hVgazWvofZkbbAF2oh1mMpvxI0taMxzER7RRmfaL9UHp3hwjOEygs5WTHj7YA"
           }
         ]
       },
@@ -10768,7 +10768,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -10835,7 +10835,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "r8zHXKN8G9iN00feCc8vh2st7ydvP9kVOwAFWOgLzzNScIwZ1gWIQ0vM0ich1wKnudCP1YIhbVe33vke2aWaYQ"
+            "sig": "qnCUo9jIpICxfuCn-jJPtRfKh3hsJsKnIr9uzz9TgySD1F3TyY9HTI1BDeNFB6pF1EL_WjuWQgUZSAt8HUywSg"
           }
         ]
       },
@@ -10912,7 +10912,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -10980,7 +10980,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "m0IV7shC6kHsPlBWvpLy4eY5rhYFA8uS-9zcW-_U55Ql_JMzscdI-qcDgDNHOJYuSJ01yV7kZnr5bCgCSOaTMA"
+            "sig": "xoWikguHg-XkGXYg1PJgG-WD59k43yoqxNJXSTgtQhK3K_QMRGg3foB4cGspBGdNIZcsRIkN9-A80CNZMzDzAg"
           }
         ]
       },
@@ -11057,7 +11057,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -11118,7 +11118,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "ppEaYYJnzNZI03QiBmKyDDhPped_yBa-Z5Yzt7Lxv0OD8O4D7tDxnVeSek2oTt5HLJ20Reaz5YecqcW9-dNJFg"
+            "sig": "puG7UHqa7VPSs_U2l9rJYHQvj2W5d8h5cDtT61JugexFCgoWNzW1dfg3fIzURDQlUii6F1PkMNbwS04jG2gBqg"
           }
         ]
       },
@@ -11194,7 +11194,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -11255,7 +11255,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "WtqQbqdbouSjBnr9zrjvIUfguvZtOlDZn9gFyzZuP13vaH8BORD4WvgdHEviXjWrk0JPz68OtxU1FnRA99-SKg"
+            "sig": "UsRLHgR2JLhJzcoUG-G5cBtjfXEmi2KNNagsoVHm_oUhW4LHsXVKZl4tKUj9rzwHRYMj93a2brWvaIPKllPYBA"
           }
         ]
       },
@@ -11331,7 +11331,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -11392,7 +11392,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "NpBpBPkyEeGQdpYz2kcQUKr87nE8BwGhS_xibAIxdKdUi6g2r84Vqxfrr0QMUGTUVE5tOmD8kLgSpn8PrmzShA"
+            "sig": "Rby1MjZRBZwqn_YZYiMGCSD2_zLoAG-UYsNi6d7qOGRzlpowEAK6Zl8jthWI14DbT3L4ntNpK7oH3k86uF-ORw"
           }
         ]
       },
@@ -11468,7 +11468,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -11533,7 +11533,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "oyVk5bZKDM_VHf4c6Fl1zb2Pu2_Cq2WHqHLKAnf3wZJOFcCpynO5iBF8VSWdj5G50bGdUTM2xL3Rbwfyy3uDAA"
+            "sig": "jzuc-IK-mapVHy9HG9cwJs5aZ4PhtNFMVHnC-DqN0aZjU4uB8g4t3oaHPpcuJaPSdqnDrUCbpXBdk1YROnZqjQ"
           }
         ]
       },
@@ -11609,7 +11609,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -11707,7 +11707,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "mRsqytfbYkzc9jmrKEYppEb78wZcWNZhMx-fsvq8ZVBUH955esOja4vBIdE86LGsMNBOokZFzLiWBy4yJ2aGVw"
+            "sig": "wb5Epy2igyWL_rBtP5q37ob8Iqr1rEa36YdR5GIkLRbKdl1O4gyn04tgrDNM1NagrG_aFj6NtkUFpf53D1K5MA"
           }
         ]
       },
@@ -11784,7 +11784,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -11845,7 +11845,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "9tJ6PjfF8b961sDn7VEg3iZGCSA_ZufiNykiOtlCL6ahJL-QcDlxqhzmbJqTOruUbtnGp3Eij1FZMPrPt9kMqg"
+            "sig": "xiFIVi3jTOAXo5Tnnxbjt53K3_mhDnMXUyjf_OcInQV2J3sywX_FXtnpSrqhbTgNZS5jpSVb5mDhOxaLsqiPDA"
           }
         ]
       },
@@ -11933,7 +11933,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -12001,7 +12001,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "WgLUBW56b_Xh0Jpv-DbTR4Ddalqc3v8hdTjEMd1EyAjrJkgvxI0IRTQ6SNK5q_fXMSs2LgG0QDtERyTTm64YSg"
+            "sig": "EmYram--iN8Wi0mRdyyuP4nrnDYeS_4006ZuRZtyBd6IRpgpyawKAarPVYHwYJcV2U-_fGey7Frywc329e7GdA"
           }
         ]
       },
@@ -12089,7 +12089,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -12150,7 +12150,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "JiMRQtJ34OTieZHeXhYsb4H4Uodkr4oa95emMcMrL2yeRu_y-HIA2c5_zH9RA6xpSylv0Tg7wLEcsrGemm024A"
+            "sig": "po0IY3HQRxpuRFJaECRFewAO4ShOT_yYfzUCIGgijdq9GBVZvi5BQtp3SC_qpz3oEOxfN71d8MZADSNrL_uGUw"
           }
         ]
       },
@@ -12227,7 +12227,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -12295,7 +12295,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "Ox95zbLy9izgTxVF-wSWVlFm_DPWtmZbJqHHH_I2TcVtmFKs2TN0O1z5Fd2vLrPD1h9jaggTwKUtDvv8OtdYPg"
+            "sig": "dyNysYJiMxkSyVjJZMyKJvoR7ve9HacjTE5NwVJ_SB9neKMzzuwqa81mCPinUWJvWQ_BXefH3UZoEf7DNi9K5Q"
           }
         ]
       },
@@ -12387,7 +12387,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -12455,7 +12455,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "lXZ7w-VQ-Fz9TovOQNysKX-qXhyPY_piFwG7JSDVNBbcfhbppWrGP0aNDEfUIfozbKvUgxCFYSzyhOsesrC7GQ"
+            "sig": "dRSVQMcwy1E3YhDF_c1P_bi759PR3WAG9hoLqf53oNC0aHK2mHXt2mMbkHxyrVNrLlWFntUkTlmPKIGsaMIDHA"
           }
         ]
       },
@@ -12544,7 +12544,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -12602,7 +12602,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "gBbvrNhMLhjDZaD2Nw56JQlaQjFBx_04d9GUMce0n5SvUPYzp2mdxvyJ1V19dOtMKVN9v_5PYjHIQxLhW02sxQ"
+            "sig": "O13XYJmkHDRVZQR3MOgCZYug3NmlLC8YY8940BgHLlntW_wfeZNa7n3VSwb_c4HUf0LKHrzoqTFD9TxTEelLGg"
           }
         ]
       },
@@ -12680,7 +12680,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -12748,7 +12748,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "uoAjsmXQHfx8ckciUSdNPwMMpoNCsvN8atPB_BeYzQsKSrGWPHX4De9CNZZ8_jne5awQjXXDmldBIRA4SXK6Sw"
+            "sig": "Naekzge5niEM3BeN36S0BEC_ij6K9n7nUa7c1dFIdahB-3cyX-FRrKnK0f6KTfwZJrn8KPK-Du3xEFIfT7BgXg"
           }
         ]
       },
@@ -12834,7 +12834,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -12930,7 +12930,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "8muHZy_r85rK8P4aeaQ-BMSgkcqRRKvc1DzyQ0gq3myhtReOOXfCGw-Ciqj2ParthyvGG6CpDW062M3rrIisYA"
+            "sig": "7oqVtzqlyhHYYE-SXDa_4HGEs1KRV2JIeEUTemoBNiggvSgeUdLUn49sDgRCb1QC_KtQWwwUUcg8eWeA_nDQKw"
           }
         ]
       },
@@ -13017,7 +13017,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -13201,7 +13201,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "56PwvlDstPVQpPg2V_4J3pYiZmXydmRAt33Nw2pmwBc-HqXB_5fdwxo-O6dB9tfuyESo3beVlsAFtlDIqF9IWQ"
+            "sig": "WTn7htRIw7rHZO7A6R3UzHEfL3VVFAymhoaa4E8riINRydAfUopaQy1Tz_vmjmlIGsCCK2ljlZgsBj3QN1PKIg"
           }
         ]
       },
@@ -13296,7 +13296,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -13457,7 +13457,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "-XlxRtchdpIX1hjRNPD4pJwZXOQ4VQLyGawVORK8o0FQmYHMsAXK_PBRMiSKJKsQ9t-NtUGtfGggmo4LjCVeMQ"
+            "sig": "7P5kTTfJHC14W3kMNnq5wSZ9SU6pnnsnaGPnmtWaXf3V99UHPN90U_Xb-J215PbySsdYMO27Z70f3uWVPAEEyA"
           }
         ]
       },
@@ -13483,6 +13483,2230 @@
         "ok": true,
         "signingKeyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
         "generation": 42
+      }
+    },
+    {
+      "name": "a segment rule with segments unsorted is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:3a318c20a5a29dd64ee2f819121f04e475509425c448833acffd77f4632d6df5",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "seg-ent-larger",
+                  "segments": [
+                    "aud_Sb00000000000000000000",
+                    "aud_Pe00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "hsWhtDe0IC-fyu6M5Sye4C6LElyIzHm_Wi5EMnY5bFxykcFWaTVfg8SWDnfyAf5rD-ZQZrbq8kLJ8UiaHmtj9A"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
+      }
+    },
+    {
+      "name": "a segment rule with segments with an id twice is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:956aba11cef2be05cb2e4b4e295b51328a5b54b22d5f1f38035d2b333e3e94b3",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "seg-ent-larger",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Pe00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "uwx7LdFkuTSTuwkLQgfdbzGJnaAJJIjAvtMOp3Jy6aocrpYm2WBDjcRj7vYjiuMsVPCbF9NqG1VWgte_jV5-yg"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
+      }
+    },
+    {
+      "name": "a segment rule with segments empty is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:16906c79437ac27f9a9b79ca0dc4355ca37ccad10262c89feab0d2036c7eb064",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "seg-ent-larger",
+                  "segments": [],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "_KWv2GtMbJHCjr2IQ1VANb9hMcQ1Lq8L_Ddb0Rj0RimcAJY2v1RLZMqA3J65WyKMAxmjH_Xs1vwfd8d_0vV_-g"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
+      }
+    },
+    {
+      "name": "a segment rule with nine segments is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:6057f012a9f51827b748fa0f09619498075016fe58165f65b6da0b5cecb26c2a",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "seg-ent-larger",
+                  "segments": [
+                    "aud_A000000000000000000000",
+                    "aud_A100000000000000000000",
+                    "aud_A200000000000000000000",
+                    "aud_A300000000000000000000",
+                    "aud_A400000000000000000000",
+                    "aud_A500000000000000000000",
+                    "aud_A600000000000000000000",
+                    "aud_A700000000000000000000",
+                    "aud_A800000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "m9eCiOO767II7jgolxVxuG45_wKj4GLuNpjNkQzQKglZ2C7ZcKKPd8GTiN9L48Hnq_GhnxMDejGtYpscJSoNBg"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
+      }
+    },
+    {
+      "name": "a segment rule with segments that are not aud_ ids is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:912a4217368b3f407ce335d5c43e0006ca792c69d0d6c129b2f3cec196162cab",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "seg-ent-larger",
+                  "segments": [
+                    "plan:enterprise"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "2FkdaazzEv-uFOZJIEwUK4gucEa97JQpF-h-lyf8HpF8kwOKTEr_yCycr2d5GQHmdWQ88jcZEOUFNggj3U0QFg"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
+      }
+    },
+    {
+      "name": "a segment rule with segments null is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:ed49483ae36c954e20cca3cc952914b7677506d6a8287a5c182fb68f943bb6a4",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "seg-ent-larger",
+                  "segments": null,
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "UY1qkM9ndMGw0uf6m1K66irHMWNLUGm7PToVZH61nHw5O9bMK_UfyuyHbF0kTtw8Q-LNyMDHXm4vejWeE1nl5Q"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
+      }
+    },
+    {
+      "name": "a segment rule with the variantId default is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:b1be2a93697d4af800f0d081276aeb64da4e147cf703b412572d6970971cc601",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "default",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sb00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "egyZzRhj11RMDaQbrQ0w0Ilf1Fsc4k7lXOMfdXDPdcvBb79KxrhTqgW_qljOQLBtaMO5PWLF4fiqylyknZCLaw"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
+      }
+    },
+    {
+      "name": "a segment rule with a pin of another tag is malformed: the manifest is refused (4.8.0)",
+      "pinnedRoot": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+        "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+      },
+      "purpose": "platform",
+      "environment": "prod",
+      "scope": {
+        "organizationId": "org_7d3f9a2b",
+        "agentId": "agt_4e8c1b6d",
+        "target": "prod"
+      },
+      "now": "2026-09-12T12:00:00Z",
+      "storedRootVersion": 0,
+      "storedGeneration": 41,
+      "root": {
+        "signed": {
+          "type": "root",
+          "protocol": "4.7.0",
+          "purpose": "platform",
+          "environment": "prod",
+          "version": 1,
+          "expires": "2026-12-11T00:00:00Z",
+          "keys": {
+            "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4",
+                "y": "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU"
+              }
+            },
+            "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d": {
+              "keyType": "ecdsa-p256",
+              "scheme": "ES256",
+              "publicKey": {
+                "kty": "EC",
+                "crv": "P-256",
+                "x": "2MDfMOVEz8pM_m7u_O9zMlr4T2GHN_tlpj9pfVMGdyo",
+                "y": "ym9DiH-4GitdO8-tBC3sZePPU-bEV9Hc0kYOen_IYho"
+              }
+            }
+          },
+          "roles": {
+            "root": {
+              "keyIds": [
+                "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77"
+              ],
+              "threshold": 1
+            },
+            "targets": {
+              "keyIds": [
+                "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d"
+              ],
+              "threshold": 1
+            }
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
+            "alg": "ES256",
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
+          }
+        ]
+      },
+      "manifest": {
+        "payload": {
+          "protocol": "4.7.0",
+          "organizationId": "org_7d3f9a2b",
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "generation": 42,
+          "releaseDigest": "sha256:f86979dde2892fb70339eabf9783707eb3b4cb9130453eb12aa14f33088b31dc",
+          "issuedAt": "2026-09-12T11:00:00Z",
+          "leaseSeconds": 3600,
+          "applyPolicy": "unlock_required",
+          "requireCountersign": false,
+          "slots": [
+            {
+              "tag": "support.reply",
+              "kind": "prompt",
+              "artifactId": "prm_1c4d5e6f7a8b",
+              "versionId": "ver_01j9x4k2n0aa",
+              "versionOrdinal": 3,
+              "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+              "byteLength": 37,
+              "model": "gpt-5",
+              "variables": [
+                {
+                  "name": "customer_name",
+                  "required": true,
+                  "trust": "operator"
+                }
+              ],
+              "variants": [
+                {
+                  "variantId": "seg-ent-larger",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sb00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.triage",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0dd",
+                    "versionOrdinal": 11,
+                    "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+                    "byteLength": 50,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "variantId": "seg-ent-small",
+                  "segments": [
+                    "aud_Pe00000000000000000000",
+                    "aud_Sa00000000000000000000"
+                  ],
+                  "when": {
+                    "all": [
+                      {
+                        "key": "plan",
+                        "in": [
+                          "business",
+                          "enterprise"
+                        ]
+                      },
+                      {
+                        "key": "company_size",
+                        "range": {
+                          "gte": 1,
+                          "lt": 11
+                        }
+                      }
+                    ]
+                  },
+                  "pin": {
+                    "tag": "support.reply",
+                    "kind": "prompt",
+                    "artifactId": "prm_1c4d5e6f7a8b",
+                    "versionId": "ver_01j9x4k2n0ee",
+                    "versionOrdinal": 12,
+                    "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+                    "byteLength": 45,
+                    "model": "gpt-5",
+                    "variables": [
+                      {
+                        "name": "customer_name",
+                        "required": true,
+                        "trust": "operator"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "tag": "support.triage",
+              "kind": "prompt",
+              "artifactId": "prm_8b2f3c1d9e4a",
+              "versionId": "ver_01j9x4k2m7q8",
+              "versionOrdinal": 7,
+              "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+              "byteLength": 69,
+              "model": "claude-sonnet-5",
+              "variables": [
+                {
+                  "name": "ticket_body",
+                  "required": true,
+                  "trust": "end_user"
+                }
+              ]
+            }
+          ],
+          "directives": [],
+          "requiredCapabilities": [
+            "variant_rules"
+          ],
+          "segments": {
+            "attributes": [
+              {
+                "key": "company_size",
+                "match": "range",
+                "unknownId": "aud_Su00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Sa00000000000000000000",
+                    "range": {
+                      "gte": 1,
+                      "lt": 11
+                    }
+                  },
+                  {
+                    "id": "aud_Sb00000000000000000000",
+                    "range": {
+                      "gte": 11
+                    }
+                  }
+                ]
+              },
+              {
+                "key": "plan",
+                "match": "values",
+                "unknownId": "aud_Pu00000000000000000000",
+                "buckets": [
+                  {
+                    "id": "aud_Pe00000000000000000000",
+                    "values": [
+                      "business",
+                      "enterprise"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "signatures": [
+          {
+            "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
+            "alg": "ES256",
+            "sig": "4kdXFD2ixhGNovuEbIMOP-ucTZtj-TtpNgondsrtS6CXGKFl-WnFFvMLLd1nvao_4zgYCJsibE4lyr_Y_SibKA"
+          }
+        ]
+      },
+      "payloads": [
+        {
+          "contentHash": "sha256:7c092bf24dd058479a4c8ace555bf0bc0c32ade6f7d9b8b4da2457e6fba080aa",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0uCg"
+        },
+        {
+          "contentHash": "sha256:656bda98274dd35acac9b85dbf0d363461fad35759fea60f65d837dd5b598d58",
+          "bytes": "WW91IGFyZSBhIHN1cHBvcnQgdHJpYWdlIGFzc2lzdGFudC4KPHRpY2tldD57e3RpY2tldF9ib2R5fX08L3RpY2tldD4K"
+        },
+        {
+          "contentHash": "sha256:b23137f4ce341086c535e09cc60560f6f9114bb825e3950fc4c6c7e5aeff57f1",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKGVudGVycHJpc2UpLgo"
+        },
+        {
+          "contentHash": "sha256:f313423b05566f0140e1684420d10236207c4a0ac75c7b6f58816a9d032fa3e6",
+          "bytes": "RHJhZnQgYSByZXBseSBmb3Ige3tjdXN0b21lcl9uYW1lfX0gKHNtYWxsKS4K"
+        }
+      ],
+      "expected": {
+        "ok": false,
+        "reason": "protocol_unsupported"
       }
     },
     {
@@ -13552,7 +15776,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -13641,7 +15865,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "JBt-eErdDkKnfenZOpMsUFZEYk6Nz0dEfsL_Cko_LBfqjHtsW7vcoIf6zSHYQCeMkgocgTkhgqnfX57DebLQ0g"
+            "sig": "I1YcsayLCl2U3rI_L3Fv1vIlnh-w622WHCdTS8dAZfp1-iG0itJHW9SjCP9iB6GWkmRR90ckvcMhuu7uxRqLvA"
           }
         ]
       },
@@ -13728,7 +15952,7 @@
           {
             "keyId": "9eb66648c3fe3a4f4c53ebd2f6d778badc506f09a67c47052b55fe73f6bbaf77",
             "alg": "ES256",
-            "sig": "-GDH0Q6smMiyV7EEzubQg18uFvo-H-WDn9Bb-fDVR3oloHzKrKFPj2HdG_3qDxCbqGKmCW3_nV6DKRC0jvPA8g"
+            "sig": "sGCii5talG0U9r6mjLAfXbisoEm7iZPjhIWmw_DJyzVm_c0y3AzeEcKXnoNr26SXyEpPByTTjjhgc0nufNTMFA"
           }
         ]
       },
@@ -13786,7 +16010,7 @@
           {
             "keyId": "a1513a0ec27abeec965ea7e37f519a2b7d9f79bee773c7875dbfdcb0c411f49d",
             "alg": "ES256",
-            "sig": "7M4HcZ75EQPKj8KkfgtnBzOvGVorByW6F4VixQbKMf-67NNf4T8zu3g37laXv1cnhDTHeUJeRyP27bU31fPXpw"
+            "sig": "jOSIPvwKkCEWGa7RopTsOwXU0MUtHYOkBtyNU_7TeqU5T_1_8N62jfN29a1NOHEwjDZovsbGB05srIimoYzGrQ"
           }
         ]
       },

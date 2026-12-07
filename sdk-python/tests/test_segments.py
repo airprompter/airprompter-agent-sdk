@@ -11,6 +11,7 @@ import json
 import pathlib
 import shutil
 import tempfile
+import time
 from typing import Any
 
 import pytest
@@ -213,6 +214,13 @@ def test_the_pin_a_run_holds_carries_the_slots_segments_as_the_resolver_measured
         shutil.rmtree(state_dir, ignore_errors=True)
 
 
+def minute_aligned_clock():
+    """The agent's clock: wall time moved forward to the start of the next minute, so a test's runs land in one spool
+    minute. Window rows are per minute (spool-format.md): on wall time, runs either side of a boundary split one row."""
+    shift = 60_000 - (time.time() * 1000) % 60_000
+    return lambda: time.time() * 1000 + shift
+
+
 @pytest.mark.parametrize("label,segments,expected", [
     ("no block", None, None),
     ("a block none of which is readable", {"attributes": [BLOCK["attributes"][0], {**BLOCK["attributes"][1], "unknownId": BLOCK["attributes"][0]["unknownId"]}]}, None),
@@ -221,6 +229,7 @@ def test_the_pin_a_run_holds_carries_the_slots_segments_as_the_resolver_measured
 def test_every_run_is_collected_and_segments_attach_only_when_measured(label: str, segments: Any, expected: Any):
     """With no block, or a block none of which is readable, every run's window row still goes out, with no ``audienceIds``."""
     plane = FakeControlPlane(SCOPE)
+    clock = minute_aligned_clock()
     slot = plane.slot(tag="support.reply", text="Reply", version_id="ver_1")
     plane.promote([slot], **({"segments": segments} if segments is not None else {}))
     state_dir = tempfile.mkdtemp(prefix="ap-segments-")
@@ -228,7 +237,7 @@ def test_every_run_is_collected_and_segments_attach_only_when_measured(label: st
         organization_id=SCOPE["organizationId"], agent_id=SCOPE["agentId"], target=SCOPE["target"], api_key=plane.api_key, base_url="https://api.test",
         state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)},
         sync={"mode": "resident", "poll_seconds": 3600, "root_url": "https://edge.test/roots/prod/root.json"},
-        transport=plane.transport(), telemetry={"sink": "memory"}, tags={"plan": "enterprise", "company_size": "7"},
+        transport=plane.transport(), telemetry={"sink": "memory"}, tags={"plan": "enterprise", "company_size": "7"}, now=clock,
     )
     try:
         for subject in ("ann", "bob"):

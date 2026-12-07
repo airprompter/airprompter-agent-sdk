@@ -173,7 +173,7 @@ def op_held_ramp_step(a: dict) -> dict:
 
 def op_resolve_variant(a: dict) -> dict:
     chosen = resolve_variant(a["slot"], a["tags"], a.get("capabilities") or [])
-    return {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId"), "segments": list(chosen.segments) if chosen.segments is not None else None, "overlap": chosen.overlap}
+    return {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId"), "segments": list(chosen.served_segments) if chosen.served_segments is not None else None, "overlap": chosen.overlap}
 
 
 def op_segment_ids(a: dict) -> dict:

@@ -46,7 +46,7 @@ import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.
 import { requiredModelsMissing } from "./sync/index.js";
 import { SlotStore, StoreError, isStoreError, type LoadedSlot, type SlotName } from "./sync/index.js";
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
-import { ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
+import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
 import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
@@ -641,8 +641,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private edgeHolds: RolloutHold[] | null = null;
   /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
-  /** 4.8.0: the `{ generation, tag }` a `variant_rules_overlap` line was logged for; cleared at 1024. */
-  private readonly variantOverlapsLogged = new Set<string>();
+  /** 4.8.0: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
+  private readonly variantOverlapsLogged = new OnceLog();
   /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
   private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
@@ -2352,7 +2352,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; variantSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } {
     const resolver = this.resolver();
     const active = this.active!;
     const outcome = resolver.resolve(tag, subject, tags);
@@ -2362,7 +2362,7 @@ export class AirPrompterAgent implements AgentRuntime {
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
     this.guardLease();
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.variantSegments ? { variantSegments: outcome.variantSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}) };
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}) };
   }
 
   /** Replace process tags locally. Registration remembers key names, never their values. */
@@ -2704,14 +2704,10 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /**
    * 4.8.0: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
-   * distinct `{ tag, generation }`, not once per run. The memory is capped, so a long-lived host cannot grow it unbounded.
+   * distinct `{ tag, generation }`, not once per run (`OnceLog`, capped).
    */
   private logVariantRulesOverlap(generation: number, tag: string): void {
-    const key = JSON.stringify([generation, tag]);
-    if (this.variantOverlapsLogged.has(key)) return;
-    if (this.variantOverlapsLogged.size >= 1024) this.variantOverlapsLogged.clear();
-    this.variantOverlapsLogged.add(key);
-    this.log({ event: "variant_rules_overlap", tag, generation });
+    if (this.variantOverlapsLogged.first([generation, tag])) this.log({ event: "variant_rules_overlap", tag, generation });
   }
 
   /**

@@ -199,16 +199,26 @@ test("the pin a run holds carries the slot's segments, as the resolver measured 
   }
 });
 
+/**
+ * The agent's clock: wall time moved forward to the start of the next minute, so a test's runs land in one spool minute.
+ * Window rows are per minute (spool-format.md): on wall time, runs either side of a boundary split one row in two.
+ */
+function minuteAlignedClock(): () => number {
+  const shift = 60_000 - (Date.now() % 60_000);
+  return () => Date.now() + shift;
+}
+
 test("every run is collected: with no block, or a block none of which is readable, its window row still goes out, with no audienceIds; segments attach only when measured", async () => {
   const wholeUnreadable = { attributes: [block.attributes[0]!, { ...block.attributes[1]!, unknownId: block.attributes[0]!.unknownId }] } as ManifestSegments;
   for (const [label, segments, expected] of [["no block", undefined, undefined], ["a block none of which is readable", wholeUnreadable, undefined], ["a block", block, [id("Pe"), id("Sa")]]] as const) {
     const plane = new FakeControlPlane(scope);
+    const clock = minuteAlignedClock();
     const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
     plane.promote([slot], segments ? { segments } : {});
     const ap = await AirPrompterAgent.start({
       ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-segments-")),
       root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" },
-      fetch: plane.fetch(), telemetry: { sink: "memory" }, tags: { plan: "enterprise", company_size: "7" },
+      fetch: plane.fetch(), telemetry: { sink: "memory" }, tags: { plan: "enterprise", company_size: "7" }, now: clock,
     });
     try {
       for (const subject of ["ann", "bob"]) {
@@ -217,7 +227,7 @@ test("every run is collected: with no block, or a block none of which is readabl
           run.recordModelCall(slot.tag, { model: slot.model, latencyMs: 1, usage: { input: 1, cachedInput: 0, output: 1, source: "reported" } });
         });
       }
-      (ap as unknown as { spool: { closeWindows(nowMs: number): void } }).spool.closeWindows(Date.now() + 120_000);
+      (ap as unknown as { spool: { closeWindows(nowMs: number): void } }).spool.closeWindows(clock() + 120_000);
       const rows = (ap.drainMemorySink() as Array<{ type?: string; tag?: string; count?: number; audienceIds?: string[] }>).filter((row) => row.type === "window" && row.tag === slot.tag && (row.count ?? 0) > 0);
       assert.equal(rows.reduce((sum, row) => sum + (row.count ?? 0), 0), 2, `${label}: both runs counted`);
       assert.deepEqual(rows.map((row) => row.audienceIds), [expected], `${label}: audienceIds only when measured`);

@@ -766,7 +766,7 @@
           }
         },
         "segments": {
-          "description": "4.8.0: the segment combination this rule serves: 1 to 8 `aud_` ids of the release's `segments` block, sorted (UTF-16), at most one per attribute and never an attribute's `unknownId`; `when` is the AND of those buckets' leaves. Required on every rule of a release with a block, absent from every rule of one without (the payload's rule below). Readers check the shape (sorted, unique, `aud_` ids) and report it for the served rule; whether the ids are the block's is the writer's to keep. In the digest input when present.",
+          "description": "4.8.0: the segment combination this rule serves: 1 to 8 `aud_` ids the writer minted, sorted in UTF-16 code-unit order (a rule this schema cannot refuse; a reader refuses an unsorted list), at most one per attribute and never an attribute's `unknownId`; `when` is the AND of those buckets' leaves. Normally the buckets of the release's `segments` block, but a carried rule may keep a retired bucket's id, its `when` that bucket's last leaf. Required on every rule of a release with a block, absent from every rule of one without (the payload's rule below). Readers check the shape (sorted, unique, `aud_` ids) and report it for the served rule; they never check the ids against the block. In the digest input when present.",
           "type": "array",
           "minItems": 1,
           "maxItems": 8,

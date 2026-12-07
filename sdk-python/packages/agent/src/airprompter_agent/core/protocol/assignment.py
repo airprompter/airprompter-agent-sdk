@@ -335,18 +335,19 @@ DEFAULT_VARIANT = "default"
 
 @dataclass(frozen=True)
 class ResolvedVariant:
-    """The variant a slot serves for some tags: a rule's id and pin (and its ``segments``, when it names them), or
-    ``"default"`` and the slot itself. ``overlap``: more than one rule matched, a writer's bug the host logs."""
+    """The variant a slot serves for some tags: a rule's id and pin (and ``served_segments``, the rule's ``segments`` as a
+    tuple, when it names them), or ``"default"`` and the slot itself. ``overlap``: more than one rule matched, a writer's
+    bug the host logs."""
     variant_id: str
     pin: Mapping[str, Any]
-    segments: Optional[tuple[str, ...]] = None
+    served_segments: Optional[tuple[str, ...]] = None
     overlap: bool = False
 
 
 def _rule_matches(rule: Any, tags: Mapping[str, str]) -> bool:
-    """A rule's ``when`` matches the tags. One this reader cannot read (a later operator, past the limits) matches nothing."""
-    selector = {"mode": "when", "when": rule.get("when") if isinstance(rule, Mapping) else None}
-    return valid_audience_selector(selector) and matches_audience(selector, tags)
+    """A rule's ``when`` matches the tags. One this reader cannot read (a later operator, past the limits) matches nothing:
+    ``matches_audience`` checks the selector before it matches, once."""
+    return matches_audience({"mode": "when", "when": rule.get("when") if isinstance(rule, Mapping) else None}, tags)
 
 
 def resolve_variant(slot: Mapping[str, Any], tags: Mapping[str, str], supported: Optional[Iterable[str]] = None) -> ResolvedVariant:
@@ -395,7 +396,8 @@ def servable_pins(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], s
 def _valid_variants(slot: Mapping[str, Any]) -> bool:
     """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, ``segments`` (4.8.0) when present
     1–8 sorted unique ``aud_`` ids, pins of the slot's own tag and kind with no rules of their own. A ``when`` it cannot
-    read is not malformed: it matches nothing. Whether ``segments`` name the release's block is the writer's to keep."""
+    read is not malformed: it matches nothing. Which ids ``segments`` name is the writer's to keep (normally the block's;
+    a carried rule may keep a retired bucket's id): never checked against the block."""
     if "variants" not in slot:
         return True
     rules = slot["variants"]

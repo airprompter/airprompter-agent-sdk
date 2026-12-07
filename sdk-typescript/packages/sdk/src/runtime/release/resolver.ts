@@ -94,12 +94,12 @@ export interface ResolverInput {
 
 /**
  * `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`).
- * `variantSegments` (4.8.0): that rule's segment combination, sorted `aud_` ids; absent with `variantId`, or when the
- * rule names none. `segments` (4.8.0): the slot's bucket per sealed attribute of the served release (ids only, never
+ * `servedSegments` (4.8.0): that rule's segment combination, sorted `aud_` ids (a frozen copy); absent with
+ * `variantId`, or when the rule names none. `segments` (4.8.0): the slot's bucket per sealed attribute of the served release (ids only, never
  * labels), from the same tag snapshot as the variant; absent exactly when nothing is measured (no block, or none of it
  * readable). Both are per slot: a run reads them through the slot's pin, never by measuring the tags again.
  */
-export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; variantSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
+export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
 
 export { disabledFrom } from "../../core/index.js";
 
@@ -206,7 +206,7 @@ export class ReleaseResolver {
     const variant = resolveVariant(slot, tags);
     // 4.8.0: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
     if (variant.overlap) this.input.onVariantRulesOverlap?.(tag);
-    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.segments ? { variantSegments: variant.segments } : {}), ...cohort };
+    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.servedSegments ? { servedSegments: variant.servedSegments } : {}), ...cohort };
     if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
     if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };

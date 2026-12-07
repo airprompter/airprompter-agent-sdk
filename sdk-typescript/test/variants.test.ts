@@ -20,6 +20,7 @@ import { resolveVariant, servablePins } from "../packages/sdk/src/core/protocol/
 import { publicJwkOf, referencedPayloads, optionalPayloads, releaseDigest, verifyManifest } from "../packages/sdk/src/core/protocol/trust.js";
 import type { Experiment, Manifest, ManifestPayload, ManifestSlot, SlotVariant } from "../packages/sdk/src/core/protocol/types.js";
 import { FakeControlPlane } from "../packages/sdk/src/core/testing/index.js";
+import { OnceLog } from "../packages/sdk/src/runtime/onceLog.js";
 import { requiredModelsMissing } from "../packages/sdk/src/sync/sync/loop.js";
 
 const addFormats = createRequire(import.meta.url)("ajv-formats").default as (ajv: Ajv2020) => void;
@@ -47,8 +48,24 @@ test("variants.json: every case through resolveVariant, at least 30", () => {
   assert.ok(file.cases.length >= 30);
   for (const c of file.cases) {
     const chosen = resolveVariant(c.slot, c.tags, new Set(c.capabilities ?? []));
-    assert.deepEqual({ variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.segments ?? null, overlap: chosen.overlap }, c.expect, c.name);
+    assert.deepEqual({ variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.servedSegments ?? null, overlap: chosen.overlap }, c.expect, c.name);
   }
+});
+
+test("the served segments are a frozen copy of the rule's, so a reader of the run cannot change the release", () => {
+  const segments = [`aud_Pe${"0".repeat(20)}`, `aud_Sa${"0".repeat(20)}`];
+  const pin = { tag: TAG, kind: "prompt", versionId: "ver_7" } as ManifestSlot;
+  const chosen = resolveVariant({ tag: TAG, kind: "prompt", versionId: "ver_1", variants: [{ variantId: "ent-small", segments, when: { key: "plan", is: "enterprise" }, pin }] } as ManifestSlot, { plan: "enterprise" });
+  assert.deepEqual(chosen.servedSegments, segments);
+  assert.notEqual(chosen.servedSegments, segments, "a copy");
+  assert.ok(Object.isFrozen(chosen.servedSegments), "frozen");
+});
+
+test("OnceLog: true once per distinct key; at the cap it forgets and may say a line again", () => {
+  const once = new OnceLog(2);
+  assert.deepEqual([once.first([42, TAG]), once.first([42, TAG]), once.first([43, TAG]), once.first([42, TAG])], [true, false, true, false]);
+  assert.equal(once.first([44, TAG]), true, "a third key at the cap clears the memory");
+  assert.equal(once.first([42, TAG]), true, "so an earlier key is said again");
 });
 
 test("the digest: variants enter only when present, as carried, a rule's segments only when present, and a slot without them keeps its digest", () => {
@@ -353,18 +370,18 @@ test("segment rules end to end: the served rule's segments ride the run's pin; o
     fetch: plane.fetch(), telemetry: { sink: "memory" }, logger: (event) => void events.push(event),
   });
   try {
-    const pinOf = (run: unknown) => (run as { resolved: Map<string, { variantId?: string; variantSegments?: readonly string[] }> }).resolved.get(TAG);
+    const pinOf = (run: unknown) => (run as { resolved: Map<string, { variantId?: string; servedSegments?: readonly string[] }> }).resolved.get(TAG);
     const served = await ap.run({ subject: "ann", tags: { plan: "enterprise", company_size: "5000" } }, async (run) => {
       const text = textOf(await run.place(TAG));
-      return { text, variantId: pinOf(run)?.variantId, variantSegments: pinOf(run)?.variantSegments };
+      return { text, variantId: pinOf(run)?.variantId, servedSegments: pinOf(run)?.servedSegments };
     });
-    assert.deepEqual(served, { text: "Reply to a large enterprise.", variantId: "ent-large", variantSegments: [ent, large] });
+    assert.deepEqual(served, { text: "Reply to a large enterprise.", variantId: "ent-large", servedSegments: [ent, large] });
     const viaFacade = await ap.run({ subject: "ann", tags: { plan: "enterprise", company_size: "3" } }, (run) => {
       ap.prompt(TAG).render({});
-      return pinOf(run)?.variantSegments;
+      return pinOf(run)?.servedSegments;
     });
     assert.deepEqual(viaFacade, [ent, small], "the facade's path pins the same");
-    const unknown = await ap.run({ subject: "ann", tags: { plan: "enterprise" } }, async (run) => [textOf(await run.place(TAG)), pinOf(run)?.variantSegments]);
+    const unknown = await ap.run({ subject: "ann", tags: { plan: "enterprise" } }, async (run) => [textOf(await run.place(TAG)), pinOf(run)?.servedSegments]);
     assert.deepEqual(unknown, ["Reply politely.", undefined], "Unknown in one attribute: no rule, the slot's own pin");
   } finally {
     await ap.stop();

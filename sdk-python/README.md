@@ -211,10 +211,11 @@ A release may give a slot **variant rules** (protocol 4.4.0): "runs tagged
 version". They are signed into the release and read here, against tags your
 code sets; tag values never leave this process. At a slot's first `place` the
 SDK merges process tags (`ap.set_tags`), the run's `tags=` and `run.set_tags`,
-later winning, takes the first rule that matches and keeps that version for the
-run: a tag set after a slot's first `place` never moves it, one set before a
-later slot's first `place` reaches that slot's rules. A slot served by a variant
-takes no experiment arm (`arm == "none"`). See
+later winning, serves the one rule that matches (none, or a writer's overlap of
+two: the released version) and keeps that version for the run: a tag set after
+a slot's first `place` never moves it, one set before a later slot's first
+`place` reaches that slot's rules. A slot served by a variant takes no
+experiment arm (`arm == "none"`). See
 [`protocol/audiences.md` › Variant rules](../protocol/audiences.md#variant-rules).
 
 ## What happens at start

@@ -1,4 +1,5 @@
-"""Small shared helpers: base64url without padding, RFC 3339 instants, ISO formatting the way the protocol writes it.
+"""Small shared helpers: base64url without padding, RFC 3339 instants, ISO formatting the way the protocol writes it,
+and ``OnceLog``, a log line said once per distinct key.
 
 Example::
 
@@ -7,6 +8,7 @@ Example::
     b64url_encode(bytes([0, 255]))        # "AP8" — no padding, URL-safe
     random_id("i-")                       # "i-YwN9yAmSX4YlvxN4": an instance id
     parse_json('{"weightBps": 5000.0}')   # {"weightBps": 5000}: a zero fraction is the integer, as JavaScript reads it
+    OnceLog().first((42, "support.reply"))  # True the first time, False after
 """
 
 from __future__ import annotations
@@ -17,8 +19,9 @@ import json
 import math
 import os
 import re
+import threading
 import time
-from typing import Any, Mapping, Optional, Union
+from typing import Any, Hashable, Mapping, Optional, Union
 
 Number = Union[int, float]
 
@@ -162,3 +165,25 @@ def check_condition(if_absent: bool, if_version: Optional[str]) -> None:
     """For adapters: exactly one condition, always — an unconditional write is not part of the contract."""
     if if_absent == (if_version is not None):
         raise ValueError("put takes exactly one condition: if_absent=True or if_version=<the version read>")
+
+
+class OnceLog:
+    """A log line said once per distinct key, not once per run: what a host logs for a release's own fault (rules that
+    overlap, 4.8.0), which every run of that release would otherwise repeat. The memory is capped, so a long-lived host
+    cannot grow it without bound: at the cap it forgets everything and may say a line again. Runs on several threads
+    share one, so the check and the add are one step under a lock."""
+
+    def __init__(self, cap: int = 1024) -> None:
+        self._cap = cap
+        self._seen: set[Hashable] = set()
+        self._lock = threading.Lock()
+
+    def first(self, key: Hashable) -> bool:
+        """True the first time this key is seen (since the memory was last cleared)."""
+        with self._lock:
+            if key in self._seen:
+                return False
+            if len(self._seen) >= self._cap:
+                self._seen.clear()
+            self._seen.add(key)
+            return True

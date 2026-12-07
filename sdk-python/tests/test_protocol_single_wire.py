@@ -302,8 +302,12 @@ def test_every_refused_example_is_refused_for_the_code_it_names():
     for file in files:
         entry = json.loads(file.read_text(encoding="utf-8"))
         errors = list(schema(VALIDATORS[entry["schema"]]).iter_errors(entry["document"]))
-        assert errors, f"{file.name}: accepted"
-        assert any(pointer.startswith(entry["at"]) for error in errors for pointer in pointers(error)), f"{file.name}: refused elsewhere than {entry['at']}"
+        if entry.get("schemaAccepts"):
+            # A rule the schema cannot say (a rule's segments sorted): it takes the document, and a reader refuses it below.
+            assert not errors, f"{file.name}: the schema refuses what it says it cannot tell"
+        else:
+            assert errors, f"{file.name}: accepted"
+            assert any(pointer.startswith(entry["at"]) for error in errors for pointer in pointers(error)), f"{file.name}: refused elsewhere than {entry['at']}"
         if entry["code"] == "schema_invalid":
             continue
         # A code an SDK answers with: sign the document so the check under test, not the placeholder signature, decides.

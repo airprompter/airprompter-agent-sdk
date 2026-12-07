@@ -6,7 +6,7 @@ from anthropic import Anthropic
 
 
 def create_replier(ap: AirPrompterAgent, client: Anthropic):
-    anthropic = instrument(client, ap, slot="support.reply")
+    anthropic = instrument(ap, client, slot="support.reply")
 
     def reply(user_id: str, question: str) -> dict:
         with ap.run(subject=user_id) as run:

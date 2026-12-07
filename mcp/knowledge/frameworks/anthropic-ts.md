@@ -50,7 +50,7 @@ verifiedAgainst:
 
 ## Summary
 
-instrument(new Anthropic(), ap, { slot }) puts the approved text in `system`, the release's model and sealed settings on every Messages call, and measures each into the run.
+instrument(ap, new Anthropic(), { slot }) puts the approved text in `system`, the release's model and sealed settings on every Messages call, and measures each into the run.
 
 ## The framework's seam
 

@@ -14,6 +14,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { loadKnowledge } from "../src/knowledge/load.js";
+import { splitList } from "../src/review/engine.js";
 import { callTool, toolContext } from "../src/server.js";
 import { TOOLS } from "../src/tools/registry.js";
 
@@ -138,4 +139,47 @@ test("every snippet that pins AirPrompter's production root writes the key both 
     for (const [k, v] of Object.entries({ kty, crv, x, y })) assert.match(literal, new RegExp(`["']?${k}["']?\\s*:\\s*["']${v}["']`), `${path}: ${k}`);
   }
   assert.ok(pinned >= 2, "both composition roots pin it");
+});
+
+/** The argument texts of each `entry(` call in `text`, split at top-level commas (calls, objects and strings kept whole). */
+function callsOf(text: string, entry: string): string[][] {
+  const out: string[][] = [];
+  for (const match of text.matchAll(new RegExp(`(?<![\\w.])${entry}\\(`, "g"))) {
+    let depth = 1;
+    let i = match.index! + match[0].length;
+    const start = i;
+    for (; i < text.length && depth > 0; i += 1) {
+      if ("([{".includes(text[i]!)) depth += 1;
+      else if (")]}".includes(text[i]!)) depth -= 1;
+    }
+    out.push(splitList(text.slice(start, i - 1)));
+  }
+  return out;
+}
+
+test("every adapter call a snippet or guide makes matches the signatures table: ap, what it wraps, then slot or slots", () => {
+  let checked = 0;
+  for (const language of ["typescript", "python"] as const) {
+    const texts = [...knowledge.snippets].filter(([path]) => (language === "typescript" ? path.endsWith(".ts") : path.endsWith(".py"))).map(([path, code]) => [path, code] as const);
+    for (const g of knowledge.guides.filter((guide) => guide.language === language)) texts.push([`guide ${g.id}`, [g.summary, g.seam, ...g.steps, ...g.traps].join("\n")] as const);
+    for (const row of Object.values(knowledge.facts.adapterSignatures[language])) {
+      for (const [where, text] of texts) {
+        if (where.startsWith("guide") ? !knowledge.guides.some((g) => `guide ${g.id}` === where && g.adapter && knowledge.facts.adapterSignatures[language][[...knowledge.facts.typescript.adapters, ...knowledge.facts.python.adapters].find((a) => a.id === g.adapter)!.adapter] === row) : !text.includes(row.module)) continue;
+        for (const args of callsOf(text, row.entry)) {
+          if (args.length === 0 || args.every((a) => a === "..." || a === "…")) continue; // a bare mention, as in `instrument(...)`
+          assert.equal(args[0], "ap", `${where}: ${row.entry} takes ap first (${args.join(", ")})`);
+          if (language === "typescript") {
+            assert.equal(args.length, row.positional.length + 1, `${where}: ${row.entry}(${args.join(", ")}) has ${row.positional.join(", ")}, then one options object`);
+            assert.match(args.at(-1)!, new RegExp(`^\\{\\s*${row.option}\\b`), `${where}: ${row.entry} takes ${row.option}`);
+          } else {
+            const positional = args.filter((a) => !/^\w+\s*=(?!=)/.test(a));
+            assert.equal(positional.length, row.positional.length, `${where}: ${row.entry}(${args.join(", ")}) has ${row.positional.join(", ")}, then keywords`);
+            assert.ok(args.some((a) => new RegExp(`^${row.option}\\s*=`).test(a)), `${where}: ${row.entry} takes ${row.option}=`);
+          }
+          checked += 1;
+        }
+      }
+    }
+  }
+  assert.ok(checked >= 20, `checked ${checked} calls`);
 });

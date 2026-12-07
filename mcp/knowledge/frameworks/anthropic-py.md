@@ -49,7 +49,7 @@ verifiedAgainst:
 
 ## Summary
 
-instrument(Anthropic(), ap, slot=...) (or AsyncAnthropic) puts the approved text in `system`, the release's model and sealed settings on every Messages call, measured into the run.
+instrument(ap, Anthropic(), slot=...) (or AsyncAnthropic) puts the approved text in `system`, the release's model and sealed settings on every Messages call, measured into the run.
 
 ## The framework's seam
 

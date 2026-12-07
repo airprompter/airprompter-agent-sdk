@@ -94,7 +94,6 @@ LangChain 1.x agents are createAgent({ model, tools, systemPrompt, middleware, c
 
 ## Traps
 
-- TypeScript takes `slots` (one slot or a map by agent name); the direct-client adapters and the AI SDK take `slot`.
 - A middleware after AirPrompter's (e.g. modelFallbackMiddleware) receives the approved text: keep AirPrompter last. Nothing enforces it for you.
 - With any wrapModelCall middleware, LangChain wraps a thrown provider error in MiddlewareError; the provider's error is `e.cause`.
 - A thrown model error reaches the console after the idle sweep (runIdleTimeoutMs, default 15 minutes): LangChain has no hook after one.

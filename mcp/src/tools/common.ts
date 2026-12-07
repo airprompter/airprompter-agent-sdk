@@ -73,3 +73,11 @@ export function promiseOf(knowledge: Knowledge, specifier: string): "inside" | "
 }
 
 export const snippetLanguage = (path: string) => (path.endsWith(".py") ? "python" : path.endsWith(".ts") ? "typescript" : path.split(".").pop() ?? "text");
+
+/** An adapter's call as the signatures table states it: `instrument(ap, client, { slot })`, `instrument(ap, client, slot=...)`. */
+export function signatureOf(knowledge: Knowledge, language: Language, adapter: string): string | undefined {
+  const row = knowledge.facts.adapterSignatures[language][adapter];
+  if (!row) return undefined;
+  const option = language === "typescript" ? `{ ${row.option}${row.required ? "" : "?"}, … }` : `${row.option}=…${row.required ? "" : " (optional)"}, …`;
+  return `${row.entry}(${[...row.positional, option].join(", ")})`;
+}

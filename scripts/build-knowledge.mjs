@@ -277,6 +277,15 @@ function knowledgeFor() {
   return { typescript: version, python: pep };
 }
 
+/**
+ * Every adapter's entry point as conformance/frameworks/adapter-signatures.json states it (both SDKs' tests hold the
+ * code to that file): positional arguments in order, then the one slot option, `slot` or `slots`.
+ */
+function adapterSignatures() {
+  const table = JSON.parse(read("conformance/frameworks/adapter-signatures.json"));
+  return { source: "conformance/frameworks/adapter-signatures.json", rule: table.note, typescript: table.typescript, python: table.python };
+}
+
 /** AirPrompter's production root as each SDK pins it (HOSTED_ROOTS.prod); the two must agree. */
 function productionRoot() {
   const key = (text) => Object.fromEntries(["kty", "crv", "x", "y"].map((k) => [k, new RegExp(`["']?${k}["']?\\s*:\\s*["']([^"']+)["']`).exec(text)[1]]));
@@ -324,6 +333,7 @@ function build() {
     sdkVersion: knowledgeFor(),
     sdkPackageVersion: { typescript: typescript.version, python: python.version },
     productionRoot: productionRoot(),
+    adapterSignatures: adapterSignatures(),
     protocolVersion: read("protocol/VERSION").trim(),
     floors: { node: typescript.node, python: python.python },
     typescript,

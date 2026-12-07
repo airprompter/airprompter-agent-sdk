@@ -82,7 +82,6 @@ StateGraph(state_schema, context_schema=...) with nodes `(state, runtime: Runtim
 
 ## Traps
 
-- Argument order: Python `airprompter_chat_model(ap, model, slots=...)`; TypeScript `airprompterChatModel(ap, options, baseModel)`.
 - `slots` maps node names.
 - Tools are counted from the tool results after the last AI message each model call receives; a tool batch no model call follows is not counted.
 - A coroutine variable source cannot run under sync invoke/stream: that slot passes through as variables_unfilled.

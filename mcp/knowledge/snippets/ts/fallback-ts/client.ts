@@ -6,5 +6,5 @@ import { instrument } from "@airprompter/agent-sdk/frameworks/anthropic";
 import Anthropic from "@anthropic-ai/sdk";
 
 export function governedClient(ap: AirPrompterAgent): Anthropic {
-  return instrument(new Anthropic(), ap, { slot: "support.reply" }); // pass this to the framework's client option
+  return instrument(ap, new Anthropic(), { slot: "support.reply" }); // pass this to the framework's client option
 }

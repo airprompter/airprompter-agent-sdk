@@ -5,7 +5,7 @@ import { instrument } from "@airprompter/agent-sdk/frameworks/anthropic";
 import Anthropic from "@anthropic-ai/sdk";
 
 export function createReplier(ap: AirPrompterAgent, client: Anthropic = new Anthropic()) {
-  const anthropic = instrument(client, ap, { slot: "support.reply" });
+  const anthropic = instrument(ap, client, { slot: "support.reply" });
   return (userId: string, question: string) =>
     ap.run({ subject: userId }, async (run) => {
       const message = await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 1024, messages: [{ role: "user", content: question }] });

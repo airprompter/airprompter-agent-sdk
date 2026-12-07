@@ -6,4 +6,4 @@ from anthropic import Anthropic
 
 
 def governed_client(ap: AirPrompterAgent) -> Anthropic:
-    return instrument(Anthropic(), ap, slot="support.reply")  # pass this to the framework's client option
+    return instrument(ap, Anthropic(), slot="support.reply")  # pass this to the framework's client option

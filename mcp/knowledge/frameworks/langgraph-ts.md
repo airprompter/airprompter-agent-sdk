@@ -77,7 +77,7 @@ new StateGraph(stateSchema, contextSchema) with nodes `(state, config) => update
 
 1. Install the SDK pinned exactly beside `@langchain/core` (and `langchain` when the release's model must be built with initChatModel).
 2. Start `ap` once in the composition root and pass it to the function that builds the graph.
-3. Wrap the chat model the nodes call: `airprompterChatModel(ap, { slots: { agent: "support.reply" } }, new ChatOpenAI({ model }))`. Note the argument order: options, then the base model (Python is model, then slots). Call `.bindTools(tools)` on the wrapper, as before.
+3. Wrap the chat model the nodes call: `airprompterChatModel(ap, new ChatOpenAI({ model }), { slots: { agent: "support.reply" } })`. Call `.bindTools(tools)` on the wrapper, as before.
 4. Key `slots` by node name (the node is the run's step); an unmapped node passes through on your own prompt. `default` covers the rest.
 5. Put per-request clients and the user's id in LangGraph's `context` (a context schema), not in state; keep only ids (never prompt text or a client) in checkpointed state.
 6. Wrap each request: `await ap.run({ subject: userId, conversationId: threadId }, () => graph.invoke(input, { configurable: { thread_id }, context }))`. With no run open, each model call is its own one-call run (logged once as run_scope_missing).
@@ -87,7 +87,6 @@ new StateGraph(stateSchema, contextSchema) with nodes `(state, config) => update
 
 ## Traps
 
-- Argument order differs by language: TypeScript `airprompterChatModel(ap, options, baseModel)`, Python `airprompter_chat_model(ap, model, slots=...)`.
 - `slots` maps NODE names here (LangChain's middleware maps agent names).
 - A hand-built graph gives the model no tool hook: tools are counted from the ToolMessages after the last AI message a call receives, once per tool_call_id; a tool batch no model call follows is not counted.
 - In `messages` stream mode the tokens are the bare model's.

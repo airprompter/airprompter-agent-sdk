@@ -174,7 +174,9 @@ test("get_framework_guide: the adapter's options come from the source; LangGraph
   const g = data(call("get_framework_guide", { framework: "langgraph", language: "python" }));
   assert.equal(g.id, "langgraph-py");
   assert.deepEqual(g.adapter.options.map((o: { name: string }) => o.name), ["slots", "model_for", "now"]);
-  assert.ok(g.traps.some((t: string) => /Argument order/.test(t)));
+  assert.equal(g.adapter.signature, "airprompter_chat_model(ap, model, slots=…, …)");
+  assert.equal(data(call("get_framework_guide", { id: "openai-ts", includeCode: false })).adapter.signature, "instrument(ap, client, { slot?, … })");
+  assert.ok(!JSON.stringify(data(call("get_framework_guide", { id: "langgraph-ts" }))).match(/[Aa]rgument order|\(singular\)/), "no served text about the old inconsistency");
   const lean = data(call("get_framework_guide", { id: "langchain-ts", includeCode: false }));
   assert.ok(lean.files.every((f: { code: string }) => f.code === ""));
 });

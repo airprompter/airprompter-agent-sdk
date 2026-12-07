@@ -5,7 +5,7 @@ import { instrument } from "@airprompter/agent-sdk/frameworks/openai";
 import OpenAI from "openai";
 
 export function createReplier(ap: AirPrompterAgent, client: OpenAI = new OpenAI()) {
-  const openai = instrument(client, ap, { slot: "support.reply" });
+  const openai = instrument(ap, client, { slot: "support.reply" });
   return async function reply(userId: string, question: string) {
     return ap.run({ subject: userId }, async (run) => {
       const completion = await openai.chat.completions.create({
@@ -19,7 +19,7 @@ export function createReplier(ap: AirPrompterAgent, client: OpenAI = new OpenAI(
 
 /** Streaming with a slot: `create({ stream: true })`, read inside the run (a `.stream()` helper passes through unmeasured). */
 export function createStreamingReplier(ap: AirPrompterAgent, client: OpenAI = new OpenAI()) {
-  const openai = instrument(client, ap, { slot: "support.reply" });
+  const openai = instrument(ap, client, { slot: "support.reply" });
   return (userId: string, question: string, send: (text: string) => void) =>
     ap.run({ subject: userId }, async () => {
       const stream = await openai.chat.completions.create({ model: "gpt-5-mini", stream: true, messages: [{ role: "user", content: question }] });

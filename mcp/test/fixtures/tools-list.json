@@ -19,7 +19,7 @@
           ]
         },
         "framework": {
-          "description": "A framework id from the framework list (langchain, langgraph, openai, \u2026); overrides detection",
+          "description": "A framework id from the framework list (langchain, langgraph, openai, …); overrides detection",
           "type": "string",
           "maxLength": 64
         },
@@ -41,7 +41,7 @@
             "type": "object",
             "properties": {
               "filename": {
-                "description": "package.json, pyproject.toml, requirements.txt, a lockfile name\u2026",
+                "description": "package.json, pyproject.toml, requirements.txt, a lockfile name…",
                 "type": "string",
                 "maxLength": 256
               },
@@ -458,7 +458,7 @@
           "maxLength": 300
         },
         "framework": {
-          "description": "A framework id (langchain, langgraph, openai, \u2026) when no guide id is given",
+          "description": "A framework id (langchain, langgraph, openai, …) when no guide id is given",
           "type": "string",
           "maxLength": 64
         },
@@ -536,6 +536,9 @@
               "type": "string"
             },
             "entry": {
+              "type": "string"
+            },
+            "signature": {
               "type": "string"
             },
             "options": {

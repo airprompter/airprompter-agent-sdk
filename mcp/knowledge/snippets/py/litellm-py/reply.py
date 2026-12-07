@@ -1,4 +1,4 @@
-# app/reply.py — after: `instrument(litellm, ...)` wraps completion and acompletion on the module it returns. Calls on
+# app/reply.py — after: `instrument(ap, litellm, slot=...)` wraps completion and acompletion on the module it returns. Calls on
 # `litellm` itself, a Router or text_completion are not placed; a call with `fallbacks` declines.
 import litellm
 from airprompter_agent import AirPrompterAgent
@@ -6,7 +6,7 @@ from airprompter_agent.frameworks.litellm import instrument
 
 
 def create_replier(ap: AirPrompterAgent):
-    llm = instrument(litellm, ap, slot="support.reply")
+    llm = instrument(ap, litellm, slot="support.reply")
 
     def reply(user_id: str, question: str) -> dict:
         with ap.run(subject=user_id) as run:

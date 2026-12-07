@@ -52,7 +52,7 @@ verifiedAgainst:
 
 ## Summary
 
-instrument(new OpenAI(), ap, { slot }) puts the approved instructions, the release's model and sealed settings on every Chat Completions and Responses call, and measures each into the run.
+instrument(ap, new OpenAI(), { slot }) puts the approved instructions, the release's model and sealed settings on every Chat Completions and Responses call, and measures each into the run.
 
 ## The framework's seam
 
@@ -68,6 +68,5 @@ The OpenAI client itself: chat.completions.create and responses.create. The adap
 
 ## Traps
 
-- `slot` (singular) here; framework middlewares take `slots`.
 - Without a slot the client only measures, inside `ap.attribute(rendered, fn)`.
 - Instrumenting a client twice is once: the first slot stays.

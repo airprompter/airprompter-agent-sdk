@@ -50,7 +50,7 @@ verifiedAgainst:
 
 ## Summary
 
-instrument(OpenAI(), ap, slot=...) (or AsyncOpenAI) puts the approved instructions, the release's model and sealed settings on every Chat Completions and Responses call, measured into the run.
+instrument(ap, OpenAI(), slot=...) (or AsyncOpenAI) puts the approved instructions, the release's model and sealed settings on every Chat Completions and Responses call, measured into the run.
 
 ## The framework's seam
 
@@ -66,6 +66,5 @@ The OpenAI client: chat.completions.create and responses.create, sync and async.
 
 ## Traps
 
-- `slot=` (singular).
 - A `.stream()` helper passes through unmeasured.
 - An instrumented AsyncOpenAI places with place_async.

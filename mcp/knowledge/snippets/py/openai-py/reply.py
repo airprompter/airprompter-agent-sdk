@@ -6,7 +6,7 @@ from openai import OpenAI
 
 
 def create_replier(ap: AirPrompterAgent, client: OpenAI):
-    openai = instrument(client, ap, slot="support.reply")
+    openai = instrument(ap, client, slot="support.reply")
 
     def reply(user_id: str, question: str) -> dict:
         with ap.run(subject=user_id) as run:

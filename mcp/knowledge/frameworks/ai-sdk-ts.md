@@ -73,7 +73,6 @@ wrapLanguageModel({ model, middleware }) with a language-model middleware (trans
 
 ## Traps
 
-- `slot` (singular).
 - The middleware wraps the model, not the tools: a run row counts no tool calls and says so.
 - `experimental_telemetry` is deprecated in AI SDK 7: use `telemetry`.
 - A reasoning effort is a provider option the SDK cannot name for every provider: reported, not sent.

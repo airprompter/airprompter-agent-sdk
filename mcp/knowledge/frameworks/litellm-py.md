@@ -45,7 +45,7 @@ verifiedAgainst:
 
 ## Summary
 
-instrument(litellm, ap, slot=...) wraps completion and acompletion on the module it returns: each call is placed and measured into the open run.
+instrument(ap, litellm, slot=...) wraps completion and acompletion on the module it returns: each call is placed and measured into the open run.
 
 ## The framework's seam
 
@@ -54,7 +54,7 @@ litellm.completion / acompletion; LiteLLM callbacks (litellm.callbacks) for call
 ## Steps
 
 1. Install `airprompter-agent[litellm]` pinned exactly.
-2. `llm = instrument(litellm, ap, slot="support.reply")` once; call `llm.completion(...)` inside `with ap.run(...)`.
+2. `llm = instrument(ap, litellm, slot="support.reply")` once; call `llm.completion(...)` inside `with ap.run(...)`.
 3. A provider-prefixed id of the release's model (`openai/gpt-5` for `gpt-5`) runs on it; another id needs `model_for=`.
 4. For calls you place yourself outside a run, register one AirPrompterLiteLLMCallback per process with `metadata=litellm_metadata(rendered)`.
 

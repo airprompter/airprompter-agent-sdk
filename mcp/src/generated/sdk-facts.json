@@ -18,6 +18,149 @@
       "sdk-python/packages/agent/src/airprompter_agent/core/protocol/hosted_roots.py"
     ]
   },
+  "adapterSignatures": {
+    "source": "conformance/frameworks/adapter-signatures.json",
+    "rule": "Every framework adapter's entry point, in both SDKs: its positional arguments in order, then its one slot option. `slot` (one slot name) when the framework gives the adapter no name to route by at call time; `slots` (one slot, or a map from the framework's agent, node or step name to a slot, `default` for the rest) when it names the step at each call. Options come last: an options object in TypeScript, keyword-only in Python. CONTRIBUTING.md › Adding a framework adapter. Checked by sdk-typescript/test/adapterSignatures.test.ts and sdk-python/tests/test_package_shape.py.",
+    "typescript": {
+      "ai-sdk": {
+        "module": "@airprompter/agent-sdk/frameworks/ai-sdk",
+        "entry": "airprompterMiddleware",
+        "positional": [
+          "ap"
+        ],
+        "option": "slot",
+        "required": true
+      },
+      "anthropic": {
+        "module": "@airprompter/agent-sdk/frameworks/anthropic",
+        "entry": "instrument",
+        "positional": [
+          "ap",
+          "client"
+        ],
+        "option": "slot",
+        "required": false
+      },
+      "langchain": {
+        "module": "@airprompter/agent-sdk/frameworks/langchain",
+        "entry": "airprompter",
+        "positional": [
+          "ap"
+        ],
+        "option": "slots",
+        "required": true
+      },
+      "langgraph": {
+        "module": "@airprompter/agent-sdk/frameworks/langgraph",
+        "entry": "airprompterChatModel",
+        "positional": [
+          "ap",
+          "model"
+        ],
+        "option": "slots",
+        "required": true
+      },
+      "mastra": {
+        "module": "@airprompter/agent-sdk/frameworks/mastra",
+        "entry": "airprompterProcessor",
+        "positional": [
+          "ap"
+        ],
+        "option": "slots",
+        "required": true
+      },
+      "openai": {
+        "module": "@airprompter/agent-sdk/frameworks/openai",
+        "entry": "instrument",
+        "positional": [
+          "ap",
+          "client"
+        ],
+        "option": "slot",
+        "required": false
+      },
+      "openai-agents": {
+        "module": "@airprompter/agent-sdk/frameworks/openai-agents",
+        "entry": "governAgent",
+        "positional": [
+          "ap",
+          "agent"
+        ],
+        "option": "slots",
+        "required": true
+      }
+    },
+    "python": {
+      "anthropic": {
+        "module": "airprompter_agent.frameworks.anthropic",
+        "entry": "instrument",
+        "positional": [
+          "ap",
+          "client"
+        ],
+        "option": "slot",
+        "required": false
+      },
+      "langchain": {
+        "module": "airprompter_agent.frameworks.langchain",
+        "entry": "airprompter",
+        "positional": [
+          "ap"
+        ],
+        "option": "slots",
+        "required": true
+      },
+      "langgraph": {
+        "module": "airprompter_agent.frameworks.langgraph",
+        "entry": "airprompter_chat_model",
+        "positional": [
+          "ap",
+          "model"
+        ],
+        "option": "slots",
+        "required": true
+      },
+      "litellm": {
+        "module": "airprompter_agent.frameworks.litellm",
+        "entry": "instrument",
+        "positional": [
+          "ap",
+          "litellm"
+        ],
+        "option": "slot",
+        "required": false
+      },
+      "openai": {
+        "module": "airprompter_agent.frameworks.openai",
+        "entry": "instrument",
+        "positional": [
+          "ap",
+          "client"
+        ],
+        "option": "slot",
+        "required": false
+      },
+      "openai_agents": {
+        "module": "airprompter_agent.frameworks.openai_agents",
+        "entry": "govern_agent",
+        "positional": [
+          "ap",
+          "agent"
+        ],
+        "option": "slots",
+        "required": true
+      },
+      "pydantic_ai": {
+        "module": "airprompter_agent.frameworks.pydantic_ai",
+        "entry": "AirPrompter",
+        "positional": [
+          "ap"
+        ],
+        "option": "slots",
+        "required": true
+      }
+    }
+  },
   "protocolVersion": "4.7.0",
   "floors": {
     "node": ">=22",
@@ -1347,8 +1490,8 @@
         "entry": "instrument",
         "source": "sdk-python/packages/agent/src/airprompter_agent/frameworks/openai.py",
         "positional": [
-          "client",
-          "ap"
+          "ap",
+          "client"
         ],
         "options": [
           {
@@ -1378,8 +1521,8 @@
         "entry": "instrument",
         "source": "sdk-python/packages/agent/src/airprompter_agent/frameworks/anthropic.py",
         "positional": [
-          "client",
-          "ap"
+          "ap",
+          "client"
         ],
         "options": [
           {
@@ -1409,8 +1552,8 @@
         "entry": "instrument",
         "source": "sdk-python/packages/agent/src/airprompter_agent/frameworks/litellm.py",
         "positional": [
-          "litellm",
-          "ap"
+          "ap",
+          "litellm"
         ],
         "options": [
           {
@@ -1840,12 +1983,12 @@
     "typescript": {
       "source": "sdk-typescript/packages/sdk/src/frameworks/contract.ts",
       "import": "@airprompter/agent-sdk/frameworks/contract",
-      "text": "`@airprompter/agent-sdk/frameworks/contract`: the one contract every\nframework adapter follows. An adapter asks the run for the approved prompt,\nmodel and settings, puts them into the framework's call, and reports what\nthe call cost. It imports this file and its framework, nothing else\n(`scripts/lint-imports.mjs` enforces it).\n\nStability: this subpath is public so third-party adapters can read it, but\nit is outside the 1.0 promise. A minor release may change it while the\nLangChain and OpenAI Agents adapters prove its shapes.\n\nRules for every adapter:\n\n1. Read `run.runRef` late and store the latest value in framework state. It\n   grows as slots pin. Never cache it.\n2. The run owns text, version and rows. An adapter never mints a run\n   reference, never writes a row, never reads a release.\n3. Finding the run: `acquireRun(ap, { ...input, resume: ref })` —\n   `ap.currentRun()`, else, with no scope across hooks, `ap.openRun`, which is\n   get-or-create and safe on every hook. End only a run it says you `owned`.\n4. A stream returned out of `ap.run` is the caller's to consume inside it.\n   Records that arrive after the run ended are dropped with one log.\n\nCheck `placed.kind === \"approved\"` and treat anything else as a passthrough,\nwhich always leaves the framework's request untouched: its own prompt and\nmodel run. The release's model wins or the slot declines\n(`run.decline(slot, \"model_unresolved\")`): approved text never runs on a\nmodel the release did not pin.\n\nMeasure with the release's model id (`placed.model`) whatever id the\nframework sent, through `measureCall` or, for a start and end in different\nhooks or a stream, `beginMeasure`. Pass the agent's clock as `now` so a\nrecorded run replays the same. Log with `ADAPTER_EVENTS`, each event\ncarrying `adapter`, `slot` and `method`.\n\nNot to be confused with the repository's `integrations/` folder (the Zapier\nand n8n platforms), which reaches the SDK only through `frameworks/steps`."
+      "text": "`@airprompter/agent-sdk/frameworks/contract`: the one contract every\nframework adapter follows. An adapter asks the run for the approved prompt,\nmodel and settings, puts them into the framework's call, and reports what\nthe call cost. It imports this file and its framework, nothing else\n(`scripts/lint-imports.mjs` enforces it). Its entry point takes `ap`, the\nobject it wraps, then options with `slot` or `slots`, as CONTRIBUTING.md ›\nAdding a framework adapter says and `conformance/frameworks/adapter-signatures.json`\npins.\n\nStability: this subpath is public so third-party adapters can read it, but\nit is outside the 1.0 promise. A minor release may change it while the\nLangChain and OpenAI Agents adapters prove its shapes.\n\nRules for every adapter:\n\n1. Read `run.runRef` late and store the latest value in framework state. It\n   grows as slots pin. Never cache it.\n2. The run owns text, version and rows. An adapter never mints a run\n   reference, never writes a row, never reads a release.\n3. Finding the run: `acquireRun(ap, { ...input, resume: ref })` —\n   `ap.currentRun()`, else, with no scope across hooks, `ap.openRun`, which is\n   get-or-create and safe on every hook. End only a run it says you `owned`.\n4. A stream returned out of `ap.run` is the caller's to consume inside it.\n   Records that arrive after the run ended are dropped with one log.\n\nCheck `placed.kind === \"approved\"` and treat anything else as a passthrough,\nwhich always leaves the framework's request untouched: its own prompt and\nmodel run. The release's model wins or the slot declines\n(`run.decline(slot, \"model_unresolved\")`): approved text never runs on a\nmodel the release did not pin.\n\nMeasure with the release's model id (`placed.model`) whatever id the\nframework sent, through `measureCall` or, for a start and end in different\nhooks or a stream, `beginMeasure`. Pass the agent's clock as `now` so a\nrecorded run replays the same. Log with `ADAPTER_EVENTS`, each event\ncarrying `adapter`, `slot` and `method`.\n\nNot to be confused with the repository's `integrations/` folder (the Zapier\nand n8n platforms), which reaches the SDK only through `frameworks/steps`."
     },
     "python": {
       "source": "sdk-python/packages/agent/src/airprompter_agent/frameworks/contract.py",
       "import": "airprompter_agent.frameworks.contract",
-      "text": "``airprompter_agent.frameworks.contract``: the one contract every framework adapter follows. An adapter asks the run\nfor the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost. It\nimports this module and its framework, nothing else (``tools/lint_imports.py`` enforces it). The TypeScript twin is\n``@airprompter/agent-sdk/frameworks/contract``.\n\nStability: this module is public so third-party adapters can read it, but it is outside the 1.0 promise. A minor\nrelease may change it while the LangChain and OpenAI Agents adapters prove its shapes.\n\nRules for every adapter:\n\n1. Read ``run.run_ref`` late and store the latest value in framework state. It grows as slots pin. Never cache it.\n2. The run owns text, version and rows. An adapter never mints a run reference, never writes a row, never reads a\n   release.\n3. Finding the run: ``acquire_run(ap, RunInput(resume=ref))`` — ``ap.current_run()``, else, with no scope across hooks,\n   ``ap.open_run``, which is get-or-create and safe on every hook. End only a run it says you ``owned``.\n4. A stream returned out of ``ap.run`` is the caller's to consume inside it. Records that arrive after the run ended are\n   dropped with one log.\n\nCheck ``placed.kind == \"approved\"`` and treat anything else as a passthrough, which always leaves the framework's\nrequest untouched: its own prompt and model run. The release's model wins\nor the slot declines (``run.decline(slot, \"model_unresolved\")``): approved text never runs on a model the release did\nnot pin.\n\nMeasure under the release's model id (``placed.model``) whatever id the framework sent, through ``measure_call`` or,\nfor a start and end in different hooks or a stream, ``begin_measure``. Pass the agent's clock as ``now`` so a recorded\nrun replays the same. Log with ``ADAPTER_EVENTS``, each event carrying ``adapter``, ``slot`` and ``method``.\n\nNot to be confused with the repository's top-level ``integrations/`` folder (the Zapier and n8n platforms, TypeScript\nonly), which reaches the SDK only through ``frameworks/steps``."
+      "text": "``airprompter_agent.frameworks.contract``: the one contract every framework adapter follows. An adapter asks the run\nfor the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost. It\nimports this module and its framework, nothing else (``tools/lint_imports.py`` enforces it). The TypeScript twin is\n``@airprompter/agent-sdk/frameworks/contract``. Its entry point takes ``ap``, the object it wraps, then ``slot=`` or\n``slots=`` keyword-only, as CONTRIBUTING.md › Adding a framework adapter says and\n``conformance/frameworks/adapter-signatures.json`` pins.\n\nStability: this module is public so third-party adapters can read it, but it is outside the 1.0 promise. A minor\nrelease may change it while the LangChain and OpenAI Agents adapters prove its shapes.\n\nRules for every adapter:\n\n1. Read ``run.run_ref`` late and store the latest value in framework state. It grows as slots pin. Never cache it.\n2. The run owns text, version and rows. An adapter never mints a run reference, never writes a row, never reads a\n   release.\n3. Finding the run: ``acquire_run(ap, RunInput(resume=ref))`` — ``ap.current_run()``, else, with no scope across hooks,\n   ``ap.open_run``, which is get-or-create and safe on every hook. End only a run it says you ``owned``.\n4. A stream returned out of ``ap.run`` is the caller's to consume inside it. Records that arrive after the run ended are\n   dropped with one log.\n\nCheck ``placed.kind == \"approved\"`` and treat anything else as a passthrough, which always leaves the framework's\nrequest untouched: its own prompt and model run. The release's model wins\nor the slot declines (``run.decline(slot, \"model_unresolved\")``): approved text never runs on a model the release did\nnot pin.\n\nMeasure under the release's model id (``placed.model``) whatever id the framework sent, through ``measure_call`` or,\nfor a start and end in different hooks or a stream, ``begin_measure``. Pass the agent's clock as ``now`` so a recorded\nrun replays the same. Log with ``ADAPTER_EVENTS``, each event carrying ``adapter``, ``slot`` and ``method``.\n\nNot to be confused with the repository's top-level ``integrations/`` folder (the Zapier and n8n platforms, TypeScript\nonly), which reaches the SDK only through ``frameworks/steps``."
     }
   },
   "env": [

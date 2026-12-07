@@ -23,7 +23,7 @@ const lookupOrder = tool(
 
 export function createSupportGraph(ap: AgentRuntime, checkpointer: BaseCheckpointSaver) {
   // Slots by node name: the node is the run's step. An unmapped node passes through on your own prompt.
-  const model = airprompterChatModel(ap, { slots: { agent: "support.reply" } }, new ChatOpenAI({ model: "gpt-5-mini" })).bindTools([lookupOrder]);
+  const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5-mini" }), { slots: { agent: "support.reply" } }).bindTools([lookupOrder]);
   return new StateGraph(MessagesAnnotation, SupportContext)
     // The approved text replaces this system message on the provider request only; graph state never holds it.
     .addNode("agent", async (state) => ({ messages: [await model.invoke([new SystemMessage("You are a support agent."), ...state.messages])] }))

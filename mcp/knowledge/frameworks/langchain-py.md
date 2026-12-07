@@ -86,7 +86,6 @@ LangChain 1.x: create_agent(model, tools, system_prompt=, middleware=, context_s
 
 ## Traps
 
-- Python takes keyword arguments: `airprompter(ap, slots=..., input=..., model_for=...)`.
 - Listed before ModelFallbackMiddleware, the fallback model would get the approved text: keep AirPrompter last.
 - A provider error is raised as is (LangChain does not wrap it in Python) and reaches the row when the idle sweep ends the run.
 - Interrupts: a pause and a resume in the same process are one run; after the idle sweep or on another host the resume is a new run on the same subject.

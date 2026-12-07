@@ -9,7 +9,7 @@ import test from "node:test";
 import { existsSync } from "node:fs";
 
 import { loadKnowledge } from "../src/knowledge/load.js";
-import { applies, blankComments, reviewCode, splitList } from "../src/review/engine.js";
+import { applies, blankComments, redact, reviewCode, splitList } from "../src/review/engine.js";
 
 const knowledge = loadKnowledge();
 
@@ -123,4 +123,27 @@ test("adapter argument order: a first argument with commas inside is read whole"
   assert.equal(run("const c = instrument(ap, new OpenAI({ apiKey: k, baseURL: u }), { slot: \"s\" });", "typescript"), 0);
   assert.equal(run("c = instrument(OpenAI(api_key=k, base_url=u), ap, slot=\"s\")", "python"), 1);
   assert.equal(run("c = instrument(ap, OpenAI(api_key=k, base_url=u), slot=\"s\")", "python"), 0);
+});
+
+test("redaction is scoped to the key's value: names, indexes and other literals on the line stay", () => {
+  const rule = knowledge.rules.find((r) => r.id === "sdk.root-pinned")!;
+  const excerpt = (code: string, language: "typescript" | "python") => reviewCode([rule], { code, language, frameworks: [] }).findings[0]!.excerpt;
+  assert.match(excerpt('const ap = await AirPrompterAgent.start({ apiKey: key, baseUrl: "https://api.example.com", root: cfg() });', "typescript"), /https:\/\/api\.example\.com/);
+  assert.match(excerpt('ap = AirPrompterAgent.start(api_key=os.environ["AIRPROMPTER_AGENT_KEY"], root=cfg())', "python"), /"AIRPROMPTER_AGENT_KEY"/);
+  const fallback = excerpt('ap = AirPrompterAgent.start(api_key=os.environ.get("AIRPROMPTER_AGENT_KEY", "sk-LEAKED-default-123"), root=cfg())', "python");
+  assert.match(fallback, /"AIRPROMPTER_AGENT_KEY"/);
+  assert.doesNotMatch(fallback, /LEAKED/);
+  assert.equal(redact('api_key = """unterminated LEAKED-secret-1234'), 'api_key = """…redacted');
+});
+
+test("argument order: three levels of nesting, the agent under another name, the call's own line", () => {
+  const rule = knowledge.rules.find((r) => r.id === "sdk.adapter-argument-order")!;
+  const run = (code: string, language: "typescript" | "python" = "typescript") => reviewCode([rule], { code, language, frameworks: ["openai"] });
+  assert.equal(run("const c = instrument(new OpenAI({ fetch: wrap(f(x)) }), ap, { slot: \"s\" });").findings.length, 1);
+  assert.equal(run("const c = instrument(ap, new OpenAI({ fetch: wrap(f(x)) }), { slot: \"s\" });").findings.length, 0);
+  assert.equal(run("const agent = await AirPrompterAgent.start(options);\nconst c = instrument(agent, new OpenAI(), { slot: \"s\" });").findings.length, 0);
+  assert.equal(run("runtime = start_airprompter()\nc = instrument(runtime, OpenAI(), slot=\"s\")", "python").findings.length, 0);
+  const multi = run("const c = instrument(\n  new OpenAI(),\n  ap,\n  { slot: \"s\" },\n);");
+  assert.equal(multi.findings[0]!.line, 1, "the call's own line");
+  assert.match(multi.findings[0]!.excerpt, /instrument\(/);
 });

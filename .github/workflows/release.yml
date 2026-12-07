@@ -315,7 +315,7 @@ jobs:
           node conformance/frameworks/py-lock.mjs --check
           python -m venv sdk-python/.venv
           sdk-python/.venv/bin/python -m pip install --require-hashes -r conformance/frameworks/py-requirements.lock
-          sdk-python/.venv/bin/python -m pip install --no-deps -e sdk-python/packages/agent
+          sdk-python/.venv/bin/python -m pip install --no-deps --no-build-isolation -e sdk-python/packages/agent
       - name: The server's own gates, the snippet suites included
         if: steps.gate.outputs.go == 'true'
         env:

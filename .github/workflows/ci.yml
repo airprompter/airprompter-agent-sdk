@@ -462,7 +462,7 @@ jobs:
           node conformance/frameworks/py-lock.mjs --check
           python -m venv sdk-python/.venv
           sdk-python/.venv/bin/python -m pip install --require-hashes -r conformance/frameworks/py-requirements.lock
-          sdk-python/.venv/bin/python -m pip install --no-deps -e sdk-python/packages/agent
+          sdk-python/.venv/bin/python -m pip install --no-deps --no-build-isolation -e sdk-python/packages/agent
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: mcp
       - run: npm run test:snippets

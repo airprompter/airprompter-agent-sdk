@@ -9,6 +9,7 @@
 //   $ node conformance/frameworks/py-lock.mjs --check   # exit 1 when the lock's inputs moved since it was written
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,9 +18,19 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const lock = join(here, "py-requirements.lock");
 const pins = execFileSync(process.execPath, [join(here, "pins.mjs"), "py"], { encoding: "utf8" }).trim().split(/\s+/);
-// airprompter-agent's dependencies and the test tools install_dev.py adds (sdk-python/packages/agent/pyproject.toml).
-const inputs = [...pins, "cryptography>=42", "httpx>=0.27,<1", "pytest>=8", "jsonschema"].sort();
-const stamp = `# inputs: ${inputs.join(" ")}`;
+// airprompter-agent's dependencies and the test tools install_dev.py adds (sdk-python/packages/agent/pyproject.toml),
+// and hatchling, its build backend, with editables, what hatchling needs for an editable build: the SDK is installed
+// with --no-build-isolation, so the backend is hash-checked too.
+const inputs = [...pins, "cryptography>=42", "httpx>=0.27,<1", "pytest>=8", "jsonschema", "hatchling>=1.25", "editables"].sort();
+// The lock's stamp also carries a hash of the SDK's own dependency blocks, so --check notices a change there.
+const pyproject = readFileSync(join(here, "..", "..", "sdk-python", "packages", "agent", "pyproject.toml"), "utf8").replace(/\r\n/g, "\n");
+const blocks = [/^dependencies = \[[\s\S]*?^\]/m, /^test = \[[^\]]*\]/m].map((re) => {
+  const found = re.exec(pyproject);
+  if (!found) throw new Error(`sdk-python/packages/agent/pyproject.toml: no ${re}`);
+  return found[0];
+});
+const sdkDeps = createHash("sha256").update(blocks.join("\n")).digest("hex");
+const stamp = `# inputs: ${inputs.join(" ")} sdk-deps-sha256=${sdkDeps}`;
 
 if (process.argv.includes("--check")) {
   const current = readFileSync(lock, "utf8").split("\n").find((line) => line.startsWith("# inputs: "));

@@ -86,18 +86,75 @@ export class Lines {
 
 const re = (source: string, flags = "gm") => new RegExp(source, flags);
 
-/** A string literal: triple quotes first, then ' " `, escaped characters kept inside. */
-export const STRING_LITERAL = /("""|'''|["'`])(?:\\[\s\S]|(?!\1)[\s\S])*\1/g;
+/**
+ * A string literal: an unterminated triple quote first (it runs to the end), then a closed triple quote, then
+ * ' " `; escaped characters stay inside.
+ */
+export const STRING_LITERAL = /("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*(?:\1|$)|(["'`])(?:\\[\s\S]|(?!\2)[\s\S])*\2/g;
+
+/** Where the literal starting at `at` ends (after its closing quote, or at the end of the line when unterminated). */
+function literalEnd(line: string, at: number): number {
+  const triple = line.startsWith('"""', at) || line.startsWith("'''", at);
+  const quote = triple ? line.slice(at, at + 3) : line[at]!;
+  let i = at + quote.length;
+  while (i < line.length) {
+    if (line[i] === "\\") i += 2;
+    else if (line.startsWith(quote, i)) return i + quote.length;
+    else i += 1;
+  }
+  return line.length;
+}
+
+/** A literal that names rather than holds a key: an index (`environ["K"]`), a short one, or an upper-case env name. */
+function keepLiteral(content: string, next: string | undefined): boolean {
+  return next === "]" || content.length <= 7 || /^[A-Z][A-Z0-9_]*$/.test(content);
+}
+
+/** The value expression after `apiKey:` / `api_key=` / `"api-key":`, up to the next top-level `,`, `)` or `}`, its literals redacted. */
+function redactLine(line: string): string {
+  let out = line;
+  const values = [...line.matchAll(/(["']?)\b(apiKey|api_key|api-key)\1\s*[:=]\s*/g)].map((m) => m.index! + m[0].length).reverse();
+  for (const start of values) {
+    let depth = 0;
+    let i = start;
+    const literals: Array<[number, number]> = [];
+    while (i < out.length) {
+      const c = out[i]!;
+      if (c === '"' || c === "'" || c === "`") {
+        const end = literalEnd(out, i);
+        literals.push([i, end]);
+        i = end;
+        continue;
+      }
+      if ("([{".includes(c)) depth += 1;
+      else if (")]}".includes(c)) {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (c === "," && depth === 0) break;
+      i += 1;
+    }
+    for (const [from, to] of literals.reverse()) {
+      const text = out.slice(from, to);
+      const quote = text.startsWith('"""') || text.startsWith("'''") ? text.slice(0, 3) : text[0]!;
+      const closed = text.length >= quote.length * 2 && text.endsWith(quote);
+      const content = text.slice(quote.length, closed ? -quote.length : undefined);
+      if (keepLiteral(content, out.slice(to).trimStart()[0])) continue;
+      out = `${out.slice(0, from)}${quote}…redacted${closed ? quote : ""}${out.slice(to)}`;
+    }
+  }
+  return out;
+}
 
 /**
- * An excerpt never repeats a key. Agent keys (`apa_…`) are replaced anywhere; on a line that names an API key at all
- * (`api_key`, `apiKey`, `"api-key"`, …) every string literal is replaced, however the key reaches it (a default, a
- * wrapper call, a fallback, a prefix, escaped quotes).
+ * An excerpt never repeats a key. Agent keys (`apa_…`) are replaced anywhere. On a line that names an API or Agent
+ * key, the literals in the value given to apiKey / api_key / "api-key" (a default, a fallback, a wrapper call, a
+ * prefix, escaped or triple quotes) are replaced, up to the next top-level `,`, `)` or `}`; a literal that names
+ * rather than holds a key (an index, 7 characters or fewer, an upper-case env name) stays, as does the rest of the line.
  */
 export function redact(text: string): string {
   return text
     .split("\n")
-    .map((line) => (/api[_-]?key/i.test(line) ? line.replace(STRING_LITERAL, "$1…redacted$1") : line))
+    .map((line) => (/api[_-]?key|agent[_-]?key/i.test(line) ? redactLine(line) : line))
     .join("\n")
     .replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted");
 }
@@ -219,7 +276,7 @@ export function runCheck(check: RuleCheck, text: string, lines = new Lines(text)
         const at = items.findIndex(isItem);
         if (at === -1) continue;
         const ok = check.position === "first" ? at === 0 : at === items.length - 1;
-        if (!ok) hits.push(match.index! + match[0].indexOf(body) + Math.max(0, body.indexOf(items[at]!)));
+        if (!ok) hits.push(match.index!); // the call or list's own line: the excerpt shows what is wrong
       }
       return hits;
     }

@@ -22,7 +22,7 @@ import sys
 from typing import Any, Callable
 
 from airprompter_agent.core.checks import checks_refusals, evaluate_checks, pattern_refusal, project_checks
-from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
+from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, run_audience_ids, segment_ids_for, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, valid_segments, validate_ramp
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
 from airprompter_agent.core.protocol.live_ramp_step import held_ramp_step, live_ramp_step, parse_rollout_holds
 from airprompter_agent.core.protocol.types import HoldObservation
@@ -176,6 +176,15 @@ def op_resolve_variant(a: dict) -> dict:
     return {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId")}
 
 
+def op_segment_ids(a: dict) -> dict:
+    memberships = segment_ids_for(a.get("segments"), a["tags"])
+    return {
+        "valid": valid_segments(a["segments"]) if "segments" in a else True,
+        "segments": {key: {"id": m.id, "unknown": m.unknown} for key, m in memberships.items()},
+        "audienceIds": list(run_audience_ids([m.id for m in memberships.values()], a.get("observationIds") or [])),
+    }
+
+
 def op_verify_root_metadata(a: dict) -> dict:
     trusted = a.get("trusted") or trusted_root_from_pinned_key(purpose=a["pinned"]["purpose"], environment=a["pinned"]["environment"], pinned_root=a["pinned"]["pinnedRoot"])
     return _verdict(verify_root_metadata(candidate=a["candidate"], trusted=trusted, now=a["now"]))
@@ -273,6 +282,7 @@ OPS: dict[str, Callable[[dict], dict]] = {
     "liveRampStep": op_live_ramp_step,
     "heldRampStep": op_held_ramp_step,
     "resolveVariant": op_resolve_variant,
+    "segmentIds": op_segment_ids,
     "verifyRootMetadata": op_verify_root_metadata,
     "verifyManifest": op_verify_manifest,
     "latencyBucketIndex": op_latency_bucket_index,

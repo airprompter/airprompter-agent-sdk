@@ -18,6 +18,12 @@ The next SDK release speaks protocol 4.7.0 (`PROTOCOL_VERSION`; protocol changel
 
 - **`rootExpiry` on `verifyManifest` / `VerifyManifestInput`, and the `RootExpiry` type** (`@airprompter/agent-sdk/core`, AIR-2673), additive: `"enforce"`, the default and the rule until now, or `"held"`, which reads the root's expiry and the signing key's window at the release's `issuedAt` (strict RFC 3339), for the release a host keeps. Python: `verify_manifest(root_expiry=...)`, and `Verdict.expired` (`True` when a root was kept past its own expiry). `SlotStore.acceptRoot(root, now?)` (`@airprompter/agent-sdk/sync`; Python `SlotStore.accept_root(root, now=None)`) now declines a lower root version or an expired root over a live one and returns whether it wrote; called as before, it reads the wall clock. Python's RFC 3339 reader now takes ASCII digits only, as TypeScript's does.
 
+### Sealed segments (AIR-2694, proposed protocol 4.8.0)
+
+- **A release can carry the environment's segments, and every run is measured in them** (both SDKs). When the served release has a `segments` block, each run's bucket per attribute (or that attribute's Unknown) is read from the same tags as its variant, and the ids ride `audienceIds` on the run reference and the window rows beside the observation ids (sorted, at most 8, segment ids kept first). Tag values and segment labels never leave the process. A release without a block behaves as before. Capability `segments` is listed on the heartbeat; no manifest requires it.
+- **`releaseDigest(slots, segments?)`** (`@airprompter/agent-sdk/core`; Python `release_digest(slots, segments=None)`), additive: with the manifest's `segments` block the digest covers `{ segments, slots }`; without it, the digest is unchanged. A malformed block refuses the manifest `schema_invalid`.
+- The TypeScript CI kit's `FakeControlPlane.promote` takes `segments`.
+
 ### Scenario repeats and whole-agent scenarios (AIR-2227, protocol 4.7.0)
 
 - **A golden set can repeat each case up to five times** (`repeats`), in both SDKs and the CLI: a case passes only when every repeat passes (pass^k), so a lucky pass does not count, against the same `minPassBps` floor. A case stops at its first failed repeat. `GoldenReport`, `status().golden` and the `golden_set_run` / `golden_set_failed` log lines gain `repeats`; `goldenPass` stays one per case. Capability `scenario_repeats`.

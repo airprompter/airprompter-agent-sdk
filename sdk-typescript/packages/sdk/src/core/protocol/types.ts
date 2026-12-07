@@ -177,6 +177,8 @@ export type ApplyPolicy = "auto" | "unlock_required";
 export interface ManifestPayload {
   requiredCapabilities?: string[];
   observations?: import("./assignment.js").AudienceObservation[];
+  /** 4.8.0: the sealed segments (audiences.md › Segments). Optional, never a required capability; in the digest when present. */
+  segments?: import("./assignment.js").ManifestSegments;
   protocol: string;
   organizationId: string;
   agentId: string;

@@ -25,7 +25,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type Target } from "../../core/index.js";
+import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, segmentIdsFor, runAudienceIds, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SegmentMembership, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -87,8 +87,12 @@ export interface ResolverInput {
   rampSteps?: Map<string, number>;
 }
 
-/** `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`). */
-export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
+/**
+ * `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`).
+ * `segments` (4.8.0): the run's bucket per sealed attribute of the served release (ids only, never labels), from the
+ * same tag snapshot as the variant; absent when the release carries no `segments` block.
+ */
+export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; segments?: Readonly<Record<string, SegmentMembership>> } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
 
 export { disabledFrom } from "../../core/index.js";
 
@@ -168,7 +172,11 @@ export class ReleaseResolver {
     const payload = this.payload;
     const now = this.input.nowMs();
     const tags = tagsOverride ?? this.input.tags?.() ?? {};
-    const cohort = { runMinute: minuteOf(now), ...(payload.observations ? { audienceIds: Object.freeze(capturedAudienceIds(payload.observations,tag,tags,now)) } : {}) };
+    // 4.8.0: the sealed segments and the observations read one tag snapshot, the one the variant and the audience read below.
+    const segments = payload.segments !== undefined ? segmentIdsFor(payload.segments, tags) : undefined;
+    const observed = payload.observations ? capturedAudienceIds(payload.observations, tag, tags, now) : undefined;
+    const audienceIds = segments || observed ? runAudienceIds(Object.values(segments ?? {}).map((membership) => membership.id), observed ?? []) : undefined;
+    const cohort = { runMinute: minuteOf(now), ...(audienceIds ? { audienceIds: Object.freeze(audienceIds) } : {}), ...(segments ? { segments } : {}) };
     const disabled = this.disabled();
     if (disabled.agent) return { ok: false, reason: "disabled", tag: null };
     if (disabled.slots.includes(tag)) return { ok: false, reason: "disabled", tag };

@@ -41,8 +41,10 @@ def digest_input(slots):
         out.append(p)
     return out
 
-def release_digest(slots):
-    return sha256_prefixed(canonical(digest_input(slots)).encode("utf-8"))
+def release_digest(slots, segments=None):
+    # 4.8.0: with a segments block the input is {segments, slots}, the block as carried; without one, the bare pins.
+    pins = digest_input(slots)
+    return sha256_prefixed(canonical(pins if segments is None else {"segments": segments, "slots": pins}).encode("utf-8"))
 
 placeholder_sig = b64url(bytes(range(64)))          # 86 chars, structurally valid, NOT a real signature
 
@@ -184,6 +186,37 @@ manifest_payload = {
 # 4.4.0: one variant rule on the reply slot, for the refused variant examples.
 variant_rule = {"variantId": "enterprise", "when": {"key": "plan", "in": ["enterprise", "business"]}, "pin": reply_other}
 
+# 4.8.0: the environment's segments sealed into the release (audiences.md › Segments): company size by range, plan by
+# value. A writer emits attributes by key, buckets by id and values sorted. Every digest the manifest names covers the
+# block: the release's, each arm's (the manifest's block unchanged) and so each countersignature's.
+def segment_id(name):
+    return "aud_" + (name + "_" * 22)[:22]
+def canonical_segments(attributes):
+    attributes = [{**a, "buckets": sorted(({**b, "values": sorted(b["values"])} if "values" in b else b for b in a["buckets"]), key=lambda b: b["id"])} for a in attributes]
+    return {"attributes": sorted(attributes, key=lambda a: a["key"])}
+segments_block = canonical_segments([
+    {"key": "plan", "match": "values", "unknownId": segment_id("planUnknown"), "buckets": [
+        {"id": segment_id("planEnterprise"), "values": ["enterprise", "business"]},
+        {"id": segment_id("planSelfServe"), "values": ["team", "pro"]},
+    ]},
+    {"key": "company_size", "match": "range", "unknownId": segment_id("sizeUnknown"), "buckets": [
+        {"id": segment_id("size1to10"), "range": {"gte": 1, "lt": 11}},
+        {"id": segment_id("size11to1000"), "range": {"gte": 11, "lt": 1001}},
+        {"id": segment_id("size1001up"), "range": {"gte": 1001}},
+    ]},
+])
+segments_digest = release_digest(slots, segments_block)
+segments_candidate_digest = release_digest(candidate_slots, segments_block)
+segments_reply_digest = release_digest([reply_other if s["tag"] == "support.reply" else s for s in slots], segments_block)
+segments_digests = {digest: segments_digest, candidate_digest: segments_candidate_digest, reply_candidate_digest: segments_reply_digest}
+segments_payload = {
+    **manifest_payload,
+    "releaseDigest": segments_digest,
+    "segments": segments_block,
+    "experiments": [{**e, "arms": [{**arm, "releaseDigest": segments_digests[arm["releaseDigest"]]} for arm in e["arms"]]} for e in manifest_payload["experiments"]],
+    "directives": [{**d, "releaseDigest": segments_digest} if d["kind"] == "request_unlock" else d for d in manifest_payload["directives"]],
+}
+
 manifest = {
     "payload": manifest_payload,
     "signatures": [{"keyId": key_platform, "alg": "ES256", "sig": placeholder_sig}],
@@ -193,6 +226,8 @@ manifest = {
         {"keyId": key_customer, "alg": "ES256", "releaseDigest": reply_candidate_digest, "sig": placeholder_sig, "signedAt": "2026-09-12T09:32:00Z"},
     ],
 }
+
+manifest_with_segments = {**manifest, "payload": segments_payload, "countersignatures": [{**c, "releaseDigest": segments_digests[c["releaseDigest"]]} for c in manifest["countersignatures"]]}
 
 jwk = jwk_root
 key_set = {
@@ -333,6 +368,8 @@ refused = {
     "manifest.variant-id-default.json": {"schema": "manifest", "reason": "default names the slot's own pin and is never a variantId (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "variantId": "default"}]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.variant-pin-with-variants.json": {"schema": "manifest", "reason": "a variant's pin carries no variants of its own (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "slots": [{**s, "variants": [{**variant_rule, "pin": {**reply_other, "variants": [variant_rule]}}]} if s["tag"] == "support.reply" else s for s in slots]}}},
     "manifest.override-with-variants.json": {"schema": "manifest", "reason": "an arm override carries no variants (4.4.0)", "document": {**manifest, "payload": {**manifest_payload, "requiredCapabilities": ["variant_rules"], "experiments": [manifest_payload["experiments"][0], {**manifest_payload["experiments"][1], "arms": [manifest_payload["experiments"][1]["arms"][0], {**manifest_payload["experiments"][1]["arms"][1], "overrides": [{**reply_other, "variants": [variant_rule]}]}]}]}}},
+    # 4.8.0: buckets of one attribute never overlap. JSON Schema cannot see it, so the schema takes the document and every reader refuses it.
+    "manifest.segments-overlap.json": {"schema": "manifest", "schemaAccepts": True, "reason": "two buckets of one attribute share a value: a run would be in both (4.8.0)", "document": {**manifest_with_segments, "payload": {**segments_payload, "segments": canonical_segments([{**a, "buckets": [{**b, "values": b["values"] + ["pro"]} if b["id"] == segment_id("planEnterprise") else b for b in a["buckets"]]} if a["key"] == "plan" else a for a in segments_block["attributes"]])}}},
     "manifest.slot-requires-empty.json": {"schema": "manifest", "reason": "a slot of another kind names at least one capability it requires", "document": {**manifest, "payload": {**manifest_payload, "slots": [{"tag": "support.triage", "kind": "later_kind", "requires": []}]}}},
     "key-set.wrong-curve.json": {"schema": "key-set", "reason": "only P-256 keys in this protocol major", "document": {**key_set, "signed": {**key_set["signed"], "keys": {key_root: {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": {**jwk, "crv": "P-384"}}}}}},
     "key-set.non-thumbprint-key-id.json": {"schema": "key-set", "reason": "key ids are thumbprints, lowercase hex", "document": {**key_set, "signed": {**key_set["signed"], "keys": {**key_set["signed"]["keys"], "root-2026-09-prod": key_set["signed"]["keys"][key_root]}}}},
@@ -441,6 +478,7 @@ REFUSED_AT = {
     "manifest.protocol2.json": ("/payload/protocol", "protocol_unsupported"),
     "manifest.audience-empty-conditions.json": ("/payload/observations/0/selector", "protocol_unsupported"),
     "manifest.slot-requires-empty.json": ("/payload/slots/0/requires", "schema_invalid"),
+    "manifest.segments-overlap.json": ("/payload/segments/attributes/1/buckets", "schema_invalid"),
     "manifest.variants-without-capability.json": ("/payload", "schema_invalid"),
     "manifest.golden-repeats-without-capability.json": ("/payload", "schema_invalid"),
     "manifest.variant-id-default.json": ("/payload/slots/1", "protocol_unsupported"),
@@ -483,6 +521,7 @@ def write(name, doc):
         json.dump(doc, f, indent=2, ensure_ascii=False)
         f.write("\n")
 write("manifest.json", manifest)
+write("manifest.with-segments.json", manifest_with_segments)
 write("key-set.json", key_set)
 write("bundle.plaintext.json", bundle_plain)
 write("bundle.encrypted.json", bundle_encrypted)
@@ -501,3 +540,4 @@ for name, entry in refused.items():
 print("releaseDigest", digest)
 print("candidateDigest", candidate_digest)
 print("replyCandidateDigest", reply_candidate_digest)
+print("segmentsReleaseDigest", segments_digest)

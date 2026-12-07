@@ -340,8 +340,13 @@ function validArms(e: Experiment, p: ManifestPayload): boolean {
   if (!Array.isArray(e.arms) || e.arms.some(arm => !audienceObject(arm) || !Number.isInteger(arm.weightBps) || arm.weightBps < 0 || arm.weightBps > 10000 || typeof arm.arm !== "string" || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(arm.arm) || arm.arm.length > 32 || !Array.isArray(arm.overrides))) return false;
   return e.arms.length >= 2 && e.arms.length <= 8 && e.arms.reduce((sum,arm)=>sum+arm.weightBps,0) === 10000 && new Set(e.arms.map(arm=>arm.arm)).size === e.arms.length && e.arms[0]!.releaseDigest === p.releaseDigest && e.arms[0]!.overrides.length === 0 && e.arms.every(arm => arm.overrides.length <= 1);
 }
-/** The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it lacks is refused after the signature instead. */
+/**
+ * The envelope: well-formed audiences, sealed segments (4.8.0) and arms on the slots this SDK can serve. A manifest
+ * asking for a capability it lacks is refused after the signature instead. Malformed segments are `schema_invalid`, the
+ * rest `protocol_unsupported` (`verifyManifest`).
+ */
 export function validAudienceManifest(p: ManifestPayload): boolean {
+  if (!validSegments(p.segments)) return false;
   if (p.experiments !== undefined && (!Array.isArray(p.experiments) || p.experiments.length > 32 || p.experiments.some(e => !audienceObject(e)))) return false;
   if (!Array.isArray(p.slots) || p.observations !== undefined && (!Array.isArray(p.observations) || p.observations.length < 1 || p.observations.length > 8)) return false;
   const served = servableSlots(p);
@@ -368,6 +373,112 @@ export function validAudienceManifest(p: ManifestPayload): boolean {
 /** Multiple memberships annotate one run; fleet folding must not add them together. */
 export function capturedAudienceIds(observations: readonly AudienceObservation[], tag: string, tags: Readonly<Record<string,string>>, nowMs: number): string[] {
   return observations.filter(o => o.tag === tag && Date.parse(o.observeFrom) <= nowMs && matchesAudience(o.selector,tags)).map(o=>o.audienceId).sort();
+}
+
+// ---------------------------------------------------------------------------
+// 4.8.0: sealed segments (audiences.md › Segments)
+// ---------------------------------------------------------------------------
+
+/** One bucket of a sealed attribute: its id and exactly one of `values` (`match: "values"`) or `range` (`match: "range"`). */
+export interface SegmentBucket { id: string; values?: readonly string[]; range?: { gte?: number; lt?: number } }
+/** One sealed attribute: a tag key, how it is matched, its buckets, and the id a run gets when no bucket matches. */
+export interface SegmentAttribute { key: string; match: "values" | "range"; unknownId: string; buckets: readonly SegmentBucket[] }
+/** `payload.segments`: the environment's segment definitions as sealed into the release. Ids only, never labels. */
+export interface ManifestSegments { attributes: readonly SegmentAttribute[] }
+/** A run's bucket for one attribute: its `aud_` id, and whether that is the attribute's Unknown. */
+export interface SegmentMembership { readonly id: string; readonly unknown: boolean }
+
+export const SEGMENT_LIMITS = { maxAttributes: 8, maxBuckets: 16, maxValues: 64 } as const;
+const AUDIENCE_ID = /^aud_[A-Za-z0-9_-]{22}$/;
+const SEGMENT_MEMBER: Readonly<Record<string, string>> = { values: "values", range: "range" };
+
+/** An attribute this reader can measure: a `match` it knows, and no member it does not know on it, its buckets or a bound. */
+function measurableAttribute(attribute: Record<string, unknown>): boolean {
+  const member = typeof attribute.match === "string" && own(SEGMENT_MEMBER, attribute.match) ? SEGMENT_MEMBER[attribute.match]! : null;
+  if (member === null || !audienceKeys(attribute, ["key", "match", "unknownId", "buckets"])) return false;
+  return (attribute.buckets as Record<string, unknown>[]).every((bucket) => audienceKeys(bucket, ["id", member]) && (member !== "range" || !audienceObject(bucket.range) || audienceKeys(bucket.range, ["gte", "lt"])));
+}
+
+/**
+ * The block as this SDK reads it (absent is fine): 1–8 attributes with unique keys, each with 1–16 buckets; every id
+ * and `unknownId` an `aud_` id, unique across the block; under a `match` it knows, every bucket carries that match's
+ * member. For an attribute it can measure, that member is 1–64 unique values of at most 256 characters, or a range of
+ * safe-integer bounds, at least one, `gte` below `lt`; and no two buckets overlap. False is `schema_invalid`. An
+ * unknown `match`, or an unknown member on an attribute, a bucket or a bound, is not malformed: that attribute is
+ * measured as nothing. Order is not checked.
+ */
+export function validSegments(segments: unknown): boolean {
+  if (segments === undefined) return true;
+  if (!audienceObject(segments) || !Array.isArray(segments.attributes) || segments.attributes.length < 1 || segments.attributes.length > SEGMENT_LIMITS.maxAttributes) return false;
+  const ids = new Set<string>();
+  const keys = new Set<string>();
+  const fresh = (id: unknown) => typeof id === "string" && AUDIENCE_ID.test(id) && !ids.has(id) && (ids.add(id), true);
+  for (const attribute of segments.attributes as unknown[]) {
+    if (!audienceObject(attribute) || !validAudienceKey(attribute.key) || keys.has(attribute.key) || typeof attribute.match !== "string" || !fresh(attribute.unknownId)) return false;
+    keys.add(attribute.key);
+    const buckets = attribute.buckets;
+    if (!Array.isArray(buckets) || buckets.length < 1 || buckets.length > SEGMENT_LIMITS.maxBuckets) return false;
+    for (const bucket of buckets as unknown[]) if (!audienceObject(bucket) || !fresh(bucket.id)) return false;
+    // A match this reader knows: every bucket carries that match's member, whatever else it carries.
+    const member = own(SEGMENT_MEMBER, attribute.match) ? SEGMENT_MEMBER[attribute.match] : undefined;
+    if (member !== undefined && !(buckets as Record<string, unknown>[]).every((bucket) => own(bucket, member))) return false;
+    if (!measurableAttribute(attribute)) continue;
+    if (attribute.match === "values") {
+      const seen = new Set<string>();
+      for (const bucket of buckets as Record<string, unknown>[]) {
+        const values = bucket.values;
+        if (!Array.isArray(values) || values.length < 1 || values.length > SEGMENT_LIMITS.maxValues || !values.every((value) => audienceString(value, 256))) return false;
+        // A value in two buckets (or twice in one) is an overlap.
+        for (const value of values as string[]) {
+          if (seen.has(value)) return false;
+          seen.add(value);
+        }
+      }
+    } else {
+      const spans: Array<[number, number]> = [];
+      for (const bucket of buckets as Record<string, unknown>[]) {
+        const range = bucket.range;
+        if (!audienceObject(range)) return false;
+        const bounds = Object.values(range);
+        if (bounds.length < 1 || !bounds.every((bound) => Number.isSafeInteger(bound))) return false;
+        const low = range.gte === undefined ? -Infinity : (range.gte as number), high = range.lt === undefined ? Infinity : (range.lt as number);
+        if (!(low < high)) return false;
+        spans.push([low, high]);
+      }
+      spans.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      for (let i = 1; i < spans.length; i += 1) if (spans[i]![0] < spans[i - 1]![1]) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * A run's bucket per sealed attribute, keyed by the attribute's `key`: the matching bucket's id, else the attribute's
+ * `unknownId` (`unknown: true`). A bucket matches as the leaf `{ key, in: values }` or `{ key, range }` under
+ * `matchesAudience`, so a missing tag, a word against a range or an exponent is Unknown. An attribute this reader cannot
+ * measure is left out. Ids only: tags and labels never leave this call.
+ */
+export function segmentIdsFor(segments: ManifestSegments | undefined, tags: Readonly<Record<string, string>>): Readonly<Record<string, SegmentMembership>> {
+  if (segments === undefined || !validSegments(segments)) return Object.freeze({});
+  const entries: Array<[string, SegmentMembership]> = [];
+  for (const attribute of segments.attributes) {
+    if (!measurableAttribute(attribute as unknown as Record<string, unknown>)) continue;
+    const leaf = (bucket: SegmentBucket): AudienceCondition => (attribute.match === "values" ? { key: attribute.key, in: bucket.values! } : { key: attribute.key, range: bucket.range! });
+    const hit = attribute.buckets.find((bucket) => matchesAudience({ mode: "when", when: leaf(bucket) }, tags));
+    entries.push([attribute.key, Object.freeze({ id: hit ? hit.id : attribute.unknownId, unknown: !hit })]);
+  }
+  // fromEntries defines own properties, so a key such as `__proto__` is an entry, not a prototype.
+  return Object.freeze(Object.fromEntries(entries));
+}
+
+/**
+ * The run's `audienceIds`: the sealed segment ids and the matching observation ids, unique and sorted, at most 8. When
+ * the two together pass 8, every segment id stays and the lowest observation ids fill what is left.
+ */
+export function runAudienceIds(segmentIds: readonly string[], observationIds: readonly string[]): string[] {
+  const segments = [...new Set(segmentIds)].sort().slice(0, 8);
+  const observed = [...new Set(observationIds)].filter((id) => !segments.includes(id)).sort().slice(0, 8 - segments.length);
+  return [...segments, ...observed].sort();
 }
 
 /** What `disable` directives say, as data. An arm-scoped disable always names its experiment (M15). */

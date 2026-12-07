@@ -26,7 +26,7 @@ is therefore pinned here, not left to a language's default serializer.
 
 ## The digest input
 
-Only the pins, sorted by `tag`, each projected to exactly these members:
+Only the pins, sorted by `tag`, each projected to exactly these members (and, 4.8.0, the manifest's `segments` block when it carries one, below):
 
 ```
 tag, kind, artifactId, versionId, versionOrdinal (integer or null),
@@ -65,6 +65,15 @@ reordering rules changes the digest. Each item is `{ variantId, when, pin }`:
 `when` as written, and `pin` projected with this same list, exactly as an arm
 override's slot would be. A slot without variants keeps its digest
 (`vectors/manifest-verify.json` › digests, "a slot with variant rules").
+
+**Segments (4.8.0).** When the manifest carries `segments` (`audiences.md` › Segments), the digest input is the object
+`{ "segments": <the block>, "slots": <the pins, sorted and projected as above> }`, the block exactly as the manifest
+carries it, every member included; canonical JSON sorts its object members, and the writer emits its arrays in
+canonical order (attributes by `key`, buckets by `id`, values sorted), so reordering a definition is not a new
+release. Without the block the input is the bare pins array, so every release sealed without segments keeps its
+digest. A change to segments alone is a new release. An arm's digest is its release with its override in place and
+the manifest's block unchanged. `releaseDigestInput(slots, segments?)` / `release_digest_input(slots, segments=None)`
+build it (`vectors/manifest-verify.json` › digests, the three segments cases).
 
 A workflow pin's `steps` are ordered by `ordinal` and tagged
 `<tag>#<ordinal>`; reordering steps changes the digest, because the step

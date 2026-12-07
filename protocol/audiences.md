@@ -64,13 +64,48 @@ Protocol 4.4.0, capability `variant_rules` (`capabilities.md`). A slot may carry
 
 `vectors/variants.json` holds the cross-language cases (first match, no match, nested conditions, `in`, range bounds, missing tags, an unreadable rule before a matching one, a pin with unmet `requires`); `tools/gen_variant_vectors.mjs` writes the expected answers by hand.
 
+## Segments
+
+Protocol 4.8.0 (AIR-2694), capability `segments` (advisory, `capabilities.md`). A manifest may carry `payload.segments`: the environment's segment definitions, sealed into the release so every instance measures the same buckets. A run is counted in one bucket per attribute, and its ids ride `audienceIds` beside the observation ids (› Observation and feedback). Tag values never leave the process, and no label is ever sealed.
+
+```json
+"segments": {
+  "attributes": [
+    { "key": "company_size", "match": "range", "unknownId": "aud_…",
+      "buckets": [ { "id": "aud_…", "range": { "gte": 1, "lt": 11 } }, { "id": "aud_…", "range": { "gte": 1001 } } ] },
+    { "key": "plan", "match": "values", "unknownId": "aud_…",
+      "buckets": [ { "id": "aud_…", "values": ["enterprise"] }, { "id": "aud_…", "values": ["pro", "team"] } ] }
+  ]
+}
+```
+
+- 1 to 8 attributes, keys unique, each a tag key (as a leaf's `key`). One `match` per attribute: `values` or `range`.
+- 1 to 16 buckets per attribute. A bucket is `{ id, values }` (1 to 64 unique values, each at most 256 characters, as `in`) or `{ id, range }` (`gte`, `lt` or both, safe integers, `gte` below `lt`), whichever its attribute's `match` names.
+- Every bucket `id` and every `unknownId` matches `^aud_[A-Za-z0-9_-]{22}$` and is unique across the block. Labels stay with the service: they may be sensitive and they change, and renaming a segment must not be a new release.
+- Buckets of one attribute never overlap: no value in two buckets, and no two ranges share a number. So the order of buckets is immaterial. A writer emits attributes by `key`, buckets by `id` and values sorted (UTF-16 code units), so reordering a definition is not a new release; a reader does not check the order.
+- The block is at most 64 KiB of canonical JSON. A writer enforces it; a reader does not measure it.
+- The block is in the release digest (`canonical-json.md` › The digest input), so a change to segments alone is a new release. An arm's digest uses the manifest's block unchanged (`assignment-hash.md`).
+- The block is optional and never in `requiredCapabilities` or a `requires`: a reader before 4.8.0 ignores the member, never recomputes the digest, and serves the release as before, without measuring segments.
+
+**Which bucket a run is in** (`segmentIdsFor(segments, tags)`, the same in both SDKs and in AirPrompter). For each attribute, a bucket matches when its leaf, `{ key, in: values }` or `{ key, range }`, matches the tags under `matchesAudience` (› Conditions). The run is in the bucket that matches (`{ id, unknown: false }`), else in the attribute's Unknown (`{ id: unknownId, unknown: true }`): a missing tag, an unlisted value, a value in another case, or for `range` a word, an empty value, an exponent or a leading plus. `range` reads the tag as a decimal, so a fractional value is fine, `gte` is inclusive and `lt` exclusive, and `-0` is zero.
+
+**What a reader cannot read.** A malformed block refuses the manifest `schema_invalid`, before the signature is checked, as the audience envelope is (`validAudienceManifest`): the wrong shape, out of bounds, a repeated key or id, a bucket without its match's member, a range with no bound or `gte` not below `lt`, or buckets that overlap. JSON Schema cannot see an overlap or a range's order, so the schema takes those and every reader refuses them (`examples/refused/manifest.segments-overlap.json`). What a later minor may add is not malformed: an unknown `match`, or an unknown member on an attribute, a bucket or a range, means that attribute is measured as nothing (it adds no id), and the rest of the block is still read. An unknown member on the block itself is ignored.
+
+**When it is read.** With the variant: the run's merged tags at a slot's first `place`, the same snapshot the slot's variant rules and its experiment's audience read (› Variant rules › When it is read), from the block of the release that serves the run. A run's segment ids therefore never change inside the run, and a release that drops or changes the block changes them for the next run.
+
+**Into `audienceIds`.** `runAudienceIds(segmentIds, observationIds)`: the run's segment ids (one per attribute it can read, Unknown included) and the ids of the observations it matched, unique and sorted, at most 8. When the two pass 8 together, every segment id stays and the lowest observation ids fill what is left. A release with a block always gives a run `audienceIds`, empty only when no attribute could be read and no observation matched. Nothing else on the wire changes: the reference's entry and the window and step rows carry `audienceIds` as before (`spool-format.md`), and the row `v` does not move.
+
+**For the SDK.** The resolver's outcome carries `segments`, the run's bucket per attribute key as `{ id, unknown }` (ids only, never labels or tag values), only when the served release has a block. It is what a run reads its segment from (AIR-2683).
+
+`vectors/segments.json` holds the cross-language cases (values: a listed and an unlisted value, a missing tag, case and trimming; range: `gte` inclusive and `lt` exclusive, fractional values, `-0`, an exponent and a word giving Unknown; several attributes; the union with observation ids and the cap of 8; what a later minor may add; every malformed shape) and signed manifests; `tools/gen_segment_vectors.mjs` writes the expected answers by hand.
+
 ## In a manifest
 
-`observations` is optional. An experiment may name an audience; when it does, the manifest carries an observation with the same `audienceId`, `tag` and selector. Selectors are compared as JSON values, so a bound `18.0` is the bound `18` (`README.md` › Numbers). An experiment with no audience allocates across the whole fleet. Selectors with undeclared fields are refused.
+`observations` and `segments` (4.8.0, › Segments) are optional. An experiment may name an audience; when it does, the manifest carries an observation with the same `audienceId`, `tag` and selector. Selectors are compared as JSON values, so a bound `18.0` is the bound `18` (`README.md` › Numbers). An experiment with no audience allocates across the whole fleet. Selectors with undeclared fields are refused.
 
 ## Observation and feedback
 
-The service mints an opaque `aud_` ID for an immutable prompt audience and publishes its observation start before activation, allowing a prospective baseline. The SDK records up to eight sorted, unique matching audience IDs per run, including overlapping audiences without duplicating the run. An empty list means no observed audience matched.
+The service mints an opaque `aud_` ID for an immutable prompt audience and publishes its observation start before activation, allowing a prospective baseline. The SDK records up to eight sorted, unique matching audience IDs per run, including overlapping audiences without duplicating the run. An empty list means no observed audience matched. From 4.8.0 the run's sealed segment ids share the list and the cap (› Segments).
 
 A content-free authenticated run reference freezes the Team prompt artifact ID, version, arm, audience IDs, and original UTC minute for each slot. It contains no local tags, user identity, or device identity. Delayed feedback remains attributed to that original series and cohort even after tags or releases change. Window rows require `artifactId` and may carry audience IDs. Feedback-only rows have zero run count and measurements and carry `outcomeRunMinute`; ingestion folds them into the original cohort without adding a run. `thumbs` is `{n, sum, sumSq}`: good = sum, bad = n−sum, Good rate = sum/n. No feedback yields null.
 

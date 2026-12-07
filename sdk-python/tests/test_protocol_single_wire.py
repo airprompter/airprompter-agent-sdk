@@ -225,7 +225,7 @@ def test_the_capability_registry_has_one_source_capabilities_md_equals_supported
     rows = [line for line in table.split("\n") if line.startswith("|")][2:]
     names = [row.split("|")[1].strip().replace("`", "") for row in rows]
     assert sorted(names) == sorted(SUPPORTED_CAPABILITIES)
-    assert sorted(SUPPORTED_CAPABILITIES) == ["rollout_hold", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"], "4.2.0 registers rollout_hold, 4.4.0 variant_rules, 4.5.0 variable_details, 4.7.0 scenario_input and scenario_repeats"
+    assert sorted(SUPPORTED_CAPABILITIES) == ["rollout_hold", "scenario_input", "scenario_repeats", "segments", "variable_details", "variant_rules"], "4.2.0 registers rollout_hold, 4.4.0 variant_rules, 4.5.0 variable_details, 4.7.0 scenario_input and scenario_repeats"
 
 
 def test_the_older_shapes_fail_the_manifest_schema_and_a_heartbeat_with_no_capabilities_validates():
@@ -261,7 +261,7 @@ def test_a_heartbeat_this_sdk_builds_validates(tmp_path):
         ap.prompt("support.reply", display_name="Support reply").render()
         body = ap.heartbeat_body()
         assert [error.message for error in schemas()("heartbeat#/$defs/request").iter_errors(body)] == []
-        assert (body["capabilities"], body["runCounters"]) == (["rollout_hold", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"], {"passthrough": {}})
+        assert (body["capabilities"], body["runCounters"]) == (["rollout_hold", "scenario_input", "scenario_repeats", "segments", "variable_details", "variant_rules"], {"passthrough": {}})
         assert body["registration"]["tagKeys"] == ["plan"] and body["catalog"]["variables"] == []
         (tmp_path / "seg-i-writerAAAAAAAA-1-0.ndjson").write_bytes(b"{}\n")
         manifest_doc = write_segment_manifest(OS_FS, str(tmp_path), "seg-i-writerAAAAAAAA-1-0.ndjson", organization_id=SCOPE["organizationId"], agent_id=SCOPE["agentId"], target=SCOPE["target"], report=body, closed_at_ms=now_ms())
@@ -302,10 +302,14 @@ def test_every_refused_example_is_refused_for_the_code_it_names():
     for file in files:
         entry = json.loads(file.read_text(encoding="utf-8"))
         errors = list(schema(VALIDATORS[entry["schema"]]).iter_errors(entry["document"]))
-        assert errors, f"{file.name}: accepted"
-        assert any(pointer.startswith(entry["at"]) for error in errors for pointer in pointers(error)), f"{file.name}: refused elsewhere than {entry['at']}"
-        if entry["code"] == "schema_invalid":
-            continue
+        if entry.get("schemaAccepts") is True:
+            # 4.8.0: a fault beyond JSON Schema (overlapping segment buckets): the schema takes it, the SDK refuses it.
+            assert not errors, f"{file.name}: the schema refuses what it says only a reader can see"
+        else:
+            assert errors, f"{file.name}: accepted"
+            assert any(pointer.startswith(entry["at"]) for error in errors for pointer in pointers(error)), f"{file.name}: refused elsewhere than {entry['at']}"
+            if entry["code"] == "schema_invalid":
+                continue
         # A code an SDK answers with: sign the document so the check under test, not the placeholder signature, decides.
         payload = {**entry["document"]["payload"], "organizationId": SCOPE["organizationId"], "agentId": SCOPE["agentId"], "target": SCOPE["target"]}
         manifest = {"payload": payload, "signatures": [{"keyId": key_thumbprint(plane.signing_key), "alg": "ES256", "sig": sign_bytes(canonical_bytes(payload), plane.signing_key)}]}

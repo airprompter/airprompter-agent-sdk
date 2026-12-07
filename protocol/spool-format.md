@@ -235,7 +235,9 @@ field or a row it does not know is under Readers.
   without that authenticated run minute; without it, feedback may attach only
   to an already measured matching run in the writer's open minute. Writers
   refuse malformed calendar minutes and audience identifiers outside the
-  opaque `aud_…` grammar before creating a row. Measurements use the minute in
+  opaque `aud_…` grammar before creating a row. From 4.8.0 a run's sealed
+  segment ids ride `audienceIds` beside its observation ids, sorted, at most 8
+  (`audiences.md` › Segments): no new field, and `v` does not move. Measurements use the minute in
   which they complete; `runMinute` on an SDK observation is attribution for
   feedback and never reopens a sealed measurement minute under the same
   ingest key.
@@ -438,7 +440,7 @@ those.
 `runRef` is a compact, content-free token a customer keeps beside their own trace to attach feedback later.
 
 - **Body:** `JSON.stringify([agentId, target, runId, entries])`, UTF-8. **Token:** `base64url(body).mac`, where `mac` is the first 22 characters of the base64url HMAC-SHA256 of the body.
-- **Entries:** one per slot the run used, so a one-slot run is a list of one. Each holds `tag`, `artifactId`, `versionId`, `model`, `arm`, `bucket` (null with no experiment), `runMinute` and optional `audienceIds`. Tags are unique. `feedback` reads only the token, because the release may have moved by then.
+- **Entries:** one per slot the run used, so a one-slot run is a list of one. Each holds `tag`, `artifactId`, `versionId`, `model`, `arm`, `bucket` (null with no experiment), `runMinute` and optional `audienceIds` (4.8.0: the run's sealed segment ids and observation ids, sorted, at most 8; `audiences.md` › Segments). Tags are unique. `feedback` reads only the token, because the release may have moved by then.
 - **`runId`:** 22 base64url characters from 16 random bytes. It is fixed: a token that grows cannot be the run's identity.
 - **Bounds:** minting stops at 8 entries and 12,288 characters (eight worst-case entries are about 9,700). Reading accepts 32 entries and 40,960 characters, so a later minor can raise minting. A token above the minting bounds can be read but not re-minted.
 - **Readers are tolerant.** A body element past the fourth lands in `extra`, unknown keys on an entry stay on the entry, and both survive a re-mint, so a host can grow a ref a later SDK wrote.

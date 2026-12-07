@@ -136,7 +136,7 @@ def test_manifest_verify_vectors_and_cross_language_digests():
             payload = c["manifest"]["payload"]
             if any(slot.get("requires") is not None for slot in payload["slots"]) or "requiredCapabilities" in payload or c.get("carrying"):
                 continue
-            assert release_digest(payload["slots"]) == payload["releaseDigest"], f"{c['name']}: release digest differs across languages"
+            assert release_digest(payload["slots"], payload.get("segments")) == payload["releaseDigest"], f"{c['name']}: release digest differs across languages"
             for experiment in payload.get("experiments") or []:
                 for arm in experiment["arms"]:
                     if not arm["overrides"]:
@@ -146,7 +146,8 @@ def test_manifest_verify_vectors_and_cross_language_digests():
                         # generator; it must reproduce here, an override with `requires` included (the digest projects it).
                         by_tag = {slot["tag"]: slot for slot in payload["slots"]}
                         by_tag.update({override["tag"]: override for override in arm["overrides"]})
-                        assert release_digest(list(by_tag.values())) == arm["releaseDigest"], f"{c['name']}: arm {arm['arm']} digest differs across languages"
+                        # 4.8.0: with the manifest's segments block unchanged.
+                        assert release_digest(list(by_tag.values()), payload.get("segments")) == arm["releaseDigest"], f"{c['name']}: arm {arm['arm']} digest differs across languages"
                         arms_checked += 1
             digests_checked += 1
         else:
@@ -156,7 +157,7 @@ def test_manifest_verify_vectors_and_cross_language_digests():
     assert arms_checked >= 5, "the valid cases carry JS-sealed arm digests with overrides this SDK must reproduce"
     assert len(file["digests"]) >= 3 and len(file["carriers"]) >= 4
     for c in file["digests"]:
-        assert release_digest(c["slots"]) == c["releaseDigest"], c["name"]
+        assert release_digest(c["slots"], c.get("segments")) == c["releaseDigest"], c["name"]
     for c in file["carriers"]:
         assert sorted([content_hash, byte_length] for content_hash, byte_length in carried_payloads(c["payload"]).items()) == c["carried"], c["name"]
         assert sorted(optional_payloads(c["payload"])) == c["optional"], c["name"]

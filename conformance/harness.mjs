@@ -32,7 +32,7 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "segmentIds", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
 /** Which operations each protocol section needs; a section runs only when its adapter has them all. */
 export const PROTOCOL_SECTIONS = {
@@ -47,6 +47,8 @@ export const PROTOCOL_SECTIONS = {
   "rollout-holds": ["liveRampStep", "heldRampStep"],
   // 4.4.0: which pin a slot serves for a run's tags (first match, an unreadable rule stops, an unmet pin falls back).
   variants: ["resolveVariant"],
+  // 4.8.0: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8); the block in a manifest.
+  segments: ["segmentIds", "verifyManifest"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
   "trust-carry": ["carriedPayloads"],
@@ -301,6 +303,14 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       for (const c of readJson("variants.json").cases) {
         await expectOk(`variant: ${c.name}`, "resolveVariant", { slot: c.slot, tags: c.tags, capabilities: c.capabilities ?? [] }, (r) => (r.variantId === c.expect.variantId && r.versionId === c.expect.versionId ? true : `got ${short(r)}, expected ${short(c.expect)}`));
       }
+    },
+    segments: async () => {
+      const file = readJson("segments.json");
+      for (const c of file.cases) {
+        const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), tags: c.tags, observationIds: c.observationIds ?? [] };
+        await expectOk(`segments: ${c.name}`, "segmentIds", args, (r) => (r.valid === c.expected.valid && sameJson(r.segments, c.expected.segments) && sameJson(r.audienceIds, c.expected.audienceIds) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      }
+      for (const c of file.manifests) await expectOk(`segments: ${c.name}`, "verifyManifest", c, (r) => (r.ok === c.expected.ok && (r.ok || r.reason === c.expected.reason)) || `got ${short(r)}`);
     },
     "trust-root": async () => {
       const tv = readJson("manifest-verify.json");

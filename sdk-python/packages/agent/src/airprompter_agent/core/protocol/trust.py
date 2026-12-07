@@ -27,7 +27,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 from .._util import b64url_decode, b64url_encode, instant, js_numbers, strict_instant
-from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, valid_audience_manifest, validate_ramp
+from .assignment import _ABSENT as _SEGMENTS_ABSENT
+from .assignment import AssignmentError, capabilities_implemented, servable_experiments, servable_overrides, servable_pins, valid_audience_manifest, valid_segments, validate_ramp
 from ._version import PROTOCOL_VERSION
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
@@ -445,7 +446,7 @@ def _verify_manifest(
     # A manifest asking for a capability this SDK lacks may use shapes it cannot read, so only the envelope is checked.
     capable = capabilities_implemented(payload)
     if capable and not valid_audience_manifest(payload):
-        return Verdict(False, "protocol_unsupported")
+        return Verdict(False, "protocol_unsupported" if valid_segments(payload.get("segments", _SEGMENTS_ABSENT)) else "schema_invalid")
 
     targets = root_signed["roles"]["targets"]
     keys = root_signed["keys"]
@@ -543,10 +544,12 @@ def _step_digest_input(step: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def release_digest_input(slots: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The digest input: pins sorted by tag, projected to exactly the covered members (canonical-json.md). An open slot
-    projects the members it has."""
-    return [slot_digest_input(slot) for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass"))]
+def release_digest_input(slots: list[Mapping[str, Any]], segments: Optional[Mapping[str, Any]] = None) -> Any:
+    """The digest input (canonical-json.md): pins sorted by tag, projected to exactly the covered members. An open slot
+    projects the members it has. 4.8.0: with a ``segments`` block, ``{"segments": …, "slots": …}``, the block exactly
+    as the manifest carries it; without one, the bare pins list, so every release sealed without segments keeps its digest."""
+    pins = [slot_digest_input(slot) for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass"))]
+    return pins if segments is None else {"segments": segments, "slots": pins}
 
 
 def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
@@ -580,5 +583,7 @@ def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
     return entry
 
 
-def release_digest(slots: list[Mapping[str, Any]]) -> str:
-    return sha256_prefixed(canonical_bytes(release_digest_input(slots)))
+def release_digest(slots: list[Mapping[str, Any]], segments: Optional[Mapping[str, Any]] = None) -> str:
+    """The release digest of these pins and, 4.8.0, the manifest's ``segments`` block when it carries one. An arm's
+    digest uses the manifest's block unchanged."""
+    return sha256_prefixed(canonical_bytes(release_digest_input(slots, segments)))

@@ -217,6 +217,10 @@ arm(tag, subject) = assign(experiment(tag).salt, subject, experiment(tag).arms)
 * A slot is never in two experiments, and an override never names another
   experiment's slot: either is `experiment_conflict` (trust-chain M15), refused
   whole before a payload is fetched.
+* An arm's `releaseDigest` is its release: the manifest's slots with its
+  override in place and, 4.8.0, the manifest's `segments` block unchanged
+  (`canonical-json.md` › The digest input). Segments never move an
+  assignment: a run's bucket is hashed from the salt and the subject alone.
 
 `vectors/assignment.json › perTag` holds the cases: one subject across two
 experiments (each arm from its own salt, a third slot `none`) and the two

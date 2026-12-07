@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_slots
 from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
+from airprompter_agent.core import SegmentMembership, run_audience_ids, segment_ids_for
 from airprompter_agent.core import DEFAULT_VARIANT, resolve_variant
 from airprompter_agent.core import slot_hashes
 from airprompter_agent.core import minute_of
@@ -149,6 +150,9 @@ class AudienceReleaseSlot(ReleaseSlot):
     run_minute: Optional[str] = None
     #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
     variant_id: Optional[str] = None
+    #: 4.8.0: the run's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
+    #: snapshot as the variant; None when the release carries no ``segments`` block.
+    segments: Optional[Mapping[str, SegmentMembership]] = None
 
 
 class ReleaseResolver:
@@ -265,7 +269,11 @@ class ReleaseResolver:
         if slot is None or not present(slot):
             return ResolveOutcome(False, reason="no_slot", tag=tag)
         now = self._now_ms()
-        cohort = {"run_minute": minute_of(now), **({"audience_ids": captured_audience_ids(payload["observations"], tag, local_tags, now)} if "observations" in payload else {})}
+        # 4.8.0: the sealed segments and the observations read one tag snapshot, the one the variant and the audience read below.
+        segments = segment_ids_for(payload["segments"], local_tags) if "segments" in payload else None
+        observed = captured_audience_ids(payload["observations"], tag, local_tags, now) if "observations" in payload else None
+        audience_ids = run_audience_ids([membership.id for membership in segments.values()] if segments is not None else [], observed or ()) if segments is not None or observed is not None else None
+        cohort: dict[str, Any] = {"run_minute": minute_of(now), **({"audience_ids": audience_ids} if audience_ids is not None else {}), **({"segments": segments} if segments is not None else {})}
         # S16: the experiment for this slot — its own salt and arms, so two slots split independently.
         experiment = self.experiment_for(tag)
         # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot

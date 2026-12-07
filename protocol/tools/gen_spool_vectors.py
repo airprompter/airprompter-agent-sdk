@@ -353,6 +353,11 @@ def normalize_feedback(signals: dict):
 # ----------------------------------------------------------------------------- vectors
 
 T0 = 1789221790000  # 2026-09-12T14:03:10Z
+# 4.8.0 (AIR-2694): sealed segment ids are aud_ ids like observation ids; a run carries them sorted, at most 8.
+SEGMENT_ID = lambda label: "aud_" + label.ljust(22, "0")  # noqa: E731
+SEGMENTS_PRO_SMALL = [SEGMENT_ID("Pp"), SEGMENT_ID("Sa")]
+SEGMENTS_ENTERPRISE_MID = [SEGMENT_ID("Pe"), SEGMENT_ID("Sb")]
+SEGMENTS_EIGHT = [SEGMENT_ID("Da"), SEGMENT_ID("Pp"), SEGMENT_ID("Ra"), SEGMENT_ID("Sa"), SEGMENT_ID("Ta"), SEGMENT_ID("Ua"), SEGMENT_ID("oa"), SEGMENT_ID("ob")]
 INSTANCE = "i-7f3aQx9kLmN2pQ"
 SDK = "agent-sdk-ts/0.1.0"
 
@@ -479,6 +484,16 @@ def spool_vectors():
             {"kind": "observe", "at": T0 + 2, "observation": ok(audienceIds=["aud_AAAAAAAAAAAAAAAAAAAAAA"], latencyMs=20)},
             {"kind": "feedback", "at": T0 + 3, "feedback": {**triage, "audienceIds": ["aud_AAAAAAAAAAAAAAAAAAAAAA"], "outcomes": {"thumbs": False}}},
             {"kind": "close", "at": T0 + 4},
+        ]),
+        # 4.8.0 (AIR-2694): sealed segment ids ride audienceIds as observation ids do: no new field, no v bump.
+        windows("sealed segment ids split rows like any audienceIds", "4.8.0: two runs in different segment buckets are two rows; a run with eight ids (segment and observation ids together, sorted) is one row; delayed feedback carrying a run's ids folds into that cohort", [
+            {"kind": "recordRun", "at": T0, "run": run({**dims, "audienceIds": SEGMENTS_PRO_SMALL}, latency=100)},
+            {"kind": "recordRun", "at": T0 + 1, "run": run({**dims, "audienceIds": SEGMENTS_ENTERPRISE_MID}, latency=200)},
+            {"kind": "recordRun", "at": T0 + 2, "run": run({**dims, "audienceIds": SEGMENTS_EIGHT}, latency=300)},
+            {"kind": "recordRun", "at": T0 + 3, "run": run({**dims, "audienceIds": SEGMENTS_PRO_SMALL}, latency=400)},
+            {"kind": "close", "at": T0 + 4},
+            {"kind": "feedback", "at": T0 + 60000, "feedback": {**triage, "audienceIds": SEGMENTS_PRO_SMALL, "outcomeRunMinute": minute_of(T0), "outcomes": {"thumbs": True}}},
+            {"kind": "close", "at": T0 + 60001},
         ]),
         windows("late completion never reopens a sealed minute", "runMinute is feedback attribution only; observations aggregate by completion minute so a sealed SET key is never replaced", [
             {"kind": "observe", "at": T0, "observation": ok(artifactId="prm_support_alpha", runMinute=minute_of(T0), latencyMs=10)},
@@ -768,6 +783,7 @@ def run_ref_vectors():
     tokens = [
         one,
         minted("audience memberships ride their entry", facts([{**entry, "arm": "candidate", "bucket": 42, "audienceIds": ["aud_AAAAAAAAAAAAAAAAAAAAAA"]}])),
+        minted("sealed segment ids and observation ids ride one sorted audienceIds", facts([{**entry, "audienceIds": SEGMENTS_EIGHT}]), note="4.8.0: a run's sealed segment ids (one per attribute, Unknown included) and its observation ids, sorted, at most 8; the entry shape is unchanged"),
         minted("two entries", facts([entry, {**entry, "tag": "support.reply", "arm": "candidate", "bucket": 7}])),
         minted("no entries", facts([]), note="a ref with no entries parses, and feedback on it returns false"),
         minted("eight worst-case entries", eight, note="the largest ref a mint may write"),

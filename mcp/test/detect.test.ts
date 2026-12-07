@@ -119,25 +119,26 @@ test("a project on the last release (rc.8) is told it is older than this content
 });
 
 test("SDK order: legacy 0.x, then the listed candidates, then the renumbered line; third-party order is unchanged", () => {
-  const eras = { ...knowledge.facts, renumberedFrom: { typescript: "0.7.0", python: "0.7.0" } };
+  const eras = { ...knowledge.facts, renumberedFrom: { typescript: "0.4.8", python: "0.4.8" } };
   assert.equal(compareSdkVersions("0.6.0", "1.0.0-rc.0", eras), -1, "legacy below every candidate");
   assert.equal(compareSdkVersions("0.5.0", "0.6.0", eras), -1);
-  assert.equal(compareSdkVersions("1.0.0rc9", "0.7.0", eras), -1, "a listed candidate below the renumbered line");
+  assert.equal(compareSdkVersions("0.6.0", "0.4.8", eras), -1, "a listed legacy release below the renumbered line, whatever its number");
+  assert.equal(compareSdkVersions("1.0.0rc9", "0.4.8", eras), -1, "a listed candidate below the renumbered line");
   assert.equal(compareSdkVersions("1.0.0-rc.8", "1.0.0rc9", eras), -1);
-  assert.equal(compareSdkVersions("0.7.1", "0.7.0", eras), 1);
-  assert.equal(compareSdkVersions("1.0.0-rc.10", "0.7.0", eras), 1, "an unlisted candidate compares by plain semver");
-  assert.equal(compareSdkVersions("1.0.0", "1.0.0-rc.10", eras), 1);
+  assert.equal(compareSdkVersions("0.5.1", "0.4.8", eras), 1, "an unlisted 0.x at or above renumberedFrom is on the new line");
+  assert.equal(compareSdkVersions("0.4.7", "1.0.0-rc.0", eras), -1, "an unlisted 0.x below renumberedFrom is legacy");
+  assert.equal(compareSdkVersions("1.0.0-rc.10", "0.4.8", eras), 1, "an unlisted candidate compares by plain semver");
   assert.equal(isRcLine("1.0.0rc8", eras), true);
   assert.equal(isRcLine("1.0.0-rc.10", eras), false);
-  assert.equal(compareSdkVersions("nonsense", "0.7.0", eras), undefined);
+  assert.equal(compareSdkVersions("nonsense", "0.4.8", eras), undefined);
   assert.equal(compareVersions("1.0.0-rc.9", "0.6.0"), 1, "compareVersions keeps semver order for third-party floors");
-  // With the facts as bundled (renumberedFrom = knowledgeFor), the same eras hold.
   const f = knowledge.facts;
-  assert.equal(compareSdkVersions(f.legacyLineMax, f.rcLine.typescript[0]!, f), -1);
+  assert.equal(compareSdkVersions(f.legacyVersions.at(-1)!, f.rcLine.typescript[0]!, f), -1);
   assert.equal(compareSdkVersions(f.rcLine.typescript.at(-2)!, f.sdkVersion.typescript, f), -1);
+  for (const v of [f.sdkVersion.typescript, f.renumberedFrom.typescript, f.sdkPackageVersion.typescript]) assert.ok(!f.legacyVersions.includes(v), `${v} is never legacy`);
 });
 
-/** The bundled knowledge with its SDK versions replaced, as after a renumber. */
+/** The bundled knowledge with its SDK versions replaced, as after the renumber. */
 const withVersions = (knowledgeFor: string) => ({
   ...knowledge,
   facts: {
@@ -147,15 +148,17 @@ const withVersions = (knowledgeFor: string) => ({
     renumberedFrom: { typescript: knowledgeFor, python: pep440(knowledgeFor)! },
   },
 });
+const renumbered = withVersions("0.4.8");
 
 const pinTs = (k: typeof knowledge, version: string) => detectStack(k, [{ content: JSON.stringify({ dependencies: { "@airprompter/agent-sdk": version, openai: "6.1.0" } }) }]);
+const pinPy = (k: typeof knowledge, version: string) => detectStack(k, [{ filename: "requirements.txt", content: `airprompter-agent[openai]==${version}\nopenai==2.3.0\n` }]);
 
-for (const [label, k] of [
-  ["the bundled facts", knowledge],
-  ["a renumbered knowledgeFor (test override, 0.7.0)", withVersions("0.7.0")],
+for (const [label, k, pins] of [
+  ["the bundled facts", knowledge, ["0.6.0", "0.5.0", "0.4.1", "0.2.14", "1.0.0-rc.8"]],
+  ["the renumbered line from 0.4.8 (test override)", renumbered, ["0.5.0", "0.6.0", "0.4.1", "0.2.14", "1.0.0-rc.8"]],
 ] as const) {
   const ours = k.facts.sdkVersion;
-  for (const pin of [k.facts.legacyLineMax, "0.5.0", "0.2.14", "1.0.0-rc.8"]) {
+  for (const pin of pins) {
     test(`${label}: a ${pin} pin is older, gets the upgrade line and the swap advice, and no matching server`, () => {
       const stack = pinTs(k, pin);
       assert.equal(stack.mismatch?.direction, "older");
@@ -164,25 +167,29 @@ for (const [label, k] of [
       assert.equal(stack.mismatch?.matchingServer, undefined);
       assert.match(stack.mismatch!.message, new RegExp(`From ${k.facts.signatureChange.typescript.replace(/\./g, "\\.")} adapters take ap first.*instrument\\(ap, client, …\\)`));
       assert.doesNotMatch(stack.mismatch!.message, /npx/);
+      const py = pinPy(k, pep440(pin)!);
+      assert.equal(py.mismatch?.direction, "older", `PyPI ${pep440(pin)}`);
+      assert.equal(py.mismatch?.upgrade, `pip install "airprompter-agent[openai]==${ours.python}"`);
+      assert.equal(py.mismatch?.matchingServer, undefined);
     });
   }
-  test(`${label}: Python pins on the legacy line and on a candidate are older, with no matching server`, () => {
-    for (const pin of ["0.5.0", "1.0.0rc8"]) {
-      const py = detectStack(k, [{ filename: "requirements.txt", content: `airprompter-agent[openai]==${pin}\nopenai==2.3.0\n` }]);
-      assert.equal(py.mismatch?.direction, "older", pin);
-      assert.equal(py.mismatch?.upgrade, `pip install "airprompter-agent[openai]==${ours.python}"`);
-      assert.equal(py.mismatch?.matchingServer, undefined, pin);
-    }
-  });
 }
 
-test("a pin above knowledgeFor is newer and gets its matching server", () => {
+test("the renumbered line from 0.4.8: 0.4.8 is current; 0.4.9, 0.5.1 and 0.7.0 are newer and get their server (npm and PyPI)", () => {
+  assert.equal(pinTs(renumbered, "0.4.8").mismatch, undefined);
+  assert.equal(pinPy(renumbered, "0.4.8").mismatch, undefined);
+  for (const pin of ["0.4.9", "0.5.1", "0.7.0"]) {
+    for (const stack of [pinTs(renumbered, pin), pinPy(renumbered, pin)]) {
+      assert.equal(stack.mismatch?.direction, "newer", pin);
+      assert.equal(stack.mismatch?.matchingServer, `npx -y @airprompter/agent-sdk-mcp@${pin}`);
+    }
+  }
+});
+
+test("with the bundled facts, a pin above knowledgeFor is newer and gets its matching server", () => {
   const bundled = pinTs(knowledge, "1.0.0-rc.10");
   assert.equal(bundled.mismatch?.direction, "newer");
   assert.equal(bundled.mismatch?.matchingServer, "npx -y @airprompter/agent-sdk-mcp@1.0.0-rc.10");
-  const renumbered = pinTs(withVersions("0.7.0"), "0.7.1");
-  assert.equal(renumbered.mismatch?.direction, "newer");
-  assert.equal(renumbered.mismatch?.matchingServer, "npx -y @airprompter/agent-sdk-mcp@0.7.1");
 });
 
 test("p1r8-ver: a legacy pre-release is older; no version placeholder is left in the served knowledge", () => {

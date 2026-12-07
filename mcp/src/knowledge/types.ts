@@ -65,8 +65,8 @@ export interface SdkFacts {
   sdkVersion: { typescript: string; python: string };
   /** The release whose adapters take `ap` first, and the first this server is published with (`airprompter.signatureChange`). */
   signatureChange: { typescript: string; python: string };
-  /** The last version of the legacy 0.x line (`airprompter.legacyLineMax`); it sorts below the candidates. */
-  legacyLineMax: string;
+  /** Every published legacy 0.x release, npm's and PyPI's (`airprompter.legacyVersions`); they sort below the candidates. */
+  legacyVersions: string[];
   /** The published 1.0.0 candidates, listed (`airprompter.rcLine`), in each spelling; they sort below `renumberedFrom`. */
   rcLine: { typescript: string[]; python: string[] };
   /** The first version of the renumbered line (`airprompter.renumberedFrom`), in each spelling. */

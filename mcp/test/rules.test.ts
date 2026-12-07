@@ -367,3 +367,41 @@ test("round 8: what stays visible: the call shape, plain URLs outside a key valu
     assert.equal(r.findings.find((f) => f.ruleId === "sdk.adapter-argument-order")?.excerpt, excerpt);
   }
 });
+
+test("round 9: token shapes are replaced anywhere, on any line", () => {
+  const cases: Array<[string, RegExp]> = [
+    ['aws = "AKIAIOSFODNN7EXAMPLE"', /AKIA…redacted/],
+    ['jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"', /eyJ…redacted/],
+    ["pem = '''-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAleakleakleak\n-----END RSA PRIVATE KEY-----'''", /-----BEGIN RSA PRIVATE KEY-----…redacted-----END/],
+    ['gh = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"', /ghp_…redacted/],
+    ['gh = "github_pat_11ABCDEFG0123456789_abcdefghijk"', /github_pat_…redacted/],
+    ['slack = "xoxb-1234567890-abcdefghij"', /xoxb-…redacted/],
+    ['google = "GOCSPX-abcdefghijklmnop"', /GOCSPX-…redacted/],
+    ['google = "ya29.a0AfH6SMBabcdefghij"', /ya29\.…redacted/],
+    ['groq = "gsk_abcdefghijklmnop1234"', /gsk_…redacted/],
+    ['conn = "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=abc123LEAK+/==;EndpointSuffix=core.windows.net"', /AccountKey=…redacted;EndpointSuffix/],
+    ['url = "https://h.example.com/x?sig=abcLEAK123&sv=2020"', /\?sig=…redacted&sv=2020/],
+    // access_token also names a credential, so the whole literal goes on this key line.
+    ['url = "https://h.example.com/x?access_token=abcLEAK123"', /url = "…redacted"/],
+    ['fetch(`${base}/x?token=abcLEAK123&page=2`)', /\?token=…redacted&page=2/],
+    ['h = {"X-Auth": "Basic dXNlcjpwYXNzd29yZA=="}', /Basic …redacted/],
+  ];
+  for (const [text, expected] of cases) {
+    const out = redact(text);
+    assert.match(out, expected, text);
+    assert.doesNotMatch(out, /IOSFODNN|dozjgN|MIIEow|leakleak|abcdefghijklmnop|1234567890-abc|a0AfH6|LEAK|dXNlcjpw/, text);
+  }
+  // In a finding's excerpt too, where the call's lines are joined.
+  const r = reviewCode(knowledge.rules, { code: "client = instrument(\n    OpenAI(default_headers={'X': 'Basic dXNlcjpwYXNzd29yZA=='}),\n    ap,\n)", language: "python", frameworks: ["openai"] });
+  assert.equal(r.findings.length, 1);
+  assert.doesNotMatch(JSON.stringify(r.findings), /dXNlcjpw/);
+});
+
+test("round 9: more credential names make a key line; max_tokens does not", () => {
+  for (const line of ['access_token = "LEAKED-access-123456"', 'refreshToken: "LEAKED-refresh-123456"', 'id_token = "LEAKED-id-123456"', 'session_token = "LEAKED-sess-123456"', 'private_key = "LEAKED-pk-123456"', 'passwd = "LEAKED-pw-123456"', 'pwd = "LEAKED-pwd-1234"', 'credentials = "LEAKED-cred-123456"', 'ad_token = "LEAKED-ad-123456"']) {
+    assert.doesNotMatch(redact(line), /LEAK/, line);
+  }
+  for (const line of ['resp = client.chat(model="gpt-4o-mini-2024", max_tokens=1024)', 'cfg = {"max_output_tokens": 2048, "model": "gemini-2.5-flash"}']) {
+    assert.equal(redact(line), line, line);
+  }
+});

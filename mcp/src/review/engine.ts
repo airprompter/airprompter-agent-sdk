@@ -161,8 +161,12 @@ export function skeleton(line: string): string {
   return out;
 }
 
-/** The names a credential goes by: an API or Agent key (any separator), an auth token, a bearer, a secret, a password. */
-const KEY_NAME = String.raw`(?:(?:api|agent)[\s._-]?key|auth[_-]?token|bearer|secret|password|authorization)`;
+/**
+ * The names a credential goes by: an API or Agent key (any separator), an auth, access, refresh, id, session or AD
+ * token, a private key, a password (pwd, passwd), credentials, a bearer, a secret, an Authorization header.
+ * `max_tokens` and its kin are not among them.
+ */
+const KEY_NAME = String.raw`(?:(?:api|agent)[\s._-]?key|auth[_-]?token|(?:access|refresh|id|session|ad)[_-]?token\b|private[_-]?key|passw(?:or)?d|\bpwd\b|credentials?|bearer|secret|authorization)`;
 
 /** A key line: one that names a credential, in any case or spelling, after the skeleton. */
 export const KEY_LINE = new RegExp(KEY_NAME, "i");
@@ -331,8 +335,9 @@ function redactLine(line: string): string {
 }
 
 /**
- * An excerpt never repeats a key. Agent keys (`apa_…`, any case), `Bearer` tokens, `sk-` keys and URL passwords are
- * replaced anywhere. A key line (`isKeyLine`: it names a credential after NFKC normalisation and look-alike mapping,
+ * An excerpt never repeats a key. Agent keys (`apa_…`, any case), `Bearer` and `Basic` credentials, `sk-` keys, AWS
+ * access key ids, JWTs, PEM private keys (across lines), GitHub, Slack, Google and Groq tokens, Azure `AccountKey=`
+ * values, `token` / `key` / `sig` / `access_token` query values and URL passwords are replaced anywhere. A key line (`isKeyLine`: it names a credential after NFKC normalisation and look-alike mapping,
  * holds an `apa_` literal, or a URL with a password) is redacted deny-by-default (`redactLine`): what stays is the
  * code's shape, plain URLs and env names outside the key's value, and short literals outside it when it has one.
  */
@@ -344,6 +349,13 @@ export function redact(text: string): string {
     .replace(/apa_[A-Za-z0-9_-]{6,}/gi, "apa_…redacted")
     .replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1…redacted")
     .replace(/\bsk-(?:ant-)?[\w-]{8,}/g, "sk-…redacted")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "AKIA…redacted")
+    .replace(/\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]+/g, "eyJ…redacted")
+    .replace(/(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END|$)/g, "$1…redacted$2")
+    .replace(/\b(gh[pousr]_|github_pat_|xox[abprs]-|GOCSPX-|ya29\.|gsk_)[\w.-]{8,}/g, "$1…redacted")
+    .replace(/(AccountKey=)[^;"']+/g, "$1…redacted")
+    .replace(/([?&](?:token|key|sig|access_token)=)[^&#"'\s]+/g, "$1…redacted")
+    .replace(/(\bBasic\s+)[A-Za-z0-9+/=]{8,}/g, "$1…redacted")
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`]*:)[^\s/@"'`]+@/gi, "$1…redacted@");
 }
 const blank = (s: string) => s.replace(/[^\n]/g, " ");

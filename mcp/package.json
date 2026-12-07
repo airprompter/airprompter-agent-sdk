@@ -55,8 +55,30 @@
     "$knowledgeFor": "The SDK release this content ships with: the next release, while the code here has moved past the last one (the last release lacks ap.judge criteria lists and root grace). build-knowledge.mjs --check fails if it names a tagged release this tree differs from.",
     "signatureChange": "1.0.0-rc.9",
     "$signatureChange": "The release whose adapters take ap first, and the first one this server is published with. The version notice, the matching-server line and rule texts ({{signatureChange}}) name it from here.",
-    "legacyLineMax": "0.6.0",
-    "$legacyLineMax": "The last release of the legacy 0.x line (npm 0.1.0 to 0.6.0; PyPI to 0.5.0). It sorts below every listed candidate.",
+    "legacyVersions": [
+      "0.1.0",
+      "0.1.1",
+      "0.2.0",
+      "0.2.1",
+      "0.2.2",
+      "0.2.3",
+      "0.2.4",
+      "0.2.5",
+      "0.2.7",
+      "0.2.8",
+      "0.2.9",
+      "0.2.10",
+      "0.2.11",
+      "0.2.12",
+      "0.2.13",
+      "0.2.14",
+      "0.3.0",
+      "0.4.0",
+      "0.4.1",
+      "0.5.0",
+      "0.6.0"
+    ],
+    "$legacyVersions": "Every published release of the legacy 0.x line: npm 0.1.0 to 0.6.0 as published, with PyPI's (0.3.0, 0.4.0, 0.4.1, 0.5.0). Listed or not, a 0.x below renumberedFrom is legacy too; legacy sorts below the candidates, even 0.5.0 and 0.6.0 above a 0.4.x renumberedFrom. build-knowledge.mjs fails if renumberedFrom, knowledgeFor or the packages' own version is listed here.",
     "rcLine": [
       "1.0.0-rc.0",
       "1.0.0-rc.1",
@@ -69,8 +91,8 @@
       "1.0.0-rc.8",
       "1.0.0-rc.9"
     ],
-    "$rcLine": "The 1.0.0 candidates, listed one by one; they sort above the legacy line and below renumberedFrom. A candidate not listed compares by plain semver.",
+    "$rcLine": "The 1.0.0 candidates, listed one by one; they sort above the legacy line and below everything else. A candidate not listed compares by plain semver.",
     "renumberedFrom": "1.0.0-rc.9",
-    "$renumberedFrom": "The first version of the renumbered line. Until the renumber it is knowledgeFor's value; set it then."
+    "$renumberedFrom": "The first version of the renumbered line (0.4.8, confirmed). Until the rebase it is knowledgeFor's value; set both then. Anything not legacy and not a listed candidate sorts above the candidates, by plain semver."
   }
 }

@@ -59,35 +59,41 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 | undefined {
 }
 
 /**
- * The SDK's version eras, from the facts (mcp/package.json's `airprompter` block): the legacy 0.x line (up to
- * `legacyLineMax`), then the published 1.0.0 candidates (`rcLine`, listed one by one), then everything from
- * `renumberedFrom` on (the renumbered line). Plain semver order does not hold across them.
+ * The SDK's version eras, from the facts (mcp/package.json's `airprompter` block): the legacy 0.x line (every
+ * published release listed in `legacyVersions`, and any other 0.x below `renumberedFrom`), then the published 1.0.0
+ * candidates (`rcLine`, listed one by one), then everything else (the renumbered line from `renumberedFrom` on).
+ * Plain semver order does not hold across them: the legacy 0.5.0 and 0.6.0 sort below a renumbered 0.4.8.
  */
 export interface SdkEras {
-  legacyLineMax: string;
+  legacyVersions: readonly string[];
   rcLine: { typescript: readonly string[]; python: readonly string[] };
   renumberedFrom: { typescript: string; python: string };
 }
 
+const listed = (text: string, list: readonly string[]) => {
+  const v = normalizeVersion(text);
+  return v !== undefined && list.some((r) => normalizeVersion(r) === v);
+};
+
 /** Whether a version is one of the published 1.0.0 candidates the facts list (`1.0.0-rc.8`, `1.0.0rc8`). */
 export function isRcLine(text: string, eras: SdkEras): boolean {
-  const v = normalizeVersion(text);
-  return v !== undefined && v !== normalizeVersion(eras.renumberedFrom.typescript) && eras.rcLine.typescript.some((r) => normalizeVersion(r) === v);
+  return normalizeVersion(text) !== normalizeVersion(eras.renumberedFrom.typescript) && listed(text, eras.rcLine.typescript);
 }
 
-/** 0 legacy, 1 a listed candidate, 2 the renumbered line (and anything else, by plain semver); undefined if unreadable. */
+/** 0 legacy, 1 a listed candidate, 2 everything else (by plain semver); undefined if unreadable. */
 function eraOf(text: string, eras: SdkEras): 0 | 1 | 2 | undefined {
-  if (!parseVersion(text)) return undefined;
+  const v = parseVersion(text);
+  if (!v) return undefined;
+  if (listed(text, eras.legacyVersions)) return 0;
   if (isRcLine(text, eras)) return 1;
-  const legacy = (compareVersions(text, eras.legacyLineMax) ?? 1) <= 0 && (compareVersions(text, eras.renumberedFrom.typescript) ?? 0) < 0;
-  return legacy ? 0 : 2;
+  if (v.release[0] === 0 && (compareVersions(text, eras.renumberedFrom.typescript) ?? 0) < 0) return 0;
+  return 2;
 }
 
 /**
- * The AirPrompter SDK's own order: legacy 0.x (at most `legacyLineMax`, below `renumberedFrom`) before the listed
- * 1.0.0 candidates, before everything from `renumberedFrom` on; within an era, plain order. A candidate the facts do
- * not list (a future real `1.0.0-rc.N`) compares by plain semver. Only for AirPrompter SDK versions; third-party
- * floors use `compareVersions`.
+ * The AirPrompter SDK's own order: legacy 0.x (listed, or any 0.x below `renumberedFrom`) before the listed 1.0.0
+ * candidates, before everything else; within an era, plain order. A candidate the facts do not list (a future real
+ * `1.0.0-rc.N`) compares by plain semver. Only for AirPrompter SDK versions; third-party floors use `compareVersions`.
  */
 export function compareSdkVersions(a: string, b: string, eras: SdkEras): -1 | 0 | 1 | undefined {
   const x = eraOf(a, eras);

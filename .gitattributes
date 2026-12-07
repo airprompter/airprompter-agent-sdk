@@ -1,0 +1,7 @@
+# Files compared byte for byte stay LF in every checkout (a Windows runner's autocrlf would rewrite them).
+# The MCP server's golden snapshots: tools/list and the instructions, compared as bytes (mcp/test/fixtures/README.md).
+mcp/test/fixtures/** text eol=lf
+# Generated and checked in, compared with what the generator writes.
+mcp/src/generated/sdk-facts.json text eol=lf
+# The hashed Python lock, whose stamp line is compared.
+conformance/frameworks/py-requirements.lock text eol=lf

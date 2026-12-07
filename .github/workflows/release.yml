@@ -319,7 +319,7 @@ jobs:
       - uses: actions/setup-python@v7
         if: steps.gate.outputs.go == 'true'
         with:
-          python-version: "3.13.12"
+          python-version: "3.13.18" # the newest 3.13 actions/python-versions lists for Ubuntu 22.04-26.04; the hashed lock is compiled for 3.13 (any patch)
       - name: The SDK built here, and a hash-checked venv (the snippet suites run against both)
         if: steps.gate.outputs.go == 'true'
         run: |

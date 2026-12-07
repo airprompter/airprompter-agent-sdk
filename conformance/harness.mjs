@@ -50,8 +50,7 @@ export const PROTOCOL_SECTIONS = {
   variants: ["resolveVariant"],
   // 4.8.0: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8).
   segments: ["segmentIds"],
-  // AIR-2683: `by_segment` over the slot's segments and the served block (refusals, set-asides, reasons), and the
-  // served variant's segment decoded from its variant id alone.
+  // AIR-2683: `by_segment` over the slot's segments and the served block (refusals, set-asides, reasons).
   "by-segment": ["bySegment"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],

@@ -467,7 +467,7 @@ class _Timer:
 class PromptHandle:
     """One prompt slot for one subject: ``render()`` (the call site's values, literals, and plain-callable sources
     on worker threads), ``render_async()`` (coroutine-function sources too), ``needs()`` and ``variables()``, and
-    ``segment`` / ``segments`` / ``by_segment()`` (AIR-2683, read through the slot's placed pin)."""
+    ``served_segments`` / ``segments`` / ``by_segment()`` (AIR-2683, read through the slot's placed pin)."""
 
     def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None):
         self._agent = agent
@@ -502,7 +502,8 @@ class PromptHandle:
     @property
     def served_segments(self) -> tuple[str, ...]:
         """The segment combination of the rule that served the slot, sorted (a tuple, so a caller cannot change the pin);
-        empty for the slot's own pin, an overlap and a forced run."""
+        empty when no segment rule served it: the slot's own pin, an overlap, a forced run, or a rule without
+        ``segments`` (no block). Diagnostic (log or show which rule served); branch with ``by_segment``."""
         return tuple(getattr(self._agent._slot_resolved(self._tag, self._assign, self._tags), "served_segments", None) or ())
 
     @property

@@ -279,7 +279,8 @@ function handleFixture(options: { segments?: ManifestSegments | null } = {}) {
   const ent = plane.slot({ tag: "support.reply", text: "Reply as an enterprise manager, {{tone}}.", versionId: "ver_7", variables });
   // The small-enterprise prompt: a segment rule naming its full combination (sorted), `when` the AND of its buckets' leaves.
   const variants: SlotVariant[] = [{ variantId: "small-enterprise", segments: [PE, SA], when: { all: [{ key: "plan", in: ["enterprise"] }, { key: "company_size", range: { gte: 1, lt: 11 } }] }, pin: ent }];
-  const promote = (segments: ManifestSegments | null | undefined = options.segments === undefined ? sealedBlock : options.segments) => plane.promote([{ ...base, variants }], { requiredCapabilities: ["variant_rules"], ...(segments ? { segments } : {}) });
+  // Beside a block every rule names its combination; without one, no rule does (the schema's if/then/else).
+  const promote = (segments: ManifestSegments | null | undefined = options.segments === undefined ? sealedBlock : options.segments) => plane.promote([{ ...base, variants: segments ? variants : variants.map(({ segments: _segments, ...rule }) => rule) }], { requiredCapabilities: ["variant_rules"], ...(segments ? { segments } : {}) });
   const start = () => AirPrompterAgent.start({
     ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-segments-")),
     root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" },
@@ -342,6 +343,11 @@ test("bySegment refuses segment_key_invalid for what the keys show alone, whatev
       assert.throws(() => prompt.bySegment(values as unknown as Record<string, string>, { default: "d" }), { name: "TypeError", code: SEGMENT_KEY_INVALID, message: "segment_key_invalid: values are not a mapping" }, "not a mapping");
     }
     assert.equal(prompt.bySegment(Object.assign(Object.create(null) as Record<string, string>, { [PE]: "x" }), { default: "d" }), "d", "a null-prototype object is a plain mapping");
+    const fakedMap = Object.defineProperty(new Map([[PE, "x"]]), Symbol.toStringTag, { value: "Object" });
+    assert.equal(prompt.bySegment(fakedMap as unknown as Map<string, string>, { default: "d" }), "d", "a Map is a Map by its brand, whatever its tag says");
+    assert.throws(() => prompt.bySegment({ [Symbol.toStringTag]: "Map", [PE]: "x" } as unknown as Record<string, string>, { default: "d" }), { code: SEGMENT_KEY_INVALID, message: "segment_key_invalid: values are not a mapping" }, "an object faking a Map's tag");
+    assert.throws(() => prompt.bySegment({ [Symbol("k")]: "x", [PE]: "y" } as unknown as Record<string, string>, { default: "d" }), { code: SEGMENT_KEY_INVALID, message: "segment_key_invalid: a key is not a string" }, "a symbol key, as in a Map");
+    assert.throws(() => prompt.bySegment(Object.defineProperty(new Set([PE]), Symbol.toStringTag, { value: "Object" }) as unknown as Record<string, string>, { default: "d" }), { code: SEGMENT_KEY_INVALID, message: "segment_key_invalid: values are not a mapping" }, "a Set faking an object's tag");
     assert.equal(prompt.bySegment(runInNewContext(`({ "${PE}": "x" })`) as Record<string, string>, { default: "d" }), "d", "another realm's object is a mapping");
     assert.throws(() => prompt.bySegment({ [PE]: "x" }, undefined as unknown as { default: string }), TypeError, "default is required");
     assert.equal(prompt.bySegment({ [PE]: "formal" }, { default: "friendly" }), "friendly", "no block: the default");

@@ -10,7 +10,12 @@
  * ```
  */
 
+import { types } from "node:util";
 import type { SealedSegments } from "./assignment.js";
+
+const isMapBrand = (value: unknown): value is ReadonlyMap<unknown, unknown> => types.isMap(value);
+/** An object whose tag says `Object` but is a built-in brand underneath (a Map, Set or Date with a faked tag). */
+const isOtherBrand = (value: unknown): boolean => types.isSet(value) || types.isDate(value) || types.isWeakMap(value) || types.isPromise(value);
 
 /** The code (and message prefix) of the `TypeError` a `bySegment` call refuses with, for what its keys show alone. */
 export const SEGMENT_KEY_INVALID = "segment_key_invalid";
@@ -43,13 +48,14 @@ export function segmentAttributeIndex(sealed: SealedSegments): SegmentIndex | nu
 }
 
 /**
- * A `bySegment` call's values as branches: a `Map` or an object, both by their tag (never `instanceof`, so another
- * realm's work too), each key split on `&`. Anything else (a Set, Date, WeakMap, Promise, array), or a key that is not
- * a string, is `segment_key_invalid`.
+ * A `bySegment` call's values as branches: a `Map` (by its brand, `util.types.isMap`) or a plain object (by its tag),
+ * never by `instanceof`, so another realm's work too; each key split on `&`. Anything else (a Set, Date, WeakMap,
+ * Promise, array, an object faking a tag), or a key that is not a string (a symbol included), is `segment_key_invalid`.
  */
 export function segmentBranches<T>(values: unknown): Array<{ ids: string[]; value: T }> {
-  const tag = Object.prototype.toString.call(values), isMap = tag === "[object Map]";
-  if (!isMap && tag !== "[object Object]") throw segmentKeyInvalid("values are not a mapping");
+  const isMap = isMapBrand(values);
+  if (!isMap && (Object.prototype.toString.call(values) !== "[object Object]" || isOtherBrand(values))) throw segmentKeyInvalid("values are not a mapping");
+  if (!isMap && Object.getOwnPropertySymbols(values as object).length > 0) throw segmentKeyInvalid("a key is not a string");
   return (isMap ? [...(values as ReadonlyMap<unknown, T>)] : Object.entries(values as Record<string, T>)).map(([key, value]) => {
     if (typeof key !== "string") throw segmentKeyInvalid("a key is not a string");
     return { ids: segmentKeyIds(key), value };

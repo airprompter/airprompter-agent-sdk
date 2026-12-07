@@ -162,7 +162,7 @@ class AudienceReleaseSlot(ReleaseSlot):
     #: generation. ``by_segment`` reads both from the pin, so a later release never re-reads a placed slot. A forced pin
     #: carries neither.
     _segment_attributes: Optional[Mapping[str, SegmentIndexEntry]] = field(default=None, compare=False, repr=False)
-    _generation: Optional[int] = field(default=None, compare=False)
+    _generation: Optional[int] = field(default=None, compare=False, repr=False)
 
 
 class ReleaseResolver:

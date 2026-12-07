@@ -262,10 +262,11 @@ model = prompt.by_segment({
   keys name different attributes, all are. The call then answers from what is
   left, else `default`, and logs `by_segment_ignored` (ids only) once per
   release, prompt and set of keys.
-- `served_segments` is the combination the serving segment rule names: empty
-  when the slot served its own version (no rule matched, the run is Unknown in
-  an attribute the rule uses, or the release has no block). It takes no part in
-  `by_segment`, which reads `segments`.
+- `served_segments` is the combination the serving segment rule names, for
+  logging or showing which rule served: empty when no segment rule served the
+  slot (its own version, two rules that overlap, a forced run, or a rule
+  without `segments` because the release has no block). Branch with
+  `by_segment`, which reads `segments`, not this.
 - Segments are per prompt, never per run: each prompt is measured from its tags
   at its first `place`, so two prompts in one run can be in different segments.
   Reading `served_segments`, `segments` or `by_segment` places the prompt, as `render`

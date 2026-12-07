@@ -2456,7 +2456,7 @@ export class AirPrompterAgent implements AgentRuntime {
       servedSegments: { get: () => Object.freeze([...(served().servedSegments ?? [])]), enumerable: false },
       segments: { get: () => Object.freeze(Object.values(served().segments ?? {}).map((membership) => membership.id).sort()), enumerable: false },
     }) as typeof handle & {
-      /** AIR-2683: the segment combination of the rule that served the slot, sorted and frozen (a copy); none for the slot's own pin, an overlap or a forced run. */
+      /** AIR-2683: the segment combination of the rule that served the slot, sorted and frozen (a copy); none when no segment rule served it (the slot's own pin, an overlap, a forced run, or a rule without `segments`). Diagnostic; branch with `bySegment`. */
       readonly servedSegments: readonly string[];
       /** AIR-2683: the slot's segment ids, one per attribute it can read (Unknown included), sorted and frozen; none without a block. */
       readonly segments: readonly string[];

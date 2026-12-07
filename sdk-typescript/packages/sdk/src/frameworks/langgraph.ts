@@ -287,6 +287,6 @@ export class AirPrompterChatModel extends BaseChatModel {
 /** The caller's chat model, on AirPrompter: use it where the graph used the model. */
 export function airprompterChatModel(ap: AgentRuntime, model: BaseChatModel, options: AirPrompterChatModelOptions): AirPrompterChatModel {
   // rc.8 and earlier took the options before the model: a JavaScript caller on that order is told so here, not at the first call.
-  if (typeof (model as { invoke?: unknown } | undefined)?.invoke !== "function" || (options as { slots?: unknown } | undefined)?.slots === undefined) throw new TypeError("airprompterChatModel(ap, model, { slots }): the chat model is the second argument, the options the third");
+  if (typeof (model as { invoke?: unknown } | undefined)?.invoke !== "function") throw new TypeError("airprompterChatModel(ap, model, { slots }): the chat model is the second argument, the options the third");
   return new AirPrompterChatModel({ ...options, ap, base: model as Model, built: new Map(), unresolved: new Set(), unsupported: new Set(), seen: new WeakMap(), saidScope: false });
 }

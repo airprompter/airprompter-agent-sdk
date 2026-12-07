@@ -91,8 +91,7 @@ release. The rules are in the header of
     call time (a provider client, one AI SDK model), however many places
     call it: one slot name, `string`. Optional only where the adapter can
     measure without one (`instrument`: inside `ap.attribute`), else
-    required (`airprompterMiddleware`). Today: `instrument` (OpenAI,
-    Anthropic, LiteLLM) and `airprompterMiddleware`.
+    required (`airprompterMiddleware`).
   - **`slots`** when the framework names the step at each call (agent
     `name`, graph node `langgraph_node`, Mastra agent id, else name), even
     if the adapter wraps a single model (LangGraph): one slot for all of
@@ -100,10 +99,6 @@ release. The rules are in the header of
     an unmapped name passes through. Always required, always the full type
     `string | Readonly<Record<string, string>>` (Python `Union[str,
     Mapping[str, str]]`), resolved with `run.slotFor` / `run.slot_for`.
-    Today: `airprompter` (LangChain), `airprompterChatModel` /
-    `airprompter_chat_model` (LangGraph), `airprompterProcessor` (Mastra),
-    `governAgent` / `govern_agent` (OpenAI Agents) and `AirPrompter`
-    (Pydantic AI).
   - Never both, and no alias for the other spelling: the name says whether
     the adapter routes.
   - `ap` first, then the framework object the adapter wraps or copies, if

@@ -5,36 +5,46 @@
  * framework names the step), never both. The table is
  * `conformance/frameworks/adapter-signatures.json`, which the Python suite
  * checks too; a new adapter adds its row, or this test fails. The old rc.8
- * orders throw at the call, not at the first model call.
+ * orders throw when the adapter is built, not at the first model call.
  *
  *   $ node --import tsx --test test/adapterSignatures.test.ts
  */
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
 import ts from "typescript-api";
 
 import { airprompterChatModel } from "../packages/sdk/src/frameworks/langgraph.js";
+import { instrument as instrumentAnthropic } from "../packages/sdk/src/frameworks/anthropic.js";
 import { instrument } from "../packages/sdk/src/frameworks/openai.js";
 
-type Row = { entry: string; positional: string[]; option: "slot" | "slots"; required: boolean };
+type Row = { module: string; entry: string; positional: string[]; option: "slot" | "slots"; required: boolean };
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const FRAMEWORKS = join(ROOT, "sdk-typescript", "packages", "sdk", "src", "frameworks");
 const TABLE = JSON.parse(readFileSync(join(ROOT, "conformance", "frameworks", "adapter-signatures.json"), "utf8")) as { typescript: Record<string, Row> };
 
 test("every adapter has a row, and each entry point takes its positional arguments, then options with `slot` or `slots`", () => {
-  const adapters = readdirSync(FRAMEWORKS).map((name) => name.replace(/\.ts$/, "")).filter((name) => name !== "contract" && name !== "steps").sort();
-  assert.deepEqual(adapters, Object.keys(TABLE.typescript).sort(), "a new adapter adds its row to adapter-signatures.json");
-  for (const [adapter, row] of Object.entries(TABLE.typescript)) {
-    const source = ts.createSourceFile(`${adapter}.ts`, readFileSync(join(FRAMEWORKS, `${adapter}.ts`), "utf8"), ts.ScriptTarget.Latest, true);
-    const entry = source.statements.filter(ts.isFunctionDeclaration).find((node) => node.name?.text === row.entry && node.body !== undefined);
-    assert.ok(entry, `${adapter}: exports ${row.entry}`);
-    const names = entry.parameters.map((parameter) => parameter.name.getText(source));
-    assert.deepEqual(names, [...row.positional, "options"], `${adapter}: ${row.entry}(${row.positional.join(", ")}, options)`);
+  const adapters = readdirSync(FRAMEWORKS).filter((name) => !/\.(test|d)\.ts$/.test(name)).map((name) => name.replace(/\.ts$/, "")).filter((name) => name !== "contract" && name !== "steps").sort();
+  // A second entry point in one adapter has its own row, keyed `<file>#<entry>`.
+  assert.deepEqual(adapters, [...new Set(Object.keys(TABLE.typescript).map((key) => key.split("#")[0]!))].sort(), "a new adapter adds its row to adapter-signatures.json");
+  for (const [key, row] of Object.entries(TABLE.typescript)) {
+    const adapter = key.split("#")[0]!;
+    assert.equal(row.module, `@airprompter/agent-sdk/frameworks/${adapter}`, `${key}: the row names its subpath`);
+    // An adapter is a file or a folder (`frameworks/<name>/index.ts`), as CONTRIBUTING allows.
+    const file = existsSync(join(FRAMEWORKS, `${adapter}.ts`)) ? join(FRAMEWORKS, `${adapter}.ts`) : join(FRAMEWORKS, adapter, "index.ts");
+    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const declarations = source.statements.filter(ts.isFunctionDeclaration).filter((node) => node.name?.text === row.entry);
+    const entry = declarations.find((node) => node.body !== undefined);
+    assert.ok(entry && entry.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword), `${adapter}: exports ${row.entry} as an \`export function\``);
+    // Each overload a caller sees takes the same order as the implementation.
+    for (const declaration of declarations) {
+      const names = declaration.parameters.map((parameter) => parameter.name.getText(source));
+      assert.deepEqual(names, [...row.positional, "options"], `${adapter}: ${row.entry}(${row.positional.join(", ")}, options)`);
+    }
     const optionsType = entry.parameters.at(-1)!.type!;
     assert.ok(ts.isTypeReferenceNode(optionsType), `${adapter}: options is a named interface`);
     const declared = source.statements.filter(ts.isInterfaceDeclaration).find((node) => node.name.text === optionsType.typeName.getText(source));
@@ -52,7 +62,10 @@ test("every adapter has a row, and each entry point takes its positional argumen
 test("the rc.8 argument orders throw a TypeError naming the new order", () => {
   const ap = { openRun: () => undefined, observe: () => undefined, log: () => undefined };
   const client = { chat: { completions: { create: () => undefined } } };
-  assert.throws(() => (instrument as (...args: unknown[]) => unknown)(client, ap, { slot: "s" }), { name: "TypeError", message: /instrument\(ap, client/ });
+  for (const wire of [instrument, instrumentAnthropic]) assert.throws(() => (wire as (...args: unknown[]) => unknown)(client, ap, { slot: "s" }), { name: "TypeError", message: /instrument\(ap, client/ });
+  // The right order stays quiet, even for a client that answers every property (a Proxy, a mock).
+  const anything: object = new Proxy(() => undefined, { get: () => () => undefined });
+  assert.doesNotThrow(() => instrument(ap as never, anything));
   const model = { invoke: () => undefined };
   assert.throws(() => (airprompterChatModel as (...args: unknown[]) => unknown)(ap, { slots: "s" }, model), { name: "TypeError", message: /airprompterChatModel\(ap, model, \{ slots \}\)/ });
 });

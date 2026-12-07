@@ -383,7 +383,7 @@ def litellm_openai(litellm, handler):
 
 
 def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_nothing_waits_for_the_logger(state_dir):
-    # AIR-2545: instrument(litellm, ap, slot=...) places and measures at call time. No metadata, no measure_call: the four
+    # AIR-2545: instrument(ap, litellm, slot=...) places and measures at call time. No metadata, no measure_call: the four
     # shapes (sync, sync stream, async, async stream) inside one run are that run's four calls, each with its tokens.
     litellm = load("litellm")
     from airprompter_agent.frameworks.litellm import instrument as instrument_litellm

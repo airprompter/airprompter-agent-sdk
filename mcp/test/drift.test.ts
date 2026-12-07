@@ -159,10 +159,12 @@ function callsOf(text: string, entry: string): string[][] {
 
 test("every adapter call a snippet or guide makes matches the signatures table: ap, what it wraps, then slot or slots", () => {
   let checked = 0;
+  const perRow = new Map<string, number>();
   for (const language of ["typescript", "python"] as const) {
     const texts = [...knowledge.snippets].filter(([path]) => (language === "typescript" ? path.endsWith(".ts") : path.endsWith(".py"))).map(([path, code]) => [path, code] as const);
     for (const g of knowledge.guides.filter((guide) => guide.language === language)) texts.push([`guide ${g.id}`, [g.summary, g.seam, ...g.steps, ...g.traps].join("\n")] as const);
-    for (const row of Object.values(knowledge.facts.adapterSignatures[language])) {
+    for (const [key, row] of Object.entries(knowledge.facts.adapterSignatures[language])) {
+      perRow.set(`${language}:${key}`, perRow.get(`${language}:${key}`) ?? 0);
       for (const [where, text] of texts) {
         if (where.startsWith("guide") ? !knowledge.guides.some((g) => `guide ${g.id}` === where && g.adapter && knowledge.facts.adapterSignatures[language][[...knowledge.facts.typescript.adapters, ...knowledge.facts.python.adapters].find((a) => a.id === g.adapter)!.adapter] === row) : !text.includes(row.module)) continue;
         for (const args of callsOf(text, row.entry)) {
@@ -177,9 +179,20 @@ test("every adapter call a snippet or guide makes matches the signatures table: 
             assert.ok(args.some((a) => new RegExp(`^${row.option}\\s*=`).test(a)), `${where}: ${row.entry} takes ${row.option}=`);
           }
           checked += 1;
+          perRow.set(`${language}:${key}`, perRow.get(`${language}:${key}`)! + 1);
         }
       }
     }
   }
   assert.ok(checked >= 20, `checked ${checked} calls`);
+  for (const [row, n] of perRow) assert.ok(n >= 1, `no snippet or guide calls the ${row} adapter, so its signature is unchecked`);
+});
+
+test("every adapter guide but steps serves its signature", () => {
+  const ctx = toolContext();
+  const guide = TOOLS.find((t) => t.name === "get_framework_guide")!;
+  for (const g of knowledge.guides.filter((x) => x.kind === "adapter" && x.framework !== "steps")) {
+    const out = callTool(guide, { id: g.id, includeCode: false }, ctx).structuredContent as { adapter?: { signature?: string } };
+    assert.ok(out.adapter?.signature, `${g.id} has no adapter.signature`);
+  }
 });

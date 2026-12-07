@@ -1,0 +1,32 @@
+id: sdk.adapter-argument-order
+title: Adapters take ap first (the 1.0.0-rc.9 signatures)
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - openai
+    - anthropic
+    - litellm
+    - langgraph
+rationale: From 1.0.0-rc.9 every adapter takes `ap`, then the object it wraps, then its options. The rc.8 order (`instrument(client, ap, …)`, `airprompterChatModel(ap, { slots }, model)`) does not type-check, and in Python it fails at the call.
+fix: 'Swap the first two arguments: `instrument(ap, client, { slot })` (Python `instrument(ap, client, slot=…)`, LiteLLM `instrument(ap, litellm, slot=…)`); in TypeScript `airprompterChatModel(ap, model, { slots })`.'
+source: CHANGELOG.md
+limits: Matches the call text; an adapter imported under another name is not seen.
+check:
+  kind: forbid
+  pattern: '\binstrument\(\s*(?!ap\s*[,)])[^,;\n]{1,120}?,\s*ap\s*[,)]|\bairprompterChatModel\(\s*[^,;\n]{1,80},\s*\{'
+fixtures:
+  failing:
+    language: typescript
+    code: |-
+      import { instrument } from "@airprompter/agent-sdk/frameworks/openai";
+      const openai = instrument(new OpenAI(), ap, { slot: "support.reply" });
+  passing:
+    language: typescript
+    code: |-
+      import { instrument } from "@airprompter/agent-sdk/frameworks/openai";
+      const openai = instrument(ap, new OpenAI(), { slot: "support.reply" });

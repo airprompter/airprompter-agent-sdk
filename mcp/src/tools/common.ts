@@ -21,7 +21,7 @@ import type { ToolError } from "./types.js";
  * takes. Over HTTP the body cap is in bytes (128 KiB), so text that is mostly multi-byte reaches it first.
  */
 export const MAX_CODE = 64 * 1024;
-/** 16 KiB: the manifest that may ride beside reviewed code. */
+/** 16 Ki characters: the manifest that may ride beside reviewed code. */
 export const MAX_MANIFEST = 16 * 1024;
 export const MAX_ID = 300;
 export const MAX_TEXT_OUT = 24_000;

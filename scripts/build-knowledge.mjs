@@ -283,7 +283,11 @@ function knowledgeFor() {
  */
 function adapterSignatures() {
   const table = JSON.parse(read("conformance/frameworks/adapter-signatures.json"));
-  return { source: "conformance/frameworks/adapter-signatures.json", rule: table.note, typescript: table.typescript, python: table.python };
+  // The note is the rule, then where it is written down: split once, here, so the server serves the rule alone.
+  const marker = " CONTRIBUTING.md \u203a ";
+  const at = table.note.indexOf(marker);
+  if (at === -1) throw new Error(`conformance/frameworks/adapter-signatures.json: its note no longer names "${marker.trim()}"; update adapterSignatures() here`);
+  return { source: "conformance/frameworks/adapter-signatures.json", rule: table.note.slice(0, at).trim(), see: table.note.slice(at).trim(), typescript: table.typescript, python: table.python };
 }
 
 /** AirPrompter's production root as each SDK pins it (HOSTED_ROOTS.prod); the two must agree. */

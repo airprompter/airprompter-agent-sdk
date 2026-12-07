@@ -20,7 +20,8 @@
   },
   "adapterSignatures": {
     "source": "conformance/frameworks/adapter-signatures.json",
-    "rule": "Every framework adapter's entry point, in both SDKs: its positional arguments in order, then its one slot option. `slot` (one slot name) when the framework gives the adapter no name to route by at call time; `slots` (one slot, or a map from the framework's agent, node or step name to a slot, `default` for the rest) when it names the step at each call. Options come last: an options object in TypeScript, keyword-only in Python. CONTRIBUTING.md › Adding a framework adapter. Checked by sdk-typescript/test/adapterSignatures.test.ts and sdk-python/tests/test_package_shape.py.",
+    "rule": "Every framework adapter's entry point, in both SDKs: its positional arguments in order, then its one slot option. `slot` (one slot name) when the framework gives the adapter no name to route by at call time; `slots` (one slot, or a map from the framework's agent, node or step name to a slot, `default` for the rest) when it names the step at each call. Options come last: an options object in TypeScript, keyword-only in Python.",
+    "see": "CONTRIBUTING.md › Adding a framework adapter. Checked by sdk-typescript/test/adapterSignatures.test.ts and sdk-python/tests/test_package_shape.py.",
     "typescript": {
       "ai-sdk": {
         "module": "@airprompter/agent-sdk/frameworks/ai-sdk",

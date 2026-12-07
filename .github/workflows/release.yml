@@ -16,7 +16,11 @@
 #                          the dist-tag `next`, so `latest` does not move.
 #                          Then @airprompter/agent-sdk-mcp (mcp/), on the same
 #                          version and dist-tag, once mcp/package.json is no
-#                          longer "private": until then that step is a notice.
+#                          longer "private": until then that job is a notice.
+#                          It also waits for airprompter-agent at the same
+#                          version on PyPI. Right after each SDK release, bump
+#                          airprompter.knowledgeFor in mcp/package.json to the
+#                          next version: the content on main is then for it.
 #                          npm registers a
 #                          trusted publisher only on a package that already
 #                          exists: a NEW package's first version is published
@@ -259,7 +263,7 @@ jobs:
     needs: [npm]
     if: startsWith(github.ref, 'refs/tags/sdk-typescript/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -292,14 +296,32 @@ jobs:
             const { FIRST, V, EARLIER } = process.env; const versions = [].concat(JSON.parse(EARLIER || "[]"));
             if (order(FIRST, V) > 0) { console.error(`FIRST_PUBLISHED_MCP_VERSION ${FIRST} is after ${V}`); process.exit(1); }
             if (order(FIRST, V) < 0 && !versions.some((x) => order(x, V) < 0)) { console.error(`FIRST_PUBLISHED_MCP_VERSION ${FIRST} is before ${V}, but npm has no earlier version: set it to ${V}`); process.exit(1); }'
+          # The server's content is for Python too: airprompter-agent at this version must be on PyPI first.
+          pep=$(node -p "process.argv[1].replace(/-(alpha|beta|rc)\\.(\\d+)$/, (_m, k, n) => ({ alpha: 'a', beta: 'b', rc: 'rc' })[k] + n)" "$v")
+          if ! curl -fsS -o /dev/null "https://pypi.org/pypi/airprompter-agent/$pep/json"; then
+            echo "airprompter-agent $pep is not on PyPI yet: re-run this job after the sdk-python/v$pep release publishes"; exit 1
+          fi
           echo "go=true" >> "$GITHUB_OUTPUT"
-      - name: The server's own gates
+      - uses: actions/setup-python@v7
         if: steps.gate.outputs.go == 'true'
+        with:
+          python-version: "3.13"
+      - name: The SDK built here, and a venv with the framework pins (the snippet suites run against both)
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          (cd sdk-typescript && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          (cd sdk-python && python -m venv .venv && .venv/bin/python tools/install_dev.py $(node ../conformance/frameworks/pins.mjs py))
+      - name: The server's own gates, the snippet suites included
+        if: steps.gate.outputs.go == 'true'
+        env:
+          MCP_SNIPPETS: "1"
+          MCP_PYTHON: ${{ github.workspace }}/sdk-python/.venv/bin/python
         run: |
           node ../scripts/build-knowledge.mjs --check
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
           npm test
+          npm run test:snippets
           npm run build
         working-directory: mcp
       - name: Publish with provenance, the SDK's dist-tag
@@ -398,18 +420,34 @@ jobs:
         run: node packages/contracts/scripts/protocol-sync.mjs --sdk-release "$VERSION"
       - name: Pin the SDK MCP server too, when this release published it
         # The hosted SDK MCP endpoint runs @airprompter/agent-sdk-mcp at an exact version. The pin moves in the same
-        # pull request through protocol-sync's --sdk-mcp-release, read from its --help; until prompt-haven has the flag
-        # (branch claude/sdk-mcp-hosted) this warns.
+        # pull request through protocol-sync's --sdk-mcp-release (prompt-haven branch claude/sdk-mcp-hosted): found
+        # from `--help` (exit 0 and the flag named), else from the script's source; until it is there this warns.
+        id: mcp-pin
         if: steps.gate.outputs.enabled == 'true' && needs.npm-mcp.outputs.published == 'true'
         working-directory: prompt-haven
         env:
           GITHUB_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.published.outputs.version }}
         run: |
-          if node packages/contracts/scripts/protocol-sync.mjs --help 2>&1 | grep -q -- '--sdk-mcp-release'; then
-            node packages/contracts/scripts/protocol-sync.mjs --sdk-mcp-release "$VERSION"
+          echo "pinned=false" >> "$GITHUB_OUTPUT"
+          script=packages/contracts/scripts/protocol-sync.mjs
+          if help=$(node "$script" --help 2>&1); then
+            case "$help" in *--sdk-mcp-release*) has=yes ;; *) has=no ;; esac
+          elif grep -q -- '"--sdk-mcp-release"' "$script"; then
+            has=yes
           else
+            has=no
+          fi
+          if [ "$has" != yes ]; then
             echo "::warning::prompt-haven's protocol-sync.mjs has no --sdk-mcp-release yet: pin @airprompter/agent-sdk-mcp@$VERSION by hand in the same pull request"
+            exit 0
+          fi
+          before=$(git status --porcelain)
+          node "$script" --sdk-mcp-release "$VERSION"
+          if [ "$(git status --porcelain)" != "$before" ]; then
+            # The pin moved a package.json: bring the root lockfile along, without installing anything.
+            npm install --legacy-peer-deps --package-lock-only --ignore-scripts --no-audit --no-fund
+            echo "pinned=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Push sdk-sync/<version> and open the draft pull request
         if: steps.gate.outputs.enabled == 'true'
@@ -418,7 +456,14 @@ jobs:
           PROMPT_HAVEN_SYNC_TOKEN: ${{ secrets.PROMPT_HAVEN_SYNC_TOKEN }}
           GH_TOKEN: ${{ secrets.PROMPT_HAVEN_SYNC_TOKEN }}
           VERSION: ${{ steps.published.outputs.version }}
+          MCP_PINNED: ${{ steps.mcp-pin.outputs.pinned }}
         run: |
+          MCP_TITLE=""
+          MCP_BODY=""
+          if [ "$MCP_PINNED" = true ]; then
+            MCP_TITLE=" and @airprompter/agent-sdk-mcp $VERSION"
+            MCP_BODY=" So is @airprompter/agent-sdk-mcp $VERSION: \`protocol-sync.mjs --sdk-mcp-release $VERSION\` moved the hosted SDK MCP endpoint's pin (packages/platform/package.json, the root package-lock.json, packages/platform/src/sdkMcp/)."
+          fi
           branch="sdk-sync/$VERSION"
           basic=$(printf 'x-access-token:%s' "$PROMPT_HAVEN_SYNC_TOKEN" | base64 -w0)
           echo "::add-mask::$basic"
@@ -426,8 +471,8 @@ jobs:
           authed() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" "$@"; }
           open_pr() {
             gh pr create --draft --repo "$PROMPT_HAVEN_REPOSITORY" --base "$PROMPT_HAVEN_BASE" --head "$branch" \
-              --title "Pin @airprompter/agent-sdk $VERSION" \
-              --body "@airprompter/agent-sdk $VERSION is on npm. \`protocol-sync.mjs --sdk-release $VERSION\` recorded it as \`pinnedSdk\` in protocol.lock.json and moved \`AGENT_SDK_TYPESCRIPT_PINNED_VERSION\` and \`AGENT_SDK_PINNED_PROTOCOL_VERSION\`. The vendored protocol is unchanged.
+              --title "Pin @airprompter/agent-sdk $VERSION${MCP_TITLE}" \
+              --body "@airprompter/agent-sdk $VERSION is on npm.${MCP_BODY} \`protocol-sync.mjs --sdk-release $VERSION\` recorded it as \`pinnedSdk\` in protocol.lock.json and moved \`AGENT_SDK_TYPESCRIPT_PINNED_VERSION\` and \`AGENT_SDK_PINNED_PROTOCOL_VERSION\`. The vendored protocol is unchanged.
 
           The docs prose is a human edit on this branch: the pages \`apps/public/test/docsArchitecture.test.ts\` lists (the facade line, \"speaks protocol\", the evidence labels, the upgrade warnings). Mark the pull request ready once they pass.
 

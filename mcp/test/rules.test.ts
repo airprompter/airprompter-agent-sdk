@@ -81,3 +81,19 @@ test("excerpts come from the comment-blanked text and never repeat a key", () =>
   const py = reviewCode([rule], { code: 'start(api_key="not-an-apa-but-secret-123")', language: "python", frameworks: [] });
   assert.doesNotMatch(JSON.stringify(py), /not-an-apa-but-secret/);
 });
+
+test("redaction: quoted key names, Python string prefixes and escaped quotes, through any rule's excerpt", () => {
+  const cases: Array<[string, "typescript" | "python"]> = [
+    ['const ap = await AirPrompterAgent.start({ "apiKey": "LEAKED-quoted-name-1234", root: cfg() });', "typescript"],
+    ['ap = AirPrompterAgent.start(api_key=r"LEAKED-raw-prefix-1234", root=cfg())', "python"],
+    ['ap = AirPrompterAgent.start(api_key=b"LEAKED-bytes-1234", root=cfg())', "python"],
+    ['const ap = await AirPrompterAgent.start({ apiKey: "LEAKED-escaped\\"quote-1234", root: cfg() });', "typescript"],
+  ];
+  const leaky = knowledge.rules.filter((r) => ["sdk.root-pinned", "sdk.no-key-literal"].includes(r.id));
+  for (const [code, language] of cases) {
+    const report = reviewCode(leaky, { code, language, frameworks: [] });
+    assert.ok(report.findings.some((f) => f.ruleId === "sdk.root-pinned"), `${code}: root-pinned shows the line`);
+    assert.ok(report.findings.some((f) => f.ruleId === "sdk.no-key-literal"), `${code}: the key literal is found`);
+    assert.doesNotMatch(JSON.stringify(report), /LEAKED/, code);
+  }
+});

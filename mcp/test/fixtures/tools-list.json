@@ -34,7 +34,7 @@
           ]
         },
         "manifests": {
-          "description": "Pasted manifest or lockfile text, at most 64 KiB in all; never a path",
+          "description": "Pasted manifest or lockfile text, at most 64 Ki characters in all; never a path",
           "maxItems": 4,
           "type": "array",
           "items": {
@@ -948,7 +948,7 @@
           "maxLength": 64
         },
         "manifest": {
-          "description": "package.json, pyproject.toml, requirements or a lockfile excerpt, pasted (at most 16 KiB)",
+          "description": "package.json, pyproject.toml, requirements or a lockfile excerpt, pasted (at most 16 Ki characters)",
           "type": "string",
           "maxLength": 16384
         },

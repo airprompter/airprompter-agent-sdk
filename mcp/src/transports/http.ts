@@ -71,7 +71,7 @@ export const EVENT_PROTOCOL_VERSIONS: readonly string[] = ["2024-11-05", "2025-0
 const SUPPORTED = new Set(EVENT_PROTOCOL_VERSIONS);
 
 /**
- * 128 KiB. A call carries at most 64 KiB of code (review) or of manifests (plan), plus a manifest of at most 16 KiB
+ * 128 KiB. A call carries at most 64 Ki characters of code (review) or of manifests (plan), plus a manifest of at most 16 Ki characters
  * beside reviewed code; JSON escaping of quotes and newlines can grow that text, so the cap leaves room for it.
  */
 export const DEFAULT_MAX_BODY_BYTES = 128 * 1024;

@@ -78,7 +78,7 @@ export const getFrameworkGuide = defineTool({
     const lines = [versionLine(knowledge), "", `# ${guide.name} — ${guide.language === "typescript" ? "TypeScript" : "Python"} (${guide.id})`, "", guide.summary, "", `**The framework's seam.** ${guide.seam}`, ""];
     if (adapter) {
       const opts = adapter.options.map((o) => `\`${o.name}${o.optional ? "?" : ""}\`${o.doc ? ` ${o.doc}` : ""}`).join("; ");
-      lines.push(`**Adapter.** \`${adapter.signature ?? adapter.entry}\` from \`${adapter.import}\` (${adapter.promise} the 1.0 promise). ${knowledge.facts.adapterSignatures.rule.split(" CONTRIBUTING")[0]} Hook point: ${adapter.hookPoint}. Run reference: ${adapter.runRef}. Options: ${opts}.`, "");
+      lines.push(`**Adapter.** \`${adapter.signature ?? adapter.entry}\` from \`${adapter.import}\` (${adapter.promise} the 1.0 promise). ${knowledge.facts.adapterSignatures.rule} Hook point: ${adapter.hookPoint}. Run reference: ${adapter.runRef}. Options: ${opts}.`, "");
     } else lines.push("**No adapter yet.** Use the client-level fallback below; never an invented adapter API.", "");
     lines.push(`**Install:** \`${install}\``, "", "## Steps", "", ...guide.steps.map((s, i) => `${i + 1}. ${s}`), "");
     if (guide.traps.length) lines.push("## Traps", "", ...guide.traps.map((t) => `- ${t}`), "");

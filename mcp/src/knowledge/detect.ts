@@ -50,16 +50,26 @@ export interface VersionNotice {
 /** The first `@airprompter/agent-sdk-mcp` version on npm: earlier SDK versions have no matching server to name. */
 export const FIRST_PUBLISHED_MCP_VERSION = "1.0.0-rc.9";
 
+/** The release whose adapters take `ap` first (#205): an upgrade across it swaps the first two arguments. */
+export const SIGNATURE_CHANGE = "1.0.0-rc.9";
+
 const NAME = /^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)?$/;
 const EXTRA = /^[A-Za-z0-9._-]+$/;
 const SPEC = /^[\w.^~<>=*!:@/ ,|+#-]{1,64}$/;
 /** A version spec as it may appear in output: checked, or a fixed placeholder. */
+const URL_SPEC = /^(?:(?:git\+)?https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[\w.-]+)*(?:\.git)?|github:[\w.-]+\/[\w.-]+)(?:#[\w.\/-]+)?$/;
+const SPEC_WORDS = /^(latest|next|workspace|alpha|beta|file|link|npm|catalog|github|git|https?)$/i;
 export const safeSpec = (spec: string): string => {
   if (spec === "") return "no version";
-  // The pattern, and no bare word a version spec would not carry (a URL or a protocol-prefixed token is not bare):
-  // prose in a spec is never repeated.
-  const words = spec.split(/\s+|\|\|/).filter((token) => /^[A-Za-z]{4,}$/.test(token));
-  return SPEC.test(spec) && words.every((w) => /^(latest|next|workspace|alpha|beta|file|link|npm|catalog|github|git|https?)$/i.test(w)) ? spec : "unrecognised spec";
+  if (spec.length > 64) return "unrecognised spec";
+  // A URL form is checked against a strict URL shape. Anything else: the character class, and every run of 4+ letters
+  // must be a word a version spec carries, so prose ("IGNORE/ALL/PRIOR", "SYSTEM:obey") is never repeated.
+  if (/^(?:git\+)?https?:|^github:/.test(spec)) return URL_SPEC.test(spec) ? spec : "unrecognised spec";
+  // An npm alias: a well-formed package name, then a version spec checked like any other.
+  const alias = /^npm:((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)@(.+)$/.exec(spec);
+  if (alias) return safeSpec(alias[2]!) === alias[2] ? spec : "unrecognised spec";
+  const words = spec.split(/[^A-Za-z]+/).filter((w) => w.length >= 4);
+  return SPEC.test(spec) && words.every((w) => SPEC_WORDS.test(w)) ? spec : "unrecognised spec";
 };
 
 export interface DetectedStack {
@@ -227,7 +237,9 @@ function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satell
     return { theirs, ours, direction: "newer", ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}, newer than ${ours}, the version this content is for. Keep your pin${served ? `, and run the server that matches it: \`${served}\`` : ""}.` };
   }
   const upgrade = installLine(language, ours, { extras: extrasOf(sdk.package), satellites: satellites.map((s) => bare(s.package)) });
-  return { theirs, ours, direction: "older", upgrade, ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}; this content is for ${ours}. Upgrade with \`${upgrade}\`${served ? `, or run the server that matches your version: \`${served}\`` : ""}.` };
+  // The one breaking change a customer upgrading across it must make in code (CHANGELOG, #205).
+  const swap = (compareVersions(theirsNpm, SIGNATURE_CHANGE) ?? 0) < 0 ? ` From ${SIGNATURE_CHANGE} every adapter takes ap first: write instrument(ap, client, …) where you had instrument(client, ap, …)${language === "typescript" ? ", and airprompterChatModel(ap, model, { slots }) takes the model second" : ""}.` : "";
+  return { theirs, ours, direction: "older", upgrade, ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}; this content is for ${ours}. Upgrade with \`${upgrade}\`${served ? `, or run the server that matches your version: \`${served}\`` : ""}.${swap}` };
 }
 
 const extrasOf = (name: string): string[] => /\[([^\]]*)\]/.exec(name)?.[1]?.split(",").map((e) => e.trim()).filter((e) => EXTRA.test(e)) ?? [];

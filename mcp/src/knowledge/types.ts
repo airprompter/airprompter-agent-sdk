@@ -76,7 +76,7 @@ export interface SdkFacts {
   cli: { source: string; distribution: string; releases: string; commands: Array<{ command: string; summary: string }>; exitCodes: Array<{ code: number; meaning: string }> };
   contract: Record<Language, { source: string; import: string; text: string }>;
   /** conformance/frameworks/adapter-signatures.json: every entry point's positional arguments and its one slot option. */
-  adapterSignatures: { source: string; rule: string; typescript: Record<string, AdapterSignature>; python: Record<string, AdapterSignature> };
+  adapterSignatures: { source: string; rule: string; see: string; typescript: Record<string, AdapterSignature>; python: Record<string, AdapterSignature> };
   env: Array<{ name: string; readBy: string; source: string }>;
 }
 

@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -66,7 +66,7 @@ if failures: print("\\n".join(failures)); sys.exit(1)
 `;
 
 test("Python snippets import-check, and their tests pass", (t) => {
-  const python = process.env.MCP_PYTHON ?? join(repo, "sdk-python", ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const python = process.env.MCP_PYTHON ? resolve(mcp, process.env.MCP_PYTHON) : join(repo, "sdk-python", ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
   if (!need(existsSync(python), `no Python venv at ${python} (sdk-python: python tools/install_dev.py $(node conformance/frameworks/pins.mjs py)), or set MCP_PYTHON`, t)) return;
   let out = "";
   try {

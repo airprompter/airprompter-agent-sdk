@@ -86,9 +86,14 @@ export class Lines {
 
 const re = (source: string, flags = "gm") => new RegExp(source, flags);
 
-/** An excerpt never repeats a key: Agent keys and string literals given to apiKey / api_key are replaced. */
+/**
+ * An excerpt never repeats a key: Agent keys, and string literals given to apiKey / api_key (the name quoted or bare,
+ * a Python r/b/u/f prefix, escaped quotes inside), are replaced.
+ */
 export function redact(text: string): string {
-  return text.replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted").replace(/\b(apiKey|api_key)(\s*[:=]\s*)(["'`])(?:(?!\3).)*\3/g, "$1$2$3apa_…redacted$3");
+  return text
+    .replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted")
+    .replace(/(["']?)\b(apiKey|api_key)\1(\s*[:=]\s*)[rRbBuUfF]{0,2}(["'`])(?:\\.|(?!\4).)*\4/g, "$1$2$1$3$4apa_…redacted$4");
 }
 const blank = (s: string) => s.replace(/[^\n]/g, " ");
 

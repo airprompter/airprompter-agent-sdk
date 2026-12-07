@@ -104,9 +104,9 @@ export const planIntegration = defineTool({
     manifests: z
       .array(manifestSchema)
       .max(4)
-      .refine((list) => list.reduce((sum, m) => sum + m.content.length, 0) <= MAX_CODE, "the manifests together are at most 64 KiB")
+      .refine((list) => list.reduce((sum, m) => sum + m.content.length, 0) <= MAX_CODE, "the manifests together are at most 64 Ki characters")
       .optional()
-      .describe("Pasted manifest or lockfile text, at most 64 KiB in all; never a path"),
+      .describe("Pasted manifest or lockfile text, at most 64 Ki characters in all; never a path"),
   },
   outputSchema: {
     sdkVersion: sdkVersionSchema,

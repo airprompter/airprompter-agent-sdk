@@ -238,8 +238,12 @@ examples, the tools and the scripts — and CI runs it.
    Python), the same run tags each agent SDK fork at the version it tested, as
    `compat/<version>`, and its `compat-tags` job fails if a tag the release
    certifies is missing; re-run that job once the cause is fixed
-   ([`forks/README.md`](forks/README.md)). You do not need to bump versions in a PR
-   unless asked.
+   ([`forks/README.md`](forks/README.md)). Right after each SDK release, bump
+   `airprompter.knowledgeFor` in `mcp/package.json` to the next version: the SDK
+   MCP server's content on `main` describes that release, and
+   `node scripts/build-knowledge.mjs --check` fails while it names a release this
+   tree already differs from. You do not need to bump versions in a PR unless
+   asked.
 
 ## Releasing
 

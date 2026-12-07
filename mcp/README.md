@@ -94,8 +94,8 @@ Stateless Streamable HTTP in JSON-response mode, no sessions, no auth:
 - `GET` or `DELETE /mcp`: `405` (no SSE stream, no session to end).
 - Everything else, `/.well-known/*` included: `404`, so no client starts a
   sign-in.
-- CORS is open (including the `MCP-Method` and `MCP-Name` headers). A body over 128 KiB (`DEFAULT_MAX_BODY_BYTES`: 64 KiB of code
-  or manifests per call, JSON-escaped, plus a 16 KiB manifest beside reviewed
+- CORS is open (including the `MCP-Method` and `MCP-Name` headers). A body over 128 KiB (`DEFAULT_MAX_BODY_BYTES`: 64 Ki characters of code
+  or manifests per call, JSON-escaped, plus a 16 Ki-character manifest beside reviewed
   code; the tool caps count characters, the body cap bytes) is refused with
   `413`, and a JSON array (a batch) with `400`.
 - Bound to a loopback address (the default), `--http` refuses a request whose
@@ -171,7 +171,7 @@ the SDK's own 2.x client in both eras against the binary and the handler.
 ```sh
 cd ../sdk-typescript && npm ci && npm run build && cd ../mcp   # the snippets type-check against this build
 npm ci && npm run typecheck && npm test
-MCP_SNIPPETS=1 npm run test:snippets   # plus a venv: MCP_PYTHON=../sdk-python/.venv/bin/python
+MCP_SNIPPETS=1 MCP_PYTHON=../sdk-python/.venv/bin/python npm run test:snippets   # a relative MCP_PYTHON is resolved from mcp/
 UPDATE_SNAPSHOT=1 npm test             # after a deliberate change to a tool's schemas
 npm start -- --version                 # the sources through tsx
 ```

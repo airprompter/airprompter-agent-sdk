@@ -28,12 +28,12 @@ export const reviewIntegration = defineTool({
   category: "Check an integration",
   example: "Check my AirPrompter integration before I open the pull request",
   description:
-    "Check my AirPrompter integration. Paste the changed code (≤ 64 KiB) and optionally its package.json / pyproject.toml: returns findings by rule (root pinned in source, one start, a stream read inside its run, middleware last, no Agent key in code or logs, run reference kept server-side, exact pins on one version, no prompt text in graph state, tracing content off…), each SDK-required or recommended with severity, line, why and fix, plus the rules it could not check. A heuristic, not a proof. Read-only.",
+    "Check my AirPrompter integration. Paste the changed code (≤ 64 Ki characters) and optionally its package.json / pyproject.toml: returns findings by rule (root pinned in source, one start, a stream read inside its run, middleware last, no Agent key in code or logs, run reference kept server-side, exact pins on one version, no prompt text in graph state, tracing content off…), each SDK-required or recommended with severity, line, why and fix, plus the rules it could not check. A heuristic, not a proof. Read-only.",
   inputSchema: {
     code: z.string().min(1).max(MAX_CODE).describe("The source to review, pasted (never a path)"),
     language: languageSchema.optional().describe("Detected from the code when omitted"),
     framework: z.string().max(64).optional().describe("A framework id; detected from the imports when omitted"),
-    manifest: z.string().max(MAX_MANIFEST).optional().describe("package.json, pyproject.toml, requirements or a lockfile excerpt, pasted (at most 16 KiB)"),
+    manifest: z.string().max(MAX_MANIFEST).optional().describe("package.json, pyproject.toml, requirements or a lockfile excerpt, pasted (at most 16 Ki characters)"),
     filename: z.string().max(256).optional().describe("The file's name, for the report only: shown when it is a plain path (letters, digits, . / _ - @ +), at most 128 characters"),
   },
   outputSchema: {

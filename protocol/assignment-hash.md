@@ -84,7 +84,7 @@ independent implementation) is the test: the walk before / at / between /
 after steps, two skewed hosts across a step, the retreat, an unknown arm,
 and every refused plan.
 
-## Rollout holds (4.2.0)
+## Rollout holds (0.4.2)
 
 A rollout stays on its current step until AirPrompter clears that step: by
 a person's click, or by its evidence check when the agent opted in to
@@ -168,7 +168,7 @@ A clear or a re-hold changes the edge pointer's body, and so its ETag (a
 never served from a cache. At most 32 holds, each `atStepIndex` 0–7;
 anything else is no read at all. Datastore read times are the puller's
 clock, so a puller's skew moves its fleet's steps by as much; keep its
-clock synced. Every puller writing one datastore must speak 4.2.0 or
+clock synced. Every puller writing one datastore must speak 0.4.2 or
 later: an older puller rewrites the edge record without the holds, and
 its datastore-only hosts then hold where they are, or start at step 0.
 
@@ -218,7 +218,7 @@ arm(tag, subject) = assign(experiment(tag).salt, subject, experiment(tag).arms)
   experiment's slot: either is `experiment_conflict` (trust-chain M15), refused
   whole before a payload is fetched.
 * An arm's `releaseDigest` is its release: the manifest's slots with its
-  override in place and, 4.8.0, the manifest's `segments` block unchanged
+  override in place and, 0.4.8, the manifest's `segments` block unchanged
   (`canonical-json.md` › The digest input). Segments never move an
   assignment: a run's bucket is hashed from the salt and the subject alone.
 

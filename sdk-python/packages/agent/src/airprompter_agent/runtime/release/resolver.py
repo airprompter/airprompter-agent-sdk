@@ -1,5 +1,5 @@
 """The runtime over a verified release (S10): which slot a subject gets, under which arm — the signed ramp plan walked
-on this host's clock (S9), or only as far as the newest rollout hold allows (4.2.0), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
+on this host's clock (S9), or only as far as the newest rollout hold allows (0.4.2), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
 rendered text with its run reference. Pure over a ``LoadedRelease``: the slot store, a daemon, and a bundle the
 customer loaded all look the same from here, and nothing here touches a file, a socket or a clock it was not handed.
 
@@ -62,7 +62,7 @@ class Rendered:
     inference: Optional[Mapping[str, Any]] = None
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
-    #: 4.4.0: the variant rule this render served; None for the slot's own pin. Local only: never in a row or the reference.
+    #: 0.4.4: the variant rule this render served; None for the slot's own pin. Local only: never in a row or the reference.
     variant_id: Optional[str] = None
     #: Internal (the LiteLLM adapter reads it; in no promise): rendered inside an open run, so ``run_ref`` is that run's.
     _run_bound: bool = field(default=False, repr=False, compare=False)
@@ -149,11 +149,11 @@ def _entry(*, tag: str, artifact_id: str, version_id: str, model: str, arm: str,
 class AudienceReleaseSlot(ReleaseSlot):
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
-    #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
+    #: 0.4.4: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
     variant_id: Optional[str] = None
-    #: 4.8.0: that rule's segment combination, sorted ``aud_`` ids; None with ``variant_id``, or when the rule names none.
+    #: 0.4.8: that rule's segment combination, sorted ``aud_`` ids; None with ``variant_id``, or when the rule names none.
     served_segments: Optional[tuple[str, ...]] = None
-    #: 4.8.0: the slot's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
+    #: 0.4.8: the slot's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
     #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). Both are per
     #: slot: a run reads them through the slot's pin, never by measuring the tags again.
     segments: Optional[Mapping[str, SegmentMembership]] = None
@@ -194,20 +194,20 @@ class ReleaseResolver:
         #: Directives that outrank the release's own: (generation, directives) — the facade keeps the latest verified
         #: manifest's directives standing across a downgrade.
         self._standing = standing_directives
-        #: 4.2.0: the newest rollout-hold read, kept by the facade's one merge point; a hold-gated plan walks only as far as
+        #: 0.4.2: the newest rollout-hold read, kept by the facade's one merge point; a hold-gated plan walks only as far as
         #: it allows. None: no read (a hold-gated plan serves step 0).
         self._hold_observation = hold_observation or (lambda: None)
-        #: 4.2.0: the local switch. ``"off"`` serves every experiment's own arm weights and never walks a plan.
+        #: 0.4.2: the local switch. ``"off"`` serves every experiment's own arm weights and never walks a plan.
         self._auto_advance = auto_advance
-        #: 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
+        #: 0.4.2: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
         self._ramp_steps = ramp_steps
-        #: 4.8.0: called with the tag when more than one of a slot's variant rules matched a run (a writer's bug, served as
+        #: 0.4.8: called with the tag when more than one of a slot's variant rules matched a run (a writer's bug, served as
         #: the slot's own pin); the facade logs ``variant_rules_overlap`` once per distinct ``{tag, generation}``.
         self._on_variant_rules_overlap = on_variant_rules_overlap
-        #: 4.8.0: the release's ``segments`` block, checked and compiled once (None: none); what this reader cannot read it
+        #: 0.4.8: the release's ``segments`` block, checked and compiled once (None: none); what this reader cannot read it
         #: does not measure.
         self._sealed: Optional[SealedSegments] = read_segments(self._payload.get("segments"))
-        #: 4.8.0 (internal): False when part of that block went unread, for the host's one ``segments_unreadable`` line per
+        #: 0.4.8 (internal): False when part of that block went unread, for the host's one ``segments_unreadable`` line per
         #: activation; True with no block.
         self._segments_whole: bool = self._sealed is None or self._sealed.whole
         #: AIR-2683: the block's id → (key, unknown) index, built once per resolver and shared by every pin it places.
@@ -256,7 +256,7 @@ class ReleaseResolver:
         return effective_arms(arms=experiment["arms"], ramp=experiment.get("ramp"), disabled_arms=disabled, now_ms=self._now_ms(), weight_bps=step.weight_bps)
 
     def ramp_step(self, experiment: Mapping[str, Any]) -> HeldRampStep:
-        """4.2.0: the plan step this host serves for an experiment now (``held_ramp_step``): the clock's walk, a hold-gated
+        """0.4.2: the plan step this host serves for an experiment now (``held_ramp_step``): the clock's walk, a hold-gated
         plan's step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once
         per slot, at its first place, so a clear or a re-hold changes the next run, never one in flight."""
         memory = self._ramp_steps
@@ -295,11 +295,11 @@ class ReleaseResolver:
         placing = {"_segment_attributes": self._segment_attributes, "_generation": self.release.generation}
         # S16: the experiment for this slot — its own salt and arms, so two slots split independently.
         experiment = self.experiment_for(tag)
-        # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+        # 0.4.4: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
         # for this run (arm none, bucket None), so an experiment's freeze does not stop it; a slot disable still does
         # (above). A variant pin this release does not hold serves the slot, as no match would.
         variant = resolve_variant(slot, local_tags)
-        # 4.8.0: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
+        # 0.4.8: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
         if variant.overlap and self._on_variant_rules_overlap is not None:
             self._on_variant_rules_overlap(tag)
         if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
@@ -321,7 +321,7 @@ class ReleaseResolver:
         return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(assigned.arm["arm"]), assigned.bucket, **cohort, **placing))
 
     def _cohort(self, tag: str, tags: Mapping[str, str]) -> dict[str, Any]:
-        """4.8.0: what a run is measured in, from the tag snapshot the variant reads, as ``AudienceReleaseSlot`` fields.
+        """0.4.8: what a run is measured in, from the tag snapshot the variant reads, as ``AudienceReleaseSlot`` fields.
         Every run carries ``run_minute``; it carries ``audience_ids`` and ``segments`` only when it was measured.
         ``segments`` is the slot's bucket per attribute this reader can read; ``audience_ids`` is those bucket ids with
         the ids of the observations the run matched (``run_audience_ids``)."""

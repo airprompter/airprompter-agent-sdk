@@ -60,7 +60,7 @@ function manifestSlot(spec, payloads) {
     model: spec.model ?? "claude-sonnet-5",
     variables: spec.variables ?? [],
     ...(spec.inference ? { inference: spec.inference } : {}),
-    // 4.4.0: variant rules, each pin sealed as a slot of its own (its payload added too).
+    // 0.4.4: variant rules, each pin sealed as a slot of its own (its payload added too).
     ...(spec.variants ? { variants: spec.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: manifestSlot(rule.pin, payloads) })) } : {}),
   };
   if (spec.steps) {
@@ -122,7 +122,7 @@ export function newSealer(scope, { hostedEnvironment = "prod" } = {}) {
         applyPolicy: release.applyPolicy ?? "auto",
         requireCountersign: false,
         slots,
-        // A slot with variant rules asks for `variant_rules`, and a rule carrying `segments` for `segment_rules` (4.8.0), as
+        // A slot with variant rules asks for `variant_rules`, and a rule carrying `segments` for `segment_rules` (0.4.8), as
         // AirPrompter's manifest writer does.
         ...(slots.some((slot) => slot.variants) ? { requiredCapabilities: [...(slots.some((slot) => slot.variants?.some((rule) => rule.segments)) ? ["segment_rules"] : []), "variant_rules"] } : {}),
         ...(release.observations ? { observations: release.observations } : {}),

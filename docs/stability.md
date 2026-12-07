@@ -1,9 +1,24 @@
-# What SDK 1.0 promises
+# What the SDK promises
 
-From 1.0.0 the SDK follows [semantic versioning](https://semver.org/) over
-the names on this page and nothing else. A name on a promised specifier is
-removed or changed incompatibly only in a major release. A minor release may
-add names and subpaths. A patch release changes neither.
+AirPrompter Agents is in beta, and the SDK is numbered 0.x. It follows
+[semantic versioning](https://semver.org/) as it applies before 1.0, over the
+names on this page and nothing else: the **line** is `0.MINOR`. A name on a
+promised specifier is removed or changed incompatibly only on a new line
+(0.4 → 0.7, say: 0.5 and 0.6 were spent on earlier releases, so the next
+breaking line is 0.7). A patch release (0.4.8 → 0.4.9) may add names and
+subpaths, and fixes; it never removes or narrows one. Every breaking line says
+so in the [changelog](../CHANGELOG.md).
+
+The SDK and the protocol share the `0.MINOR` line; their patches move
+independently. A protocol version equals the SDK release that first speaks it
+(SDK 0.4.8 first speaks protocol 0.4.8), and an SDK-only fix takes the next
+0.4.N while still speaking the older protocol. So 0.5 and 0.6 are spent for
+both, and the next breaking line for both is 0.7. A host reads one protocol
+line, `0.4`.
+
+The 0.4 promise starts at 0.4.8. 0.4.0 and 0.4.1 (October 2026) predate it and
+are deprecated; a `^0.4.0` (npm) or `~=0.4.0` (Python) range jumps from them to
+0.4.8, which is breaking. Pin 0.4.8 or later exactly.
 
 The pinned lists are the promise, name by name. Each list is one name per
 line in a test, so a change to the promise is a reviewed diff:
@@ -13,10 +28,7 @@ line in a test, so a change to the promise is a reviewed diff:
 | TypeScript | [`sdk-typescript/test/publicSurface.test.ts`](../sdk-typescript/test/publicSurface.test.ts) |
 | Python | `PROMISE` in [`sdk-python/tests/test_package_shape.py`](../sdk-python/tests/test_package_shape.py): each module's `__all__` |
 
-Before 1.0.0 the release candidates hold the same rule loosely: a candidate
-may still remove a name, and says so in the [changelog](../CHANGELOG.md).
-
-## What 1.0 promises
+## The promised names
 
 TypeScript, one package and four beside it, each on the same version:
 
@@ -66,7 +78,7 @@ What the promise covers, for every name on those lists:
 
 - **The name and its kind.** A value stays a value, a class stays a class,
   a type stays a type, under the same specifier.
-- **Its types.** A parameter does not narrow in a minor release, and an
+- **Its types.** A parameter does not narrow in a patch release, and an
   option may be added only as an optional one. Every type a promised
   signature reaches is one a promised specifier exports, so you can name it
   (the TypeScript pins check this); a member marked `@internal` is not in the
@@ -75,21 +87,21 @@ What the promise covers, for every name on those lists:
   on the lists above). Its entry point keeps the positional order and the
   `slot` or `slots` option its row in
   `conformance/frameworks/adapter-signatures.json` pins. The table also lists
-  adapters outside the promise; their rows may change in a minor release.
+  adapters outside the promise; their rows may change in any release.
 - **Open unions.** A string-literal union that names a kind, a reason or a
   code, or whose values come from the wire (`Placement["kind"]`,
   `UnavailableReason`, `RequestKind`, `InferenceUnsupportedReason`,
   `ErrorClass`, `RefusalCode`, `UsageSource`, `StoreErrorCode`, the keys of
   `SlotInference`), and the discriminant of a result union (`kind`, `status`:
   `BundleOutcome`, `FlushOutcome`, `HydrateOutcome`, …), may gain a member in
-  a minor release. Give a `switch` (TypeScript) or an `if`/`match` chain
+  a patch release. Give a `switch` (TypeScript) or an `if`/`match` chain
   (Python) a default branch that treats an unknown member as the safe case.
 - **Interfaces the SDK hands you** (`RunSession`, `AgentRuntime`,
-  `Placement`, a result or a status) may gain members in a minor release, so
+  `Placement`, a result or a status) may gain members in a patch release, so
   do not implement them yourself. **Interfaces you implement** (`KvStore`,
   `ReleaseDatastore`, `VariableSource`, `UploadSink`, `SpoolSink`, `FsPort`,
   `ClockPort`, `KeyProvider`, `FetchLike`, `ModelResolver`) never gain a
-  required member before a major release.
+  required member before a new line.
 - **Its documented behaviour**: what the READMEs and the pages under `docs/`
   say a listed name does. Loosening a start-time refusal (starting with a
   configuration that start used to refuse) is an additive change.
@@ -99,11 +111,11 @@ What the promise covers, for every name on those lists:
   caught with `except`, and its `code` is the contract.
 - **Both module systems** (TypeScript). Every specifier resolves from
   `import` and from `require`, each with its own declarations; dropping
-  either is a major release.
+  either takes a new line.
 
-A name leaves only in a major release, with a changelog line. A subpath may
-ship outside the promise first (below) and move inside in a minor release;
-it never moves back out before a major.
+A name leaves only on a new line, with a changelog line. A subpath may ship
+outside the promise first (below) and move inside in a patch release; it never
+moves back out before a new line.
 
 The wire is versioned apart from the SDK: the protocol in
 [`protocol/VERSION`](../protocol/VERSION), the store in
@@ -120,13 +132,13 @@ These resolve, and may change in any release:
   frameworks prove it. Write an adapter on it, and pin the SDK exactly.
 - `@airprompter/agent-sdk/frameworks/langgraph` and
   `airprompter_agent.frameworks.langgraph`: the chat model for a hand-built
-  LangGraph graph (AIR-2244), until 1.0 (AIR-2245) takes it into the promise.
+  LangGraph graph (AIR-2244), until AIR-2245 takes it into the promise.
 - `@airprompter/agent-sdk/frameworks/openai-agents` and
   `airprompter_agent.frameworks.openai_agents`: the OpenAI Agents SDK adapter
-  (AIR-2235), while `@openai/agents` and `openai-agents` are still 0.x. 1.0
-  (AIR-2245) decides whether it moves into the promise.
+  (AIR-2235), while `@openai/agents` and `openai-agents` are still 0.x.
+  AIR-2245 decides whether it moves into the promise.
 - `airprompter_agent.frameworks.pydantic_ai`: the Pydantic AI capability
-  (AIR-2236), new after 1.0's promise was drawn; AIR-2245 decides whether it
+  (AIR-2236), new after the promise was drawn; AIR-2245 decides whether it
   moves into the promise. Python only: Pydantic AI has no TypeScript package.
 - `@airprompter/agent-sdk/frameworks/steps`: the no-code automation core
   under the Zapier and n8n integrations, until they pass the shared adapter
@@ -155,23 +167,25 @@ These resolve, and may change in any release:
 - **Frameworks** are optional peers (npm) and extras (Python), each with the
   floor its `package.json` or `pyproject.toml` declares.
 
-Raising the Node.js or Python floor past that line's end of life is a minor
-release, announced in the changelog one minor ahead; raising it sooner is a
-major release. A framework's floor may rise in a minor release once the
-adapter supports the framework's newer major and the changelog has said so a
-minor ahead.
+Raising the Node.js or Python floor past that runtime's end of life is a patch
+release, announced in the changelog one release ahead; raising it sooner takes
+a new line. A framework's floor may rise in a patch release once the adapter
+supports the framework's newer major and the changelog has said so a release
+ahead.
 
-## Release candidates
+## Installing a set
 
-The install lines in the READMEs pin exactly on every version (`--save-exact`,
-`==`). The satellites (`@airprompter/agent-otel`, `@airprompter/datastore-*`,
-`airprompter-agent-otel`, `airprompter-datastore-*`) take the SDK by a range
-`version-lockstep --set` writes from the version:
+The install lines in the READMEs pin exactly (`--save-exact`, `==`). The five
+packages move in lockstep, and the satellites (`@airprompter/agent-otel`,
+`@airprompter/datastore-*`, `airprompter-agent-otel`, `airprompter-datastore-*`)
+take the SDK at exactly their own version, which `version-lockstep --set`
+writes:
 
 | The release | A satellite's range on the SDK | So it installs beside |
 |---|---|---|
-| A candidate, e.g. `1.0.0-rc.6` (Python `1.0.0rc6`) | exactly `1.0.0-rc.6` (Python `airprompter-agent==1.0.0rc6`) | the SDK of the same candidate, and no other: not rc.5, not 1.0.0 |
-| A final version, e.g. `1.0.0` | `^1.0.0` (Python `airprompter-agent>=1.0.0,<2`) | 1.0.0 and every later 1.x SDK, never a candidate |
+| A 0.x version, e.g. `0.4.8` | exactly `0.4.8` (Python `airprompter-agent==0.4.8`) | the SDK of the same version, and no other |
+| A candidate, e.g. `0.7.0-rc.1` (Python `0.7.0rc1`) | exactly `0.7.0-rc.1` (Python `airprompter-agent==0.7.0rc1`) | the SDK of the same candidate, and no other |
+| A version from 1.0.0 on, e.g. `1.0.0` | `^1.0.0` (Python `airprompter-agent>=1.0.0,<2`) | 1.0.0 and every later 1.x SDK, never a candidate |
 
-So every candidate between now and 1.0.0 installs as a set:
-`npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.6 @airprompter/datastore-s3@1.0.0-rc.6`.
+So every release installs as a set:
+`npm install --save-exact @airprompter/agent-sdk@0.4.8 @airprompter/datastore-s3@0.4.8`.

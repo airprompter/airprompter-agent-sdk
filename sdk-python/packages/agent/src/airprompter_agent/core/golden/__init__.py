@@ -4,10 +4,10 @@ release activates (``protocol/golden-sets.md``).
 
 The set is a payload the manifest slot references (``goldenSet.contentHash``),
 encrypted at rest like the prompt it exercises. Each case is a set of variable
-values, optionally the user's message (``input``, 4.7.0), and a list of
+values, optionally the user's message (``input``, 0.4.7), and a list of
 expectations in the output-check grammar (checks.md), so the same evaluator
 the runtime already runs inside ``observe()`` decides a case. A set may ask for
-each case to run ``repeats`` times (4.7.0): the case passes only when every
+each case to run ``repeats`` times (0.4.7): the case passes only when every
 repeat passes (pass^k). The customer supplies the model call (``invoke``);
 nothing here talks to a provider. Only counts leave the host: ``goldenPass`` on
 the arm's window, one per case, and the apply decision.
@@ -37,9 +37,9 @@ GOLDEN_SET_FORMAT = "airprompter-golden-set"
 GOLDEN_SET_VERSION = 1
 GOLDEN_MAX_CASES = 50
 GOLDEN_MAX_EXPECTATIONS = 8
-#: 4.7.0: a case runs at most this many times; a writer omits ``repeats`` for once.
+#: 0.4.7: a case runs at most this many times; a writer omits ``repeats`` for once.
 GOLDEN_MAX_REPEATS = 5
-#: 4.7.0: a case's ``input`` is bounded like a variable value.
+#: 0.4.7: a case's ``input`` is bounded like a variable value.
 GOLDEN_MAX_INPUT = 4096
 #: Cases run this many at a time by default; the customer's rate limits are the real bound.
 GOLDEN_DEFAULT_CONCURRENCY = 4
@@ -117,7 +117,7 @@ def parse_golden_set(data: bytes, reference: Optional[Mapping[str, Any]] = None)
             names.add(name)
     if reference is not None and (reference.get("setId") != doc["setId"] or reference.get("cases") != len(cases)):
         raise GoldenSetError("reference_mismatch", f"the manifest names {reference.get('setId')} with {reference.get('cases')} cases; the payload is {doc['setId']} with {len(cases)}")
-    # 4.7.0: the pin's repeats and the payload's are one number; absent on both is once.
+    # 0.4.7: the pin's repeats and the payload's are one number; absent on both is once.
     if reference is not None and not _same_repeats(golden_repeats_of(reference), golden_repeats_of(doc)):
         raise GoldenSetError("reference_mismatch", f"the manifest runs {reference.get('setId')} {golden_repeats_of(reference)} time(s); the payload says {golden_repeats_of(doc)}")
     return doc
@@ -144,16 +144,16 @@ class GoldenInvocation:
     variables: Mapping[str, str]
     #: The slot's inference settings — the call is made as production makes it, or the gate measures something else.
     inference: Optional[Mapping[str, Any]] = None
-    #: 4.7.0: the case's user message, when it carries one: an agent whose prompt is its system message answers this.
+    #: 0.4.7: the case's user message, when it carries one: an agent whose prompt is its system message answers this.
     input: Optional[str] = None
-    #: 4.7.0: the version under test for this slot (the pin from the release under test, staged or active).
+    #: 0.4.7: the version under test for this slot (the pin from the release under test, staged or active).
     version_id: str = ""
-    #: 4.7.0: which run of the case this is, 1-based, up to the set's ``repeats``.
+    #: 0.4.7: which run of the case this is, 1-based, up to the set's ``repeats``.
     repeat: int = 1
     _open_run: GoldenRunOpener = field(default=_call_fn, repr=False, compare=False)
 
     def run(self, fn: Callable[[], T]) -> T:
-        """4.7.0: run the whole agent on the version under test. Opens a run forced to ``version_id`` for this slot, with
+        """0.4.7: run the whole agent on the version under test. Opens a run forced to ``version_id`` for this slot, with
         the case's variables; inside ``fn``, framework middleware calling ``session.place(tag)`` gets that version, staged
         or active. The run ends when ``fn`` returns and writes no run row: a golden run is not a run. Tools run for real
         unless the agent ``fn`` calls was built with stand-ins. Optional to use: ``invoke`` as one model call keeps working."""
@@ -173,7 +173,7 @@ class GoldenCaseResult:
     failed: list[str] = field(default_factory=list)
     #: Set when the case could not be rendered or the model call raised; counted as a failure.
     error: Optional[str] = None
-    #: 4.7.0: the repeat that failed (1-based), when the set repeats; a runner stops a case at its first failed repeat.
+    #: 0.4.7: the repeat that failed (1-based), when the set repeats; a runner stops a case at its first failed repeat.
     failed_repeat: Optional[int] = None
 
 
@@ -193,7 +193,7 @@ class GoldenReport:
     #: pass_bps ≥ min_pass_bps.
     meets_threshold: bool
     results: list[GoldenCaseResult] = field(default_factory=list)
-    #: 4.7.0: how many times each case ran (at most; a case stops at its first failed repeat).
+    #: 0.4.7: how many times each case ran (at most; a case stops at its first failed repeat).
     repeats: int = 1
 
     def summary(self) -> dict[str, Any]:

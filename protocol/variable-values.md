@@ -1,4 +1,4 @@
-# Variable values · protocol 4.5.0
+# Variable values · protocol 0.4.5
 
 A slot variable may carry a `type` and `choices` (`schemas/manifest.schema.json` › `$defs/variable`, capability `variable_details`). These govern **how a value is asked for and checked**. They do not change what is sent: every value is rendered into the prompt as text.
 

@@ -350,7 +350,7 @@ def test_litellm_every_call_shape_inside_a_run_is_that_run_and_a_forged_or_stale
     assert {(r["tag"], r["model"]) for r in rows} == {("support.triage", "gpt-5")}, rows
     assert (sum(r["count"] for r in rows), sum(r["agentRun"] for r in rows)) == (2, 2), rows
     assert sum(r["modelCalls"] for r in rows) in (4, 5), rows
-    # Protocol 4.1.0: the pre-call hook opened each call, so the first run is measured, and the second only when its log
+    # Protocol 0.4.1: the pre-call hook opened each call, so the first run is measured, and the second only when its log
     # beat the end of the block. Never a run whose call was dropped and still reads as measured.
     assert sum(r["callsReportedRuns"] for r in rows) == sum(r["modelCalls"] for r in rows) - 3, rows
 
@@ -484,7 +484,7 @@ def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model
     ap.stop()
     rows = sorted((r for r in ap.drain_memory_sink() if r["type"] == "window"), key=lambda r: (r["tag"], r["status"]))
     assert [(r["tag"], r["status"], r.get("errorClass"), r["modelCalls"]) for r in rows] == [("support.reply", "ok", None, 2), ("support.triage", "error", "model_unresolved", 0), ("support.triage", "ok", None, 1)], rows
-    # AIR-2576 (4.6.0): the Claude run that went out without top_p is marked; the declined and the full runs are not.
+    # AIR-2576 (0.4.6): the Claude run that went out without top_p is marked; the declined and the full runs are not.
     assert [r.get("settingsLeftOffRuns") for r in rows] == [1, None, None]
 
 

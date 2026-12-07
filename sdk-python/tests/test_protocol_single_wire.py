@@ -1,5 +1,5 @@
-"""One wire: with ``test_protocol_vectors.py`` (every vector passes), this proves the SDK speaks exactly protocol 4.x.
-Parity with ``sdk-typescript/test/protocolSingleWire.test.ts``. Older majors are refused, any 4.x loads, the capability
+"""One wire: with ``test_protocol_vectors.py`` (every vector passes), this proves the SDK speaks exactly protocol 0.4.x.
+Parity with ``sdk-typescript/test/protocolSingleWire.test.ts``. Other protocol lines are refused, any 0.4.x loads, the capability
 registry has one source, the older shapes fail the schema, and every refused example is refused for the code it names.
 Older literals are built here, so the repository's search for them stays clean.
 """
@@ -17,7 +17,7 @@ from airprompter_agent.core import PROTOCOL_VERSION
 from airprompter_agent.core.protocol.assignment import matches_audience, servable_experiments, servable_overrides, servable_slots, valid_audience_instant, valid_audience_manifest, valid_audience_minute, valid_audience_selector
 from airprompter_agent.core.protocol.canonical_json import canonical_bytes
 from airprompter_agent.core.protocol.capabilities import SUPPORTED_CAPABILITIES
-from airprompter_agent.core.protocol.trust import SUPPORTED_PROTOCOL_MAJORS, experiment_conflict, key_thumbprint, sign_bytes, trusted_root_from_pinned_key, verify_manifest
+from airprompter_agent.core.protocol.trust import SUPPORTED_PROTOCOL_LINES, experiment_conflict, key_thumbprint, protocol_line, protocol_line_refusal, sign_bytes, trusted_root_from_pinned_key, verify_manifest
 from airprompter_agent.runtime.release.resolver import disabled_from
 from airprompter_agent.core._util import iso_ms, now_ms
 
@@ -29,8 +29,22 @@ from .control_plane import FakeControlPlane
 PROTOCOL = Path(__file__).resolve().parents[2] / "protocol"
 SCOPE = {"organizationId": "org_1", "agentId": "agt_wire", "target": "prod"}
 OLDER_FIELD = "".join(["onLease", "Expiry"])
-#: A later minor than this tag, which a reader must take (derived, so it stays later after the next tag).
-LATER_MINOR = "{}.{}.0".format(PROTOCOL_VERSION.split(".")[0], int(PROTOCOL_VERSION.split(".")[1]) + 1)
+
+
+def line_cases(version: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """As conformance/trust.mjs › lineCases derives them from protocol/VERSION: this line's .0 and .99 load; the next
+    line, the previous one and the retired 4.7.0 are refused."""
+    major, minor = (int(part) for part in version.split(".")[:2])
+    own = minor if major == 0 else major
+
+    def at(line: int, patch: int) -> str:
+        return f"0.{line}.{patch}" if major == 0 else f"{line}.{patch}.0"
+
+    refused = tuple(dict.fromkeys(v for v in (at(own + 1, 0), at(own - 1, 0), "4.7.0") if protocol_line(v) != protocol_line(version)))
+    return (at(own, 0), at(own, 99)), refused
+
+
+LINE_ACCEPTED, LINE_REFUSED = line_cases(PROTOCOL_VERSION)
 VALIDATORS = {"manifest": "manifest", "key-set": "key-set", "bundle": "bundle", "heartbeat-request": "heartbeat#/$defs/request", "heartbeat-response": "heartbeat#/$defs/response", "edge-pointer": "edge-pointer", "store": "store", "daemon": "daemon", "spool-manifest": "spool-manifest"}
 
 
@@ -68,20 +82,32 @@ def pointers(error) -> list[str]:
     return [own, *[pointer for child in error.context or [] for pointer in pointers(child)]]
 
 
-def test_protocol_version_is_the_file_and_the_only_major_this_sdk_reads_is_4():
+def test_protocol_version_is_the_file_and_the_only_line_this_sdk_reads_is_its_own():
     assert PROTOCOL_VERSION == (PROTOCOL / "VERSION").read_text(encoding="utf-8").strip()
-    assert list(SUPPORTED_PROTOCOL_MAJORS) == [4]
+    assert list(SUPPORTED_PROTOCOL_LINES) == [protocol_line(PROTOCOL_VERSION)]
 
 
-def test_other_majors_get_the_unsupported_major_refusal():
-    for protocol in (".".join(["0", "3", "5"]), "2.0.0", "3.1.0", "5.0.0", "4.0", "04.0.0", "4.0.0-rc.1", "4.0.0\n", "٤.0.0", "1" * 5000 + ".0.0"):
+def test_a_release_refused_at_the_line_check_says_why_by_direction_as_typescript():
+    vector = json.loads((PROTOCOL / "vectors" / "protocol-line-refusal.json").read_text(encoding="utf-8"))
+    assert vector["reads"] == protocol_line(PROTOCOL_VERSION), "the vector is written for this line: edit it by hand when the line moves"
+    for case in vector["cases"]:
+        assert protocol_line_refusal(case["payload"]) == case["expected"], case["name"]
+
+
+# Edit by hand when the line moves (CONTRIBUTING.md › Opening a new line): the derived set must still be this literal.
+def test_supported_protocol_lines_is_the_literal_line_this_sdk_was_written_for():
+    assert SUPPORTED_PROTOCOL_LINES == frozenset({"0.4"})
+
+
+def test_other_lines_get_the_unsupported_protocol_refusal():
+    for protocol in (*LINE_REFUSED, "1.0.0", "2.0.0", "3.1.0", "4.0.0", "5.0.0", "0.4", "00.4.0", "0.04.0", "0.4.0-rc.1", "0.4.0\n", "٠.4.0", "0." + "4" * 5000 + ".0", "1" * 5000 + ".0.0"):
         result = verdict(promoted(protocol=protocol))
         assert (result.ok, result.reason) == (False, "protocol_unsupported"), protocol
 
 
-def test_any_4x_loads_a_reader_checks_the_major_and_the_capabilities_never_the_minor():
-    assert verdict(promoted(protocol=LATER_MINOR)).ok is True
-    assert verdict(promoted(protocol="4.0.0")).ok is True
+def test_any_patch_of_its_line_loads_a_reader_checks_the_line_and_the_capabilities_never_the_patch():
+    for protocol in LINE_ACCEPTED:
+        assert verdict(promoted(protocol=protocol)).ok is True, protocol
 
 
 def test_a_manifest_naming_a_capability_this_sdk_does_not_implement_is_refused_whole():
@@ -163,7 +189,7 @@ def test_a_ramp_of_null_is_refused_and_an_absent_one_is_not():
 
 def _manifest_payload(**patch):
     slot = {"tag": "a.b"}
-    return {"protocol": "4.0.0", "releaseDigest": "sha256:" + "a" * 64, "slots": [slot, {"tag": "c.d", "requires": ["later_slots"]}], **patch}
+    return {"protocol": "0.4.0", "releaseDigest": "sha256:" + "a" * 64, "slots": [slot, {"tag": "c.d", "requires": ["later_slots"]}], **patch}
 
 
 OBSERVATION = {"audienceId": "aud_AAAAAAAAAAAAAAAAAAAAAA", "selector": {"mode": "all"}, "tag": "a.b", "observeFrom": "2026-09-12T14:00:00Z"}
@@ -225,7 +251,7 @@ def test_the_capability_registry_has_one_source_capabilities_md_equals_supported
     rows = [line for line in table.split("\n") if line.startswith("|")][2:]
     names = [row.split("|")[1].strip().replace("`", "") for row in rows]
     assert sorted(names) == sorted(SUPPORTED_CAPABILITIES)
-    assert sorted(SUPPORTED_CAPABILITIES) == ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"], "4.2.0 registers rollout_hold, 4.4.0 variant_rules, 4.5.0 variable_details, 4.7.0 scenario_input and scenario_repeats, 4.8.0 segments and segment_rules"
+    assert sorted(SUPPORTED_CAPABILITIES) == ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"], "0.4.2 registers rollout_hold, 0.4.4 variant_rules, 0.4.5 variable_details, 0.4.7 scenario_input and scenario_repeats, 0.4.8 segments and segment_rules"
 
 
 def test_the_older_shapes_fail_the_manifest_schema_and_a_heartbeat_with_no_capabilities_validates():
@@ -238,7 +264,10 @@ def test_the_older_shapes_fail_the_manifest_schema_and_a_heartbeat_with_no_capab
     without_audience = {key: value for key, value in good["payload"].items() if key != "observations"}
     without_audience["experiments"] = [{key: value for key, value in experiment.items() if key != "audience"} for experiment in good["payload"]["experiments"]]
     assert manifest.is_valid({**good, "payload": without_audience}), "observations are optional"
-    assert manifest.is_valid({**good, "payload": {**good["payload"], "protocol": LATER_MINOR}}), "any 4.x"
+    for protocol in LINE_ACCEPTED:
+        assert manifest.is_valid({**good, "payload": {**good["payload"], "protocol": protocol}}), f"any 0.4.x: {protocol}"
+    for protocol in LINE_REFUSED:
+        assert not manifest.is_valid({**good, "payload": {**good["payload"], "protocol": protocol}}), f"only 0.4.x: {protocol}"
     heartbeat = schema("heartbeat#/$defs/request")
     request = example("heartbeat.request.json")
     assert request["capabilities"] == []
@@ -325,3 +354,22 @@ def test_run_counters_passthrough_stays_flat_a_new_family_takes_identifiers_and_
     assert not counters({"passthrough": {}, "not an id": 1})
     assert not counters({"passthrough": {f"reason_{i}": 1 for i in range(65)}}), "a bound on passthrough"
     assert not counters({"passthrough": {}, "experiments": {f"e{i}": 1 for i in range(257)}}), "a bound on a family"
+
+
+def test_on_refusal_gets_detail_by_keyword_only_when_it_names_it_or_takes_kwargs():
+    from unittest.mock import MagicMock
+
+    from airprompter_agent.sync.sync.loop import _takes_detail
+
+    assert _takes_detail(lambda reason, generation, detail=None: None), "a defaulted third parameter named detail"
+    assert _takes_detail(lambda reason, generation, *, detail: None)
+    assert _takes_detail(lambda reason, generation, **kw: None)
+    assert _takes_detail(MagicMock()), "a mock takes **kwargs"
+    assert not _takes_detail(lambda reason, generation: None), "a two-argument callback keeps working"
+    assert not _takes_detail(lambda reason, generation, extra=None: None), "a third parameter of another name gets nothing"
+    assert not _takes_detail(lambda *args: None), "positional varargs never receive detail by keyword"
+    calls = []
+    mock = MagicMock(side_effect=lambda *args, **kwargs: calls.append((args, kwargs)))
+    if _takes_detail(mock):
+        mock("protocol_unsupported", 7, detail={"protocol": "4.7.0"})
+    assert calls == [(("protocol_unsupported", 7), {"detail": {"protocol": "4.7.0"}})]

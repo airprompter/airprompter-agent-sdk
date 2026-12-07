@@ -96,6 +96,7 @@ from .protocol import (
     verify_disables_manifest,
     verify_manifest,
     verify_root_metadata,
+    protocol_line_refusal,
 )
 from .release.bundle_release import BundleRelease, BundleReleaseRefused
 from .release.reader import LoadedRelease, ReleaseReader, ReleaseSlot
@@ -129,7 +130,7 @@ from .protocol.assignment import DEFAULT_VARIANT, ResolvedVariant, resolve_varia
 from ._util import instant
 from .protocol.assignment import valid_audience_ids, valid_audience_label, valid_audience_minute
 
-# The names 1.0 promises (docs/stability.md), one per line: tests/test_package_shape.py pins them. Every other name
+# The names the SDK promises (docs/stability.md), one per line: tests/test_package_shape.py pins them. Every other name
 # imported above is the layer's own, for the layers above it, and not public.
 __all__ = [
     "ASSIGNMENT_MODULUS",
@@ -252,6 +253,7 @@ _FOR_THE_LAYERS_ABOVE = (
     DEFAULT_VARIANT,
     servable_pins,
     servable_variant_pins,
+    protocol_line_refusal,
     datastore_hold_observation,
     newer_hold_observation,
     require_transport,

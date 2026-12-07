@@ -1,6 +1,6 @@
 /** The no-stranding vectors (AIR-2002): a host that verified a release keeps serving it whatever AirPrompter does —
  * its API key revoked, the service refusing or gone, a payload it no longer stores, a release at a protocol or
- * capability this SDK does not speak, a later or earlier minor, a root rotation, the lease lapsing, a restart through
+ * capability this SDK does not speak, a later or earlier patch, a root rotation, the lease lapsing, a restart through
  * any of these, a new host from the fleet's copy of that release (a datastore row or a vendored bundle) — and a host
  * with nothing verified starts and passes through. Every expected answer is written here by
  * hand, never computed by an implementation under test. Each case is a release the host verified (or `null`: a cold
@@ -13,7 +13,9 @@
  * Usage:
  *   $ node protocol/tools/gen_no_stranding_vectors.mjs [out.json]   # default: protocol/vectors/no-stranding.json
  */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+
+import { lineVectorCases } from "../../conformance/trust.mjs";
 
 const SLOT = "support.reply";
 const text = (generation) => `Reply from generation ${generation}`;
@@ -43,14 +45,16 @@ const c = (name, events, expected, from = verified, extra = {}) => ({ name, veri
  * and both SDKs' tests count an open case as passed while the SDK still misses it, and fail it once the SDK answers
  * `expected` ("remove open"): fixing the SDK is then deleting the field.
  */
+const LINE = lineVectorCases(readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim());
 const open = (name, events, expected, why) => c(name, events, expected, verified, { open: why });
 /**
- * Fixed in the SDK release after 1.0.0-rc.8: an earlier build (the cross-version test's) is held to the bug, not to this.
- * AIR-2673: a new host from the fleet's copy after the root expired, healthz `root_expired` (the AIR-2002 restart case,
- * rc.8's own, gained it too), a strict RFC 3339 `issuedAt` (nothing trimmed), a key's `notAfter` read when the release
+ * Fixed in SDK 0.4.8 (the first release of the 0.4 line; the 1.0.0-rc.* builds it supersedes missed them): an earlier
+ * build (the cross-version test's) is held to the bug, not to this.
+ * AIR-2673: a new host from the fleet's copy after the root expired, healthz `root_expired` (the AIR-2002 restart case
+ * gained it too), a strict RFC 3339 `issuedAt` (nothing trimmed), a key's `notAfter` read when the release
  * was issued and its `notBefore` read now, and the 60-day grace at its edge, at a restart or on a running host's tick.
  */
-const SINCE_RC9 = { sdkSince: "1.0.0-rc.9" };
+const SINCE_0_4_8 = { sdkSince: "0.4.8" };
 const TWO_ROTATIONS = "AIR-2002 owner question: the store keeps only the latest root, so a root two root-key moves on no longer chains to the pinned key; the fix persists the accepted root chain and re-walks it from the pinned key at start (store-format.md change)";
 const LOAD_REVERIFY = "AIR-2002 owner question: the store re-verifies its release against today's root at start, so a signing key retired from that root strands the release it signed; the fix keeps what the release verified under (store-format.md and trust-chain.md change)";
 /** D39's grace (AIR-2673, owner decision): a held release is served 60 days past its root's `expires` or its key's `notAfter`. */
@@ -81,13 +85,12 @@ const cases = [
 
   // A release the host cannot take: refused, and the release in hand keeps serving.
   c("the next release names a payload the service no longer stores: refused payload_missing, still serving", [{ kind: "payload_missing", text: text(2) }], serving(1, [], { refusal: "payload_missing" })),
-  c("the next release is sealed at protocol 5.0.0: refused protocol_unsupported, still serving", [{ kind: "next_manifest_protocol", protocol: "5.0.0", text: text(2) }], serving(1, [], { refusal: "protocol_unsupported" })),
-  c("the next release is sealed at protocol 3.0.0, an older major: refused protocol_unsupported, still serving", [{ kind: "next_manifest_protocol", protocol: "3.0.0", text: text(2) }], serving(1, [], { refusal: "protocol_unsupported" })),
+  // Other lines, derived from VERSION and the owner's pinned literals (lineVectorCases): the next, the previous and the retired 4.x numbering.
+  ...LINE.refused.map((protocol) => c(`the next release is sealed at protocol ${protocol}, another line: refused protocol_unsupported, still serving`, [{ kind: "next_manifest_protocol", protocol, text: text(2) }], serving(1, [], { refusal: "protocol_unsupported" }))),
   c("the next release requires a capability this SDK does not implement: refused protocol_unsupported, still serving", [{ kind: "next_manifest_capability", capability: "teleport_v9", text: text(2) }], serving(1, [], { refusal: "protocol_unsupported" })),
 
-  // Minors are never compared (trust-chain.md M2): a release sealed by a later service, or an earlier one, activates.
-  c("the next release is sealed at a later minor (4.99.0): it activates, as a 4.5.0 SDK takes a 4.6.0 release", [{ kind: "next_manifest_protocol", protocol: "4.99.0", text: text(2) }], serving(2)),
-  c("the next release is sealed at an earlier minor (4.0.0): it activates, as this SDK takes a release from an older service", [{ kind: "next_manifest_protocol", protocol: "4.0.0", text: text(2) }], serving(2)),
+  // Patches within a line are never compared (trust-chain.md M2): a release sealed by a later service, or an earlier one, activates.
+  ...LINE.accepted.map((protocol) => c(`the next release is sealed at ${protocol}, another patch of this line: it activates`, [{ kind: "next_manifest_protocol", protocol, text: text(2) }], serving(2))),
 
   // The lease: an agent out of touch reports it is stale and never stops.
   c("lease lapsed with no contact: still serving, degraded lease_expired", [{ kind: "lease_lapsed", seconds: 7200 }], serving(1, ["lease_expired"])),
@@ -100,11 +103,11 @@ const cases = [
   c("root rotated and the old signing key retired, in this process: still serving the release it verified", [{ kind: "root_rotated", retireOldKey: true }], serving(1)),
   c("root rotated with the old signing key's notAfter an hour away, and the hour passes, in this process: still serving", [{ kind: "root_rotated", notAfterSeconds: 3600 }, { kind: "lease_lapsed", seconds: 7200 }], serving(1, ["lease_expired"])),
   // A held release reads its key's window when it was issued (D39, AIR-2673): the restart keeps it.
-  c("restart while the service is down after the release's signing key passed its notAfter: the store serves the release it verified", [{ kind: "root_rotated", notAfterSeconds: 3600 }, { kind: "control_plane", status: 503, failures: 1 }, { kind: "lease_lapsed", seconds: 7200 }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired"]), verified, SINCE_RC9),
+  c("restart while the service is down after the release's signing key passed its notAfter: the store serves the release it verified", [{ kind: "root_rotated", notAfterSeconds: 3600 }, { kind: "control_plane", status: 503, failures: 1 }, { kind: "lease_lapsed", seconds: 7200 }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired"]), verified, SINCE_0_4_8),
 
   // The root document's own expiry degrades, it never bricks (trust-chain.md, D39).
-  c("the root expires while the service is down, in this process: still serving, degraded lease_expired and root_expired", [{ kind: "control_plane", status: 503, failures: 1 }, { kind: "root_expired" }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
-  c("an offline host restarted after its root expired: the store serves the release it verified (D39), degraded lease_expired and root_expired", [{ kind: "control_plane", status: 503, failures: 1 }, { kind: "root_expired" }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
+  c("the root expires while the service is down, in this process: still serving, degraded lease_expired and root_expired", [{ kind: "control_plane", status: 503, failures: 1 }, { kind: "root_expired" }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_0_4_8),
+  c("an offline host restarted after its root expired: the store serves the release it verified (D39), degraded lease_expired and root_expired", [{ kind: "control_plane", status: 503, failures: 1 }, { kind: "root_expired" }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_0_4_8),
   c("the root expires, then the service renews it and promotes the next release: it activates", [{ kind: "root_expired" }, { kind: "root_rotated" }, { kind: "next_manifest", text: text(2) }], serving(2)),
   c("a root document this host cannot follow, and a release signed under it: both refused, still serving", [{ kind: "root_untrusted" }, { kind: "next_manifest", text: text(2) }], serving(1, [], { refusal: "unknown_signing_key", rootRefusal: "root_signature_invalid" })),
 
@@ -119,35 +122,35 @@ const cases = [
   // its root does not list, or issued after the root expired, stays refused.
   c("a new host from the fleet's datastore while the service is down: it serves the release", [down, fromDatastore], serving(1)),
   c("a new host from a vendored bundle while the service is down: it serves the release", [down, fromBundle], serving(1)),
-  c("the root expires while the service is down, then a new host starts from the fleet's datastore: it serves the release, degraded lease_expired and root_expired (D39)", [down, { kind: "root_expired" }, fromDatastore], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
-  c("the root expires while the service is down, then a new host starts from a vendored bundle: it serves the release, degraded root_expired (D39); the bundle's notAfter still holds the lease", [down, { kind: "root_expired" }, fromBundle], serving(1, ["root_expired"]), verified, SINCE_RC9),
+  c("the root expires while the service is down, then a new host starts from the fleet's datastore: it serves the release, degraded lease_expired and root_expired (D39)", [down, { kind: "root_expired" }, fromDatastore], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_0_4_8),
+  c("the root expires while the service is down, then a new host starts from a vendored bundle: it serves the release, degraded root_expired (D39); the bundle's notAfter still holds the lease", [down, { kind: "root_expired" }, fromBundle], serving(1, ["root_expired"]), verified, SINCE_0_4_8),
   c("a new host from the fleet's datastore after the root expired, then the service renews the root and promotes the next release: it activates", [down, { kind: "root_expired" }, fromDatastore, { kind: "recovered" }, { kind: "root_rotated" }, { kind: "next_manifest", text: text(2) }], serving(2)),
   c("the root expires, and the fleet's datastore holds a copy re-signed by a key its root does not list: a new host takes no release", [down, { kind: "root_expired" }, { kind: "fleet_copy_resigned" }, fromDatastore], passingThrough(undefined, { refusal: "unknown_signing_key" })),
   c("the root expires, and the vendored bundle is re-signed by a key its root does not list: a new host takes no release", [down, { kind: "root_expired" }, { kind: "fleet_copy_resigned" }, fromBundle], passingThrough(undefined, { refusal: "unknown_signing_key" })),
-  c("a release issued after its root expired, on a fresh host from a vendored bundle, signed by a key that root lists: refused root_expired", [down, { kind: "root_expired" }, { kind: "fleet_copy_reissued" }, fromBundle], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_RC9),
-  c("a release issued after its root expired, on a fresh host from the fleet's datastore, signed by a key that root lists: refused root_expired", [down, { kind: "root_expired" }, { kind: "fleet_copy_reissued" }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_RC9),
+  c("a release issued after its root expired, on a fresh host from a vendored bundle, signed by a key that root lists: refused root_expired", [down, { kind: "root_expired" }, { kind: "fleet_copy_reissued" }, fromBundle], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_0_4_8),
+  c("a release issued after its root expired, on a fresh host from the fleet's datastore, signed by a key that root lists: refused root_expired", [down, { kind: "root_expired" }, { kind: "fleet_copy_reissued" }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_0_4_8),
   // The grace (D39, AIR-2673): a held release is served exactly 60 days past its root's expires or its key's notAfter,
   // and refused a second later, whatever loaded it: store.json, the fleet's datastore or a vendored bundle.
-  c("an offline host restarted exactly 60 days past its root's expiry: the store still serves the release it verified", [down, { kind: "root_expired" }, toGraceEnd, { kind: "restart", failures: 1 }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
-  c("an offline host restarted 60 days and a second past its root's expiry: no verified release, healthz grace_expired, refused root_expired", [down, { kind: "root_expired" }, pastGrace, { kind: "restart", failures: 1 }], passingThrough(["no_verified_release", "grace_expired"], { refusal: "root_expired", reason: "release_past_grace" }), verified, { ...SINCE_RC9, ...PAST_GRACE }),
+  c("an offline host restarted exactly 60 days past its root's expiry: the store still serves the release it verified", [down, { kind: "root_expired" }, toGraceEnd, { kind: "restart", failures: 1 }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_0_4_8),
+  c("an offline host restarted 60 days and a second past its root's expiry: no verified release, healthz grace_expired, refused root_expired", [down, { kind: "root_expired" }, pastGrace, { kind: "restart", failures: 1 }], passingThrough(["no_verified_release", "grace_expired"], { refusal: "root_expired", reason: "release_past_grace" }), verified, { ...SINCE_0_4_8, ...PAST_GRACE }),
   // A running host is held to the same grace: its next tick past it stops serving what it holds.
-  c("the root expires while the service is down, in this process, and the next pass is 60 days and a second past it: the host stops serving, healthz grace_expired, refused root_expired", [down, { kind: "root_expired" }, pastGrace, down], passingThrough(["no_verified_release", "grace_expired"], { refusal: "root_expired", reason: "release_past_grace" }), verified, { ...SINCE_RC9, ...PAST_GRACE }),
-  c("a new host from the fleet's datastore exactly 60 days past its root's expiry: it serves the release", [down, { kind: "root_expired" }, toGraceEnd, fromDatastore], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
-  c("a new host from the fleet's datastore 60 days and a second past its root's expiry: refused root_expired", [down, { kind: "root_expired" }, pastGrace, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, { ...SINCE_RC9, ...PAST_GRACE }),
-  c("a new host from a vendored bundle exactly 60 days past its root's expiry: it serves the release", [down, { kind: "root_expired" }, toGraceEnd, fromBundle], serving(1, ["root_expired"]), verified, SINCE_RC9),
-  c("a new host from a vendored bundle 60 days and a second past its root's expiry: refused root_expired", [down, { kind: "root_expired" }, pastGrace, fromBundle], passingThrough(undefined, { refusal: "root_expired" }), verified, { ...SINCE_RC9, ...PAST_GRACE }),
-  c("restart while the service is down exactly 60 days past the release's signing key's notAfter: the store still serves it", [{ kind: "root_rotated", notAfterSeconds: 3600 }, down, { kind: "lease_lapsed", seconds: 3600 + GRACE_SECONDS }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired"]), verified, SINCE_RC9),
-  c("restart while the service is down 60 days and a second past the release's signing key's notAfter: no verified release, healthz grace_expired, refused signing_key_expired", [{ kind: "root_rotated", notAfterSeconds: 3600 }, down, { kind: "lease_lapsed", seconds: 3600 + GRACE_SECONDS + 1 }, { kind: "restart", failures: 1 }], passingThrough(["no_verified_release", "grace_expired"], { refusal: "signing_key_expired", reason: "release_past_grace" }), verified, { ...SINCE_RC9, ...PAST_GRACE }),
-  c("the service down in this process, and the next pass 60 days and a second past the release's signing key's notAfter: the host stops serving, healthz grace_expired, refused signing_key_expired", [{ kind: "root_rotated", notAfterSeconds: 3600 }, down, { kind: "lease_lapsed", seconds: 3600 + GRACE_SECONDS + 1 }, down], passingThrough(["no_verified_release", "grace_expired"], { refusal: "signing_key_expired", reason: "release_past_grace" }), verified, { ...SINCE_RC9, ...PAST_GRACE }),
+  c("the root expires while the service is down, in this process, and the next pass is 60 days and a second past it: the host stops serving, healthz grace_expired, refused root_expired", [down, { kind: "root_expired" }, pastGrace, down], passingThrough(["no_verified_release", "grace_expired"], { refusal: "root_expired", reason: "release_past_grace" }), verified, { ...SINCE_0_4_8, ...PAST_GRACE }),
+  c("a new host from the fleet's datastore exactly 60 days past its root's expiry: it serves the release", [down, { kind: "root_expired" }, toGraceEnd, fromDatastore], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_0_4_8),
+  c("a new host from the fleet's datastore 60 days and a second past its root's expiry: refused root_expired", [down, { kind: "root_expired" }, pastGrace, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, { ...SINCE_0_4_8, ...PAST_GRACE }),
+  c("a new host from a vendored bundle exactly 60 days past its root's expiry: it serves the release", [down, { kind: "root_expired" }, toGraceEnd, fromBundle], serving(1, ["root_expired"]), verified, SINCE_0_4_8),
+  c("a new host from a vendored bundle 60 days and a second past its root's expiry: refused root_expired", [down, { kind: "root_expired" }, pastGrace, fromBundle], passingThrough(undefined, { refusal: "root_expired" }), verified, { ...SINCE_0_4_8, ...PAST_GRACE }),
+  c("restart while the service is down exactly 60 days past the release's signing key's notAfter: the store still serves it", [{ kind: "root_rotated", notAfterSeconds: 3600 }, down, { kind: "lease_lapsed", seconds: 3600 + GRACE_SECONDS }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired"]), verified, SINCE_0_4_8),
+  c("restart while the service is down 60 days and a second past the release's signing key's notAfter: no verified release, healthz grace_expired, refused signing_key_expired", [{ kind: "root_rotated", notAfterSeconds: 3600 }, down, { kind: "lease_lapsed", seconds: 3600 + GRACE_SECONDS + 1 }, { kind: "restart", failures: 1 }], passingThrough(["no_verified_release", "grace_expired"], { refusal: "signing_key_expired", reason: "release_past_grace" }), verified, { ...SINCE_0_4_8, ...PAST_GRACE }),
+  c("the service down in this process, and the next pass 60 days and a second past the release's signing key's notAfter: the host stops serving, healthz grace_expired, refused signing_key_expired", [{ kind: "root_rotated", notAfterSeconds: 3600 }, down, { kind: "lease_lapsed", seconds: 3600 + GRACE_SECONDS + 1 }, down], passingThrough(["no_verified_release", "grace_expired"], { refusal: "signing_key_expired", reason: "release_past_grace" }), verified, { ...SINCE_0_4_8, ...PAST_GRACE }),
   // "held" relaxes only the upper bounds: a key's notBefore is read now, so one set after the release was issued strands nothing.
-  c("a rotation gives the release's signing key a notBefore after the release was issued, then the root expires and the host restarts offline: the store serves the release it verified", [{ kind: "lease_lapsed", seconds: 7200 }, { kind: "root_rotated", notBeforeSeconds: -3600 }, down, { kind: "root_expired" }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
+  c("a rotation gives the release's signing key a notBefore after the release was issued, then the root expires and the host restarts offline: the store serves the release it verified", [{ kind: "lease_lapsed", seconds: 7200 }, { kind: "root_rotated", notBeforeSeconds: -3600 }, down, { kind: "root_expired" }, { kind: "restart", failures: 1 }], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_0_4_8),
   // H1, the residual exposure the grace accepts: a retired key, stolen, backdates the fleet's copy to before its root
   // expired. A new host takes it within the grace, and refuses it past the grace.
-  c("a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: within the 60-day grace a new host serves it", [{ kind: "root_rotated", retireOldKey: true }, down, { kind: "root_expired" }, toGraceEnd, { kind: "fleet_copy_backdated" }, fromDatastore], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_RC9),
-  c("a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: past the 60-day grace a new host refuses it root_expired", [{ kind: "root_rotated", retireOldKey: true }, down, { kind: "root_expired" }, pastGrace, { kind: "fleet_copy_backdated" }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, { ...SINCE_RC9, ...PAST_GRACE }),
+  c("a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: within the 60-day grace a new host serves it", [{ kind: "root_rotated", retireOldKey: true }, down, { kind: "root_expired" }, toGraceEnd, { kind: "fleet_copy_backdated" }, fromDatastore], serving(1, ["lease_expired", "root_expired"]), verified, SINCE_0_4_8),
+  c("a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: past the 60-day grace a new host refuses it root_expired", [{ kind: "root_rotated", retireOldKey: true }, down, { kind: "root_expired" }, pastGrace, { kind: "fleet_copy_backdated" }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, { ...SINCE_0_4_8, ...PAST_GRACE }),
   // `issuedAt` is read as strict RFC 3339 (both SDKs alike): written any looser, it lifts nothing.
   ...["date_only", "space_separator", "extended_year", "no_offset", "bom", "next_line", "leading_space"].map((form) =>
-    c(`the fleet's copy after its root expired, its own issuedAt written loosely (${form}): a new host refuses it root_expired`, [down, { kind: "root_expired" }, { kind: "fleet_copy_issued_at", form }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_RC9),
+    c(`the fleet's copy after its root expired, its own issuedAt written loosely (${form}): a new host refuses it root_expired`, [down, { kind: "root_expired" }, { kind: "fleet_copy_issued_at", form }, fromDatastore], passingThrough(undefined, { refusal: "root_expired" }), verified, SINCE_0_4_8),
   ),
 
   // Combined sequences.

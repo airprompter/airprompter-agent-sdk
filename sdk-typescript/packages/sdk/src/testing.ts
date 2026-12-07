@@ -21,7 +21,7 @@
  * const answer = await testing(ap).run({ force: { "support.reply": "ver_candidate" } }, () => agentWithToolStubs.invoke(input)); // tools stubbed: real ones run for real
  * ```
  *
- * The names 1.0 promises are listed, never a star export: `test/publicSurface.test.ts` pins them.
+ * The names the SDK promises are listed, never a star export: `test/publicSurface.test.ts` pins them.
  */
 import type { AirPrompterAgent } from "./agent.js";
 import { FORCED_RUN, ForceVersionUnknownError, type ForcedRunDoor } from "./runtime/index.js";

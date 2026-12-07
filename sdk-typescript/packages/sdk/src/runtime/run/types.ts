@@ -9,7 +9,7 @@
  * ```ts
  * await ap.run({ subject: userId }, async (run) => {
  *   const placed = await run.place("support.reply");
- *   if (placed.kind !== "approved") return callModel(ownPrompt, ownModel); // the framework's own prompt runs; so does a kind a later minor adds
+ *   if (placed.kind !== "approved") return callModel(ownPrompt, ownModel); // the framework's own prompt runs; so does a kind a later patch adds
  *   const started = Date.now();
  *   const reply = await callModel(placed.instructions, placed.model);
  *   run.recordModelCall("support.reply", { model: placed.model, latencyMs: Date.now() - started, usage: normalizeUsage(reply) });
@@ -74,7 +74,7 @@ export interface ModelCallRecord {
    */
   toolsObserved?: boolean;
   /**
-   * Protocol 4.6.0 (AIR-2576): this call went out without a sealed setting its release carries, the one the
+   * Protocol 0.4.6 (AIR-2576): this call went out without a sealed setting its release carries, the one the
    * adapter logged as `adapter_inference_unsupported`. Once true on a slot in a run, its run row counts the run in
    * `settingsLeftOffRuns`, so the platform can tell runs measured at other settings apart.
    */

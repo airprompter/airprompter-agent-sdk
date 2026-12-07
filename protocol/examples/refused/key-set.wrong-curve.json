@@ -1,10 +1,10 @@
 {
   "schema": "key-set",
-  "reason": "only P-256 keys in this protocol major",
+  "reason": "only P-256 keys in this protocol line",
   "document": {
     "signed": {
       "type": "root",
-      "protocol": "4.7.0",
+      "protocol": "0.4.8",
       "purpose": "platform",
       "environment": "prod",
       "version": 3,

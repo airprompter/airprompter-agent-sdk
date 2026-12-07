@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://airprompter.com/protocol/4/datastore-record.schema.json",
+  "$id": "https://airprompter.com/protocol/0.4/datastore-record.schema.json",
   "title": "AirPrompter datastore record (format 1)",
-  "description": "One value in the customer's datastore (datastore-format.md): a sealed release, the pointer to the newest one, the puller's edge state, the fleet's rollback, or (4.6.0) the disables of a release the puller could not carry. Canonical JSON in UTF-8; every record names its format and its kind. A reader refuses a format above its own and a record that does not match its kind.",
+  "description": "One value in the customer's datastore (datastore-format.md): a sealed release, the pointer to the newest one, the puller's edge state, the fleet's rollback, or (0.4.6) the disables of a release the puller could not carry. Canonical JSON in UTF-8; every record names its format and its kind. A reader refuses a format above its own and a record that does not match its kind.",
   "$defs": {
     "timestamp": { "type": "string", "format": "date-time" },
     "generation": { "type": "integer", "minimum": 1 },
@@ -95,7 +95,7 @@
         "manifestEtag": { "$ref": "#/$defs/nullableString" },
         "lastOriginAt": { "type": ["string", "null"], "format": "date-time" },
         "holds": {
-          "description": "4.2.0: the rollout holds the puller last read from the edge pointer or the manifest answer's x-agent-holds, as they carry them. A runtime counts them read at holdsFetchedAt and ignores them once older than the manifest's leaseSeconds.",
+          "description": "0.4.2: the rollout holds the puller last read from the edge pointer or the manifest answer's x-agent-holds, as they carry them. A runtime counts them read at holdsFetchedAt and ignores them once older than the manifest's leaseSeconds.",
           "type": "array",
           "maxItems": 32,
           "items": {
@@ -105,7 +105,7 @@
             "properties": { "experimentId": { "type": "string", "minLength": 1 }, "atStepIndex": { "type": "integer", "minimum": 0, "maximum": 7 } }
           }
         },
-        "holdsFetchedAt": { "description": "4.2.0: when the puller read holds (the answer's time).", "$ref": "#/$defs/timestamp" }
+        "holdsFetchedAt": { "description": "0.4.2: when the puller read holds (the answer's time).", "$ref": "#/$defs/timestamp" }
       },
       "dependentRequired": { "holds": ["holdsFetchedAt"], "holdsFetchedAt": ["holds"] }
     },
@@ -124,7 +124,7 @@
       }
     },
     "disables": {
-      "description": "4.6.0 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry, whose disable directives stand fleet-wide. Written by the puller only, forward only; never deleted to lift. A reader re-verifies the manifest against its own pinned root and scope and applies its disables only, and ignores the record once it has staged a release at or above its generation.",
+      "description": "0.4.6 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry, whose disable directives stand fleet-wide. Written by the puller only, forward only; never deleted to lift. A reader re-verifies the manifest against its own pinned root and scope and applies its disables only, and ignores the record once it has staged a release at or above its generation.",
       "type": "object",
       "additionalProperties": false,
       "required": ["format", "kind", "generation", "manifest", "recordedAt"],

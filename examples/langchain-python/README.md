@@ -60,8 +60,8 @@ AirPrompter account: the prompt comes from a local registry.
    not change.
 
 `pyproject.toml` pins `airprompter-agent` and the LangChain packages to exact
-versions. The SDK is a release candidate, so keep the exact pin when you
-copy it ([Pins](../README.md#pins)).
+versions. The SDK is in beta (0.x, where a minor is breaking), so keep the exact pin
+when you copy it ([Pins](../README.md#pins)).
 
 ## How CI checks it
 
@@ -102,7 +102,7 @@ Four things change:
   sign each release from that root's document,
   `https://api.airprompter.com/roots/prod/root.json`, by default; the local
   registry's root has no default, which is why `agent.py` names its
-  `root_url`. The SDK verifies production releases from `1.0.0rc5` on.
+  `root_url`. The SDK verifies production releases from `0.4.8` on.
 - **The target.** `organization_id`, `agent_id` and `target` name your agent
   and the environment it runs in, such as `prod`, as the console shows them.
 - **The subject.** Pass your user's id as `subject` in place of

@@ -80,7 +80,7 @@ export function decodeRecord(text, kind, generation) {
   if (kind === "control" && !generationOk(record.heldBackBelow)) throw refuse("datastore_record_invalid", "heldBackBelow");
   if (kind === "release" && (typeof record.bundle !== "object" || record.bundle === null || typeof record.rollout !== "object" || record.rollout === null)) throw refuse("datastore_record_invalid", "bundle or rollout");
   if (kind === "release" && generation !== undefined && record.generation !== generation) throw refuse("datastore_record_invalid", `generation ${record.generation} under the key of ${generation}`);
-  // 4.6.0: the signed manifest of a release the puller verified and could not carry, whose disables stand.
+  // 0.4.6: the signed manifest of a release the puller verified and could not carry, whose disables stand.
   if (kind === "disables") {
     const manifest = record.manifest;
     if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || !manifest.payload || typeof manifest.payload !== "object" || Array.isArray(manifest.payload)) throw refuse("datastore_record_invalid", "manifest");
@@ -89,7 +89,7 @@ export function decodeRecord(text, kind, generation) {
     if (typeof record.recordedAt !== "string" || !RFC3339.test(record.recordedAt) || !Number.isFinite(Date.parse(record.recordedAt)) || !calendarDay(record.recordedAt)) throw refuse("datastore_record_invalid", "recordedAt");
     if (record.reason !== undefined && (typeof record.reason !== "string" || record.reason.length > 128)) throw refuse("datastore_record_invalid", "reason");
   }
-  // 4.2.0: the rollout holds the puller last read, and when. Together or not at all.
+  // 0.4.2: the rollout holds the puller last read, and when. Together or not at all.
   if (kind === "edge" && ("holds" in record || "holdsFetchedAt" in record)) {
     const holdOk = (hold) => hold && typeof hold === "object" && !Array.isArray(hold) && Object.keys(hold).length === 2 && typeof hold.experimentId === "string" && hold.experimentId.length > 0 && Number.isInteger(hold.atStepIndex) && hold.atStepIndex >= 0 && hold.atStepIndex <= 7;
     if (!Array.isArray(record.holds) || record.holds.length > 32 || !record.holds.every(holdOk)) throw refuse("datastore_record_invalid", "holds");

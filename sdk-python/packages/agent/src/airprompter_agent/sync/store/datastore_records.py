@@ -48,7 +48,7 @@ class DatastoreKeys:
     latest: str
     edge: str
     control: str
-    # 4.6.0 (AIR-2632): the disables of a release the puller verified and could not carry.
+    # 0.4.6 (AIR-2632): the disables of a release the puller verified and could not carry.
     disables: str
 
     def release(self, generation: int) -> str:
@@ -127,7 +127,7 @@ def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] 
             raise DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout")
         if key_generation is not None and record["generation"] != key_generation:
             raise DatastoreRecordError("datastore_record_invalid", f"a generation {record['generation']} release under the key of generation {key_generation}")
-    # 4.6.0: a signed manifest of the record's own generation. Its signature is the reader's to check.
+    # 0.4.6: a signed manifest of the record's own generation. Its signature is the reader's to check.
     if kind == "disables":
         manifest = record["manifest"]
         payload = manifest.get("payload") if isinstance(manifest, dict) else None
@@ -144,7 +144,7 @@ def decode_datastore_record(text: str, kind: str, key_generation: Optional[int] 
             raise DatastoreRecordError("datastore_record_invalid", "the disables record's recordedAt is not a time") from None
         if "reason" in record and (not isinstance(record["reason"], str) or len(record["reason"]) > 128):
             raise DatastoreRecordError("datastore_record_invalid", "the disables record's reason is not a short string")
-    # 4.2.0: the rollout holds the puller last read, and when: together or not at all.
+    # 0.4.2: the rollout holds the puller last read, and when: together or not at all.
     if kind == "edge" and ("holds" in record or "holdsFetchedAt" in record):
         holds = record.get("holds")
         if parse_rollout_holds(holds) is None or any(len(hold) != 2 for hold in holds):

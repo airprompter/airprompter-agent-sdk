@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://airprompter.com/protocol/4/heartbeat.schema.json",
+  "$id": "https://airprompter.com/protocol/0.4/heartbeat.schema.json",
   "title": "AirPrompter heartbeat",
   "description": "One route, one Lambda (D41): an instance reports its state and receives the presigned S3 upload grant for its spool (§9.1). Telemetry bytes never pass through this route. Everything here is content-free by schema: no prompt text, no outputs, no end-user identifiers.",
   "$defs": {
@@ -137,7 +137,7 @@
           ]
         },
         "refusal": {
-          "description": "Why the latest release was refused, when applyState is `refused`: a manifest or bundle that failed the trust chain (M1–M15), or `model_unavailable`. The vocabulary and order are trust-chain.md. The root codes here are the trusted root expiring under a manifest (M1); a root document this instance turned down is `rootRefusal`, never this field (4.3.0).",
+          "description": "Why the latest release was refused, when applyState is `refused`: a manifest or bundle that failed the trust chain (M1–M15), or `model_unavailable`. The vocabulary and order are trust-chain.md. The root codes here are the trusted root expiring under a manifest (M1); a root document this instance turned down is `rootRefusal`, never this field (0.4.3).",
           "type": "string",
           "enum": [
             "root_scope_mismatch",
@@ -164,7 +164,7 @@
           ]
         },
         "rootRefusal": {
-          "description": "4.3.0: a root document this instance turned down (trust-chain.md › Root metadata, R1–R5) since it last accepted one or started. Root documents only: it never sets applyState or refusal, which speak about releases, so an instance that refused a stale root.json keeps serving and reports the release it serves. `reason` is the latest refusal; `at` is when this instance first refused a root document for that reason, kept while the same reason repeats. Absent when no root document has been refused since the last one accepted (an identical copy of the trusted one counts as accepted).",
+          "description": "0.4.3: a root document this instance turned down (trust-chain.md › Root metadata, R1–R5) since it last accepted one or started. Root documents only: it never sets applyState or refusal, which speak about releases, so an instance that refused a stale root.json keeps serving and reports the release it serves. `reason` is the latest refusal; `at` is when this instance first refused a root document for that reason, kept while the same reason repeats. Absent when no root document has been refused since the last one accepted (an identical copy of the trusted one counts as accepted).",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -430,7 +430,7 @@
           }
         },
         "runCounters": {
-          "description": "Cumulative since the process started, so a retried heartbeat cannot double count. `passthrough` counts runs that wrote no row, by reason (spool-format.md › Run counters). A later minor may add a counter; a value is a count or a map of counts, never free text.",
+          "description": "Cumulative since the process started, so a retried heartbeat cannot double count. `passthrough` counts runs that wrote no row, by reason (spool-format.md › Run counters). A later patch may add a counter; a value is a count or a map of counts, never free text.",
           "type": "object",
           "allOf": [
             {

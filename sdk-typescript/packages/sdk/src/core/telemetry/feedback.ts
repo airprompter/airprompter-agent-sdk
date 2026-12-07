@@ -20,7 +20,7 @@ export const COUNT_SIGNALS = ["regenerations", "timeToAcceptMs"] as const;
 export const RUNTIME_SIGNALS = ["goldenPass"] as const;
 export const CATALOGUE: ReadonlySet<string> = new Set(["thumbs", "correctedValue", "custom", ...BOOLEAN_SIGNALS, ...UNIT_SIGNALS, ...COUNT_SIGNALS, ...RUNTIME_SIGNALS]);
 /**
- * AIR-2318 (protocol 4.5.0): a run is rated thumbs up or down only. `rating` (1 to 5 stars) left the catalogue: from
+ * AIR-2318 (protocol 0.4.5): a run is rated thumbs up or down only. `rating` (1 to 5 stars) left the catalogue: from
  * `feedback()` it is an unknown signal, under `custom` a reserved name, and a reader drops it from a row.
  */
 const RETIRED_SIGNALS: ReadonlySet<string> = new Set(["rating"]);

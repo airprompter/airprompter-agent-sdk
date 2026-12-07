@@ -73,8 +73,8 @@ AirPrompter account: the prompt comes from a local registry.
    code does not change.
 
 `package.json` pins `@airprompter/agent-sdk` and the OpenAI Agents packages to
-exact versions. The SDK is a release candidate, so keep the exact pin when
-you copy it ([Pins](../README.md#pins)).
+exact versions. The SDK is in beta (0.x, where a minor is breaking), so keep the exact pin
+when you copy it ([Pins](../README.md#pins)).
 
 ## How CI checks it
 
@@ -114,7 +114,7 @@ Four things change:
   sign each release from that root's document,
   `https://api.airprompter.com/roots/prod/root.json`, by default; the local
   registry's root has no default, which is why `agent.ts` names its
-  `rootUrl`. The SDK verifies production releases from `1.0.0-rc.5` on.
+  `rootUrl`. The SDK verifies production releases from `0.4.8` on.
 - **The target.** `organizationId`, `agentId` and `target` name your agent
   and the environment it runs in, such as `prod`, as the console shows them.
 - **The subject.** Pass your user's id as `subject` in place of

@@ -43,12 +43,12 @@ export const PROTOCOL_SECTIONS = {
   // S16: which experiment decides a slot, and the shape rule (M15).
   "assignment-per-tag": ["assignArm", "experimentConflict"],
   ramp: ["validateRamp", "rampWeightsAt", "effectiveArms", "assignArm"],
-  // 4.2.0: the live step under a rollout hold, and each experiment's step from the newest read.
+  // 0.4.2: the live step under a rollout hold, and each experiment's step from the newest read.
   "rollout-holds": ["liveRampStep", "heldRampStep"],
-  // 4.4.0: which pin a slot serves for a run's tags (the one matching rule; none or several, the slot's own pin; an unmet pin falls back).
-  // 4.8.0: the served rule's segment combination, and whether rules overlapped.
+  // 0.4.4: which pin a slot serves for a run's tags (the one matching rule; none or several, the slot's own pin; an unmet pin falls back).
+  // 0.4.8: the served rule's segment combination, and whether rules overlapped.
   variants: ["resolveVariant"],
-  // 4.8.0: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8).
+  // 0.4.8: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8).
   segments: ["segmentIds"],
   // AIR-2683: `by_segment` over the slot's segments and the served block (refusals, set-asides, reasons).
   "by-segment": ["bySegment"],
@@ -179,7 +179,7 @@ const short = (value) => {
 
 export async function runHarness({ adapter, vectors, only = null, allowSkips = false, compare = null, writeGolden = false, framework = null, log = console.log }) {
   const readJson = (name) => JSON.parse(readFileSync(join(vectors, "vectors", name), "utf8"));
-  const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [] };
+  const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [], held: [] };
   let current = null;
   const ok = (label) => {
     current.checks.push({ ok: true, label });
@@ -190,6 +190,13 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     current.checks.push({ ok: false, label, detail });
     report.failed += 1;
     log(`  FAIL ${label}${detail ? `\n       ${detail}` : ""}`);
+  };
+  // A check held back, neither passed nor failed, for a reason outside the code under test: an integration whose SDK
+  // pin is held until the current release is published (frameworks/heldPins.mjs). Named, counted apart, never a failure.
+  const held = (label, detail) => {
+    current.checks.push({ ok: true, held: true, label, detail });
+    report.held.push({ section: current.name, label, detail });
+    log(`  held ${label}${detail ? `\n       ${detail}` : ""}`);
   };
   const expectOk = async (label, fn, args, judge) => {
     const answer = await adapter.call(fn, args);
@@ -417,7 +424,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     },
   };
 
-  for (const name of Object.keys(frameworksRunner?.SECTIONS ?? {})) sections[name] = () => frameworksRunner.runSection(name, { adapter, ok, fail, report, options: { compare, writeGolden, framework } });
+  for (const name of Object.keys(frameworksRunner?.SECTIONS ?? {})) sections[name] = () => frameworksRunner.runSection(name, { adapter, ok, fail, held, report, options: { compare, writeGolden, framework } });
 
   const wanted = only ? only.split(",").map((s) => s.trim()).filter(Boolean) : Object.keys(sections);
   for (const name of wanted) {
@@ -434,7 +441,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     await sections[name]();
   }
   report.ok = report.failed === 0 && (allowSkips || report.skipped.length === 0);
-  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
+  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped${report.held.length ? `, ${report.held.length} held (${[...new Set(report.held.map((h) => h.detail))].join("; ")})` : ""}${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
   return report;
 }
 

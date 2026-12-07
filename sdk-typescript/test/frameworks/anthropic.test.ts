@@ -156,6 +156,6 @@ test("in ap.attribute, an API version that refuses sampling: left off, the clien
   }
   assert.deepEqual(client.calls.map((c) => ["temperature" in (c as Params), "top_p" in (c as Params)]), [[false, false], [false, false]]);
   assert.deepEqual(unsupported(events).filter((e) => (e[2] as { reason: string }[])[0]!.reason === "client").map((e) => e[2]), [[{ setting: "temperatureMilli", reason: "client" }]]);
-  // AIR-2576 (4.6.0): logged once, yet every one-call run that went out without it is counted on its row.
+  // AIR-2576 (0.4.6): logged once, yet every one-call run that went out without it is counted on its row.
   assert.deepEqual((await rows()).map((r) => [r.count, r.settingsLeftOffRuns]), [[2, 2]]);
 });

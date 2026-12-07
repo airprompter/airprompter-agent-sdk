@@ -1,0 +1,185 @@
+{
+  "description": "What both SDKs say of a release refused at the protocol-line check (protocolLineRefusal / protocol_line_refusal): by direction (another 0.x line: older asks for a new promote, newer for a newer SDK; a major of 1 to 4 may be the retired numbering or a future major, so both remedies; a major of 5 or more is newer; a malformed or missing protocol: contact support), the release's payload and the expected { protocol, reads, message }, or null when the SDK reads its line. Hand-written for the 0.4 line; when the line moves, edit `reads` and the messages by hand. sdk-typescript/test/protocolSingleWire.test.ts and sdk-python/tests/test_protocol_single_wire.py hold both SDKs to it, so their strings are identical.",
+  "reads": "0.4",
+  "cases": [
+    {
+      "name": "this line",
+      "payload": {
+        "protocol": "0.4.8"
+      },
+      "expected": null
+    },
+    {
+      "name": "a later patch of this line",
+      "payload": {
+        "protocol": "0.4.99"
+      },
+      "expected": null
+    },
+    {
+      "name": "the retired 4.x numbering, or a future 4.x: both remedies",
+      "payload": {
+        "protocol": "4.7.0"
+      },
+      "expected": {
+        "protocol": "4.7.0",
+        "reads": "0.4",
+        "message": "This release's protocol (4.7.0) is not one this SDK reads (0.4.x). Promote it again in AirPrompter, or upgrade the SDK."
+      }
+    },
+    {
+      "name": "the retired numbering's 1.x",
+      "payload": {
+        "protocol": "1.0.0"
+      },
+      "expected": {
+        "protocol": "1.0.0",
+        "reads": "0.4",
+        "message": "This release's protocol (1.0.0) is not one this SDK reads (0.4.x). Promote it again in AirPrompter, or upgrade the SDK."
+      }
+    },
+    {
+      "name": "a 3.x protocol (the retired numbering or a future major)",
+      "payload": {
+        "protocol": "3.1.0"
+      },
+      "expected": {
+        "protocol": "3.1.0",
+        "reads": "0.4",
+        "message": "This release's protocol (3.1.0) is not one this SDK reads (0.4.x). Promote it again in AirPrompter, or upgrade the SDK."
+      }
+    },
+    {
+      "name": "an earlier 0.x line",
+      "payload": {
+        "protocol": "0.3.5"
+      },
+      "expected": {
+        "protocol": "0.3.5",
+        "reads": "0.4",
+        "message": "This release was made for an older protocol (0.3.5). Promote it again in AirPrompter so this SDK (0.4.x) can read it."
+      }
+    },
+    {
+      "name": "a later 0.x line",
+      "payload": {
+        "protocol": "0.5.0"
+      },
+      "expected": {
+        "protocol": "0.5.0",
+        "reads": "0.4",
+        "message": "This release needs protocol 0.5.0; this SDK reads 0.4.x. Upgrade the SDK."
+      }
+    },
+    {
+      "name": "a major past the retired numbering",
+      "payload": {
+        "protocol": "9.0.0"
+      },
+      "expected": {
+        "protocol": "9.0.0",
+        "reads": "0.4",
+        "message": "This release needs protocol 9.0.0; this SDK reads 0.4.x. Upgrade the SDK."
+      }
+    },
+    {
+      "name": "no protocol member",
+      "payload": {},
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has no protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "protocol null",
+      "payload": {
+        "protocol": null
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has no protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "a number",
+      "payload": {
+        "protocol": 4
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has a malformed protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "an array",
+      "payload": {
+        "protocol": [
+          "0.4.8"
+        ]
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has a malformed protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "an empty string",
+      "payload": {
+        "protocol": ""
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has a malformed protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "a trailing newline",
+      "payload": {
+        "protocol": "0.4.8\n"
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has a malformed protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "a well-formed version past 32 characters, never echoed",
+      "payload": {
+        "protocol": "0.4444444444444444444444444444444444444444.0"
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has a malformed protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "a long string, never echoed",
+      "payload": {
+        "protocol": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has a malformed protocol. Contact AirPrompter support."
+      }
+    },
+    {
+      "name": "a line break inside",
+      "payload": {
+        "protocol": "4.7.0\nInjected: yes"
+      },
+      "expected": {
+        "protocol": null,
+        "reads": "0.4",
+        "message": "This release has a malformed protocol. Contact AirPrompter support."
+      }
+    }
+  ]
+}

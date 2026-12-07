@@ -41,7 +41,7 @@ const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datasto
 const PACKAGES = ["sdk", ...SATELLITES] as const;
 const SUBPATHS = [".", "./core", "./sync", "./runtime", "./telemetry", "./testing", "./frameworks/contract", "./frameworks/openai", "./frameworks/anthropic", "./frameworks/ai-sdk", "./frameworks/openai-agents", "./frameworks/langchain", "./frameworks/langgraph", "./frameworks/mastra", "./frameworks/steps"];
 /** Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this number on purpose. */
-const AGENT_TS_LINES = 3151;
+const AGENT_TS_LINES = 3153;
 type Manifest = { name: string; version: string; private?: boolean; dependencies?: Record<string, string>; peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, { optional?: boolean }>; devDependencies?: Record<string, string>; exports: Record<string, { import: { types: string; default: string }; require: { types: string; default: string } }>; typesVersions: Record<string, Record<string, string[]>>; airprompter: { sizeBudgetBytes: number | Record<string, number> } };
 const manifestOf = (name: string): Manifest => JSON.parse(readFileSync(join(root, "packages", name, "package.json"), "utf8")) as Manifest;
 
@@ -332,7 +332,8 @@ test("every package carries one version and SDK_VERSION is it; satellites peer o
     const manifest = manifests[name]!;
     assert.equal(manifest.name, `@airprompter/${name}`);
     assert.deepEqual(manifest.dependencies ?? {}, {}, `${name} has no dependency: an app never installs a second SDK copy`);
-    assert.equal(manifest.peerDependencies?.["@airprompter/agent-sdk"], version.includes("-") ? version : `^${version}`, `${name} peers on the SDK: exactly on a candidate, from the version on after (a 1.1.0 SDK beside a 1.0.0 datastore)`);
+    const exact = version.includes("-") || version.startsWith("0.");
+    assert.equal(manifest.peerDependencies?.["@airprompter/agent-sdk"], exact ? version : `^${version}`, `${name} peers on the SDK: exactly on a candidate or a 0.x version, from the version on after 1.0.0 (a 1.1.0 SDK beside a 1.0.0 datastore)`);
     assert.equal(manifest.devDependencies?.["@airprompter/agent-sdk"], version, `${name} builds against the workspace SDK`);
     assert.deepEqual(Object.keys(manifest.peerDependencies ?? {}).sort(), name === "datastore-s3" ? ["@airprompter/agent-sdk", "@aws-sdk/client-s3"] : ["@airprompter/agent-sdk"], `${name}: the client library is the application's`);
   }
@@ -414,8 +415,11 @@ test("version-lockstep --set: a candidate pins exactly and keeps its advice; a f
     writeFileSync(join(scratch, missed), good.split("@1.0.0").join("@1.0.0-rc.99"));
     assert.match(lockstep().stderr, /datastore-s3[\\/]README\.md does not name 1\.0\.0/);
     writeFileSync(join(scratch, missed), good);
+    // --set moves install pins and the status line only, never a protocol mention of the same number.
+    writeFileSync(join(scratch, "README.md"), at("README.md") + "\nSealed at protocol 1.0.0 (`protocol/v1.0.0`).\n");
     // After 1.0.0 the CLI is released on its own: an SDK patch leaves it where it is, even at the same version.
     assert.equal(lockstep("--set", "1.0.2").status, 0);
+    assert.ok(at("README.md").includes("Sealed at protocol 1.0.0 (`protocol/v1.0.0`)."), "a protocol mention is not an install pin");
     assert.equal(cliVersion(), "1.0.0", "--set leaves a CLI released on its own");
     // A CLI patch of its own, then the next candidate: the candidate ties them again.
     writeFileSync(join(scratch, "cli", "package.json"), JSON.stringify({ ...JSON.parse(at("cli/package.json")), version: "1.0.3" }));
@@ -425,6 +429,13 @@ test("version-lockstep --set: a candidate pins exactly and keeps its advice; a f
     assert.equal(peerOf("datastore-s3"), "^1.0.2");
     writeFileSync(join(scratch, "sdk-typescript", "README.md"), at("sdk-typescript/README.md") + "<!-- release-candidate -->x<!-- /release-candidate -->\n");
     assert.match(lockstep().stderr, /a release-candidate block on 1\.0\.2/, "a final version refuses a candidate's advice");
+    // A 0.x (beta) version pins exactly, like a candidate, and moves the CLI with it: a 0.x minor is a breaking line.
+    assert.notEqual(lockstep("--set", "0.6.0").status, 0, "0.6 is spent: the next free line is 0.7");
+    assert.notEqual(lockstep("--set", "0.4.1").status, 0, "0.4.1 predates the 0.4 line");
+    assert.equal(lockstep("--set", "0.7.0").status, 0);
+    for (const name of SATELLITES) assert.equal(peerOf(name), "0.7.0", `${name}: exact on a 0.x version`);
+    assert.equal(cliVersion(), "0.7.0", "a 0.x version moves the CLI with it");
+    assert.equal(lockstep().status, 0, "the check passes on a 0.x version");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

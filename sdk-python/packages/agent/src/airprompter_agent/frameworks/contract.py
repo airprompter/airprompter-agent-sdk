@@ -5,7 +5,7 @@ imports this module and its framework, nothing else (``tools/lint_imports.py`` e
 ``slots=`` keyword-only, as CONTRIBUTING.md › Adding a framework adapter says and
 ``conformance/frameworks/adapter-signatures.json`` pins.
 
-Stability: this module is public so third-party adapters can read it, but it is outside the 1.0 promise. A minor
+Stability: this module is public so third-party adapters can read it, but it is outside the stability promise. A minor
 release may change it while the LangChain and OpenAI Agents adapters prove its shapes.
 
 Rules for every adapter:

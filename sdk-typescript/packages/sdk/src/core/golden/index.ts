@@ -5,10 +5,10 @@
  *
  * The set is a payload the manifest slot references (`goldenSet.contentHash`),
  * encrypted at rest like the prompt it exercises. Each case is a set of
- * variable values, optionally the user's message (`input`, 4.7.0), and a list
+ * variable values, optionally the user's message (`input`, 0.4.7), and a list
  * of expectations in the output-check grammar (checks.md), so the same
  * evaluator the runtime already runs inside `observe()` decides a case. A set
- * may ask for each case to run `repeats` times (4.7.0): the case passes only
+ * may ask for each case to run `repeats` times (0.4.7): the case passes only
  * when every repeat passes (pass^k). The customer supplies the model call
  * (`invoke`); nothing here talks to a provider. Only counts leave the host:
  * `goldenPass` on the arm's window, one per case, and the apply decision.
@@ -32,9 +32,9 @@ export const GOLDEN_SET_FORMAT = "airprompter-golden-set";
 export const GOLDEN_SET_VERSION = 1;
 export const GOLDEN_MAX_CASES = 50;
 export const GOLDEN_MAX_EXPECTATIONS = 8;
-/** 4.7.0: a case runs at most this many times; a writer omits `repeats` for once. */
+/** 0.4.7: a case runs at most this many times; a writer omits `repeats` for once. */
 export const GOLDEN_MAX_REPEATS = 5;
-/** 4.7.0: a case's `input` is bounded like a variable value. */
+/** 0.4.7: a case's `input` is bounded like a variable value. */
 export const GOLDEN_MAX_INPUT = 4096;
 /** Cases run this many at a time by default; the customer's rate limits are the real bound. */
 export const GOLDEN_DEFAULT_CONCURRENCY = 4;
@@ -42,7 +42,7 @@ export const GOLDEN_DEFAULT_CONCURRENCY = 4;
 export interface GoldenCase {
   caseId: string;
   variables: Record<string, string>;
-  /** 4.7.0 (`scenario_input`): the user's message, for an agent whose prompt is its system message. */
+  /** 0.4.7 (`scenario_input`): the user's message, for an agent whose prompt is its system message. */
   input?: string;
   expect: OutputCheck[];
 }
@@ -53,7 +53,7 @@ export interface GoldenSet {
   setId: string;
   /** Pass-rate floor in basis points; below it a staged release is not activated. */
   minPassBps: number;
-  /** 4.7.0 (`scenario_repeats`): each case runs this many times (2…5); absent is once. */
+  /** 0.4.7 (`scenario_repeats`): each case runs this many times (2…5); absent is once. */
   repeats?: number;
   cases: GoldenCase[];
 }
@@ -108,7 +108,7 @@ export function parseGoldenSet(bytes: Uint8Array, reference?: Pick<GoldenSetRef,
   if (reference && (reference.setId !== doc.setId || reference.cases !== doc.cases.length)) {
     throw new GoldenSetError("reference_mismatch", `the manifest names ${reference.setId} with ${reference.cases} cases; the payload is ${doc.setId} with ${doc.cases.length}`);
   }
-  // 4.7.0: the pin's repeats and the payload's are one number; absent on both is once.
+  // 0.4.7: the pin's repeats and the payload's are one number; absent on both is once.
   if (reference && goldenRepeatsOf(reference) !== goldenRepeatsOf(doc)) {
     throw new GoldenSetError("reference_mismatch", `the manifest runs ${reference.setId} ${goldenRepeatsOf(reference)} time(s); the payload says ${goldenRepeatsOf(doc)}`);
   }
@@ -126,14 +126,14 @@ export interface GoldenInvocation {
   variables: Readonly<Record<string, string>>;
   /** 0.3.1: the slot's inference settings — the call is made as production makes it, or the gate measures something else. */
   inference?: SlotInference;
-  /** 4.7.0: the case's user message, when it carries one: an agent whose prompt is its system message answers this. */
+  /** 0.4.7: the case's user message, when it carries one: an agent whose prompt is its system message answers this. */
   input?: string;
-  /** 4.7.0: the version under test for this slot (the pin from the release under test, staged or active). */
+  /** 0.4.7: the version under test for this slot (the pin from the release under test, staged or active). */
   versionId: string;
-  /** 4.7.0: which run of the case this is, 1-based, up to the set's `repeats`. */
+  /** 0.4.7: which run of the case this is, 1-based, up to the set's `repeats`. */
   repeat: number;
   /**
-   * 4.7.0: run the whole agent on the version under test. Opens a run forced to `versionId` for this slot, with the
+   * 0.4.7: run the whole agent on the version under test. Opens a run forced to `versionId` for this slot, with the
    * case's variables; inside `fn`, framework middleware calling `session.place(tag)` gets that version, staged or
    * active. The run ends when `fn` settles and writes no run row: a golden run is not a run. Tools run for real unless
    * the agent `fn` calls was built with stand-ins. Optional to use: `invoke` as one model call keeps working.
@@ -153,7 +153,7 @@ export interface GoldenCaseResult {
   failed: string[];
   /** Set when the case could not be rendered or the model call threw; counted as a failure. */
   error?: string;
-  /** 4.7.0: the repeat that failed (1-based), when the set repeats; a runner stops a case at its first failed repeat. */
+  /** 0.4.7: the repeat that failed (1-based), when the set repeats; a runner stops a case at its first failed repeat. */
   failedRepeat?: number;
 }
 
@@ -171,7 +171,7 @@ export interface GoldenReport {
   minPassBps: number;
   /** passBps ≥ minPassBps. */
   meetsThreshold: boolean;
-  /** 4.7.0: how many times each case ran (at most; a case stops at its first failed repeat). */
+  /** 0.4.7: how many times each case ran (at most; a case stops at its first failed repeat). */
   repeats: number;
   results: GoldenCaseResult[];
 }
@@ -197,7 +197,7 @@ export async function runGoldenSet(input: {
   invoke: GoldenInvoke;
   concurrency?: number;
   delimiters?: Delimiters;
-  /** 4.7.0: what `invocation.run` opens for one repeat of a case; the facade forces the version under test. Absent: `run(fn)` calls `fn`. */
+  /** 0.4.7: what `invocation.run` opens for one repeat of a case; the facade forces the version under test. Absent: `run(fn)` calls `fn`. */
   openRun?: <T>(context: { caseId: string; variables: Readonly<Record<string, string>>; repeat: number }, fn: () => T | Promise<T>) => Promise<T>;
   /** Called per case as it completes (progress on the CLI); never with the output. */
   onCase?: (result: GoldenCaseResult) => void;

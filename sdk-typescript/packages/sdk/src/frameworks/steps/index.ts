@@ -4,7 +4,7 @@
  * differs: its storage (a `KvStore` or a `ReleaseDatastore`), its credential fields, its field schemas, where it keeps
  * the poll cursor, and how it maps `AutomationError` to its own error kinds. Nothing here imports a platform package.
  *
- * Outside the 1.0 promise for now; TypeScript only (Python follows in AIR-2406). A platform package imports the SDK
+ * Outside the stability promise for now; TypeScript only (Python follows in AIR-2406). A platform package imports the SDK
  * only through this subpath (`scripts/lint-imports.mjs` enforces it for `integrations/*`), so the storage pieces it
  * needs from `/sync` and `/core` are re-exported here.
  *

@@ -12,17 +12,12 @@ never to AirPrompter: no grant, no Agent key, no second sidecar. An
 ## Install
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8 @airprompter/agent-otel@1.0.0-rc.8
+npm install --save-exact @airprompter/agent-sdk@0.4.8 @airprompter/agent-otel@0.4.8
 ```
 
-The SDK is a peer (exactly this version on a release candidate, this version or later within the major
-from 1.0.0), so one copy resolves.
+The SDK is a peer (exactly this version on a 0.x version or a release
+candidate, this version or later within the major from 1.0.0), so one copy resolves.
 
-<!-- release-candidate -->
-This is a release candidate for 1.0.0. Pin it exactly, as above: npm's default
-range on a candidate also matches later candidates, and an unpinned install
-takes the `latest` tag, the 0.x line.
-<!-- /release-candidate -->
 
 ## Use
 

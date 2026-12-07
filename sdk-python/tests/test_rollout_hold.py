@@ -1,4 +1,4 @@
-"""Rollout holds (protocol 4.2.0, AIR-2251): a hold-gated plan waits at each step until AirPrompter clears it. Parity with
+"""Rollout holds (protocol 0.4.2, AIR-2251): a hold-gated plan waits at each step until AirPrompter clears it. Parity with
 ``sdk-typescript/test/rolloutHold.test.ts``: the protocol's vectors (``live-step.json``, ``ramp.json › holds``), then a
 real agent over the fake control plane with a fake clock — each carrier (edge pointer, ``x-agent-holds``, the datastore
 edge record), the one merge in ``agent.py``, the local switch, and a run in flight keeping its pin across a clear."""

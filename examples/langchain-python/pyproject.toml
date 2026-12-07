@@ -7,7 +7,7 @@ description = "A LangChain support agent on an approved AirPrompter prompt: crea
 license = "BSD-3-Clause"
 requires-python = ">=3.11"
 dependencies = [
-  "airprompter-agent[langchain]==1.0.0rc8",
+  "airprompter-agent[langchain]==0.4.8",
   "langchain==1.5.2",
   "langchain-core==1.8.5",
   "langchain-openai==1.8.5",

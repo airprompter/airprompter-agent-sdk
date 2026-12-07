@@ -8,13 +8,9 @@ variables, framework adapters for the openai and anthropic clients and LiteLLM
 ## Install
 
 ```bash
-pip install "airprompter-agent==1.0.0rc8"
+pip install "airprompter-agent==0.4.8"
 ```
 
-<!-- release-candidate -->
-This is a release candidate for 1.0.0. Pin it exactly, as above: unpinned, pip
-takes the 0.x line, and `--pre` opens prereleases on every dependency.
-<!-- /release-candidate -->
 
 ## Use
 
@@ -34,7 +30,7 @@ The parts are subpackages: `airprompter_agent.core` (the protocol with no I/O),
 `.sync` (pull and verify, the encrypted slot store, the apply policy), `.runtime`
 (render and assign over a release you hold, the run session) and
 `.telemetry` (the spool and its uploader); the adapters are `airprompter_agent.frameworks.openai`, `.anthropic` and
-`.litellm`, on the contract in `.frameworks.contract` (outside the 1.0 promise). Extras: `[kms]`, `[vault]`, `[keyring]`,
+`.litellm`, on the contract in `.frameworks.contract` (outside the stability promise). Extras: `[kms]`, `[vault]`, `[keyring]`,
 `[openai]`, `[anthropic]`, `[litellm]`.
 
 Separate distributions exist only for dependency footprint and pin this one to

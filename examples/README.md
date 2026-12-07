@@ -71,7 +71,7 @@ signing key.
 ## Pins
 
 Each example pins every AirPrompter package exactly, as the
-[changelog](../CHANGELOG.md) tells release-candidate users to. The pin is
+[changelog](../CHANGELOG.md) tells beta (0.x) users to. The pin is
 this repository's version: `version-lockstep` fails while an example names
 another, and `--set` moves it with the packages. Between a version bump and
 its release, the pin names a version npm does not have yet, and `npm

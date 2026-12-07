@@ -24,12 +24,12 @@ import { validAudienceIds, validAudienceMinute } from "../protocol/assignment.js
 export const RUN_REF_MAX_ENTRIES = 8;
 /** Eight worst-case entries are about 9,500 characters. */
 export const RUN_REF_MAX_TOKEN_LENGTH = 12288;
-/** Reading stays above minting, so a later minor can raise what is minted. */
+/** Reading stays above minting, so a later patch can raise what is minted. */
 export const RUN_REF_READ_MAX_ENTRIES = 32;
 export const RUN_REF_READ_MAX_TOKEN_LENGTH = 40960;
 
 /**
- * 4.7.0 (AIR-2227): the body element a forced run's reference carries past the fourth (a golden case's, or
+ * 0.4.7 (AIR-2227): the body element a forced run's reference carries past the fourth (a golden case's, or
  * `testing(ap).run`'s), so every instance of the agent, not only the one that opened the run, refuses to file against it.
  */
 export const FORCED_RUN_MARK = Object.freeze({ forced: true });

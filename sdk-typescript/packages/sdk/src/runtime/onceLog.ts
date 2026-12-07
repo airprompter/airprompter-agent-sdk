@@ -1,6 +1,6 @@
 /**
  * A log line said once per distinct key, not once per run: what a host logs for a release's own fault (rules that
- * overlap, 4.8.0), which every run of that release would otherwise repeat. The memory is capped, so a long-lived host
+ * overlap, 0.4.8), which every run of that release would otherwise repeat. The memory is capped, so a long-lived host
  * cannot grow it without bound: at the cap it forgets everything and may say a line again.
  *
  * @example

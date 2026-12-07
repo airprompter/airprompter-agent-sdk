@@ -85,9 +85,9 @@ class FakeControlPlane:
         self.heartbeats: list[dict[str, Any]] = []
         #: S3: the generation a pinned pointer keeps answering with (None: the pointer follows promotions).
         self.pinned_pointer: Optional[int] = None
-        #: 4.2.0: the rollout holds this registry serves (None: none, as a registry before 4.2.0); change them with ``set_holds``.
+        #: 0.4.2: the rollout holds this registry serves (None: none, as a registry before 0.4.2); change them with ``set_holds``.
         self.holds: Optional[list[dict[str, Any]]] = None
-        #: 4.2.0: which carriers say the holds: the edge pointer's ``holds``, the manifest answer's ``x-agent-holds``.
+        #: 0.4.2: which carriers say the holds: the edge pointer's ``holds``, the manifest answer's ``x-agent-holds``.
         self.holds_carriers: dict[str, bool] = {"pointer": True, "header": True}
         #: S3: whether the heartbeat answer names the origin's generation (an older service does not).
         self.heartbeat_latest_generation = True
@@ -180,7 +180,7 @@ class FakeControlPlane:
             "model": model,
             "variables": variables or [],
         }
-        # 4.5.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
+        # 0.4.5: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
         if any("type" in v or "choices" in v for v in variables or []):
             slot["requires"] = ["variable_details"]
         if steps:
@@ -214,7 +214,7 @@ class FakeControlPlane:
             payload["requiredCapabilities"] = required_capabilities
         if observations is not None:
             payload["observations"] = observations
-        if segments is not None:  # 4.8.0: the sealed segments, in the digest above
+        if segments is not None:  # 0.4.8: the sealed segments, in the digest above
             payload["segments"] = segments
         if experiments:
             payload["experiments"] = experiments
@@ -226,7 +226,7 @@ class FakeControlPlane:
         return manifest
 
     def set_holds(self, holds: Optional[list[dict[str, Any]]]) -> None:
-        """4.2.0: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves."""
+        """0.4.2: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves."""
         self.holds = [dict(hold) for hold in holds] if holds is not None else None
         self.edge_etag += 1
 

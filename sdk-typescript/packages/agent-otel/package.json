@@ -1,6 +1,6 @@
 {
   "name": "@airprompter/agent-otel",
-  "version": "1.0.0-rc.8",
+  "version": "0.4.8",
   "description": "The AirPrompter agent SDK's telemetry spool as an OpenTelemetry exporter: minute windows become OTLP metrics (gen_ai.client.operation.duration, tokens, checks, feedback, refusals) shipped to the collector you already run, with no AirPrompter grant at all. An UploadSink for the uploader in @airprompter/agent-sdk/telemetry, in airprompterd or in-process.",
   "keywords": [
     "airprompter",
@@ -61,9 +61,9 @@
     }
   },
   "peerDependencies": {
-    "@airprompter/agent-sdk": "1.0.0-rc.8"
+    "@airprompter/agent-sdk": "0.4.8"
   },
   "devDependencies": {
-    "@airprompter/agent-sdk": "1.0.0-rc.8"
+    "@airprompter/agent-sdk": "0.4.8"
   }
 }

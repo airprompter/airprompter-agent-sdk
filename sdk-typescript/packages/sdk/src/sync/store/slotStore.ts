@@ -115,7 +115,7 @@ export interface LoadedSlot {
   payloads: Map<string, Buffer>;
 }
 
-/** `root_expired` and `signing_key_expired` (4.7.0, D39): a slot past its 60-day grace; intact, it loads again under a renewed root. */
+/** `root_expired` and `signing_key_expired` (0.4.7, D39): a slot past its 60-day grace; intact, it loads again under a renewed root. */
 export type StoreErrorCode = "kek_unavailable" | "store_corrupt" | "store_newer" | "slot_corrupt" | "root_expired" | "signing_key_expired" | "generation_rollback" | "no_release" | "not_staged" | "release_staged" | "no_previous_release";
 
 export class StoreError extends Error {

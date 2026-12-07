@@ -117,7 +117,7 @@ export function rampWeightsAt(arms: readonly Pick<ExperimentArm, "weightBps">[],
  * The arms as they stand at `nowMs`: the plan's weights, then any disabled arm's share handed to the first arm in manifest
  * order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (null).
  */
-export function effectiveArms<A extends Pick<ExperimentArm, "arm" | "weightBps">>(input: { arms: readonly A[]; ramp?: readonly RampStep[] | undefined; disabledArms?: ReadonlySet<string> | undefined; nowMs: number; /** 4.2.0: the step's weights already chosen (`heldRampStep`), instead of the clock's walk. */ weightBps?: readonly number[] }): A[] | null {
+export function effectiveArms<A extends Pick<ExperimentArm, "arm" | "weightBps">>(input: { arms: readonly A[]; ramp?: readonly RampStep[] | undefined; disabledArms?: ReadonlySet<string> | undefined; nowMs: number; /** 0.4.2: the step's weights already chosen (`heldRampStep`), instead of the clock's walk. */ weightBps?: readonly number[] }): A[] | null {
   const weights = input.weightBps ? [...input.weightBps] : rampWeightsAt(input.arms, input.ramp, input.nowMs);
   const disabled = input.disabledArms ?? new Set<string>();
   const firstLive = input.arms.findIndex((arm) => !disabled.has(arm.arm));
@@ -268,7 +268,7 @@ export function frozenExperiment(payload: Pick<ManifestPayload, "experiments">, 
   return raw.audience === undefined || matchesAudience(raw.audience?.selector, tags);
 }
 // ---------------------------------------------------------------------------
-// 4.4.0: signed per-slot variant rules (audiences.md › Variant rules)
+// 0.4.4: signed per-slot variant rules (audiences.md › Variant rules)
 // ---------------------------------------------------------------------------
 
 /** A slot's variants: at most this many rules, each `variantId` this shape. `"default"` names "no variant" and is never an id. */
@@ -330,7 +330,7 @@ export function servablePins(payload: Pick<ManifestPayload, "slots" | "experimen
 }
 
 /**
- * A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, `segments` (4.8.0) when present 1–8
+ * A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, `segments` (0.4.8) when present 1–8
  * sorted unique `aud_` ids, and only in a manifest that lists `segment_rules`, pins of the slot's own tag and kind with
  * no rules of their own. A `when` it cannot read is not malformed: it matches nothing. Whether `segments` name the
  * release's block is the writer's to keep, not checked.
@@ -360,15 +360,15 @@ function validArms(e: Experiment, p: ManifestPayload): boolean {
 }
 /**
  * The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it
- * lacks is refused after the signature instead. Sealed segments (4.8.0) are not part of it: what a reader cannot read
+ * lacks is refused after the signature instead. Sealed segments (0.4.8) are not part of it: what a reader cannot read
  * there, it does not measure (`readSegments`).
  */
 export function validAudienceManifest(p: ManifestPayload): boolean {
   if (p.experiments !== undefined && (!Array.isArray(p.experiments) || p.experiments.length > 32 || p.experiments.some(e => !audienceObject(e)))) return false;
   if (!Array.isArray(p.slots) || p.observations !== undefined && (!Array.isArray(p.observations) || p.observations.length < 1 || p.observations.length > 8)) return false;
   const served = servableSlots(p);
-  // 4.4.0: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
-  // 4.8.0: a rule's `segments` only in a manifest that asks for `segment_rules`.
+  // 0.4.4: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
+  // 0.4.8: a rule's `segments` only in a manifest that asks for `segment_rules`.
   const segmentRules = Array.isArray(p.requiredCapabilities) && p.requiredCapabilities.includes("segment_rules");
   if (!served.every((slot) => validVariants(slot, segmentRules)) || servableExperiments(p).some((e) => Array.isArray(e.arms) && e.arms.some((arm) => audienceObject(arm) && Array.isArray(arm.overrides) && arm.overrides.some((o) => audienceObject(o) && own(o, "variants"))))) return false;
   // An observation on a skipped slot is skipped with it; one naming no slot at all is refused below.
@@ -395,7 +395,7 @@ export function capturedAudienceIds(observations: readonly AudienceObservation[]
 }
 
 // ---------------------------------------------------------------------------
-// 4.8.0: sealed segments (audiences.md › Segments)
+// 0.4.8: sealed segments (audiences.md › Segments)
 // ---------------------------------------------------------------------------
 
 /**

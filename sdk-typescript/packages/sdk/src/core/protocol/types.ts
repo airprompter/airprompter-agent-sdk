@@ -1,5 +1,5 @@
 /**
- * Wire types for the protocol (4.x), hand-written to match `protocol/schemas/*`.
+ * Wire types for the protocol (0.4.x), hand-written to match `protocol/schemas/*`.
  * The conformance vectors, not these types, are what proves agreement; keep
  * them narrow and let the schema tests catch drift.
  *
@@ -32,9 +32,9 @@ export interface SlotVariable {
   default?: string;
   /** Who the author expects to fill it: the code that renders, or a source the application registers. A hint; a runtime does not act on it. */
   source?: "caller" | "runtime";
-  /** 4.5.0 (`variable_details`): how a value is asked for and checked (`protocol/variable-values.md`); always rendered as text. Absent: `text`. */
+  /** 0.4.5 (`variable_details`): how a value is asked for and checked (`protocol/variable-values.md`); always rendered as text. Absent: `text`. */
   type?: SlotVariableType;
-  /** 4.5.0 (`variable_details`): the values to offer, in the author's order. A hint; a value outside them is not refused. */
+  /** 0.4.5 (`variable_details`): the values to offer, in the author's order. A hint; a value outside them is not refused. */
   choices?: string[];
 }
 
@@ -91,7 +91,7 @@ export interface ManifestSlot {
   /** Capabilities a reader needs to serve this slot (`capabilities.md`); a reader missing one treats the slot as absent. In the digest input when present. */
   requires?: string[];
   /**
-   * 4.4.0 (`variant_rules`): rules evaluated on a run's first place of this slot; the one rule that matches serves its
+   * 0.4.4 (`variant_rules`): rules evaluated on a run's first place of this slot; the one rule that matches serves its
    * pin, and no match (or, a writer's bug, more than one) serves this slot's own pin (`resolveVariant`, audiences.md ›
    * Variant rules). Order carries no meaning. Top-level slots only: never on an arm override, never inside a variant's
    * pin. In the digest input when present.
@@ -99,12 +99,12 @@ export interface ManifestSlot {
   variants?: SlotVariant[];
 }
 
-/** 4.4.0: one variant rule. `pin` is a slot entry of this slot's tag and kind, with no `variants` of its own. */
+/** 0.4.4: one variant rule. `pin` is a slot entry of this slot's tag and kind, with no `variants` of its own. */
 export interface SlotVariant {
   /** `^[a-z0-9-]{1,32}$`, unique within the slot; `"default"` is reserved for "no variant". */
   variantId: string;
   /**
-   * 4.8.0: the segment combination this rule serves, 1 to 8 `aud_` ids sorted in UTF-16 code-unit order, at most one
+   * 0.4.8: the segment combination this rule serves, 1 to 8 `aud_` ids sorted in UTF-16 code-unit order, at most one
    * per attribute of the release's `segments` block, never a retired bucket's id or an Unknown id; `when` is the AND
    * of those buckets. A writer seals it on every rule of a release with a block, and on none without one. In the
    * digest input when present.
@@ -122,7 +122,7 @@ export interface GoldenSetRef {
   byteLength: number;
   /** Pass-rate floor in basis points; below it a staged release is not activated. */
   minPassBps: number;
-  /** 4.7.0 (`scenario_repeats`): each case runs this many times (2…5) and passes only when every repeat passes. Absent: once. */
+  /** 0.4.7 (`scenario_repeats`): each case runs this many times (2…5) and passes only when every repeat passes. Absent: once. */
   repeats?: number;
 }
 
@@ -154,16 +154,16 @@ export interface Experiment {
    * strictly increasing and at least an hour apart; each carries one weight per arm summing to 10000.
    */
   ramp?: RampStep[];
-  /** 4.2.0: `false`: the plan is never walked inside a generation; a host serves `arms[].weightBps`. Absent: walked. */
+  /** 0.4.2: `false`: the plan is never walked inside a generation; a host serves `arms[].weightBps`. Absent: walked. */
   autoAdvance?: boolean;
-  /** 4.2.0: the plan is walked only as far as the newest rollout hold read allows (assignment-hash.md › Rollout holds). */
+  /** 0.4.2: the plan is walked only as far as the newest rollout hold read allows (assignment-hash.md › Rollout holds). */
   holdGated?: boolean;
 }
 
-/** 4.2.0: one experiment's rollout hold — the highest index into its signed `ramp` a host may serve. */
+/** 0.4.2: one experiment's rollout hold — the highest index into its signed `ramp` a host may serve. */
 export type RolloutHold = { experimentId: string; atStepIndex: number };
 /**
- * 4.2.0: one read of the holds: what a carrier (the edge pointer, the manifest answer's `x-agent-holds`, the datastore
+ * 0.4.2: one read of the holds: what a carrier (the edge pointer, the manifest answer's `x-agent-holds`, the datastore
  * edge record) said, and when. `readAtMs` is the answer's time; for datastore holds it is their `holdsFetchedAt`.
  */
 export type HoldObservation = { holds: readonly RolloutHold[]; readAtMs: number };
@@ -185,7 +185,7 @@ export type ApplyPolicy = "auto" | "unlock_required";
 export interface ManifestPayload {
   requiredCapabilities?: string[];
   observations?: import("./assignment.js").AudienceObservation[];
-  /** 4.8.0: the sealed segments (audiences.md › Segments). Optional, never a required capability; in the digest when present. */
+  /** 0.4.8: the sealed segments (audiences.md › Segments). Optional, never a required capability; in the digest when present. */
   segments?: import("./assignment.js").ManifestSegments;
   protocol: string;
   organizationId: string;
@@ -291,7 +291,7 @@ export interface EdgePointer {
   releaseDigest: Sha256;
   leaseSeconds: number;
   issuedAt?: string;
-  /** 4.2.0: the rollout holds, unsigned like the rest of the pointer: a host never serves past its signed plan. */
+  /** 0.4.2: the rollout holds, unsigned like the rest of the pointer: a host never serves past its signed plan. */
   holds?: RolloutHold[];
 }
 
@@ -340,5 +340,5 @@ export type RefusalCode =
   /** The chain verified; a slot's required model is not in this runtime's declared catalog (T15). */
   | "model_unavailable";
 
-/** The refusals of a root document (R1–R5): what a heartbeat's `rootRefusal` names (4.3.0). */
+/** The refusals of a root document (R1–R5): what a heartbeat's `rootRefusal` names (0.4.3). */
 export type RootRefusalCode = "root_scope_mismatch" | "key_id_mismatch" | "root_rollback" | "root_signature_invalid" | "root_expired";

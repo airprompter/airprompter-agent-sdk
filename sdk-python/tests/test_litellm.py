@@ -304,7 +304,7 @@ def test_a_workflow_step_inside_a_run_is_that_runs_in_context_and_a_late_record_
         shutil.rmtree(state_dir, ignore_errors=True)
 
 
-# ---------------------------------------------------------------------------------------------- protocol 4.1.0: the pre-call hook (AIR-2547)
+# ---------------------------------------------------------------------------------------------- protocol 0.4.1: the pre-call hook (AIR-2547)
 
 
 def _call(metadata, call_id, model="gpt-5"):

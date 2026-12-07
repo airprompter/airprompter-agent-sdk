@@ -85,7 +85,7 @@ def test_a_release_spelt_with_zero_fractions_activates_and_splits_like_typescrip
 
 def test_a_bundle_parsed_with_json_loads_opens_with_integers():
     contents = {"manifest": {"payload": {"agentId": "agt_1", "target": "prod", "generation": 3.0, "leaseSeconds": 3600.0}}, "payloads": []}
-    bundle = {"format": "apbundle", "version": 1.0, "protocol": "4.3.0", "encryption": {"scheme": "none", "contents": contents}}
+    bundle = {"format": "apbundle", "version": 1.0, "protocol": "0.4.3", "encryption": {"scheme": "none", "contents": contents}}
     opened = open_bundle(bundle, {"agentId": "agt_1", "target": "prod"})
     assert opened["manifest"]["payload"]["generation"] == 3 and type(opened["manifest"]["payload"]["generation"]) is int
 

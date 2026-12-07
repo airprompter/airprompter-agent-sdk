@@ -15,20 +15,13 @@ One install. Everything below is in the one package; you import the part you
 use, and a part you do not import is not loaded.
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8
+npm install --save-exact @airprompter/agent-sdk@0.4.8
 # With a satellite, pin each one to the same version:
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8 @airprompter/datastore-s3@1.0.0-rc.8 @airprompter/agent-otel@1.0.0-rc.8
+npm install --save-exact @airprompter/agent-sdk@0.4.8 @airprompter/datastore-s3@0.4.8 @airprompter/agent-otel@0.4.8
 ```
 
-<!-- release-candidate -->
-This is a release candidate for 1.0.0: pin every package exactly. An unpinned
-datastore installs 0.6.0, which brings the old split packages in beside this
-one. npm's default range on a candidate also matches later candidates, which
-may still change before 1.0.0. rc.5 removes the wrapped clients of rc.4 (see
-*Coming from an earlier candidate?* below).
-<!-- /release-candidate -->
 
-[docs/stability.md](../docs/stability.md) says what 1.0 promises and the
+[docs/stability.md](../docs/stability.md) says what the SDK promises and the
 support floors.
 
 | Import | Use it when |
@@ -42,14 +35,14 @@ support floors.
 | `@airprompter/agent-sdk/frameworks/openai`, `/frameworks/anthropic`, `/frameworks/ai-sdk` | The OpenAI and Anthropic clients and the Vercel AI SDK as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). Their frameworks are optional peers, and these subpaths import nothing of them at run time. |
 | `@airprompter/agent-sdk/frameworks/mastra` | One processor for a Mastra agent's `inputProcessors` and `outputProcessors` ([Mastra](#mastra)). `@mastra/core` is an optional peer, and this subpath imports nothing of it at run time. |
 | `@airprompter/agent-sdk/frameworks/langchain` | Middleware for LangChain's `createAgent`. `langchain`, `@langchain/core` and `zod` are optional peers: install them to use this subpath, and no other subpath loads them. |
-| `@airprompter/agent-sdk/frameworks/openai-agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). `@openai/agents` is an optional peer, loaded at the first model call. Outside the 1.0 promise for now, while `@openai/agents` is 0.x. |
+| `@airprompter/agent-sdk/frameworks/openai-agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). `@openai/agents` is an optional peer, loaded at the first model call. Outside the stability promise for now, while `@openai/agents` is 0.x. |
 | `@airprompter/agent-sdk/frameworks/langgraph` | A chat model for a LangGraph graph wired by hand. `@langchain/core` is an optional peer, and `langchain` too when the release's model must be built (`initChatModel`). |
-| `@airprompter/agent-sdk/frameworks/contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
-| `@airprompter/agent-sdk/frameworks/steps` | A no-code automation step (one invocation per step, nothing kept warm): `createAutomationClient` — Get prompt, Report run (through `ap.reportRun`, the run's one count), slots and variables for field schemas, rollout events for a polling trigger — over a signed copy kept in the platform's own storage. The core of the [Zapier app](../integrations/zapier/) and the [n8n nodes](../integrations/n8n/), which import the SDK only through it. Outside the 1.0 promise for now; TypeScript only. |
+| `@airprompter/agent-sdk/frameworks/contract` | The contract every adapter follows, for writing your own. Outside the stability promise: any release may change it. |
+| `@airprompter/agent-sdk/frameworks/steps` | A no-code automation step (one invocation per step, nothing kept warm): `createAutomationClient` — Get prompt, Report run (through `ap.reportRun`, the run's one count), slots and variables for field schemas, rollout events for a polling trigger — over a signed copy kept in the platform's own storage. The core of the [Zapier app](../integrations/zapier/) and the [n8n nodes](../integrations/n8n/), which import the SDK only through it. Outside the stability promise for now; TypeScript only. |
 
 Everything runs on your systems.
 
-Each subpath exports a curated list, and that list is what 1.0 promises:
+Each subpath exports a curated list, and that list is what the SDK promises:
 [docs/stability.md](../docs/stability.md) says what is inside the promise and
 what is not, and `test/publicSurface.test.ts` pins every name.
 
@@ -439,7 +432,7 @@ only on a read made after step k+1's start whose hold allows it. A
 silent, late or unreachable registry keeps the host on its current step,
 serving; nothing a hold says moves a host past its signed plan, and a
 run already in progress keeps its version until it ends. The rule is
-[`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-420).
+[`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-042).
 
 Automatic walking is on by default. To keep a host from walking any plan
 further on its own, switch it off in your code, at start or while running:
@@ -517,7 +510,7 @@ What every adapter does:
   set in `defaultHeaders` or a call's `headers`, reason `client`), logged once
   per slot, method and model with the client's version (`clientVersion`).
   Every run that sent a call without one is counted on its window row
-  (`settingsLeftOffRuns`, protocol 4.6.0), so the platform can tell
+  (`settingsLeftOffRuns`, protocol 0.4.6), so the platform can tell
   runs measured at other settings apart; every adapter that leaves a setting
   off sets it. On
   Messages the approved text replaces `system` whole, so your own `system`
@@ -574,7 +567,7 @@ tests locally); the supported ranges are the package's `peerDependencies`.
 contract every adapter here follows: `acquireRun`, `chooseModel`,
 `settingsFor`, `measureCall` / `beginMeasure`, `ADAPTER_EVENTS` and the run
 types. It is public so a third-party adapter can
-read it, but it is outside the 1.0 promise: a minor release may change it
+read it, but it is outside the stability promise: any release may change it
 while the LangChain and OpenAI Agents adapters prove its shapes. See
 [CONTRIBUTING.md › Adding a framework adapter](../CONTRIBUTING.md#adding-a-framework-adapter).
 
@@ -665,7 +658,7 @@ requestContext.get("airprompter.runRef"); // the run reference, for ap.feedback
 
 ### OpenAI Agents SDK
 
-Outside the 1.0 promise for now, while `@openai/agents` is 0.x: a minor release may change it.
+Outside the stability promise for now, while `@openai/agents` is 0.x: any release may change it.
 
 Govern the entry agent once. You get back a copy of it, and of every agent it can hand off to, whose model calls run on the approved prompt, model and settings of each agent's slot. Run it with your usual runner, inside `ap.run`:
 
@@ -722,13 +715,13 @@ To let your users rate an answer (a thumbs up or down), keep `runRef` beside it 
 - **Work that outlives `ap.run`.** `run.hold()` defers the run's end until the function it returns is called (once; with `{ errorClass }` when the work failed). A hold is not a scope: the sweep still ends a run nothing records on, and a release after that does nothing. The OpenAI Agents adapter's `heldStream` is built on it.
 - **Nothing leaves.** Tag values, subjects, prompt text and output text never reach a row, a log line or the reference. `outputText` is read once for the slot's declared output checks and dropped.
 
-### A version per segment (protocol 4.4.0)
+### A version per segment (protocol 0.4.4)
 
 A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, business]` get version 7, everyone else the released version". The rules are signed into the release and read here, against tags your code sets; tag values never leave this process. At a slot's first `place` in a run the SDK merges process tags (`ap.setTags`), `RunInput.tags` and `run.setTags`, later winning, serves the one rule that matches (none, or a writer's overlap of two or more: the released version), and keeps that version for the run. A tag set after a slot's first `place` never moves it; one set before a later slot's first `place` reaches that slot's rules, as with `intent` above. `ap.prompt(tag, { tags })` outside a run is a one-call run. A slot served by a variant takes no experiment arm (`arm: "none"`). The rule is [`protocol/audiences.md` › Variant rules](../protocol/audiences.md#variant-rules).
 
 ### Branching your code by segment (optional)
 
-Start with variables: a value that only goes into the prompt is a variable, filled from your own data, and it needs no segments. Segments (protocol 4.8.0) are for a group that needs a different prompt: a segment rule in the release names its full segment combination (Enterprise AND EU) and the version it serves, and the SDK picks it for you. Use `bySegment` only when your own code must branch too, for example on a tool, a model or a flow; it never picks the prompt. The prompt handle tells you which segments the run is in for this prompt:
+Start with variables: a value that only goes into the prompt is a variable, filled from your own data, and it needs no segments. Segments (protocol 0.4.8) are for a group that needs a different prompt: a segment rule in the release names its full segment combination (Enterprise AND EU) and the version it serves, and the SDK picks it for you. Use `bySegment` only when your own code must branch too, for example on a tool, a model or a flow; it never picks the prompt. The prompt handle tells you which segments the run is in for this prompt:
 
 ```ts
 const prompt = ap.prompt("ticket-triage", { tags: { plan: acct.plan, company_size: String(acct.seats) } });

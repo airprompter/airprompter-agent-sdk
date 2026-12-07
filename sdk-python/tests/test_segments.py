@@ -1,4 +1,4 @@
-"""Sealed segments (protocol 4.8.0, AIR-2694): parity with ``sdk-typescript/test/segments.test.ts``.
+"""Sealed segments (protocol 0.4.8, AIR-2694): parity with ``sdk-typescript/test/segments.test.ts``.
 
 The shared vectors (``vectors/segments.json``), the digest, and a run end to end: the resolver reads the served
 release's block from the same tag snapshot as the variant, the ids ride ``audienceIds`` on the reference and the window
@@ -426,7 +426,7 @@ def test_no_block_gives_the_default_and_logs_nothing_and_a_rule_without_segments
     ap = fx.start()
     handle = ap.prompt("support.reply", tags={"plan": "enterprise"})
     assert handle.render(tone="x").text == "Reply to the enterprise account x.", "the rule serves by its when"
-    assert (handle.served_segments, handle.segments) == ((), ()), "a rule of 4.4.0, written as a condition: no served segments"
+    assert (handle.served_segments, handle.segments) == ((), ()), "a rule of 0.4.4, written as a condition: no served segments"
     assert handle.by_segment({ENT: "formal", RETIRED: "old"}, default="kind") == "kind"
     assert fx.ignored() == []
     with refused("a part is not a canonical aud_ id"):

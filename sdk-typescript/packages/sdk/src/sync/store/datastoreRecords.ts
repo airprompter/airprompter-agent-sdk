@@ -52,7 +52,7 @@ export interface DatastoreKeys {
   latest: string;
   edge: string;
   control: string;
-  /** 4.6.0 (AIR-2632): the disables of a release the puller verified and could not carry. */
+  /** 0.4.6 (AIR-2632): the disables of a release the puller verified and could not carry. */
   disables: string;
 }
 
@@ -124,7 +124,7 @@ export function decodeDatastoreRecord<K extends DatastoreRecord["kind"]>(text: s
     if (typeof record.bundle !== "object" || record.bundle === null || typeof record.rollout !== "object" || record.rollout === null) throw new DatastoreRecordError("datastore_record_invalid", "the release record lacks its bundle or rollout");
     if (keyGeneration !== undefined && record.generation !== keyGeneration) throw new DatastoreRecordError("datastore_record_invalid", `a generation ${String(record.generation)} release under the key of generation ${keyGeneration}`);
   }
-  // 4.6.0: a signed manifest of the record's own generation. Its signature is the reader's to check.
+  // 0.4.6: a signed manifest of the record's own generation. Its signature is the reader's to check.
   if (kind === "disables") {
     const manifest = record.manifest as Record<string, unknown> | null;
     const payload = manifest && typeof manifest === "object" && !Array.isArray(manifest) ? (manifest.payload as Record<string, unknown> | null) : null;
@@ -133,7 +133,7 @@ export function decodeDatastoreRecord<K extends DatastoreRecord["kind"]>(text: s
     if (payload.generation !== record.generation) throw new DatastoreRecordError("datastore_record_invalid", `a generation ${String(payload.generation)} manifest in a generation ${String(record.generation)} disables record`);
     if (!validAudienceInstant(record.recordedAt)) throw new DatastoreRecordError("datastore_record_invalid", "the disables record's recordedAt is not a time");
   }
-  // 4.2.0: the rollout holds the puller last read, and when: together or not at all.
+  // 0.4.2: the rollout holds the puller last read, and when: together or not at all.
   if (kind === "edge" && ("holds" in record || "holdsFetchedAt" in record)) {
     if (parseRolloutHolds(record.holds) === null || !Array.isArray(record.holds) || record.holds.some((hold) => Object.keys(hold as object).length !== 2)) throw new DatastoreRecordError("datastore_record_invalid", "the edge record's holds are not a list of { experimentId, atStepIndex }");
     if (!validAudienceInstant(record.holdsFetchedAt)) throw new DatastoreRecordError("datastore_record_invalid", "the edge record's holds have no holdsFetchedAt");

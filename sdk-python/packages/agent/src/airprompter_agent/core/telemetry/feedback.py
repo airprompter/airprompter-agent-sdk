@@ -24,7 +24,7 @@ COUNT_SIGNALS = ("regenerations", "timeToAcceptMs")
 #: T34: written by the runtime on a window (a golden-set run), never accepted from ``feedback()``; reserved so ``custom`` cannot shadow it.
 RUNTIME_SIGNALS = ("goldenPass",)
 CATALOGUE = frozenset({"thumbs", "correctedValue", "custom", *BOOLEAN_SIGNALS, *UNIT_SIGNALS, *COUNT_SIGNALS, *RUNTIME_SIGNALS})
-#: AIR-2318 (protocol 4.5.0): a run is rated thumbs up or down only. ``rating`` (1 to 5 stars) left the catalogue: from
+#: AIR-2318 (protocol 0.4.5): a run is rated thumbs up or down only. ``rating`` (1 to 5 stars) left the catalogue: from
 #: ``feedback()`` it is an unknown signal, under ``custom`` a reserved name, and a reader drops it from a row.
 _RETIRED_SIGNALS = frozenset({"rating"})
 OUTCOME_NAME = re.compile(r"^[a-z][a-zA-Z0-9]{0,31}$")

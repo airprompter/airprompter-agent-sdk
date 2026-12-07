@@ -95,7 +95,7 @@ export interface ReleaseControl {
 }
 
 /**
- * 4.6.0 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
+ * 0.4.6 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
  * (a payload missing, a payload refused), whose disables stand fleet-wide. A carrier like every row: each reader
  * re-verifies the manifest against its own pinned root and scope and takes its disables only; a reader that has staged
  * a release at or above `generation` ignores it. Never deleted to lift.
@@ -203,7 +203,7 @@ export interface HydrationPlan {
   /** A rollback named a generation the datastore does not hold: the newest row serves and this says why. */
   missingRollbackGeneration?: number;
   /**
-   * 4.2.0: the edge state beside the rows served (its `holds` and `holdsFetchedAt` are a hold read); null when there is
+   * 0.4.2: the edge state beside the rows served (its `holds` and `holdsFetchedAt` are a hold read); null when there is
    * none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
    */
   edge?: PullEdgeState | null;

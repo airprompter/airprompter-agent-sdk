@@ -83,13 +83,13 @@ export function releaseDigestInput(slots) {
   return [...slots].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)).map(pinDigestInput);
 }
 
-/** 4.8.0: with the manifest's `segments` block, the digest covers `{ segments, slots }`, the block as carried; without it, the bare pins. */
+/** 0.4.8: with the manifest's `segments` block, the digest covers `{ segments, slots }`, the block as carried; without it, the bare pins. */
 export function releaseDigestDocument(slots, segments) {
   const pins = releaseDigestInput(slots).map(present);
   return segments === undefined || segments === null ? pins : { segments, slots: pins };
 }
 
-/** One pin as the digest covers it; 4.4.0: `variants` only when present, as carried, each pin projected as a slot is. */
+/** One pin as the digest covers it; 0.4.4: `variants` only when present, as carried, each pin projected as a slot is. */
 function pinDigestInput(slot) {
   return {
     tag: slot.tag,
@@ -105,7 +105,7 @@ function pinDigestInput(slot) {
     ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps, ...(slot.goldenSet.repeats !== undefined && slot.goldenSet.repeats !== null ? { repeats: slot.goldenSet.repeats } : {}) } } : {}),
     // 0.3.1: the inference block is digest-bound when present — its known keys, each only when set (a JSON null is unset).
     ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
-    // `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
+    // `default`, `source` (0.3.4), `type` and `choices` (0.4.5) ride the digest only when the pin carries them, so a slot without them keeps its digest.
     variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}), ...(v.type !== undefined && v.type !== null ? { type: v.type } : {}), ...(v.choices !== undefined && v.choices !== null ? { choices: v.choices } : {}) })),
     ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
     ...(slot.steps
@@ -122,7 +122,7 @@ function pinDigestInput(slot) {
           })),
         }
       : {}),
-    // 4.8.0: a rule's `segments` only when present, so a rule without them keeps its digest.
+    // 0.4.8: a rule's `segments` only when present, so a rule without them keeps its digest.
     ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, ...(rule.segments !== undefined ? { segments: rule.segments } : {}), when: rule.when, pin: present(pinDigestInput(rule.pin)) })) } : {}),
   };
 }
@@ -237,7 +237,7 @@ export function rampWeightsAt(arms, ramp, nowMs) {
 }
 
 // ---------------------------------------------------------------------------
-// 4.2.0: rollout holds (assignment-hash.md › Rollout holds)
+// 0.4.2: rollout holds (assignment-hash.md › Rollout holds)
 // ---------------------------------------------------------------------------
 
 const timeIndex = (plan, atMs) => plan.reduce((index, step, i) => (Date.parse(step.notBefore) <= atMs ? i : index), -1);
@@ -353,7 +353,7 @@ export function audienceValidator({kind,value}) {
 }
 
 // ---------------------------------------------------------------------------
-// Sealed segments (4.8.0, audiences.md › Segments): an independent reference, written from the prose.
+// Sealed segments (0.4.8, audiences.md › Segments): an independent reference, written from the prose.
 // ---------------------------------------------------------------------------
 
 const SEGMENT_ID = /^aud_[A-Za-z0-9_-]{22}$/;
@@ -361,7 +361,7 @@ const segmentObject = (v) => v !== null && typeof v === "object" && !Array.isArr
 const segmentString = (v, n) => typeof v === "string" && [...v].length <= n && !/[\u0000-\u001f\u007f]/u.test(v) && !/[\uD800-\uDFFF]/u.test(v);
 
 /**
- * The attributes a 4.8.0 reader measures, and how many it skipped. Null when the block is unreadable as a whole; a block
+ * The attributes a 0.4.8 reader measures, and how many it skipped. Null when the block is unreadable as a whole; a block
  * whose attributes are all unreadable is `{ attributes: [], skipped: n }`. Absent, null and an empty list are no block.
  */
 function segmentAttributes(segments) {
@@ -539,7 +539,7 @@ export function parseRunRef(token, keys) {
 }
 
 // ---------------------------------------------------------------------------
-// 4.4.0: variant rules (audiences.md › Variant rules)
+// 0.4.4: variant rules (audiences.md › Variant rules)
 // ---------------------------------------------------------------------------
 
 /**

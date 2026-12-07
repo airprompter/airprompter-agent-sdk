@@ -198,7 +198,7 @@ test("a reasoning effort for another provider is not sent, and is said once", as
   await agent.generate("hi");
   assert.equal(seen[0]!.providerOptions?.openai, undefined);
   assert.equal(events.filter((e) => e.event === "adapter_inference_unsupported").length, 1);
-  // AIR-2576 (4.6.0): logged once, but the run that went out without it is marked on its row.
+  // AIR-2576 (0.4.6): logged once, but the run that went out without it is marked on its row.
   assert.deepEqual((await rows()).map((r) => [r.count, r.settingsLeftOffRuns]), [[1, 1]]);
 });
 

@@ -20,7 +20,8 @@ from .trust import (
     AGENT_ID,
     EXPIRY_WARNING_DAYS,
     HELD_ROOT_GRACE_DAYS,
-    SUPPORTED_PROTOCOL_MAJORS,
+    SUPPORTED_PROTOCOL_LINES,
+    protocol_line_refusal,
     TARGET_SLUG,
     RootExpiry,
     Verdict,
@@ -91,7 +92,8 @@ __all__ = [
     "canonical_bytes",
     "canonical_json",
     "sha256_prefixed",
-    "SUPPORTED_PROTOCOL_MAJORS",
+    "SUPPORTED_PROTOCOL_LINES",
+    "protocol_line_refusal",
     "EXPIRY_WARNING_DAYS",
     "HELD_ROOT_GRACE_DAYS",
     "RootExpiry",
@@ -126,10 +128,10 @@ __all__ = [
 
 from .assignment import matches_audience, captured_audience_ids, valid_audience_selector, valid_audience_manifest, copy_audience_tags
 __all__ += ["matches_audience", "captured_audience_ids", "valid_audience_selector", "valid_audience_manifest", "copy_audience_tags"]
-# 4.8.0: sealed segments (audiences.md › Segments).
+# 0.4.8: sealed segments (audiences.md › Segments).
 from .assignment import SegmentMembership
 __all__ += ["SegmentMembership"]
-# 4.4.0: variant rules (audiences.md › Variant rules).
+# 0.4.4: variant rules (audiences.md › Variant rules).
 from .assignment import DEFAULT_VARIANT, VARIANT_ID, VARIANT_LIMITS, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
 from .trust import slot_digest_input
 __all__ += ["DEFAULT_VARIANT", "VARIANT_ID", "VARIANT_LIMITS", "ResolvedVariant", "resolve_variant", "servable_pins", "servable_variant_pins", "slot_digest_input"]

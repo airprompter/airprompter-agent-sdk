@@ -41,6 +41,8 @@ jobs:
         run: node scripts/check-headers.mjs
       - name: Fork tracking rules (forks/forks.json, scripts/forks)
         run: node --test scripts/forks/lib.test.mjs scripts/forks/sync.test.mjs
+      - name: The burned-number rule for release tags (scripts/burned-tags.mjs)
+        run: node --test scripts/burned-tags.test.mjs
       - name: Vectors and examples are byte-for-byte generated
         run: |
           python3 protocol/tools/gen_assignment_vectors.py /tmp/assignment.json
@@ -241,6 +243,8 @@ jobs:
         working-directory: sdk-python
       - run: python tools/version_lockstep.py
         working-directory: sdk-python
+      # The npm side of the same check (the README status line's protocol, burned numbers, every pin), on every PR.
+      - run: node sdk-typescript/scripts/version-lockstep.mjs
       - run: python -m pytest -rs
         working-directory: sdk-python
       - name: Every distribution builds (sdist + wheel) into one dist/

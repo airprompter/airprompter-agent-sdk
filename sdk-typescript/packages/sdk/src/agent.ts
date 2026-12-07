@@ -34,7 +34,7 @@ import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
-import { EXPIRY_WARNING_DAYS, heldGraceDaysLeft, hostedEnvironmentOfRoot, instant, isExpiryRefusal, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
+import { EXPIRY_WARNING_DAYS, heldGraceDaysLeft, hostedEnvironmentOfRoot, instant, isExpiryRefusal, keyThumbprint, protocolLineRefusal, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
 import { copyAudienceTags, validAudienceKey, type SegmentMembership, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
@@ -76,7 +76,7 @@ export const SDK_NAME = "agent-sdk-ts";
 export { PROTOCOL_VERSION, SDK_VERSION };
 /** A vendored bundle this close to its notAfter logs `vendored_bundle_expiring_soon` at start (the platform warns at the same distance). */
 export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = EXPIRY_WARNING_DAYS;
-/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (4.3.0). */
+/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (0.4.3). */
 const ROOT_REFUSALS: readonly RootRefusalCode[] = ["root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"];
 
 export type SyncMode = "resident" | "on_invoke" | "offline";
@@ -249,7 +249,7 @@ export interface StartOptions {
    */
   golden?: { invoke: GoldenInvoke; concurrency?: number };
   /**
-   * 4.2.0, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
+   * 0.4.2, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
    * default) walks a hold-gated plan only as far as the rollout hold AirPrompter clears (by a person's click or its
    * evidence check), and any other plan on the clock. `"off"` never walks further: each experiment stays on the step
    * this process last served for it, or serves the arm weights its signed manifest states (the step AirPrompter sealed)
@@ -315,7 +315,7 @@ export interface AgentRampStatus {
   /** The next step's earliest start. A hold-gated plan (`holdGated`) moves then only once a hold read after it allows. */
   nextStepAt: string | null;
   plan: Array<{ notBefore: string; weightBps: number[] }>;
-  /** 4.2.0: the plan walks only as far as the newest rollout hold allows. */
+  /** 0.4.2: the plan walks only as far as the newest rollout hold allows. */
   holdGated: boolean;
 }
 
@@ -327,7 +327,7 @@ export interface AgentStatus {
   /** The last release this host refused (a manifest or bundle that failed the chain, or `model_unavailable`); null once one activates. Never a root document. */
   lastRefusal: string | null;
   /**
-   * 4.3.0: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
+   * 0.4.3: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
    * that reason was first refused). The release in hand keeps serving: it never makes `applyState` "refused".
    */
   rootRefusal: { reason: RootRefusalCode; at: string } | null;
@@ -602,7 +602,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private graceTried: { key: string; refusal: string } | null = null;
   /** D39: the last expiry warning logged (`logExpiryPhase`), so each threshold is logged once. */
   private expiryPhase: string | null = null;
-  /** 4.3.0: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
+  /** 0.4.3: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
   private rootRefusal: { reason: RootRefusalCode; at: string } | null = null;
   /** T15: the required models the last `model_unavailable` refusal named; empty once a release activates. */
   private unavailableModels: string[] = [];
@@ -633,18 +633,18 @@ export class AirPrompterAgent implements AgentRuntime {
   private refusedDisables: { generation: number; directives: Directive[] } | null = null;
   private strandedTried: number | null = null;
   /**
-   * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
+   * 0.4.2: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
    * (read at the answer's time), the datastore edge record (read at its `holdsFetchedAt`). `observeHolds` is the one
    * place it changes; the resolver only reads it.
    */
   private holdObservation: HoldObservation | null = null;
   /** The holds of the edge pointer last fetched: a pointer 304 re-reads them. */
   private edgeHolds: RolloutHold[] | null = null;
-  /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
+  /** 0.4.2: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
-  /** 4.8.0: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
+  /** 0.4.8: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
   private readonly variantOverlapsLogged = new OnceLog();
-  /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
+  /** 0.4.2: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
   private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
   /** S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged. */
@@ -890,9 +890,10 @@ export class AirPrompterAgent implements AgentRuntime {
       if (!verdict.ok) {
         // AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
         if (verdict.directivesStand || (updating && this.envelopeRefusal(contents.manifest, now, store.state.generation, this.disablesRoot(contents.keySet, now)) === null)) this.takeDisables(contents.manifest.payload, contents.manifest);
-        this.log({ event: `${source}_refused`, reason: verdict.reason, bundleGeneration: generation });
+        const line = verdict.reason === "protocol_unsupported" ? protocolLineRefusal(contents.manifest.payload) : null;
+        this.log({ event: `${source}_refused`, reason: verdict.reason, bundleGeneration: generation, ...line });
         this.lastRefusal = verdict.reason;
-        return { outcome: "refused", generation, reason: verdict.reason };
+        return { outcome: "refused", generation, reason: verdict.reason, ...(line ? { detail: line.message } : {}) };
       }
       // T15: the models this application declared it can call gate a bundle exactly as they gate a release over the air.
       const missing = requiredModelsMissing(contents.manifest.payload, this.declaredModels());
@@ -1144,7 +1145,7 @@ export class AirPrompterAgent implements AgentRuntime {
     }
     // A renewed root in the row is taken whatever its generation (key-handling.md › Rotation step 2).
     this.takeNewerRoot(contents.keySet, now);
-    // 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+    // 0.4.2: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
     this.observeHolds(datastoreHoldObservation(plan.edge, { nowMs: this.nowMs(), leaseSeconds: contents.manifest.payload.leaseSeconds }));
     const control = plan.control;
     if (!control) {
@@ -1239,9 +1240,10 @@ export class AirPrompterAgent implements AgentRuntime {
       // An older release is still a SIGNED release for this scope: everything but the counter is checked.
       const verdict = verifyManifest({ ...this.verifyOptions(now), manifest: contents.manifest, scope: this.scope(), storedGeneration: 0, payloads });
       if (!verdict.ok) {
-        this.log({ event: "datastore_rollback_refused", reason: verdict.reason, generation });
+        const line = verdict.reason === "protocol_unsupported" ? protocolLineRefusal(contents.manifest.payload) : null;
+        this.log({ event: "datastore_rollback_refused", reason: verdict.reason, generation, ...line });
         this.lastRefusal = verdict.reason;
-        return { outcome: "refused", generation, reason: verdict.reason };
+        return { outcome: "refused", generation, reason: verdict.reason, ...(line ? { detail: line.message } : {}) };
       }
       const missing = requiredModelsMissing(contents.manifest.payload, this.declaredModels());
       if (missing.length > 0) {
@@ -1600,10 +1602,10 @@ export class AirPrompterAgent implements AgentRuntime {
           this.unavailableModels = [...models];
           this.spool.refusal({ at: this.nowIso(), reason: "model_unavailable", generation, tag: null }, this.nowMs());
         },
-        onRefusal: (reason, generation) => {
+        onRefusal: (reason, generation, detail) => {
           // Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
           if (generation !== null) this.lastRefusal = reason;
-          this.log({ event: "sync_refused", reason, generation, ...(reason === "unauthorized" || reason === "forbidden" ? { host: this.controlPlaneHost() } : {}) });
+          this.log({ event: "sync_refused", reason, generation, ...detail, ...(reason === "unauthorized" || reason === "forbidden" ? { host: this.controlPlaneHost() } : {}) });
         },
         onRootRefusal: (reason) => this.refuseRoot(reason),
         onRootAccepted: () => {
@@ -1702,7 +1704,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * tighten). Logged, and host-wide through the store (every process sharing it reads the pin). Never called by sync.
    */
   /**
-   * 4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
+   * 0.4.2: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
    * never walks further (the signed arm weights for one never served); on walks again from there.
    */
   setAutoAdvance(mode: AutoAdvance): void {
@@ -1985,7 +1987,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * 4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept and
+   * 0.4.2: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept and
    * an older one never replaces it (`newerHoldObservation`). The resolver reads the result at each slot's first place.
    */
   private observeHolds(observation: HoldObservation | null): void {
@@ -2013,7 +2015,7 @@ export class AirPrompterAgent implements AgentRuntime {
       rampSteps: this.rampSteps,
       onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag),
     });
-    // 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
+    // 0.4.8: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
     // activation from the block the resolver has read.
     if (activation && !resolver.segmentsWhole) this.log({ event: "segments_unreadable", generation: release.generation });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
@@ -2092,7 +2094,7 @@ export class AirPrompterAgent implements AgentRuntime {
       applyState,
       ...(status.applyState === "refused" && status.lastRefusal && /^[a-z_]+$/.test(status.lastRefusal) ? { refusal: status.lastRefusal } : {}),
       ...(status.applyState === "refused" && status.lastRefusal === "model_unavailable" && this.unavailableModels.length > 0 ? { unavailableModels: this.unavailableModels.slice(0, 16) } : {}),
-      // 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+      // 0.4.3: a root document turned down is its own member; applyState and refusal stay about the release.
       ...(status.rootRefusal ? { rootRefusal: status.rootRefusal } : {}),
       ...(status.signingKeyId ? { signingKeyId: status.signingKeyId } : {}),
       storageProtection: status.storageProtection,
@@ -2614,7 +2616,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * A servable slot as an arm serves it: the arm's override when it carries one, or (4.4.0) the variant pin the run
+   * A servable slot as an arm serves it: the arm's override when it carries one, or (0.4.4) the variant pin the run
    * chose, by `variantId`: a variant serves under arm `none`, so the arm alone cannot tell it from the slot. A run
    * reference carries no variant id, so a reader with only a reference (the `"prompt"` judge) names the version served.
    */
@@ -2671,7 +2673,7 @@ export class AirPrompterAgent implements AgentRuntime {
 
   private async runGoldenFor(manifest: Manifest, payloads: ReadonlyMap<string, Uint8Array>, invoke: GoldenInvoke, concurrency: number | undefined, onlyTag?: string): Promise<GoldenReport[]> {
     const payload = manifest.payload;
-    // Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
+    // Every pin a run may serve: slots, their variant pins (0.4.4) and arm overrides.
     const targets = servablePins(payload).filter(({ pin }) => pin.goldenSet && (!onlyTag || pin.tag === onlyTag)).map(({ pin, arm }) => ({ slot: pin, arm }));
     const reports: GoldenReport[] = [];
     // AIR-2227: `invocation.run` forces this release's pin (staged or active), never re-read from the active release.
@@ -2728,7 +2730,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * 4.8.0: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
+   * 0.4.8: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
    * distinct `{ tag, generation }`, not once per run (`OnceLog`, capped).
    */
   private logVariantRulesOverlap(generation: number, tag: string): void {

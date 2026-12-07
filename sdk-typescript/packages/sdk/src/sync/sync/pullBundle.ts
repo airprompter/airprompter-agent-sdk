@@ -83,7 +83,7 @@ export interface PullEdgeState {
   /** When the origin last answered (ISO); the pointer is trusted to say "nothing moved" only for `maxPointerAgeMs` after it. */
   lastOriginAt: string | null;
   /**
-   * 4.2.0: the rollout holds this puller last read — from the edge pointer's `holds` or the manifest answer's
+   * 0.4.2: the rollout holds this puller last read — from the edge pointer's `holds` or the manifest answer's
    * `x-agent-holds` — and when (`holdsFetchedAt`, the answer's time). A runtime hydrating from the datastore counts
    * them read then and ignores them once older than the manifest's `leaseSeconds`. Both absent until a carrier sent holds.
    */
@@ -132,7 +132,7 @@ export async function pullBundle(input: PullBundleInput): Promise<PullBundleResu
   // never confirmed would make the next pull a 304 and hide the promotion until the one after it.
   let given: PullEdgeState = { ...NO_EDGE, ...(input.edge ?? {}) };
   const edge: PullEdgeState = { ...given };
-  // 4.2.0: a read of the holds moves no ETag, so it is kept on every answer, the failures' included.
+  // 0.4.2: a read of the holds moves no ETag, so it is kept on every answer, the failures' included.
   const heard = (holds: RolloutHold[] | null) => {
     if (!holds) return;
     const fetchedAt = input.now();

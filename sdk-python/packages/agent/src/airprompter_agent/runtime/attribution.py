@@ -30,7 +30,7 @@ class Attribution:
     artifact_id: Optional[str] = None
     #: A workflow step's id. ``tag`` stays the slot's.
     step: Optional[str] = None
-    #: 4.7.0 (AIR-2227): the render came from a forced run, so a call outside that run is never counted.
+    #: 0.4.7 (AIR-2227): the render came from a forced run, so a call outside that run is never counted.
     forced: bool = False
 
 

@@ -54,7 +54,7 @@ class RunHost(Protocol):
     def stamp_disabled(self, generation: int, tag: Optional[str]) -> None: ...
 
     def checks_for(self, tag: str, arm: str, variant_id: Optional[str] = None) -> Sequence[Mapping[str, Any]]:
-        """The output checks the active release declares for a slot on an arm; with the variant the run chose, that pin's own (4.4.0)."""
+        """The output checks the active release declares for a slot on an arm; with the variant the run chose, that pin's own (0.4.4)."""
         ...
 
     def mint_run_ref(self, run_id: str, entries: Sequence[Mapping[str, Any]], extra: Sequence[Any] = ()) -> str:

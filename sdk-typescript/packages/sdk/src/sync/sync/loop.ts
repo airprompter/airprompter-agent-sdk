@@ -29,7 +29,7 @@
  * ```
  */
 
-import { parseRolloutHolds, referencedPayloads, servablePins, verifyManifest, verifyRootMetadata } from "../../core/index.js";
+import { parseRolloutHolds, protocolLineRefusal, referencedPayloads, servablePins, verifyManifest, verifyRootMetadata } from "../../core/index.js";
 import type { HoldObservation, Manifest, RefusalCode, RolloutHold, RootMetadata, Target, Verdict } from "../../core/index.js";
 import type { LoadedSlot, SlotStore } from "../store/slotStore.js";
 import type { SyncClient } from "../../core/index.js";
@@ -45,7 +45,7 @@ export interface SyncPassResult {
   outcome: "pointer_unchanged" | "unchanged" | "activated" | "activated_externally" | "staged" | "refused" | "unavailable" | "nothing_promoted" | "held_back";
   generation?: number;
   reason?: RefusalCode | "unauthorized" | "forbidden" | "network" | string;
-  /** The control plane's own word for a `forbidden` answer (its `details.code`), or the transport error for `network`. */
+  /** The control plane's own word for a `forbidden` answer (its `details.code`), the transport error for `network`, or why a release's protocol line is not this SDK's. */
   detail?: string;
 }
 
@@ -73,13 +73,14 @@ export interface SyncPassInput {
    * A release refused (`generation` set), or a pass the origin did not answer (`unauthorized`, `forbidden`,
    * `network:<message>`; `generation` null). Never a root document: that is `onRootRefusal`.
    */
-  onRefusal?: (reason: RefusalCode | string, generation: number | null) => void;
+  /** `detail`, for a release refused at the protocol-line check (M2): its `protocol`, the line this SDK `reads`, and a message. */
+  onRefusal?: (reason: RefusalCode | string, generation: number | null, detail?: { protocol: string | null; reads: string; message: string }) => void;
   /**
-   * 4.3.0: a candidate root document failed R1–R5. The pass keeps the root it trusted and goes on to the manifest, so
+   * 0.4.3: a candidate root document failed R1–R5. The pass keeps the root it trusted and goes on to the manifest, so
    * this says nothing about the release: the heartbeat reports it as `rootRefusal`, never as `applyState: refused`.
    */
   onRootRefusal?: (reason: RefusalCode) => void;
-  /** 4.3.0: a candidate root document was accepted (an identical copy of the trusted one included). */
+  /** 0.4.3: a candidate root document was accepted (an identical copy of the trusted one included). */
   onRootAccepted?: () => void;
   /**
    * T15: the models this application declared it can call (`models` at start). A manifest whose slot (or arm
@@ -106,7 +107,7 @@ export interface SyncPassInput {
   /** The generation the last pass tried to complete (`strandedTried` of its output). Pass it back: one try per generation. */
   strandedTried?: number | null;
   /**
-   * 4.2.0: every read of the rollout holds this pass made — the edge pointer's `holds` (a `304` re-reads the holds of
+   * 0.4.2: every read of the rollout holds this pass made — the edge pointer's `holds` (a `304` re-reads the holds of
    * the pointer last fetched) and the manifest answer's `x-agent-holds` — each at its answer's time. The caller keeps
    * the newest (`newerHoldObservation`); this never decides a step.
    */
@@ -214,8 +215,9 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
     const envelope = verifyManifest({ manifest, root: trustedRoot, now, scope: input.scope, storedGeneration: stored, payloads: null, countersignRoot: input.countersignRoot ?? null, ...(input.requireCountersign !== undefined ? { requireCountersign: input.requireCountersign } : {}) });
     if (!envelope.ok) {
       if (envelope.directivesStand) input.onDirectives?.(manifest.payload, { reduceOnly: true, manifest });
-      input.onRefusal?.(envelope.reason, manifest.payload.generation);
-      return done({ outcome: "refused", reason: envelope.reason, generation: manifest.payload.generation });
+      const line = envelope.reason === "protocol_unsupported" ? protocolLineRefusal(manifest.payload) : null;
+      input.onRefusal?.(envelope.reason, manifest.payload.generation, ...(line ? [line] : []));
+      return done({ outcome: "refused", reason: envelope.reason, generation: manifest.payload.generation, ...(line ? { detail: line.message } : {}) });
     }
     // The signature verified and the generation is not a rollback: its disables stand from here on. Its lifts wait for
     // the stage (AIR-2610): a release this host never staged does not loosen what it serves.

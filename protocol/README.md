@@ -7,7 +7,7 @@ service, and by any self-hosted registry that implements it.
 | File | Purpose |
 |---|---|
 | `openapi.yaml` | The customer-v1 agent routes: manifest, payloads, heartbeat, countersign. Each operation says whether the hosted service serves it yet |
-| `capabilities.md` | The capability registry and the naming rule: how a 4.x minor adds a feature |
+| `capabilities.md` | The capability registry and the naming rule: how a 0.4.x patch adds a feature |
 | `schemas/manifest.schema.json` | The signed release manifest: slots, experiment arms, directives, lease, generation; `signatures[]` and `countersignatures[]` |
 | `schemas/key-set.schema.json` | Root metadata (TUF-shaped): offline root keys → online signing keys, threshold, expiry; the same shape for customer countersign keys |
 | `schemas/bundle.schema.json` | The `.apbundle` offline format: manifest + payloads + key-set, encrypted to the target's distribution key (plaintext is a `dev` opt-in) |
@@ -17,7 +17,7 @@ service, and by any self-hosted registry that implements it.
 | `schemas/latency-buckets.json` | The 23 fixed histogram edges every writer must use |
 | `schemas/feedback-signals.schema.json` | What `ap.feedback()` accepts |
 | `schemas/golden-set.schema.json` | The golden-set payload a manifest slot's `goldenSet.contentHash` names: 1–50 cases with expectations in the output-check grammar |
-| `variable-values.md` | A slot variable's `type` and `choices` (4.5.0): how a value is read, normalised and refused, and the field each type maps to in Zapier, n8n and JSON Schema |
+| `variable-values.md` | A slot variable's `type` and `choices` (0.4.5): how a value is read, normalised and refused, and the field each type maps to in Zapier, n8n and JSON Schema |
 | `canonical-json.md` | Canonical JSON: the encoding under every release digest and every signature, and what the digest covers |
 | `trust-chain.md` | Root metadata acceptance (R1–R5), manifest verification (M1–M12), refusal vocabulary, rotation, and why expiry degrades instead of bricking |
 | `assignment-hash.md` | Sticky assignment: `SHA-256(salt ‖ subject)`, first 8 bytes big-endian mod 10000, cumulative arm weights |
@@ -77,17 +77,19 @@ recorded under `## Unreleased` in `CHANGELOG.md`; `VERSION` and `openapi.yaml`'s
 `info.version` move only in the commit that becomes the tag, which turns that
 section into the version's own.
 
-Breaking changes are a major. A 4.x minor adds a feature behind a named
-capability (`capabilities.md`), so a reader never compares minors.
+The protocol is in beta and numbered 0.x: the line is `0.MINOR`, so a breaking
+change is a new line (the next is 0.7; 0.5 and 0.6 are spent). A 0.4.x patch adds
+a feature behind a named capability (`capabilities.md`), so a reader never
+compares patches within its line.
 
-Schemas are a writer's contract for its minor. A reader is not a schema
-validator. A 4.x reader ignores a member it does not know. In a report, it takes
+Schemas are a writer's contract for its version. A reader is not a schema
+validator. A 0.4.x reader ignores a member it does not know. In a report, it takes
 an unknown enum value as unknown, never as a refusal. In a manifest, what it must
 act on and cannot read never widens what runs. Only `requiredCapabilities`
 refuses a manifest for being newer than the reader, and M13's directive kinds are
 the one closed list a newer feature can hit: a later directive kind names a
 capability, which still delivers disables. Malformed is not the same as unknown,
-and M2 to M15 still apply. A minor that widens a validated bound names a
+and M2 to M15 still apply. A patch that widens a validated bound names a
 capability.
 
 ## Where the protocol lives (DA-8)

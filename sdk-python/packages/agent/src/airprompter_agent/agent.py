@@ -49,7 +49,7 @@ from airprompter_agent.core._util import OnceLog, iso_ms, now_ms, parse_json, ra
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
-from airprompter_agent.core import SUPPORTED_CAPABILITIES
+from airprompter_agent.core import SUPPORTED_CAPABILITIES, protocol_line_refusal
 from airprompter_agent.core import by_segment, segment_key_ids, segment_key_invalid
 from airprompter_agent.core import AGENT_ID, EXPIRY_WARNING_DAYS, TARGET_SLUG, held_grace_days_left, hosted_environment_of_root, is_expiry_refusal, key_thumbprint, root_days_left, root_expiry_for, trusted_root_from_pinned_key, verify_disables_manifest, verify_held_root, verify_manifest, verify_root_metadata
 from airprompter_agent.runtime import Attribution, attribution_scope, current_attribution
@@ -87,7 +87,7 @@ from airprompter_agent.core import PROTOCOL_VERSION  # noqa: E402
 VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = EXPIRY_WARNING_DAYS
 _USER_AGENT = f"{SDK_NAME}/{SDK_VERSION}"
 _REFUSAL_WORD = re.compile(r"^[a-z_]+$")
-#: R1–R5's refusals, the only codes a heartbeat's ``rootRefusal`` carries (4.3.0).
+#: R1–R5's refusals, the only codes a heartbeat's ``rootRefusal`` carries (0.4.3).
 _ROOT_REFUSALS = frozenset({"root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"})
 
 T = TypeVar("T")
@@ -275,7 +275,7 @@ class AgentStatus:
     next_sync_at: Optional[str]
     #: T34: the last golden-set run before activation — counts only; None until one ran.
     golden: Optional[dict[str, Any]] = None
-    #: 4.3.0: a root document this host turned down since it last accepted one or started — ``{"reason", "at"}``, the
+    #: 0.4.3: a root document this host turned down since it last accepted one or started — ``{"reason", "at"}``, the
     #: reason the latest, ``at`` when that reason was first refused. The release in hand keeps serving: it never makes
     #: ``apply_state`` "refused", and ``last_refusal`` is only ever a release's.
     root_refusal: Optional[dict[str, str]] = None
@@ -647,15 +647,15 @@ class AirPrompterAgent:
         self._change_listeners: list[Callable[[ReleaseChange], None]] = []
         self._etag: Optional[str] = None
         self._edge_etag: Optional[str] = None
-        #: 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's
+        #: 0.4.2: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's
         #: ``x-agent-holds`` (read at the answer's time), the datastore edge record (read at its ``holdsFetchedAt``).
         #: ``_observe_holds`` is the one place it changes; the resolver only reads it.
         self._hold_observation: Optional[HoldObservation] = None
         #: The holds of the edge pointer last fetched: a pointer 304 re-reads them.
         self._edge_holds: Optional[list[RolloutHold]] = None
-        #: 4.2.0: the step last computed per hold-gated experiment; outlives each resolver.
+        #: 0.4.2: the step last computed per hold-gated experiment; outlives each resolver.
         self._ramp_steps: dict[str, int] = {}
-        #: 4.8.0: the ``(generation, tag)`` a ``variant_rules_overlap`` line was logged for.
+        #: 0.4.8: the ``(generation, tag)`` a ``variant_rules_overlap`` line was logged for.
         self._variant_overlaps_logged = OnceLog()
         self._timer = _Timer()
         self._window_timer = _Timer()
@@ -667,7 +667,7 @@ class AirPrompterAgent:
         self._grace_tried: Optional[tuple[str, str]] = None
         #: D39: the last expiry warning logged (``_log_expiry_phase``), so each threshold is logged once.
         self._expiry_phase: Optional[str] = None
-        #: 4.3.0: the root document refusal the heartbeat reports as ``rootRefusal``; cleared when a root is accepted.
+        #: 0.4.3: the root document refusal the heartbeat reports as ``rootRefusal``; cleared when a root is accepted.
         self._root_refusal: Optional[dict[str, str]] = None
         # T15: the required models the last model_unavailable refusal named; empty once a release activates.
         self._unavailable_models: list[str] = []
@@ -812,7 +812,7 @@ class AirPrompterAgent:
         version's text uses and the call site did not pass. ``ap.variables.provide()`` adds more after start.
         ``run_idle_timeout_ms`` (default 15 minutes) ends a run with no ``place`` or record for that long. A run resumed
         after that, or on another host, counts as a second run on the same arm.
-        ``auto_advance`` (4.2.0, automatic dial-up): ``"on"`` (the default) walks a hold-gated plan only as far as the
+        ``auto_advance`` (0.4.2, automatic dial-up): ``"on"`` (the default) walks a hold-gated plan only as far as the
         rollout hold AirPrompter clears (by a person's click or its evidence check), and any other plan on the clock.
         ``"off"`` never walks further: each experiment stays on the step this process last served for it, or serves the
         arm weights its signed manifest states (the step AirPrompter sealed) when it never served one, so only a new
@@ -1018,9 +1018,10 @@ class AirPrompterAgent:
                 # AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
                 if full.directives_stand or (updating and self._envelope_refusal(contents["manifest"], now, int(store.state.get("generation", 0)), self._disables_root(contents["keySet"], now)) is None):
                     self._take_disables(contents["manifest"]["payload"], contents["manifest"])
-                self._log({"event": f"{source}_refused", "reason": full.reason, "bundleGeneration": generation})
+                line = protocol_line_refusal(contents["manifest"]["payload"]) if full.reason == "protocol_unsupported" else None
+                self._log({"event": f"{source}_refused", "reason": full.reason, "bundleGeneration": generation, **(line or {})})
                 self._last_refusal = full.reason
-                return {"outcome": "refused", "generation": generation, "reason": full.reason}
+                return {"outcome": "refused", "generation": generation, "reason": full.reason, **({"detail": line["message"]} if line else {})}
             # T15: the models this application declared it can call gate a bundle exactly as they gate a release over the air.
             missing = required_models_missing(contents["manifest"]["payload"], self._declared_models())
             if missing:
@@ -1343,7 +1344,7 @@ class AirPrompterAgent:
             return record(plan, {"outcome": "refused", "generation": plan.row.generation, "reason": "unusable", "detail": str(error)})
         # A renewed root in the row is taken whatever its generation (key-handling.md › Rotation step 2).
         self._take_newer_root(contents["keySet"], now)
-        # 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+        # 0.4.2: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
         edge = plan.edge
         self._observe_holds(datastore_hold_observation({"holds": edge.holds, "holdsFetchedAt": edge.holds_fetched_at} if edge is not None else None, now_ms=self._now_ms(), lease_seconds=float(contents["manifest"]["payload"]["leaseSeconds"])))
         generation = int(contents["manifest"]["payload"]["generation"])
@@ -1380,9 +1381,10 @@ class AirPrompterAgent:
             # An older release is still a SIGNED release for this scope: everything but the counter is checked.
             full = verify_manifest(**self._verify_options(now), manifest=contents["manifest"], scope=self._scope(), stored_generation=0, payloads=payloads)
             if not full.ok:
-                self._log({"event": "datastore_rollback_refused", "reason": full.reason, "generation": generation})
+                line = protocol_line_refusal(contents["manifest"]["payload"]) if full.reason == "protocol_unsupported" else None
+                self._log({"event": "datastore_rollback_refused", "reason": full.reason, "generation": generation, **(line or {})})
                 self._last_refusal = full.reason
-                return {"outcome": "refused", "generation": generation, "reason": full.reason}
+                return {"outcome": "refused", "generation": generation, "reason": full.reason, **({"detail": line["message"]} if line else {})}
             missing = required_models_missing(contents["manifest"]["payload"], self._declared_models())
             if missing:
                 self._log({"event": "datastore_rollback_refused", "reason": "model_unavailable", "generation": generation, "models": missing})
@@ -1718,11 +1720,11 @@ class AirPrompterAgent:
         with self._sync_lock:
             root_url = self._root_url
 
-            def on_refusal(reason: str, generation: Optional[int]) -> None:
+            def on_refusal(reason: str, generation: Optional[int], detail: Optional[dict[str, Any]] = None) -> None:
                 # Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
                 if generation is not None:
                     self._last_refusal = reason
-                self._log({"event": "sync_refused", "reason": reason, "generation": generation, **({"host": self._control_plane_host()} if reason in ("unauthorized", "forbidden") else {})})
+                self._log({"event": "sync_refused", "reason": reason, "generation": generation, **(detail or {}), **({"host": self._control_plane_host()} if reason in ("unauthorized", "forbidden") else {})})
 
             def on_root_refusal(reason: str) -> None:
                 # R1–R5 refuse with these five only; anything else (never expected) reads as a bad signature.
@@ -1855,7 +1857,7 @@ class AirPrompterAgent:
         return {"effective": local or manifest_said or "auto", "source": "local" if local else "manifest", "manifestSaid": manifest_said}
 
     def set_auto_advance(self, mode: str) -> None:
-        """4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now
+        """0.4.2: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now
         and never walks further (the signed arm weights for one never served); on walks again from there."""
         if mode not in ("on", "off"):
             raise AgentStartError("invalid_options", f'auto_advance is "on" or "off" (got {mode!r})')
@@ -2137,7 +2139,7 @@ class AirPrompterAgent:
         return self._resolver().disabled().as_dict()
 
     def _observe_holds(self, observation: Optional[HoldObservation]) -> None:
-        """4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept
+        """0.4.2: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept
         and an older one never replaces it (``newer_hold_observation``). The resolver reads it at each slot's first place."""
         with self._lock:
             self._hold_observation = newer_hold_observation(self._hold_observation, observation, self._now_ms())
@@ -2168,7 +2170,7 @@ class AirPrompterAgent:
             ramp_steps=self._ramp_steps,
             on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag),
         )
-        # 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
+        # 0.4.8: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
         # activation from the block the resolver has read.
         if activation and not resolver._segments_whole:
             self._log({"event": "segments_unreadable", "generation": release.generation})
@@ -2243,7 +2245,7 @@ class AirPrompterAgent:
             body["refusal"] = status.last_refusal
             if status.last_refusal == "model_unavailable" and self._unavailable_models:
                 body["unavailableModels"] = list(self._unavailable_models)[:16]
-        # 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+        # 0.4.3: a root document turned down is its own member; applyState and refusal stay about the release.
         if status.root_refusal:
             body["rootRefusal"] = dict(status.root_refusal)
         if status.signing_key_id:
@@ -2750,7 +2752,7 @@ class AirPrompterAgent:
 
     def _record_observation(self, tool_calls: Optional[Mapping[str, int]], settings_left_off: bool = False, forced: bool = False) -> Callable[[Observation], None]:
         """What ``observe`` hands the writer: the observation, with the tool counts the caller gave and (protocol
-        4.6.0) whether the call went out without a sealed setting. Inside a run that pinned this slot, the call folds into
+        0.4.6) whether the call went out without a sealed setting. Inside a run that pinned this slot, the call folds into
         the run's counters instead: one request counts once."""
 
         def record(observation: Observation) -> None:
@@ -2794,7 +2796,7 @@ class AirPrompterAgent:
         return outcome
 
     def _slot_on(self, payload: Mapping[str, Any], tag: str, arm: str, *, variant_id: Optional[str] = None, version_id: Optional[str] = None) -> Optional[Mapping[str, Any]]:
-        """A servable slot as an arm serves it: the arm's override when it carries one, or (4.4.0) the variant pin the run
+        """A servable slot as an arm serves it: the arm's override when it carries one, or (0.4.4) the variant pin the run
         chose, by ``variant_id``: a variant serves under arm ``none``, so the arm alone cannot tell it from the slot. A run
         reference carries no variant id, so a reader with only a reference (the ``"prompt"`` judge) names the version served."""
         experiment = next((entry for entry in servable_experiments(payload) if entry["tag"] == tag), None)
@@ -2880,7 +2882,7 @@ class AirPrompterAgent:
 
     def _run_golden_for(self, manifest: Mapping[str, Any], payloads: Mapping[str, bytes], invoke: GoldenInvoke, concurrency: Optional[int], only_tag: Optional[str] = None) -> list[GoldenReport]:
         payload = manifest["payload"]
-        # Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
+        # Every pin a run may serve: slots, their variant pins (0.4.4) and arm overrides.
         targets: list[tuple[Mapping[str, Any], str]] = [(pin, arm) for pin, arm in servable_pins(payload) if pin.get("goldenSet") and (not only_tag or pin["tag"] == only_tag)]
         reports: list[GoldenReport] = []
         # AIR-2227: ``invocation.run`` forces this release's pin (staged or active), never re-read from the active release.
@@ -2951,7 +2953,7 @@ class AirPrompterAgent:
         return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"), on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag))
 
     def _log_variant_rules_overlap(self, generation: int, tag: str) -> None:
-        """4.8.0: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
+        """0.4.8: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
         distinct ``{tag, generation}``, not once per run (``OnceLog``, capped)."""
         if self._variant_overlaps_logged.first((generation, tag)):
             self._log({"event": "variant_rules_overlap", "tag": tag, "generation": generation})

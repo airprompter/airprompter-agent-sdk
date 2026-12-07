@@ -2,7 +2,7 @@
  * The TypeScript side of the `no-stranding` section (AIR-2002): `serveAfter` runs one case of
  * protocol/vectors/no-stranding.json on a real agent. A fake control plane seals the release the host verifies, then
  * the case's events happen to it — the API key revoked, the service refusing or gone, a payload it no longer stores,
- * a release at a protocol major or with a capability this SDK does not speak, a later or earlier minor, the root
+ * a release at another protocol line or with a capability this SDK does not speak, a later or earlier patch, the root
  * rotated, the lease lapsing, a restart (on the same state directory, or a new host from the fleet's datastore or a
  * vendored bundle) — and the answer says what the host serves afterwards and what its healthz reports. Nothing
  * AirPrompter does may make a host that verified a release stop serving it.

@@ -12,8 +12,12 @@ It is **not** for saving, finding, sharing or running prompts in an
 AirPrompter account. That is the AirPrompter MCP server. It does nothing for
 work you want kept local or done in another product.
 
-> Status: in this repository, versioned with the SDK (`1.0.0-rc.8`), not yet
-> published to npm. Run it from a clone (below) until it is.
+> Status: in this repository, versioned with the SDK packages here
+> (`1.0.0-rc.8`), not yet published to npm. Its content is for the SDK release
+> it will ship with, `airprompter.knowledgeFor` in package.json (`1.0.0-rc.9`):
+> the code here is past rc.8 (`ap.judge` criteria lists, root grace), so a
+> project pinned to rc.8 is told it is older. `build-knowledge.mjs --check`
+> fails if that field names a tagged release this tree differs from.
 
 ## Tools
 
@@ -49,6 +53,9 @@ git clone https://github.com/airprompter/airprompter-agent-sdk
 cd airprompter-agent-sdk/mcp && npm ci && npm run build
 node dist/main.js --version
 ```
+
+Over stdio a line that is not JSON is answered with a JSON-RPC parse error
+(`-32700`); nothing but MCP messages is written to stdout.
 
 Then point your host at `node /path/to/airprompter-agent-sdk/mcp/dist/main.js`.
 Once the package is on npm the command is `npx -y @airprompter/agent-sdk-mcp@<SDK version>`;
@@ -87,9 +94,10 @@ Stateless Streamable HTTP in JSON-response mode, no sessions, no auth:
 - `GET` or `DELETE /mcp`: `405` (no SSE stream, no session to end).
 - Everything else, `/.well-known/*` included: `404`, so no client starts a
   sign-in.
-- CORS is open. A body over 128 KiB (`DEFAULT_MAX_BODY_BYTES`: 64 KiB of code
+- CORS is open (including the `MCP-Method` and `MCP-Name` headers). A body over 128 KiB (`DEFAULT_MAX_BODY_BYTES`: 64 KiB of code
   or manifests per call, JSON-escaped, plus a 16 KiB manifest beside reviewed
-  code) is refused with `413`, and a JSON array (a batch) with `400`.
+  code; the tool caps count characters, the body cap bytes) is refused with
+  `413`, and a JSON array (a batch) with `400`.
 - Bound to a loopback address (the default), `--http` refuses a request whose
   `Origin` is not a loopback page (`403`): another site's page cannot reach it
   through DNS rebinding.
@@ -109,7 +117,9 @@ bundled into one file (a test bundles it with esbuild).
 
 The server runs on `@modelcontextprotocol/server` 2.x. It speaks MCP
 2026-07-28 (stateless, `server/discover`) and the 2025 `initialize` handshake
-(2025-11-25 and 2025-06-18), over stdio and HTTP alike; every request (and
+(2025-11-25, 2025-06-18, and still 2025-03-26 and 2024-11-05), over stdio and
+HTTP alike; any other `MCP-Protocol-Version` is answered `400 Unsupported
+protocol version`, and the log records the version negotiated; every request (and
 every `server/discover` probe) gets a fresh server from one factory. Tests run
 the SDK's own 2.x client in both eras against the binary and the handler.
 
@@ -117,6 +127,8 @@ the SDK's own 2.x client in both eras against the binary and the handler.
 
 - **stdio:** nothing leaves your machine. The server makes no network call
   of its own, keeps nothing between calls and writes nothing to disk.
+- **Review excerpts** come from the code with comments blanked, and Agent keys
+  or key literals in them are replaced with `apa_…redacted`.
 - **It never reads a path.** Your coding agent pastes the code and manifests
   into the call; the server answers from the knowledge bundled with it.
 - **Hosted:** request and response bodies are never logged or stored; the

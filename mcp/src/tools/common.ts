@@ -16,7 +16,10 @@ import { z } from "zod";
 import type { Knowledge, Language } from "../knowledge/types.js";
 import type { ToolError } from "./types.js";
 
-/** 64 KiB: the most code or manifest text one call takes. */
+/**
+ * 64 Ki characters (UTF-16 code units, as JSON Schema's maxLength counts): the most code or manifest text one call
+ * takes. Over HTTP the body cap is in bytes (128 KiB), so text that is mostly multi-byte reaches it first.
+ */
 export const MAX_CODE = 64 * 1024;
 /** 16 KiB: the manifest that may ride beside reviewed code. */
 export const MAX_MANIFEST = 16 * 1024;

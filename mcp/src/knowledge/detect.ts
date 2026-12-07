@@ -52,13 +52,14 @@ export const FIRST_PUBLISHED_MCP_VERSION = "1.0.0-rc.9";
 
 const NAME = /^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)?$/;
 const EXTRA = /^[A-Za-z0-9._-]+$/;
-const SPEC = /^[\w.^~<>=*!:@/ -]{1,64}$/;
+const SPEC = /^[\w.^~<>=*!:@/ ,|+#-]{1,64}$/;
 /** A version spec as it may appear in output: checked, or a fixed placeholder. */
 export const safeSpec = (spec: string): string => {
   if (spec === "") return "no version";
-  // The pattern, and no word a version spec would not carry: prose in a spec is never repeated.
-  const words = spec.match(/[A-Za-z]{4,}/g) ?? [];
-  return SPEC.test(spec) && words.every((w) => /^(latest|next|workspace|alpha|beta|file|link)$/i.test(w)) ? spec : "(unrecognised spec)";
+  // The pattern, and no bare word a version spec would not carry (a URL or a protocol-prefixed token is not bare):
+  // prose in a spec is never repeated.
+  const words = spec.split(/\s+|\|\|/).filter((token) => /^[A-Za-z]{4,}$/.test(token));
+  return SPEC.test(spec) && words.every((w) => /^(latest|next|workspace|alpha|beta|file|link|npm|catalog|github|git|https?)$/i.test(w)) ? spec : "unrecognised spec";
 };
 
 export interface DetectedStack {

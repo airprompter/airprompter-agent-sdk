@@ -14,8 +14,9 @@
  * latency and the byte counts. It never sees a body, code, a query, a header's other values or an address.
  *
  * Protocol versions: `@modelcontextprotocol/server` 2.x's `createMcpHandler` serves MCP 2026-07-28 (stateless, with
- * `server/discover`), and a stateless JSON leg of our own serves the 2025 `initialize` handshake (2025-06-18 and
- * 2025-11-25); each request gets a fresh server from the same factory.
+ * `server/discover`), and a stateless JSON leg of our own serves the `initialize` handshake (2025-11-25, 2025-06-18,
+ * 2025-03-26, 2024-11-05); each request gets a fresh server from the same factory. Any other `MCP-Protocol-Version`
+ * is answered 400 "Unsupported protocol version". The log records the negotiated version.
  *
  * @example
  * ```ts
@@ -67,6 +68,7 @@ export interface HttpHandlerOptions {
 export const EVENT_METHODS: readonly string[] = ["initialize", "notifications/initialized", "notifications/cancelled", "notifications/progress", "ping", "tools/list", "tools/call", "resources/list", "resources/templates/list", "resources/read", "prompts/list", "prompts/get", "completion/complete", "logging/setLevel", "server/discover", "GET", "HEAD", "POST", "OPTIONS", "DELETE", "PUT", "PATCH"];
 /** The event's `protocolVersion` values (else `other`). */
 export const EVENT_PROTOCOL_VERSIONS: readonly string[] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+const SUPPORTED = new Set(EVENT_PROTOCOL_VERSIONS);
 
 /**
  * 128 KiB. A call carries at most 64 KiB of code (review) or of manifests (plan), plus a manifest of at most 16 KiB
@@ -77,7 +79,7 @@ export const DEFAULT_MAX_BODY_BYTES = 128 * 1024;
 const CORS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "POST, GET, OPTIONS",
-  "access-control-allow-headers": "content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id",
+  "access-control-allow-headers": "content-type, accept, mcp-protocol-version, mcp-session-id, mcp-method, mcp-name, last-event-id",
   "access-control-expose-headers": "mcp-protocol-version, mcp-session-id",
   "access-control-max-age": "86400",
 };
@@ -150,6 +152,16 @@ function describe(body: Record<string, unknown>, headers: Headers): Described {
   return out;
 }
 
+/** The protocol version an `initialize` answer negotiated, from the closed set. */
+function negotiatedBy(bytes: Uint8Array): string | undefined {
+  try {
+    const answer = JSON.parse(new TextDecoder().decode(bytes)) as { result?: { protocolVersion?: unknown } };
+    return closed(answer.result?.protocolVersion, VERSIONS);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The framework and language a tool's answer resolved (a plan, a guide, a review), only from the closed sets. */
 function resolvedBy(bytes: Uint8Array): Pick<Described, "framework" | "language"> {
   try {
@@ -193,11 +205,31 @@ async function serveMcp(modern: McpHttpHandler, request: Request, body: unknown)
   return { response: new Response(response.status === 204 || response.status === 202 ? null : bytes, { status: response.status, headers: out }), bytes };
 }
 
+/**
+ * The SDK warns once, on creating a JSON-mode handler, that mid-call notifications are dropped. This server sends
+ * none (every tool answers in one result), so that one line is silenced; any other warning passes through.
+ */
+function quietly<T>(create: () => T): T {
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    if (typeof args[0] === "string" && args[0].startsWith("responseMode: 'json' drops")) return;
+    warn(...args);
+  };
+  try {
+    return create();
+  } finally {
+    console.warn = warn;
+  }
+}
+
+/** The protocol versions this server serves: 2026-07-28, and the 2025 era (and 2024-11-05) through `initialize`. */
+export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[] = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
 /** A web-standard handler for the hosted endpoint or `--http`. */
 export function createHttpHandler(options: HttpHandlerOptions = {}): (request: Request) => Promise<Response> {
   const max = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   // One handler, a fresh server per request from the same factory (2026-07-28 and the 2025 fallback alike).
-  const mcp = createMcpHandler(() => createSdkMcpServer(), { legacy: "reject", responseMode: "json", maxRequestBodySize: max });
+  const mcp = quietly(() => createMcpHandler(() => createSdkMcpServer(), { legacy: "reject", responseMode: "json", maxRequestBodySize: max }));
   return async (request: Request): Promise<Response> => {
     const started = performance.now();
     let event: Omit<HttpRequestEvent, "status" | "ms" | "bytesOut"> = { method: closed(request.method, METHODS) ?? "other", bytesIn: 0 };
@@ -236,6 +268,12 @@ export function createHttpHandler(options: HttpHandlerOptions = {}): (request: R
         event = { method: "POST", bytesIn: bytes.byteLength };
         return rpcError(400, -32700, "Parse error: the body is not JSON.");
       }
+      // A version this server does not serve is named as such (the value itself is never repeated).
+      const asked = req.headers.get("mcp-protocol-version");
+      if (asked !== null && !SUPPORTED.has(asked)) {
+        event = { method: "POST", protocolVersion: "other", bytesIn: bytes.byteLength };
+        return rpcError(400, -32600, `Unsupported protocol version. This server serves ${EVENT_PROTOCOL_VERSIONS.slice().reverse().join(", ")}.`);
+      }
       // One message per request: JSON-RPC batches left MCP in 2025-06-18, and one call is what the caps bound.
       if (typeof body !== "object" || body === null || Array.isArray(body)) {
         event = { method: "POST", bytesIn: bytes.byteLength };
@@ -244,6 +282,11 @@ export function createHttpHandler(options: HttpHandlerOptions = {}): (request: R
       event = { ...describe(body as Record<string, unknown>, req.headers), bytesIn: bytes.byteLength };
       const served = await serveMcp(mcp, req, body);
       if (event.method === "tools/call") event = { ...resolvedBy(served.bytes), ...event };
+      if (event.method === "initialize") {
+        // The version the server answered with, not the one the client asked for.
+        const negotiated = negotiatedBy(served.bytes);
+        if (negotiated) event = { ...event, protocolVersion: negotiated };
+      }
       return served.response;
     }
   };

@@ -9,7 +9,7 @@ import { AirPrompterAgent, type StartOptions } from "@airprompter/agent-sdk";
 const PRODUCTION_ROOT = { kty: "EC", crv: "P-256", x: "hYhEFO-xyNoWyt5x0BgshEmNXPN1_mzDLISlT4nTDzE", y: "OTbj5sdj8qKiIPzCsrdD297_vlNqahPTZWGgoa9cOtE" } as const;
 
 function required(name: string, value: string | undefined): string {
-  if (!value) throw new Error(`${name} is not set: name your agent as the AirPrompter console shows it`);
+  if (!value) throw new Error(`${name} is not set: the agent's ids and Agent key come from the AirPrompter console`);
   return value;
 }
 
@@ -19,7 +19,7 @@ export async function startAirPrompter(overrides: Partial<StartOptions> = {}, en
     organizationId: overrides.organizationId ?? required("AIRPROMPTER_ORG_ID", env.AIRPROMPTER_ORG_ID),
     agentId: overrides.agentId ?? required("AIRPROMPTER_AGENT_ID", env.AIRPROMPTER_AGENT_ID),
     target: overrides.target ?? required("AIRPROMPTER_TARGET", env.AIRPROMPTER_TARGET),
-    apiKey: env.AIRPROMPTER_AGENT_KEY, // from your secret store; the SDK reads no environment variable itself; never log it
+    apiKey: overrides.apiKey ?? required("AIRPROMPTER_AGENT_KEY", env.AIRPROMPTER_AGENT_KEY), // from your secret store; never log it
     root: { pinned: PRODUCTION_ROOT },
     sync: { mode: "resident", pollSeconds: 30 },
     ...overrides,

@@ -42,6 +42,12 @@ function fromGoal(knowledge: Knowledge, goal: string): { language?: Language; fr
   return { ...(language ? { language } : {}), ...(found ? { framework: found.framework } : {}) };
 }
 
+/** This content describes the SDK release it ships with, which can be ahead of what npm and PyPI hold today. */
+function releaseNote(knowledge: Knowledge): string {
+  const { typescript, python } = knowledge.facts.sdkVersion;
+  return ` This content is for SDK ${typescript} (Python ${python}), the release this server ships with: if your registry does not have it yet, install from a clone of the SDK repository, or run the server that matches the version you pin.`;
+}
+
 function installFor(knowledge: Knowledge, guide: Guide, stack: DetectedStack): { command: string; frameworkPackages: string[]; note: string } {
   // A customer already on a newer SDK keeps it: the install line never moves a pin backwards.
   const ours = guide.language === "typescript" ? knowledge.facts.sdkVersion.typescript : knowledge.facts.sdkVersion.python;
@@ -148,6 +154,7 @@ export const planIntegration = defineTool({
     const project = input.project ?? ((input.manifests?.length ?? 0) > 0 ? "existing-codebase" : "new-app");
     const structure = knowledge.structures.find((s) => s.id === project)!;
     const install = installFor(knowledge, guide, stack);
+    install.note += releaseNote(knowledge);
     const picked: SnippetRef[] = [...guide.files];
     if (!picked.some((f) => f.path === DEV_ROOT[guide.language].path)) picked.splice(1, 0, DEV_ROOT[guide.language]);
     if (project === "serverless" || project === "worker") for (const f of structure.files[guide.language]) if (f.role === "main" && !picked.some((p) => p.path === f.path)) picked.push(f);

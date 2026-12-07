@@ -6,7 +6,8 @@
  * captures. This file knows no rule by name, so adding a rule is a YAML file with a failing and a passing fixture.
  *
  * Every check is a heuristic over text, never a parse. Comments (and Python docstrings) are blanked before matching,
- * keeping every offset, so a comment can neither satisfy nor trip a rule. The output is bounded whatever the input:
+ * keeping every offset, so a comment can neither satisfy nor trip a rule; excerpts come from that blanked text, with
+ * Agent keys and key literals redacted. The output is bounded whatever the input:
  * at most `MAX_PER_RULE` findings per rule and `MAX_FINDINGS` in all, with the counts per rule beside them; a rule
  * stops after 1000 matches, and line numbers come from a binary search over line starts computed once.
  *
@@ -84,6 +85,11 @@ export class Lines {
 }
 
 const re = (source: string, flags = "gm") => new RegExp(source, flags);
+
+/** An excerpt never repeats a key: Agent keys and string literals given to apiKey / api_key are replaced. */
+export function redact(text: string): string {
+  return text.replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted").replace(/\b(apiKey|api_key)(\s*[:=]\s*)(["'`])(?:(?!\3).)*\3/g, "$1$2$3apa_…redacted$3");
+}
 const blank = (s: string) => s.replace(/[^\n]/g, " ");
 
 /** The code with comments (and Python docstrings) replaced by spaces: same length, same line breaks. */
@@ -263,7 +269,6 @@ export function reviewCode(rules: readonly Rule[], input: ReviewInput): ReviewRe
   const report: ReviewReport = { findings: [], counts: {}, truncated: false, checked: [], notApplicable: [], couldNotCheck: [] };
   const code = blankComments(input.code, input.language);
   const codeLines = new Lines(code);
-  const sourceLines = new Lines(input.code);
   const manifestLines = input.manifest ? new Lines(input.manifest) : undefined;
   const all: Finding[] = [];
   for (const rule of rules) {
@@ -287,14 +292,13 @@ export function reviewCode(rules: readonly Rule[], input: ReviewInput): ReviewRe
     }
     report.checked.push(rule.id);
     const lines = onManifest ? manifestLines! : codeLines;
-    const shown = onManifest ? manifestLines! : sourceLines;
     const offsets = runCheck(rule.check, lines.text, lines);
     if (offsets.length === 0) continue;
     report.counts[rule.id] = offsets.length;
     if (offsets.length > MAX_PER_RULE) report.truncated = true;
     for (const offset of offsets.slice(0, MAX_PER_RULE)) {
       const line = lines.lineOf(offset);
-      all.push({ ruleId: rule.id, severity: rule.severity, label: rule.label, title: rule.title, line, excerpt: shown.slice(line, line).trim().slice(0, 160), why: rule.rationale, fix: rule.fix, source: rule.source });
+      all.push({ ruleId: rule.id, severity: rule.severity, label: rule.label, title: rule.title, line, excerpt: redact(lines.slice(line, line).trim()).slice(0, 160), why: rule.rationale, fix: rule.fix, source: rule.source });
     }
   }
   all.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.line - b.line || (a.ruleId < b.ruleId ? -1 : 1));

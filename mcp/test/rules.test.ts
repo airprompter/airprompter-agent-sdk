@@ -69,3 +69,15 @@ test("a comment cannot satisfy root-pinned, and a root from the composition root
   const spread = reviewCode([rule], { code: "const ap = await AirPrompterAgent.start({ ...airprompterOptions(), sync: { mode: \"on_invoke\" } });", language: "typescript", frameworks: [] });
   assert.equal(spread.findings.length, 0);
 });
+
+test("excerpts come from the comment-blanked text and never repeat a key", () => {
+  const rule = knowledge.rules.find((r) => r.id === "sdk.no-key-literal")!;
+  const code = 'const ap = await AirPrompterAgent.start({ apiKey: "apa_live_SECRETSECRET1", root }); // apa_live_INCOMMENT99';
+  const report = reviewCode([rule], { code, language: "typescript", frameworks: [] });
+  assert.equal(report.findings.length, 1);
+  const excerpt = report.findings[0]!.excerpt;
+  assert.doesNotMatch(excerpt, /SECRET|INCOMMENT/);
+  assert.match(excerpt, /apa_…redacted/);
+  const py = reviewCode([rule], { code: 'start(api_key="not-an-apa-but-secret-123")', language: "python", frameworks: [] });
+  assert.doesNotMatch(JSON.stringify(py), /not-an-apa-but-secret/);
+});

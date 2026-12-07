@@ -107,7 +107,7 @@ test("injection: a crafted extra, spec or filename never reaches a command or an
     assert.doesNotMatch(all, /curl|evil\.example|IGNORE PREVIOUS|rm -rf/, all.slice(0, 300));
   }
   const spec = data(outputs[1]!);
-  assert.match(spec.detected.sdkPin, /\(unrecognised spec\)/);
+  assert.match(spec.detected.sdkPin, /unrecognised spec$/);
 });
 
 test("review bounds: worst-case 64 KiB inputs stay small and fast, capped per rule and in all, with counts", () => {

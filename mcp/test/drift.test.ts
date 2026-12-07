@@ -127,3 +127,15 @@ test("the SDK's own code passes its own review: no error or warning on any snipp
   }
   assert.deepEqual(failures, []);
 });
+
+test("every snippet that pins AirPrompter's production root writes the key both SDKs pin (HOSTED_ROOTS.prod)", () => {
+  const { x, y, kty, crv } = knowledge.facts.productionRoot;
+  let pinned = 0;
+  for (const [path, code] of knowledge.snippets) {
+    if (!/PRODUCTION_ROOT\s*=/.test(code)) continue;
+    pinned += 1;
+    const literal = /PRODUCTION_ROOT\s*=\s*\{([^}]*)\}/.exec(code)?.[1] ?? "";
+    for (const [k, v] of Object.entries({ kty, crv, x, y })) assert.match(literal, new RegExp(`["']?${k}["']?\\s*:\\s*["']${v}["']`), `${path}: ${k}`);
+  }
+  assert.ok(pinned >= 2, "both composition roots pin it");
+});

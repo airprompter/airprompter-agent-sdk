@@ -53,7 +53,12 @@ export interface ModuleFact {
 }
 
 export interface SdkFacts {
+  /** The SDK release this content ships with (`airprompter.knowledgeFor` in mcp/package.json), in each spelling. */
   sdkVersion: { typescript: string; python: string };
+  /** The version the SDK packages on this branch carry: the last release, until the lockstep bump. */
+  sdkPackageVersion: { typescript: string; python: string };
+  /** AirPrompter's production root key, as both SDKs pin it (HOSTED_ROOTS.prod). */
+  productionRoot: { kty: string; crv: string; x: string; y: string; sources: string[] };
   protocolVersion: string;
   floors: { node: string; python: string };
   typescript: { name: string; version: string; node: string; subpaths: SubpathFact[]; peers: Record<string, string>; satellites: string[]; adapters: AdapterFact[] };

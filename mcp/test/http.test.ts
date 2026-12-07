@@ -56,7 +56,7 @@ test("routes: GET and DELETE /mcp 405, anything else 404 (well-known OAuth paths
   assert.equal(await health.text(), JSON.stringify({ status: "ok", version: SDK_MCP_VERSION }));
   const preflight = await handle(new Request(URL_MCP, { method: "OPTIONS" }));
   assert.equal(preflight.status, 204);
-  assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /mcp-protocol-version/);
+  for (const header of ["mcp-protocol-version", "mcp-method", "mcp-name", "content-type"]) assert.match(preflight.headers.get("access-control-allow-headers") ?? "", new RegExp(`\\b${header}\\b`), header);
 });
 
 test("a body over the cap is refused with 413 before it is parsed; the default cap is 128 KiB", async () => {
@@ -108,8 +108,11 @@ test("onRequest: closed-set fields and numbers only; never a body, code, query o
   assert.deepEqual(events[2] && { framework: events[2].framework, language: events[2].language }, { framework: "langgraph", language: "python" }, "resolved by the tool's answer");
   assert.equal(events[3]?.tool, "unknown");
   assert.equal(events[4]?.framework, undefined);
-  assert.deepEqual(events[5] && { clientName: events[5].clientName, protocolVersion: events[5].protocolVersion }, { clientName: "other", protocolVersion: "other" });
-  assert.deepEqual(events[6] && { method: events[6].method, protocolVersion: events[6].protocolVersion }, { method: "other", protocolVersion: "other" });
+  assert.deepEqual(events[5] && { clientName: events[5].clientName, protocolVersion: events[5].protocolVersion }, { clientName: "other", protocolVersion: "2025-11-25" }, "the negotiated version");
+  assert.deepEqual(events[6] && { method: events[6].method, protocolVersion: events[6].protocolVersion, status: events[6].status }, { method: "POST", protocolVersion: "other", status: 400 }, "an unsupported version is refused before the body is read for the log");
+  const more: HttpRequestEvent[] = [];
+  await createHttpHandler({ onRequest: (e) => more.push(e) })(post({ jsonrpc: "2.0", id: 9, method: "SECRET/method" }));
+  assert.equal(more[0]?.method, "other");
   const KEYS = ["method", "tool", "clientName", "protocolVersion", "framework", "language", "status", "ms", "bytesIn", "bytesOut"];
   for (const e of events) {
     assert.deepEqual(Object.keys(e).filter((k) => !KEYS.includes(k)), [], "event keys stay within the fixed list");
@@ -148,4 +151,32 @@ test("--http serves the handler over node:http; argv is parsed strictly", async 
   } finally {
     server.close();
   }
+});
+
+test("an MCP-Protocol-Version this server does not serve is answered 'Unsupported protocol version'; the 2024 and 2025 ones are served", async () => {
+  const handle = createHttpHandler();
+  const bad = await handle(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": "2099-01-01" }));
+  assert.equal(bad.status, 400);
+  const text = await bad.text();
+  assert.match(text, /Unsupported protocol version/);
+  assert.doesNotMatch(text, /2099/);
+  for (const v of ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]) assert.equal((await handle(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": v }))).status, 200, v);
+});
+
+test("the log records the negotiated protocol version, not the one asked for", async () => {
+  const events: HttpRequestEvent[] = [];
+  await createHttpHandler({ onRequest: (e) => events.push(e) })(post({ ...INIT, params: { ...INIT.params, protocolVersion: "2099-01-01" } }));
+  assert.equal(events[0]?.protocolVersion, "2025-11-25");
+});
+
+test("creating a handler prints nothing (the SDK's JSON-mode notice is silenced)", () => {
+  const warn = console.warn;
+  const seen: unknown[] = [];
+  console.warn = (...args: unknown[]) => seen.push(args);
+  try {
+    createHttpHandler();
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(seen, []);
 });

@@ -65,3 +65,19 @@ for (const mode of [{ pin: "2026-07-28" }, "legacy"] as const) {
     }
   });
 }
+
+test("stdio: a line that is not JSON is answered with -32700 and the next line is served", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { jsonLinesOnly } = await import("../src/transports/stdio.js");
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const passed = jsonLinesOnly(input, output);
+  const written: string[] = [];
+  output.on("data", (chunk: Buffer) => written.push(chunk.toString()));
+  const forwarded: string[] = [];
+  passed.on("data", (chunk: Buffer) => forwarded.push(chunk.toString()));
+  input.end('not json\n{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+  await new Promise((resolve) => passed.on("end", resolve));
+  assert.deepEqual(JSON.parse(written.join("")), { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: the line is not JSON." } });
+  assert.equal(forwarded.join(""), '{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+});

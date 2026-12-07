@@ -12,6 +12,8 @@ import { SERVER_INSTRUCTIONS } from "../src/instructions.js";
 import { loadKnowledge } from "../src/knowledge/load.js";
 import { TOOL_ANNOTATIONS } from "../src/server.js";
 import { TOOLS } from "../src/tools/registry.js";
+import { FIRST_PUBLISHED_MCP_VERSION } from "../src/knowledge/detect.js";
+import { compareVersions } from "../src/knowledge/versions.js";
 import { connectInMemory } from "./helpers.js";
 
 const inventory = JSON.parse(readFileSync(new URL("../tool-inventory.json", import.meta.url), "utf8")) as Record<string, Array<{ name: string; access: string; example: string }>>;
@@ -101,8 +103,11 @@ test("versions: the package, its knowledge and the SDK are one lockstep version"
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string; dependencies: Record<string, string> };
   const sdk = JSON.parse(readFileSync(new URL("../../sdk-typescript/packages/sdk/package.json", import.meta.url), "utf8")) as { version: string };
   assert.equal(SDK_MCP_VERSION, pkg.version);
-  assert.equal(KNOWLEDGE_SDK_VERSION, sdk.version);
-  assert.equal(pkg.version, sdk.version);
+  assert.equal(pkg.version, sdk.version, "mcp/ moves with the SDK's lockstep version");
+  const knowledgeFor = (pkg as { airprompter?: { knowledgeFor?: string } }).airprompter?.knowledgeFor;
+  assert.equal(KNOWLEDGE_SDK_VERSION, knowledgeFor, "the content is for the release named in airprompter.knowledgeFor");
+  assert.ok((compareVersions(KNOWLEDGE_SDK_VERSION, sdk.version) ?? -1) >= 0, "never a release older than the packages here");
+  assert.ok((compareVersions(FIRST_PUBLISHED_MCP_VERSION, KNOWLEDGE_SDK_VERSION) ?? 1) <= 0, "the first published server is at or before the content's release");
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), ["@modelcontextprotocol/server", "zod"], "runtime dependencies are the MCP server SDK and zod only");
   assert.ok("zod" in pkg.dependencies);
   assert.equal((pkg as { mcpName?: string }).mcpName, "com.airprompter/agent-sdk", "the MCP Registry name");

@@ -15,7 +15,7 @@ PRODUCTION_ROOT = {"kty": "EC", "crv": "P-256", "x": "hYhEFO-xyNoWyt5x0BgshEmNXP
 def _required(overrides: Mapping[str, Any], key: str, env: Mapping[str, str], name: str) -> str:
     value = overrides.get(key) or env.get(name)
     if not value:
-        raise RuntimeError(f"{name} is not set: name your agent as the AirPrompter console shows it")
+        raise RuntimeError(f"{name} is not set: the agent's ids and Agent key come from the AirPrompter console")
     return value
 
 
@@ -25,7 +25,7 @@ def start_airprompter(env: Mapping[str, str] = os.environ, **overrides: Any) -> 
         "organization_id": _required(overrides, "organization_id", env, "AIRPROMPTER_ORG_ID"),
         "agent_id": _required(overrides, "agent_id", env, "AIRPROMPTER_AGENT_ID"),
         "target": _required(overrides, "target", env, "AIRPROMPTER_TARGET"),
-        "api_key": env.get("AIRPROMPTER_AGENT_KEY"),  # from your secret store; the SDK reads no env var itself; never log it
+        "api_key": overrides["api_key"] if "api_key" in overrides else _required(overrides, "api_key", env, "AIRPROMPTER_AGENT_KEY"),  # never log it
         "root": {"pinned": PRODUCTION_ROOT},
         "sync": {"mode": "resident", "poll_seconds": 30},
     }

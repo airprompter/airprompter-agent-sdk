@@ -49,5 +49,9 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "yaml": "2.9.1"
+  },
+  "airprompter": {
+    "knowledgeFor": "1.0.0-rc.9",
+    "$knowledgeFor": "The SDK release this content ships with: the next release, while the code here has moved past the last one (rc.8 lacks ap.judge criteria lists and root grace). build-knowledge.mjs --check fails if it names a tagged release this tree differs from."
   }
 }

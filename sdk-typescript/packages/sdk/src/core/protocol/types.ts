@@ -91,9 +91,10 @@ export interface ManifestSlot {
   /** Capabilities a reader needs to serve this slot (`capabilities.md`); a reader missing one treats the slot as absent. In the digest input when present. */
   requires?: string[];
   /**
-   * 4.4.0 (`variant_rules`): rules evaluated in order on a run's first place of this slot, first match wins, no match
-   * serves this slot's own pin (`resolveVariant`, audiences.md › Variant rules). Top-level slots only: never on an arm
-   * override, never inside a variant's pin. In the digest input when present.
+   * 4.4.0 (`variant_rules`): rules evaluated on a run's first place of this slot; the one rule that matches serves its
+   * pin, and no match (or, a writer's bug, more than one) serves this slot's own pin (`resolveVariant`, audiences.md ›
+   * Variant rules). Order carries no meaning. Top-level slots only: never on an arm override, never inside a variant's
+   * pin. In the digest input when present.
    */
   variants?: SlotVariant[];
 }
@@ -102,6 +103,13 @@ export interface ManifestSlot {
 export interface SlotVariant {
   /** `^[a-z0-9-]{1,32}$`, unique within the slot; `"default"` is reserved for "no variant". */
   variantId: string;
+  /**
+   * 4.8.0: the segment combination this rule serves, 1 to 8 `aud_` ids sorted in UTF-16 code-unit order, at most one
+   * per attribute of the release's `segments` block, never a retired bucket's id or an Unknown id; `when` is the AND
+   * of those buckets. A writer seals it on every rule of a release with a block, and on none without one. In the
+   * digest input when present.
+   */
+  segments?: string[];
   when: import("./assignment.js").AudienceCondition;
   pin: ManifestSlot;
 }
@@ -177,6 +185,8 @@ export type ApplyPolicy = "auto" | "unlock_required";
 export interface ManifestPayload {
   requiredCapabilities?: string[];
   observations?: import("./assignment.js").AudienceObservation[];
+  /** 4.8.0: the sealed segments (audiences.md › Segments). Optional, never a required capability; in the digest when present. */
+  segments?: import("./assignment.js").ManifestSegments;
   protocol: string;
   organizationId: string;
   agentId: string;

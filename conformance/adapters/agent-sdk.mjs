@@ -77,7 +77,12 @@ export const ops = {
   },
   resolveVariant: ({ slot, tags, capabilities }) => {
     const chosen = core.resolveVariant(slot, tags, new Set(capabilities ?? []));
-    return { variantId: chosen.variantId, versionId: chosen.pin.versionId };
+    return { variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.servedSegments ? [...chosen.servedSegments] : null, overlap: chosen.overlap };
+  },
+  segmentIds: ({ segments, tags, observationIds }) => {
+    const sealed = core.readSegments(segments);
+    const memberships = core.measureSegments(sealed, tags);
+    return { readable: sealed === null || sealed.whole, segments: { ...memberships }, audienceIds: core.runAudienceIds(Object.values(memberships).map((m) => m.id), observationIds ?? []) };
   },
   verifyRootMetadata: ({ candidate, trusted, pinned, now }) => core.verifyRootMetadata({ candidate, trusted: trusted ?? core.trustedRootFromPinnedKey({ purpose: pinned.purpose, environment: pinned.environment, pinnedRoot: pinned.pinnedRoot }), now }),
   servableSlots: ({ payload, tags }) => ({ frozen: (Array.isArray(payload.experiments) ? payload.experiments : []).map((experiment) => experiment.tag).filter((tag) => core.frozenExperiment(payload, (id) => new Set(core.disabledFrom(payload.directives).armsByExperiment[id] ?? []), tag, tags ?? {})).sort(), tags: core.servableSlots(payload).map((slot) => slot.tag), overrides: Object.fromEntries(core.servableExperiments(payload).map((experiment) => [experiment.experimentId, Object.fromEntries(experiment.arms.map((arm) => [arm.arm, arm.overrides.map((override) => override.tag)]))])) }),

@@ -83,7 +83,13 @@ export function releaseDigestInput(slots) {
   return [...slots].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)).map(pinDigestInput);
 }
 
-/** One pin as the digest covers it; 4.4.0: `variants` only when present, in their order, each pin projected as a slot is. */
+/** 4.8.0: with the manifest's `segments` block, the digest covers `{ segments, slots }`, the block as carried; without it, the bare pins. */
+export function releaseDigestDocument(slots, segments) {
+  const pins = releaseDigestInput(slots).map(present);
+  return segments === undefined || segments === null ? pins : { segments, slots: pins };
+}
+
+/** One pin as the digest covers it; 4.4.0: `variants` only when present, as carried, each pin projected as a slot is. */
 function pinDigestInput(slot) {
   return {
     tag: slot.tag,
@@ -116,15 +122,16 @@ function pinDigestInput(slot) {
           })),
         }
       : {}),
-    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: present(pinDigestInput(rule.pin)) })) } : {}),
+    // 4.8.0: a rule's `segments` only when present, so a rule without them keeps its digest.
+    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, ...(rule.segments !== undefined ? { segments: rule.segments } : {}), when: rule.when, pin: present(pinDigestInput(rule.pin)) })) } : {}),
   };
 }
 
 /** An open slot projects the listed members it has (canonical-json.md); undefined never reaches the encoder. */
 const present = (pin) => Object.fromEntries(Object.entries(pin).filter(([, value]) => value !== undefined));
 
-export function releaseDigest(slots) {
-  return sha256Prefixed(Buffer.from(canonicalJson(releaseDigestInput(slots).map(present)), "utf8"));
+export function releaseDigest(slots, segments) {
+  return sha256Prefixed(Buffer.from(canonicalJson(releaseDigestDocument(slots, segments)), "utf8"));
 }
 
 // ---------------------------------------------------------------------------
@@ -346,6 +353,146 @@ export function audienceValidator({kind,value}) {
 }
 
 // ---------------------------------------------------------------------------
+// Sealed segments (4.8.0, audiences.md › Segments): an independent reference, written from the prose.
+// ---------------------------------------------------------------------------
+
+const SEGMENT_ID = /^aud_[A-Za-z0-9_-]{22}$/;
+const segmentObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const segmentString = (v, n) => typeof v === "string" && [...v].length <= n && !/[\u0000-\u001f\u007f]/u.test(v) && !/[\uD800-\uDFFF]/u.test(v);
+
+/**
+ * The attributes a 4.8.0 reader measures, and how many it skipped. Null when the block is unreadable as a whole; a block
+ * whose attributes are all unreadable is `{ attributes: [], skipped: n }`. Absent, null and an empty list are no block.
+ */
+function segmentAttributes(segments) {
+  if (segments === undefined || segments === null) return { attributes: [], skipped: 0 };
+  if (!segmentObject(segments) || !Array.isArray(segments.attributes)) return null;
+  const listed = segments.attributes;
+  if (listed.length > 8) return null;
+  // Block-level: an attribute key or an id (bucket or Unknown) repeated anywhere in the block.
+  const keys = [];
+  const ids = [];
+  for (const attribute of listed.filter(segmentObject)) {
+    if (typeof attribute.key === "string") keys.push(attribute.key);
+    if (typeof attribute.unknownId === "string") ids.push(attribute.unknownId);
+    for (const bucket of Array.isArray(attribute.buckets) ? attribute.buckets.filter(segmentObject) : []) if (typeof bucket.id === "string") ids.push(bucket.id);
+  }
+  if (new Set(keys).size !== keys.length || new Set(ids).size !== ids.length) return null;
+  const attributes = listed.filter(segmentAttributeReadable);
+  return { attributes, skipped: listed.length - attributes.length };
+}
+
+/** One attribute alone: known match and members, bounds, ids, and no overlap. What fails is measured as nothing. */
+function segmentAttributeReadable(attribute) {
+  if (!segmentObject(attribute) || !segmentString(attribute.key, 64) || !attribute.key.trim()) return false;
+  if (attribute.match !== "values" && attribute.match !== "range") return false;
+  if (Object.keys(attribute).some((name) => !["key", "match", "unknownId", "buckets"].includes(name))) return false;
+  if (typeof attribute.unknownId !== "string" || !SEGMENT_ID.test(attribute.unknownId)) return false;
+  const buckets = attribute.buckets;
+  if (!Array.isArray(buckets) || buckets.length === 0 || buckets.length > 16) return false;
+  for (const bucket of buckets) {
+    if (!segmentObject(bucket) || typeof bucket.id !== "string" || !SEGMENT_ID.test(bucket.id)) return false;
+    const names = Object.keys(bucket);
+    if (names.length !== 2 || !names.includes("id") || !names.includes(attribute.match)) return false;
+  }
+  if (attribute.match === "values") {
+    const all = buckets.flatMap((bucket) => (Array.isArray(bucket.values) ? bucket.values : [null]));
+    if (buckets.some((bucket) => !Array.isArray(bucket.values) || bucket.values.length === 0 || bucket.values.length > 64)) return false;
+    return all.every((value) => segmentString(value, 256)) && new Set(all).size === all.length;
+  }
+  const spans = [];
+  for (const bucket of buckets) {
+    const range = bucket.range;
+    if (!segmentObject(range) || Object.keys(range).length === 0 || Object.keys(range).some((name) => name !== "gte" && name !== "lt") || !Object.values(range).every((bound) => Number.isSafeInteger(bound))) return false;
+    const from = range.gte ?? -Infinity;
+    const to = range.lt ?? Infinity;
+    if (from >= to) return false;
+    spans.push([from, to]);
+  }
+  // Two half-open spans overlap when each starts before the other ends.
+  for (let i = 0; i < spans.length; i += 1) for (let j = i + 1; j < spans.length; j += 1) if (spans[i][0] < spans[j][1] && spans[j][0] < spans[i][1]) return false;
+  return true;
+}
+
+/**
+ * The run's memberships and `audienceIds`: per attribute the reader can read, the bucket whose leaf matches the tags,
+ * else its `unknownId`; then the segment ids with the observation ids, sorted, at most 8, segment ids kept first.
+ * `readable` is false when any part of the block went unread (a reader logs `segments_unreadable`).
+ */
+export function segmentIds({ segments, tags, observationIds = [] }) {
+  const read = segmentAttributes(segments);
+  const memberships = {};
+  for (const attribute of read?.attributes ?? []) {
+    const leaf = (bucket) => (attribute.match === "values" ? { key: attribute.key, in: bucket.values } : { key: attribute.key, range: bucket.range });
+    const hit = attribute.buckets.find((bucket) => audiencePredicate({ selector: { mode: "when", when: leaf(bucket) }, tags }).matches);
+    Object.defineProperty(memberships, attribute.key, { value: { id: hit ? hit.id : attribute.unknownId, unknown: !hit }, enumerable: true, writable: true, configurable: true });
+  }
+  const sealed = [...new Set(Object.values(memberships).map((m) => m.id))].sort();
+  const observed = [...new Set(observationIds)].filter((id) => !sealed.includes(id)).sort().slice(0, Math.max(0, 8 - sealed.length));
+  return { readable: read !== null && read.skipped === 0, segments: memberships, audienceIds: [...sealed, ...observed].sort() };
+}
+
+/** A canonical `aud_` id: the base64url of exactly 16 bytes, its last character carrying 4 zero bits. */
+const SEGMENT_KEY_ID = /^aud_[A-Za-z0-9_-]{21}[AQgw]$/;
+
+/**
+ * `by_segment` (audiences.md › Segments › Choosing a value by segment): each branch is a set of canonical `aud_` ids,
+ * matched with AND when, for each id, the slot's `segments` (attribute key → id) hold it under its own attribute.
+ * Refused (an error whose `reason` is `segment_key_invalid`) only for what the branches show alone: an id that is not a
+ * canonical `aud_` id, a branch with no ids, an id twice in a branch, branches naming different numbers of ids, two
+ * branches with one id set. No block: `fallback`. Otherwise a branch is set aside, and not checked further, for the
+ * first of: an id no readable attribute holds, two ids of one attribute, an attribute's Unknown id (so a run in
+ * Unknown always gets `fallback`); when the rest name different attribute sets, every branch is set aside. Answers
+ * `{ value, reasons }`: the one branch the run is in, else `fallback`, and the sorted reasons anything was set aside
+ * (`attribute_repeated`, `attribute_sets_differ`, `id_not_in_block`, `unknown_segment`), else `[]`.
+ */
+export function bySegment(segments, block, branches, fallback) {
+  const refuse = () => {
+    const error = new Error("segment_key_invalid");
+    error.reason = "segment_key_invalid";
+    throw error;
+  };
+  if (!Array.isArray(branches)) refuse();
+  const sets = new Set();
+  for (const branch of branches) {
+    if (!segmentObject(branch) || !Array.isArray(branch.ids) || branch.ids.length === 0) refuse();
+    if (!branch.ids.every((id) => typeof id === "string" && SEGMENT_KEY_ID.test(id)) || new Set(branch.ids).size !== branch.ids.length) refuse();
+    if (branch.ids.length !== branches[0].ids.length) refuse();
+    const set = JSON.stringify([...branch.ids].sort());
+    if (sets.has(set)) refuse();
+    sets.add(set);
+  }
+  // No block (absent, null or an empty list): nothing is set aside.
+  const read = segmentAttributes(block);
+  if (read !== null && read.attributes.length === 0 && read.skipped === 0) return { value: fallback, reasons: [] };
+  // Only the attributes this reader can read hold ids: one it cannot read, or a block it cannot read at all, holds none.
+  const attributeOf = new Map();
+  const unknownIds = new Set();
+  for (const attribute of read?.attributes ?? []) {
+    unknownIds.add(attribute.unknownId);
+    for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
+  }
+  const reasons = new Set();
+  let kept = branches.filter((branch) => {
+    if (!branch.ids.every((id) => attributeOf.has(id))) return reasons.add("id_not_in_block") && false;
+    const keys = branch.ids.map((id) => attributeOf.get(id));
+    if (new Set(keys).size !== keys.length) return reasons.add("attribute_repeated") && false;
+    if (branch.ids.some((id) => unknownIds.has(id))) return reasons.add("unknown_segment") && false;
+    return true;
+  });
+  if (new Set(kept.map((branch) => JSON.stringify(branch.ids.map((id) => attributeOf.get(id)).sort()))).size > 1) {
+    reasons.add("attribute_sets_differ");
+    kept = [];
+  }
+  const held = (id) => segmentObject(segments) && Object.hasOwn(segments, attributeOf.get(id)) && segments[attributeOf.get(id)] === id;
+  const hit = kept.find((branch) => branch.ids.every(held));
+  return { value: hit ? hit.value : fallback, reasons: [...reasons].sort() };
+}
+
+/** A `by_segment` key as the customer writes it: one string, the branch's ids joined by `&` (outside the id alphabet). */
+export const segmentKeyIds = (key) => key.split("&");
+
+// ---------------------------------------------------------------------------
 // Run references (spool-format.md › Run reference): an independent reference, written from the prose.
 // ---------------------------------------------------------------------------
 
@@ -396,17 +543,18 @@ export function parseRunRef(token, keys) {
 // ---------------------------------------------------------------------------
 
 /**
- * First match wins over `slot.variants`. A `when` this reader cannot read stops the walk on the slot's own pin; a
- * matching rule whose pin `requires` a capability not in `capabilities` serves the slot's own pin too. No match: the slot.
+ * Order carries no meaning: a writer never seals two rules on one slot that a run could both match, so every rule is
+ * evaluated and a `when` this reader cannot read matches nothing. The one matching rule serves its pin, unless the pin
+ * `requires` a capability not in `capabilities` (then the slot's own pin). No match, or more than one (a writer's bug,
+ * `overlap`: a reader logs `variant_rules_overlap`), serves the slot's own pin; no winner is picked. Answers
+ * `{ variantId, pin, segments, overlap }`, `segments` the served rule's (null for the slot's own pin or a rule without).
  */
 export function resolveVariant(slot, tags, capabilities = []) {
-  const fallback = { variantId: "default", pin: slot };
-  for (const rule of Array.isArray(slot.variants) ? slot.variants : []) {
-    const verdict = audiencePredicate({ selector: { mode: "when", when: rule?.when }, tags });
-    if (!verdict.valid) return fallback;
-    if (!verdict.matches) continue;
-    const requires = rule.pin?.requires;
-    return requires === undefined || (Array.isArray(requires) && requires.every((name) => capabilities.includes(name))) ? { variantId: rule.variantId, pin: rule.pin } : fallback;
-  }
-  return fallback;
+  const matched = (Array.isArray(slot.variants) ? slot.variants : []).filter((rule) => audiencePredicate({ selector: { mode: "when", when: rule?.when }, tags }).matches);
+  const fallback = { variantId: "default", pin: slot, segments: null, overlap: matched.length > 1 };
+  if (matched.length !== 1) return fallback;
+  const [rule] = matched;
+  const requires = rule.pin?.requires;
+  const met = requires === undefined || (Array.isArray(requires) && requires.every((name) => capabilities.includes(name)));
+  return met ? { variantId: rule.variantId, pin: rule.pin, segments: rule.segments ?? null, overlap: false } : fallback;
 }

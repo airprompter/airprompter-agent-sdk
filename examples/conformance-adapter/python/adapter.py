@@ -22,7 +22,7 @@ import sys
 from typing import Any, Callable
 
 from airprompter_agent.core.checks import checks_refusals, evaluate_checks, pattern_refusal, project_checks
-from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
+from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, measure_segments, read_segments, run_audience_ids, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
 from airprompter_agent.core.protocol.live_ramp_step import held_ramp_step, live_ramp_step, parse_rollout_holds
 from airprompter_agent.core.protocol.types import HoldObservation
@@ -173,7 +173,17 @@ def op_held_ramp_step(a: dict) -> dict:
 
 def op_resolve_variant(a: dict) -> dict:
     chosen = resolve_variant(a["slot"], a["tags"], a.get("capabilities") or [])
-    return {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId")}
+    return {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId"), "segments": list(chosen.served_segments) if chosen.served_segments is not None else None, "overlap": chosen.overlap}
+
+
+def op_segment_ids(a: dict) -> dict:
+    sealed = read_segments(a.get("segments"))
+    memberships = measure_segments(sealed, a["tags"])
+    return {
+        "readable": sealed is None or sealed.whole,
+        "segments": {key: {"id": m.id, "unknown": m.unknown} for key, m in memberships.items()},
+        "audienceIds": list(run_audience_ids([m.id for m in memberships.values()], a.get("observationIds") or [])),
+    }
 
 
 def op_verify_root_metadata(a: dict) -> dict:
@@ -273,6 +283,7 @@ OPS: dict[str, Callable[[dict], dict]] = {
     "liveRampStep": op_live_ramp_step,
     "heldRampStep": op_held_ramp_step,
     "resolveVariant": op_resolve_variant,
+    "segmentIds": op_segment_ids,
     "verifyRootMetadata": op_verify_root_metadata,
     "verifyManifest": op_verify_manifest,
     "latencyBucketIndex": op_latency_bucket_index,

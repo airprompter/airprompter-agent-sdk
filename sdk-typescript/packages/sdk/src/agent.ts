@@ -36,7 +36,7 @@ import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/ind
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
 import { EXPIRY_WARNING_DAYS, heldGraceDaysLeft, hostedEnvironmentOfRoot, instant, isExpiryRefusal, keyThumbprint, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
-import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
+import { copyAudienceTags, validAudienceKey, type SegmentMembership, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
@@ -46,7 +46,7 @@ import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.
 import { requiredModelsMissing } from "./sync/index.js";
 import { SlotStore, StoreError, isStoreError, type LoadedSlot, type SlotName } from "./sync/index.js";
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
-import { ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
+import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
 import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
@@ -641,6 +641,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private edgeHolds: RolloutHold[] | null = null;
   /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
+  /** 4.8.0: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
+  private readonly variantOverlapsLogged = new OnceLog();
   /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
   private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
@@ -1992,6 +1994,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const release = this.active;
     if (!release) throw new AgentStartError("no_verified_release", this.stagedManifest ? `no active release: generation ${this.stagedManifest.payload.generation} is staged under unlock_required and waiting for an unlock` : "no active release");
     if (this.resolverFor?.release === release && this.resolverFor.standing === this.standingDirectives) return this.resolverFor.resolver;
+    const activation = this.resolverFor?.release !== release;
     const resolver = new ReleaseResolver({
       release,
       runRefKey: this.runRefKey,
@@ -2005,7 +2008,11 @@ export class AirPrompterAgent implements AgentRuntime {
       holdObservation: () => this.holdObservation,
       autoAdvance: () => this.autoAdvanceMode,
       rampSteps: this.rampSteps,
+      onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag),
     });
+    // 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
+    // activation from the block the resolver has read.
+    if (activation && !resolver.segmentsWhole) this.log({ event: "segments_unreadable", generation: release.generation });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
     return resolver;
   }
@@ -2345,7 +2352,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } {
     const resolver = this.resolver();
     const active = this.active!;
     const outcome = resolver.resolve(tag, subject, tags);
@@ -2355,7 +2362,7 @@ export class AirPrompterAgent implements AgentRuntime {
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
     this.guardLease();
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}) };
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}) };
   }
 
   /** Replace process tags locally. Registration remembers key names, never their values. */
@@ -2692,7 +2699,15 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /** A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags. */
   private resolverOver(release: LoadedRelease): ReleaseResolver {
-    return new ReleaseResolver({ release, runRefKey: this.runRefKey, agentId: this.options.agentId, target: this.options.target, instanceId: this.ownInstanceId, nowMs: () => this.nowMs(), tags: () => this.audienceTags, ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
+    return new ReleaseResolver({ release, runRefKey: this.runRefKey, agentId: this.options.agentId, target: this.options.target, instanceId: this.ownInstanceId, nowMs: () => this.nowMs(), tags: () => this.audienceTags, ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}), onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag) });
+  }
+
+  /**
+   * 4.8.0: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
+   * distinct `{ tag, generation }`, not once per run (`OnceLog`, capped).
+   */
+  private logVariantRulesOverlap(generation: number, tag: string): void {
+    if (this.variantOverlapsLogged.first([generation, tag])) this.log({ event: "variant_rules_overlap", tag, generation });
   }
 
   /**

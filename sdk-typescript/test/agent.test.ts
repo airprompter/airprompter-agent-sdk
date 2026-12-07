@@ -527,7 +527,7 @@ test("broadcast targeting: one device, mutable local tags, names-only heartbeat 
     assert.deepEqual(rendered.audienceIds,[audience.audienceId]);
     const heartbeatBody=ap.heartbeatBody();
     assert.equal(heartbeatBody.protocol,PROTOCOL_VERSION);
-    assert.deepEqual(heartbeatBody.capabilities, ["rollout_hold", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"]);
+    assert.deepEqual(heartbeatBody.capabilities, ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"]);
     const heartbeat=JSON.stringify(heartbeatBody);
     assert.equal(heartbeat.includes("private-device-042"),false);
     assert.equal(heartbeat.includes("secret-west"),false);
@@ -575,7 +575,7 @@ test("audience registration stays bounded without limiting prompt serving", asyn
     }
     const firstHeartbeat = plane.heartbeats[0] as any;
     assert.equal(firstHeartbeat.protocol, PROTOCOL_VERSION);
-    assert.deepEqual(firstHeartbeat.capabilities, ["rollout_hold", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"]);
+    assert.deepEqual(firstHeartbeat.capabilities, ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"]);
     assert.deepEqual(firstHeartbeat.runCounters, { passthrough: {} });
     assert.ok(firstHeartbeat.registration, "registration rides every heartbeat");
     const registration = ap.heartbeatBody().registration as any;

@@ -33,6 +33,8 @@ import {
   heldRampStep,
   newestHoldRead,
   resolveVariant,
+  bySegment,
+  segmentKeyIds,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
 import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_4_5_0 } from "./spool.mjs";
@@ -128,6 +130,15 @@ for (const vector of audienceVectors.manifests.filter((entry) => typeof entry.sc
   else fail(vector.name, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
 }
 
+section("segment vectors: the schema describes the block a writer emits (a reader loads every one either way)");
+const segmentVectors = readJson(join(protocolDir, "vectors", "segments.json"));
+const validateSegments = ajv.getSchema("https://airprompter.com/protocol/4/manifest.schema.json#/$defs/segments");
+for (const vector of segmentVectors.schema) {
+  const accepted = validateSegments(vector.block);
+  if (accepted === vector.schemaOk) ok(`segments schema: ${vector.name}`);
+  else fail(`segments schema: ${vector.name}`, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
+}
+
 // ---------------------------------------------------------------------------
 section("manifest rules the schema cannot express");
 const manifestRules = (label, manifest) => {
@@ -138,8 +149,8 @@ const manifestRules = (label, manifest) => {
   else if (new Set(tags).size !== tags.length) fail(`${label}: slot tags unique`);
   else ok(`${label}: slots sorted and unique`);
 
-  const digest = releaseDigest(payload.slots);
-  if (digest === payload.releaseDigest) ok(`${label}: releaseDigest reproduces from slots`);
+  const digest = releaseDigest(payload.slots, payload.segments);
+  if (digest === payload.releaseDigest) ok(`${label}: releaseDigest reproduces from slots${payload.segments ? " and segments" : ""}`);
   else fail(`${label}: releaseDigest`, `computed ${digest}, manifest says ${payload.releaseDigest}`);
 
   for (const slot of payload.slots) {
@@ -171,7 +182,7 @@ const manifestRules = (label, manifest) => {
         if (!byTag.has(override.tag)) fail(`${label}: arm ${arm.arm} overrides unknown slot ${override.tag}`);
         byTag.set(override.tag, override);
       }
-      const armDigest = releaseDigest([...byTag.values()]);
+      const armDigest = releaseDigest([...byTag.values()], payload.segments);
       if (armDigest === arm.releaseDigest) ok(`${label}: arm ${arm.arm} digest reproduces from slots + overrides`);
       else fail(`${label}: arm ${arm.arm} digest`, `computed ${armDigest}, manifest says ${arm.releaseDigest}`);
     }
@@ -308,14 +319,36 @@ for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
   else fail(`holds: ${c.name}`, wrong.join("; "));
 }
 
-section("vectors: variant rules (4.4.0)");
+section("vectors: variant rules (4.4.0; segment rules and overlap 4.8.0)");
 const variantVectors = readJson(join(protocolDir, "vectors", "variants.json"));
 if (variantVectors.cases.length >= 30) ok(`variants.json carries ${variantVectors.cases.length} cases (at least 30)`);
 else fail("variants.json", `${variantVectors.cases.length} cases, fewer than 30`);
 for (const c of variantVectors.cases) {
   const got = resolveVariant(c.slot, c.tags, c.capabilities ?? []);
-  if (got.variantId === c.expect.variantId && got.pin.versionId === c.expect.versionId) ok(`variant: ${c.name}`);
-  else fail(`variant: ${c.name}`, `${got.variantId} ${got.pin.versionId} ≠ ${c.expect.variantId} ${c.expect.versionId}`);
+  const answer = { variantId: got.variantId, versionId: got.pin.versionId, segments: got.segments, overlap: got.overlap };
+  if (JSON.stringify(answer) === JSON.stringify(c.expect)) ok(`variant: ${c.name}`);
+  else fail(`variant: ${c.name}`, `${JSON.stringify(answer)} ≠ ${JSON.stringify(c.expect)}`);
+}
+
+section("vectors: by_segment (4.8.0), against the reference (the adapter operation comes with AIR-2683)");
+for (const c of segmentVectors.bySegment) {
+  const wrong = [];
+  // A case gives each branch's `ids` and its `key` (the ids joined by `&`), or the key alone (a malformed key).
+  const keyOnly = c.branches.every((branch) => branch.ids === undefined);
+  if (!keyOnly && c.branches.some((branch) => branch.ids === undefined || branch.key !== branch.ids.join("&"))) wrong.push("a key is not its ids joined by &");
+  const forms = [...(keyOnly ? [] : [["ids", c.branches]]), ["key", c.branches.map(({ key, value }) => ({ ids: segmentKeyIds(key), value }))]];
+  for (const [form, branches] of forms) {
+    let got;
+    try {
+      got = bySegment(c.segments, c.block, branches, c.default);
+    } catch (error) {
+      got = { refused: error.reason };
+    }
+    const expected = c.expected.refused ? { refused: c.expected.refused } : { value: c.expected.value, reasons: c.expected.reasons ?? [] };
+    if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`${form}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+  }
+  if (wrong.length === 0) ok(`by_segment: ${c.name}`);
+  else fail(`by_segment: ${c.name}`, wrong.join("; "));
 }
 
 section("vectors: ramp plan (S9)");
@@ -371,8 +404,8 @@ for (const c of tv.rootMetadata) {
 
 section("vectors: trust chain (manifests)");
 for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).digests) {
-  if (releaseDigest(c.slots) === c.releaseDigest) ok(`digest: ${c.name}`);
-  else fail(`digest: ${c.name}`, releaseDigest(c.slots));
+  if (releaseDigest(c.slots, c.segments) === c.releaseDigest) ok(`digest: ${c.name}`);
+  else fail(`digest: ${c.name}`, releaseDigest(c.slots, c.segments));
 }
 for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests.filter((entry) => entry.frozenTags)) {
   if (sameList(frozenTags(c.manifest.payload), c.frozenTags)) ok(`frozen: ${c.name}`);

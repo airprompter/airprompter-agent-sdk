@@ -686,7 +686,7 @@
               }
             },
             "variants": {
-              "description": "4.4.0 (`variant_rules`): rules evaluated in order at a run's first place of this slot against the run's merged tags; the first match serves its `pin` for the rest of the run, no match serves this slot (audiences.md › Variant rules). Top-level slots only: an arm override and a variant's pin carry none. In the digest input only when present, in this order. A manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`.",
+              "description": "4.4.0 (`variant_rules`): rules evaluated at a run's first place of this slot against the run's merged tags; the one rule that matches serves its `pin` for the rest of the run, and no match serves this slot (audiences.md › Variant rules). Order carries no meaning: a writer never seals two rules a run could both match, and a reader that finds more than one serves this slot. Top-level slots only: an arm override and a variant's pin carry none. In the digest input only when present, as carried. A manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`.",
               "type": "array",
               "minItems": 1,
               "maxItems": 16,
@@ -749,7 +749,7 @@
       ]
     },
     "slotVariant": {
-      "description": "4.4.0: one variant rule. `variantId` is unique within its slot and never `default` (which names the slot's own pin); `pin` has the slot's `tag` and `kind` (validAudienceManifest checks both, and the uniqueness). A `when` a reader cannot read is not malformed: that reader stops at the rule and serves the slot's own pin.",
+      "description": "4.4.0: one variant rule. `variantId` is unique within its slot and never `default` (which names the slot's own pin); `pin` has the slot's `tag` and `kind` (validAudienceManifest checks both, and the uniqueness). A `when` a reader cannot read is not malformed: it matches nothing. 4.8.0: `segments` names the segment combination the rule serves (audiences.md › Segments › Segment rules).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -763,6 +763,17 @@
           "pattern": "^[a-z0-9-]{1,32}$",
           "not": {
             "const": "default"
+          }
+        },
+        "segments": {
+          "description": "4.8.0: the segment combination this rule serves: 1 to 8 `aud_` ids of the release's `segments` block, sorted in UTF-16 code-unit order (a constraint this schema cannot express; a reader refuses an unsorted list), at most one per attribute and never a retired bucket's id or an attribute's `unknownId`; `when` is the AND of those buckets' leaves. Required on every rule of a release with a block, absent from every rule of one without (the payload's rule below). Readers check the shape (sorted, unique, `aud_` ids) and report it for the served rule; whether the ids are the block's is the writer's to keep. In the digest input when present.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^aud_[A-Za-z0-9_-]{22}$"
           }
         },
         "when": {
@@ -1073,7 +1084,7 @@
           "maximum": 9007199254740991
         },
         "releaseDigest": {
-          "description": "sha256 over the canonical JSON of the digest input built from `slots` (canonical-json.md). Together with `target` it identifies the release.",
+          "description": "sha256 over the canonical JSON of the digest input built from `slots`, and from `segments` when present (4.8.0) (canonical-json.md). Together with `target` it identifies the release.",
           "$ref": "#/$defs/sha256"
         },
         "previousReleaseDigest": {
@@ -1208,6 +1219,10 @@
             }
           },
           "description": "Optional. The audiences observed on this release; an experiment naming an audience finds its observation here."
+        },
+        "segments": {
+          "description": "4.8.0, optional: the environment's segment definitions sealed into the release (audiences.md › Segments). Ids only, never labels. In the digest input when present (canonical-json.md); never in requiredCapabilities (the capability `segments` is advisory). A writer emits attributes by key, buckets by id and values sorted (UTF-16), so reordering is not a new release; a reader does not check the order.",
+          "$ref": "#/$defs/segments"
         }
       },
       "allOf": [
@@ -1239,6 +1254,50 @@
                 "type": "array",
                 "contains": {
                   "const": "variant_rules"
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "4.8.0: a manifest whose any slot carries a variant rule with `segments` lists `segment_rules` in `requiredCapabilities`, so a reader older than 4.8.0 refuses it by name rather than serving rules it would read without their segment combination. The `segments` block itself stays advisory and is never required.",
+          "if": {
+            "type": "object",
+            "required": [
+              "slots"
+            ],
+            "properties": {
+              "slots": {
+                "type": "array",
+                "contains": {
+                  "type": "object",
+                  "required": [
+                    "variants"
+                  ],
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "required": [
+                          "segments"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "requiredCapabilities"
+            ],
+            "properties": {
+              "requiredCapabilities": {
+                "type": "array",
+                "contains": {
+                  "const": "segment_rules"
                 }
               }
             }
@@ -1340,6 +1399,61 @@
                 "type": "array",
                 "contains": {
                   "const": "scenario_repeats"
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "4.8.0: with a `segments` block every variant rule names its segment combination (`segments`); without one, no rule does (audiences.md › Segments › Segment rules). A reader does not check this.",
+          "if": {
+            "type": "object",
+            "required": [
+              "segments"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "segments"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "not": {
+                          "required": [
+                            "segments"
+                          ]
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1727,6 +1841,167 @@
               "$ref": "#/$defs/audienceConditionDepth3"
             }
           }
+        }
+      ]
+    },
+    "segments": {
+      "description": "4.8.0: 1 to 8 attributes, keys unique. Every bucket id and unknownId is unique across the block. Buckets of one attribute never overlap: no value in two buckets, no two ranges sharing a number (a reader measures that attribute as nothing; JSON Schema cannot express it). At most 64 KiB of canonical JSON (a writer's bound).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attributes"
+      ],
+      "properties": {
+        "attributes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/segmentAttribute"
+          }
+        }
+      }
+    },
+    "segmentAttribute": {
+      "description": "One tag key, matched by value or by range. A run is in the bucket whose leaf ({ key, in: values } or { key, range }) its tags match under matchesAudience, else in unknownId: a missing tag, an unlisted value, a word against a range.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "match",
+        "unknownId",
+        "buckets"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/audienceKey"
+        },
+        "match": {
+          "type": "string",
+          "enum": [
+            "values",
+            "range"
+          ]
+        },
+        "unknownId": {
+          "type": "string",
+          "pattern": "^aud_[A-Za-z0-9_-]{22}$"
+        },
+        "buckets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/segmentBucket"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "match": {
+                "const": "values"
+              }
+            },
+            "required": [
+              "match"
+            ]
+          },
+          "then": {
+            "properties": {
+              "buckets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "values"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "match": {
+                "const": "range"
+              }
+            },
+            "required": [
+              "match"
+            ]
+          },
+          "then": {
+            "properties": {
+              "buckets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "range"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "segmentBucket": {
+      "description": "Exactly one of values (match values) or range (match range). gte is below lt when both are present (a reader refuses otherwise).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^aud_[A-Za-z0-9_-]{22}$"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/audienceValue"
+          }
+        },
+        "range": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "gte": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "lt": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "range"
+          ]
         }
       ]
     }

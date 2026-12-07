@@ -15,7 +15,7 @@
 
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, type JsonWebKeyInput } from "node:crypto";
 
-import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, validateRamp, validAudienceManifest } from "./assignment.js";
+import { capabilitiesImplemented, isAssignmentError, servableExperiments, servablePins, validateRamp, validAudienceManifest, type ManifestSegments } from "./assignment.js";
 import { canonicalBytes, canonicalJson, sha256Prefixed } from "./canonicalJson.js";
 import { PROTOCOL_VERSION } from "./version.js";
 import { DIRECTIVE_KINDS, experimentConflict, type HostedEnvironment, type Manifest, type ManifestPayload, type ManifestSlot, type P256PrivateJwk, type P256PublicJwk, type RefusalCode, type RootMetadata, type RootMetadataSigned, type Signature, type SlotInference, type Target } from "./types.js";
@@ -427,14 +427,19 @@ export function inferenceDigestInput(inference: SlotInference): Record<string, u
   return out;
 }
 
-/** The digest input: pins sorted by tag, projected to exactly the covered members (canonical-json.md). */
-export function releaseDigestInput(slots: readonly ManifestSlot[]): unknown[] {
-  return [...slots].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)).map(slotDigestInput);
+/**
+ * The digest input (canonical-json.md): pins sorted by tag, projected to exactly the covered members. 4.8.0: with a
+ * `segments` block, `{ segments, slots }`, the block exactly as the manifest carries it; without one, the bare pins
+ * array, so every release sealed without segments keeps its digest.
+ */
+export function releaseDigestInput(slots: readonly ManifestSlot[], segments?: ManifestSegments | null): unknown[] | { segments: ManifestSegments; slots: unknown[] } {
+  const pins = [...slots].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)).map(slotDigestInput);
+  return segments === undefined || segments === null ? pins : { segments, slots: pins };
 }
 
 /**
- * One pin as the digest covers it. 4.4.0: `variants` only when present, in their given order (order is the rule), each
- * `{ variantId, when, pin }` with the pin projected exactly as a slot is.
+ * One pin as the digest covers it. 4.4.0: `variants` only when present, as carried, each `{ variantId, when, pin }`
+ * with the pin projected exactly as a slot is; 4.8.0: a rule's `segments` too, only when present.
  */
 export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
   const pin = {
@@ -456,12 +461,13 @@ export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
     ...(slot.steps
       ? { steps: slot.steps.map((s) => ({ stepId: s.stepId, ordinal: s.ordinal, promptArtifactId: s.promptArtifactId, promptVersionId: s.promptVersionId, contentHash: s.contentHash, byteLength: s.byteLength, ...(s.inference ? { inference: inferenceDigestInput(s.inference) } : {}) })) }
       : {}),
-    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, when: rule.when, pin: slotDigestInput(rule.pin) })) } : {}),
+    ...(slot.variants !== undefined && slot.variants !== null ? { variants: slot.variants.map((rule) => ({ variantId: rule.variantId, ...(rule.segments !== undefined ? { segments: rule.segments } : {}), when: rule.when, pin: slotDigestInput(rule.pin) })) } : {}),
   };
   // An open slot projects the members it has: `canonical-json.md`.
   return Object.fromEntries(Object.entries(pin).filter(([, value]) => value !== undefined));
 }
 
-export function releaseDigest(slots: readonly ManifestSlot[]): `sha256:${string}` {
-  return sha256Prefixed(canonicalBytes(releaseDigestInput(slots)));
+/** The release digest of these pins and, 4.8.0, the manifest's `segments` block when it carries one. An arm's digest uses the manifest's block unchanged. */
+export function releaseDigest(slots: readonly ManifestSlot[], segments?: ManifestSegments | null): `sha256:${string}` {
+  return sha256Prefixed(canonicalBytes(releaseDigestInput(slots, segments)));
 }

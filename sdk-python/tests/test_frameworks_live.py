@@ -16,6 +16,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 
 import pytest
 
@@ -54,6 +55,15 @@ def state_dir():
     shutil.rmtree(path, ignore_errors=True)
 
 
+def minute_aligned_clock():
+    """The agent's clock: wall time moved forward to the start of the next minute, so a test's calls land in one spool
+    minute. Window rows are per minute (spool-format.md), so on wall time a test that crossed a minute boundary split one
+    row in two. The shift is forward and under a minute, so nothing the fake plane signs on wall time is read as future."""
+    start = time.time() * 1000
+    shift = 60_000 - start % 60_000
+    return lambda: time.time() * 1000 + shift
+
+
 def start_agent(state_dir: str):
     plane = FakeControlPlane(SCOPE)
     triage = plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-5", variables=[])
@@ -61,7 +71,7 @@ def start_agent(state_dir: str):
         {**triage, "outputChecks": [{"kind": "must_match", "name": "signed", "pattern": "Regards"}]},
         plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]),
     ])
-    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock())
 
     def windows():
         ap.stop()
@@ -240,7 +250,7 @@ def test_a_sealed_temperature_never_fails_the_call_on_any_anthropic_release(stat
     plane = FakeControlPlane(SCOPE)
     plane.promote([{**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": {"temperatureMilli": 200, "maxOutputTokens": 50}}])
     events: list = []
-    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=events.append)
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=events.append)
     client = instrument_anthropic(ap, anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), slot="support.reply")
     with ap.run():
         for _ in range(2):
@@ -454,7 +464,7 @@ def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model
         {**plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-4.1", variables=[]), "inference": inference},
     ])
     events: list = []
-    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=events.append)
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=events.append)
     claude = instrument_litellm(ap, litellm, slot="support.reply")
     gpt = instrument_litellm(ap, litellm, slot="support.triage")
     with ap.run():
@@ -491,7 +501,7 @@ def test_litellm_params_with_the_callback_marks_the_claude_run_that_left_top_p_o
         {**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": inference},
         {**plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-4.1", variables=[]), "inference": inference},
     ])
-    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=lambda event: None)
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=lambda event: None)
     seen = threading.Semaphore(0)
     sent: list = []
 

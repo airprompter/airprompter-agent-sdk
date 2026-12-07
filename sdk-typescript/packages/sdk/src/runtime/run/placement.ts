@@ -12,14 +12,19 @@
  * ```
  */
 
-import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry } from "../../core/index.js";
+import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry, SegmentMembership } from "../../core/index.js";
 import type { ReleaseResolver } from "../release/resolver.js";
 import { fillAsync, planFill } from "../variables/fill.js";
 import type { RunHost } from "./ports.js";
 import type { Placement, UnavailableReason } from "./types.js";
 
-/** A resolved slot: what `resolver.resolve` answers when it serves, and what the facade's `resolveSlot` returns. */
-export type Resolved = ReleaseSlot & { audienceIds?: readonly string[]; runMinute?: string; variantId?: string };
+/**
+ * A resolved slot: what `resolver.resolve` answers when it serves, and what the facade's `resolveSlot` returns.
+ * `servedSegments` (4.8.0): the segment combination of the variant rule that served it, if any. `segments` (4.8.0):
+ * the slot's bucket per sealed attribute, measured once at its first place. Read both here, through the pin, never by
+ * measuring the tags again.
+ */
+export type Resolved = ReleaseSlot & { audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> };
 
 export interface SlotPin {
   placement: Placement;

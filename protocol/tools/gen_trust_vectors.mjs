@@ -59,7 +59,7 @@ const slots = [
   { tag: "support.triage", kind: "prompt", artifactId: "prm_8b2f3c1d9e4a", versionId: "ver_01j9x4k2m7q8", versionOrdinal: 7, contentHash: sha256Prefixed(triage), byteLength: triage.length, model: "claude-sonnet-5", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
 ];
 const digest = releaseDigest(slots);
-// 4.4.0: a slot's variant rules are in its digest input when present, in rule order, each pin projected as a slot is.
+// 4.4.0: a slot's variant rules are in its digest input when present, as carried, each pin projected as a slot is.
 const variantText = (name) => Buffer.from(`Draft a reply for {{customer_name}} (${name}).\n`, "utf8");
 const variantPin = (versionId, versionOrdinal, name) => ({ ...slots[0], versionId, versionOrdinal, contentHash: sha256Prefixed(variantText(name)), byteLength: variantText(name).length });
 const variantRules = [
@@ -71,6 +71,67 @@ const variantDigest = releaseDigest([variantSlot, slots[1]]);
 if (variantDigest === digest) throw new Error("variants must change the release digest");
 if (releaseDigest([{ ...slots[0], variants: [...variantRules].reverse() }, slots[1]]) === variantDigest) throw new Error("variant order is part of the release digest");
 if (releaseDigest([{ ...slots[0], variants: undefined }, slots[1]]) !== digest) throw new Error("a slot without variants keeps its digest");
+// 4.8.0 (AIR-2694): a manifest's segments block is in the digest input, { segments, slots }, the block as carried;
+// without one the input is the bare pins array, so every release sealed before keeps its digest. An arm's digest uses
+// the manifest's block unchanged.
+const segmentId = (label) => `aud_${label.padEnd(22, "0")}`;
+const segmentsBlock = { attributes: [
+  { key: "company_size", match: "range", unknownId: segmentId("Su"), buckets: [{ id: segmentId("Sa"), range: { gte: 1, lt: 11 } }, { id: segmentId("Sb"), range: { gte: 11 } }] },
+  { key: "plan", match: "values", unknownId: segmentId("Pu"), buckets: [{ id: segmentId("Pe"), values: ["business", "enterprise"] }] },
+] };
+const segmentsDigest = releaseDigest(slots, segmentsBlock);
+if (segmentsDigest === digest) throw new Error("a segments block must change the release digest");
+if (releaseDigest(slots, undefined) !== digest || releaseDigest(slots, null) !== digest) throw new Error("a release without segments keeps its digest");
+// The block as carried: a reader never reorders it, so a block out of canonical order (attributes not by key, buckets
+// not by id, values unsorted) has its own digest, and every SDK reproduces it from the bytes it was given.
+const segmentsOutOfOrder = { attributes: [
+  { key: "plan", match: "values", unknownId: segmentId("Pu"), buckets: [{ id: segmentId("Pe"), values: ["enterprise", "business"] }] },
+  { key: "company_size", match: "range", unknownId: segmentId("Su"), buckets: [{ id: segmentId("Sb"), range: { gte: 11 } }, { id: segmentId("Sa"), range: { gte: 1, lt: 11 } }] },
+] };
+const segmentsOutOfOrderDigest = releaseDigest(slots, segmentsOutOfOrder);
+if (segmentsOutOfOrderDigest === segmentsDigest) throw new Error("the digest covers the block as carried, not a reordered copy");
+// A block a reader cannot read as a whole (an id repeated across attributes): the manifest loads, nothing is measured.
+const segmentsUnreadable = { attributes: [segmentsBlock.attributes[1], { key: "tier", match: "values", unknownId: segmentId("Tu"), buckets: [{ id: segmentId("Pe"), values: ["gold"] }] }] };
+// 4.8.0: segment rules (audiences.md › Segments › Segment rules). Each names its combination in `segments` (sorted ids),
+// its `when` the AND of those buckets' leaves; a rule's `segments` enter the digest input only when present.
+const planEnterprise = { key: "plan", in: ["business", "enterprise"] };
+const sizeSmall = { key: "company_size", range: { gte: 1, lt: 11 } };
+const sizeLarger = { key: "company_size", range: { gte: 11 } };
+const segmentRules = [
+  { variantId: "seg-ent-larger", segments: [segmentId("Pe"), segmentId("Sb")], when: { all: [planEnterprise, sizeLarger] }, pin: variantPin("ver_01j9x4k2n0dd", 11, "enterprise") },
+  { variantId: "seg-ent-small", segments: [segmentId("Pe"), segmentId("Sa")], when: { all: [planEnterprise, sizeSmall] }, pin: variantPin("ver_01j9x4k2n0ee", 12, "small") },
+];
+const segmentRuleSlots = [{ ...slots[0], variants: segmentRules }, slots[1]];
+const segmentRulesDigest = releaseDigest(segmentRuleSlots, segmentsBlock);
+const segmentRulesBare = segmentRules.map(({ segments: _segments, ...rule }) => rule);
+if (releaseDigest([{ ...slots[0], variants: segmentRulesBare }, slots[1]], segmentsBlock) === segmentRulesDigest) throw new Error("a rule's segments are part of the release digest");
+// Two rules a run can both match (Enterprise, and a small company): a writer's bug. The manifest loads, and a reader
+// serves the slot's own pin to a run in both, logging variant_rules_overlap; it never refuses the release for it.
+const overlapRules = [
+  { variantId: "seg-ent", segments: [segmentId("Pe")], when: planEnterprise, pin: segmentRules[0].pin },
+  { variantId: "seg-small", segments: [segmentId("Sa")], when: sizeSmall, pin: segmentRules[1].pin },
+];
+const overlapSlots = [{ ...slots[0], variants: overlapRules }, slots[1]];
+const overlapDigest = releaseDigest(overlapSlots, segmentsBlock);
+// A malformed rule refuses the manifest (protocol_unsupported), as a bad variantId always has: a rule's `segments` is
+// checked for shape (1–8 `aud_` ids, sorted in UTF-16 code-unit order, unique), never against the block.
+const malformedRules = [
+  ["segments unsorted", { segments: [segmentId("Sb"), segmentId("Pe")] }],
+  ["segments with an id twice", { segments: [segmentId("Pe"), segmentId("Pe")] }],
+  ["segments empty", { segments: [] }],
+  ["nine segments", { segments: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"].map(segmentId) }],
+  ["segments that are not aud_ ids", { segments: ["plan:enterprise"] }],
+  ["segments null", { segments: null }],
+  ["the variantId default", { variantId: "default" }],
+  ["a pin of another tag", { pin: { ...segmentRules[0].pin, tag: slots[1].tag } }],
+].map(([label, patch]) => {
+  const ruleSlots = [{ ...slots[0], variants: [{ ...segmentRules[0], ...patch }, segmentRules[1]] }, slots[1]];
+  return { label, slots: ruleSlots, releaseDigest: releaseDigest(ruleSlots, segmentsBlock) };
+});
+// 4.8.0: a manifest whose any rule carries `segments` asks for `segment_rules` beside `variant_rules`, so a reader before
+// 4.8.0 refuses it by name; a reader with it refuses segment rules in a manifest that does not ask for it.
+const segmentRuleCaps = ["segment_rules", "variant_rules"];
+const segmentRulePayloads = segmentRules.map((rule, i) => ({ contentHash: rule.pin.contentHash, bytes: variantText(["enterprise", "small"][i]).toString("base64url") }));
 // T15: a slot whose model is required — the flag is part of the digest input only when true, so this release has a
 // different digest from the plain one and every SDK must reproduce it from the pins.
 const requiredSlots = [slots[0], { ...slots[1], modelRequired: true }];
@@ -149,6 +210,10 @@ const legacyRubric = (bytes) => ({ tag: "support.triage.rubric", kind: "rubric",
 const legacySlots = [slots[0], slots[1], legacyRubric(legacyRubricBytes(["Names exactly one category."]))];
 const legacyDigest = releaseDigest(legacySlots);
 const legacyExperiment = { experimentId: "exp_legacy_rubric", tag: "support.triage", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 9000, releaseDigest: legacyDigest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage, legacyRubric(legacyRubricBytes(["Names exactly one category.", "Never promises a refund."]))] }] };
+
+// 4.8.0: the candidate arm's release beside a segments block: its override in place, the manifest's block unchanged.
+const segmentsArmDigest = releaseDigest([slots[0], candidateTriage], segmentsBlock);
+if (segmentsArmDigest === releaseDigest([slots[0], candidateTriage])) throw new Error("an arm's digest covers the manifest's segments");
 
 /** S16: a well-formed per-slot experiment — the candidate arm overrides that slot only, on a digest of its own. */
 function experimentFor(tag, experimentId) {
@@ -308,6 +373,13 @@ const manifestCases = [
   { name: "a carrier goes without a payload named only under requires", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a carrier refuses a missing payload the release needs", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({})), payloads: [], expected: { ok: false, reason: "payload_missing" } },
   { name: "without absentRequires, M9 is strict even for a carrier", carrying: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: false, reason: "payload_missing" } },
+  // 4.8.0: segments never refuse a manifest (audiences.md › What a reader cannot read): a block loads, read or not.
+  { name: "a manifest with a segments block loads (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "a manifest with segment rules beside its segments block loads; its digest covers each rule's segments (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: segmentRuleCaps, segments: segmentsBlock, slots: segmentRuleSlots, releaseDigest: segmentRulesDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "segment rules that overlap (a writer's bug) never refuse a manifest: it loads, and a run in both gets the slot's own pin (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: segmentRuleCaps, segments: segmentsBlock, slots: overlapSlots, releaseDigest: overlapDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "segment rules in a manifest that does not list segment_rules are refused (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["variant_rules"], segments: segmentsBlock, slots: segmentRuleSlots, releaseDigest: segmentRulesDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: false, reason: "protocol_unsupported" } },
+  ...malformedRules.map(({ label, slots: ruleSlots, releaseDigest: ruleDigest }) => ({ name: `a segment rule with ${label} is malformed: the manifest is refused (4.8.0)`, ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: segmentRuleCaps, segments: segmentsBlock, slots: ruleSlots, releaseDigest: ruleDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: false, reason: "protocol_unsupported" } })),
+  { name: "a manifest with a segments block a reader cannot read loads, unmeasured (4.8.0)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsUnreadable, releaseDigest: releaseDigest(slots, segmentsUnreadable) })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // A stage is a slug: one agent's own stage name loads like any other, and an SDK never branches on it.
   { name: "a custom stage: a manifest for target qa verifies for a runtime on qa", ...base, scope: { ...SCOPE, target: "qa" }, root: rootV1, manifest: manifest(payload({ target: "qa" })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
 ];
@@ -331,12 +403,17 @@ const doc = {
     { name: "a variant pin without requires is required", payload: { slots: [{ tag: "a", kind: "prompt", contentHash: `sha256:${"c".repeat(64)}`, byteLength: 12, variants: [{ variantId: "v", when: { key: "plan", is: "enterprise" }, pin: { tag: "a", kind: "prompt", contentHash: `sha256:${"e".repeat(64)}`, byteLength: 14 } }] }] }, carried: [[`sha256:${"c".repeat(64)}`, 12], [`sha256:${"e".repeat(64)}`, 14]], optional: [] },
   ],
   digests: [
-    { name: "a slot with variant rules: variants enter its digest input in rule order, each pin projected as a slot (4.4.0)", slots: [variantSlot, slots[1]], releaseDigest: variantDigest },
+    { name: "a slot with variant rules: variants enter its digest input as carried, each pin projected as a slot (4.4.0)", slots: [variantSlot, slots[1]], releaseDigest: variantDigest },
     { name: "an open slot projects the listed members it has", slots: [laterSlot], releaseDigest: releaseDigest([laterSlot]) },
     { name: "an open slot with nothing but tag, kind and requires", slots: [{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }], releaseDigest: releaseDigest([{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }]) },
     { name: "a release beside an open slot", slots: [slots[0], laterSlot, slots[1]], releaseDigest: releaseDigest([slots[0], laterSlot, slots[1]]) },
     { name: "a golden set without repeats: the digest it had before 4.7.0 (each case runs once)", slots: goldenSlots, releaseDigest: goldenDigest },
     { name: "a golden set with repeats: repeats enter its digest input (4.7.0, scenario_repeats)", slots: repeatsSlots, releaseDigest: repeatsDigest },
+    { name: "a release with a segments block: the input is { segments, slots }, the block as carried (4.8.0)", slots, segments: segmentsBlock, releaseDigest: segmentsDigest },
+    { name: "an arm beside a segments block: its override in place, the manifest's block unchanged (4.8.0)", slots: [slots[0], candidateTriage], segments: segmentsBlock, releaseDigest: segmentsArmDigest },
+    { name: "the same pins without a segments block: the bare pins array, the digest they always had (4.8.0)", slots, releaseDigest: digest },
+    { name: "a segments block out of canonical order: the digest covers the block as carried, never reordered (4.8.0)", slots, segments: segmentsOutOfOrder, releaseDigest: segmentsOutOfOrderDigest },
+    { name: "segment rules beside a segments block: each rule's segments enter the digest input (4.8.0)", slots: segmentRuleSlots, segments: segmentsBlock, releaseDigest: segmentRulesDigest },
   ],
 };
 const out = process.argv[2];

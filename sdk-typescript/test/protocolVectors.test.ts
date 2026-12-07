@@ -89,13 +89,14 @@ test("manifest-verify.json", () => {
         if (!arm.overrides?.length) continue;
         const byTag = new Map(payload.slots.map((slot: { tag: string }) => [slot.tag, slot]));
         for (const override of arm.overrides) byTag.set(override.tag, override);
-        assert.equal(arm.releaseDigest, digestOf([...byTag.values()] as never), `${c.name}: arm ${arm.arm}`);
+        // 4.8.0: an arm's digest covers the manifest's segments block unchanged.
+        assert.equal(arm.releaseDigest, digestOf([...byTag.values()] as never, payload.segments), `${c.name}: arm ${arm.arm}`);
         armsChecked += 1;
       }
     }
   }
   assert.ok(armsChecked >= 5, "the vector seals arms with overrides");
-  for (const c of (file as unknown as { digests: Array<{ name: string; slots: never; releaseDigest: string }> }).digests) assert.equal(digestOf(c.slots), c.releaseDigest, c.name);
+  for (const c of (file as unknown as { digests: Array<{ name: string; slots: never; segments?: never; releaseDigest: string }> }).digests) assert.equal(digestOf(c.slots, c.segments), c.releaseDigest, c.name);
   for (const c of (file as unknown as { carriers: Array<{ name: string; payload: never; carried: Array<[string, number]>; optional: string[] }> }).carriers) {
     assert.deepEqual([...carriedPayloads(c.payload)].sort(([a], [b]) => (a < b ? -1 : 1)), c.carried, c.name);
     assert.deepEqual([...optionalPayloads(c.payload)].sort(), c.optional, c.name);

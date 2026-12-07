@@ -113,10 +113,22 @@ __all__ = [
     "verify_bytes",
     "verify_manifest",
     "verify_root_metadata",
+    # Root expiry and held-root checks (AIR-2673), re-exported through core.
+    "EXPIRY_WARNING_DAYS",
+    "HELD_ROOT_GRACE_DAYS",
+    "root_days_left",
+    "held_grace_days_left",
+    "is_expiry_refusal",
+    "root_expiry_for",
+    "verify_held_root",
+    "verify_disables_manifest",
 ]
 
 from .assignment import matches_audience, captured_audience_ids, valid_audience_selector, valid_audience_manifest, copy_audience_tags
 __all__ += ["matches_audience", "captured_audience_ids", "valid_audience_selector", "valid_audience_manifest", "copy_audience_tags"]
+# 4.8.0: sealed segments (audiences.md › Segments).
+from .assignment import SegmentMembership
+__all__ += ["SegmentMembership"]
 # 4.4.0: variant rules (audiences.md › Variant rules).
 from .assignment import DEFAULT_VARIANT, VARIANT_ID, VARIANT_LIMITS, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
 from .trust import slot_digest_input

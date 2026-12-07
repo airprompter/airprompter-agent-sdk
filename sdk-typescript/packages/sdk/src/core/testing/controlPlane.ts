@@ -210,14 +210,14 @@ export class FakeControlPlane {
     return { status: 204, body: "" };
   }
 
-  promote(slots: ManifestSlot[], options: Partial<Pick<ManifestPayload, "applyPolicy" | "leaseSeconds" | "experiments" | "directives" | "unlockWindow" | "observations" | "requiredCapabilities">> & { signWith?: P256PrivateJwk; generation?: number; /** Seal as an older service would (same major): what a runtime sends depends on it. */ protocol?: string } = {}): Manifest {
+  promote(slots: ManifestSlot[], options: Partial<Pick<ManifestPayload, "applyPolicy" | "leaseSeconds" | "experiments" | "directives" | "unlockWindow" | "observations" | "requiredCapabilities" | "segments">> & { signWith?: P256PrivateJwk; generation?: number; /** Seal as an older service would (same major): what a runtime sends depends on it. */ protocol?: string } = {}): Manifest {
     const sorted = [...slots].sort((a, b) => (a.tag < b.tag ? -1 : 1));
     this.generation = options.generation ?? this.generation + 1;
     const payload: ManifestPayload = {
       protocol: options.protocol ?? PROTOCOL,
       ...this.scope,
       generation: this.generation,
-      releaseDigest: releaseDigest(sorted),
+      releaseDigest: releaseDigest(sorted, options.segments),
       issuedAt: new Date().toISOString(),
       leaseSeconds: options.leaseSeconds ?? 3600,
       applyPolicy: options.applyPolicy ?? "auto",
@@ -226,6 +226,8 @@ export class FakeControlPlane {
       slots: sorted,
       ...(options.requiredCapabilities ? { requiredCapabilities: options.requiredCapabilities } : {}),
       ...(options.observations ? { observations: options.observations } : {}),
+      // 4.8.0: the sealed segments, in the digest above.
+      ...(options.segments ? { segments: options.segments } : {}),
       ...(options.experiments ? { experiments: options.experiments } : {}),
       directives: options.directives ?? [],
     };

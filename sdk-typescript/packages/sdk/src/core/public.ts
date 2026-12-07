@@ -56,6 +56,8 @@ export type {
   Target,
 } from "./index.js";
 export type { AudienceCondition, AudienceObservation, AudienceSelector, AudienceSnapshot } from "./index.js";
+// 4.8.0: the sealed segments block a manifest may carry (`protocol/audiences.md` › Segments); `releaseDigest` takes it.
+export type { ManifestSegments, SegmentMembership } from "./index.js";
 
 // Error identity is data: a name and a shape, never the class (two copies of the SDK in one process agree).
 export { errorNamed } from "./index.js";

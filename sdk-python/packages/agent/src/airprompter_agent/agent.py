@@ -45,7 +45,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, TypeVa
 from urllib.parse import urlsplit
 
 from airprompter_agent.core import ERROR_CLASSES, instant
-from airprompter_agent.core._util import iso_ms, now_ms, parse_json, random_id
+from airprompter_agent.core._util import OnceLog, iso_ms, now_ms, parse_json, random_id
 from airprompter_agent.sync import UpdateWindow, parse_window, window_state
 from airprompter_agent.core import DistributionKey, bundle_payload_bytes, open_bundle
 from airprompter_agent.core import HoldObservation, RolloutHold, datastore_hold_observation, newer_hold_observation, servable_experiments, servable_pins, servable_slots, servable_variant_pins
@@ -633,6 +633,8 @@ class AirPrompterAgent:
         self._edge_holds: Optional[list[RolloutHold]] = None
         #: 4.2.0: the step last computed per hold-gated experiment; outlives each resolver.
         self._ramp_steps: dict[str, int] = {}
+        #: 4.8.0: the ``(generation, tag)`` a ``variant_rules_overlap`` line was logged for.
+        self._variant_overlaps_logged = OnceLog()
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
@@ -2126,6 +2128,7 @@ class AirPrompterAgent:
         cached = self._resolver_for
         if cached is not None and cached[0] is release and cached[1] is self._standing_directives:
             return cached[2]
+        activation = cached is None or cached[0] is not release
         resolver = ReleaseResolver(
             release=release,
             run_ref_key=self._run_ref_key,
@@ -2139,7 +2142,12 @@ class AirPrompterAgent:
             hold_observation=lambda: self._hold_observation,
             auto_advance=lambda: self._o.get("auto_advance") or "on",
             ramp_steps=self._ramp_steps,
+            on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag),
         )
+        # 4.8.0: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
+        # activation from the block the resolver has read.
+        if activation and not resolver._segments_whole:
+            self._log({"event": "segments_unreadable", "generation": release.generation})
         self._resolver_for = (release, self._standing_directives, resolver)
         return resolver
 
@@ -2897,7 +2905,13 @@ class AirPrompterAgent:
 
     def _resolver_over(self, release: Any) -> ReleaseResolver:
         """A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags."""
-        return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"))
+        return ReleaseResolver(release=release, run_ref_key=self._run_ref_key, tags=lambda: self._audience_tags, agent_id=self._o["agent_id"], target=self._o["target"], instance_id=self._own_instance_id, now_ms=self._now_ms, delimiters=self._o.get("delimiters"), on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag))
+
+    def _log_variant_rules_overlap(self, generation: int, tag: str) -> None:
+        """4.8.0: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
+        distinct ``{tag, generation}``, not once per run (``OnceLog``, capped)."""
+        if self._variant_overlaps_logged.first((generation, tag)):
+            self._log({"event": "variant_rules_overlap", "tag": tag, "generation": generation})
 
     def judge(self, run_ref: str, output: str, rubric: Union[Sequence[str], JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:
         """T34: a rubric on the customer's own model, reporting only the score. ``rubric`` is one of:
@@ -3041,7 +3055,7 @@ class AirPrompterAgent:
         try:
             self.spool.observe(Observation(
                 tag=entry["tag"], artifact_id=entry["artifactId"], version_id=entry["versionId"], arm=entry["arm"], model=model,
-                audience_ids=tuple(entry["audienceIds"]) if entry.get("audienceIds") else None, run_minute=entry["runMinute"],
+                audience_ids=tuple(entry["audienceIds"]) if "audienceIds" in entry else None, run_minute=entry["runMinute"],
                 status="error" if error_class else "ok", error_class=error_class,
                 # The reference keeps its render minute and no finer time, so with no measured duration this is an upper bound.
                 latency_ms=latency if latency is not None else max(0, now - instant(entry["runMinute"])),

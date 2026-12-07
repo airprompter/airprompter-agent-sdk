@@ -463,6 +463,37 @@
         "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoiY2FuZGlkYXRlIiwiYnVja2V0Ijo0MiwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJhdWRpZW5jZUlkcyI6WyJhdWRfQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSJdfV1d.ee9ggP9McvhA8CRanarec8"
       },
       {
+        "name": "sealed segment ids and observation ids ride one sorted audienceIds",
+        "facts": {
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "runId": "AAECAwQFBgcICQoLDA0ODw",
+          "entries": [
+            {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "model": "claude-haiku-4-5",
+              "arm": "none",
+              "bucket": null,
+              "runMinute": "2026-09-12T14:03:00Z",
+              "audienceIds": [
+                "aud_Da00000000000000000000",
+                "aud_Pp00000000000000000000",
+                "aud_Ra00000000000000000000",
+                "aud_Sa00000000000000000000",
+                "aud_Ta00000000000000000000",
+                "aud_Ua00000000000000000000",
+                "aud_oa00000000000000000000",
+                "aud_ob00000000000000000000"
+              ]
+            }
+          ]
+        },
+        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJhdWRpZW5jZUlkcyI6WyJhdWRfRGEwMDAwMDAwMDAwMDAwMDAwMDAwMCIsImF1ZF9QcDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwiYXVkX1JhMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJhdWRfU2EwMDAwMDAwMDAwMDAwMDAwMDAwMCIsImF1ZF9UYTAwMDAwMDAwMDAwMDAwMDAwMDAwIiwiYXVkX1VhMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJhdWRfb2EwMDAwMDAwMDAwMDAwMDAwMDAwMCIsImF1ZF9vYjAwMDAwMDAwMDAwMDAwMDAwMDAwIl19XV0.mjf9B9utVrkH4z6NI1B1Bu",
+        "note": "4.8.0: a run's sealed segment ids (one per attribute, Unknown included) and its observation ids, sorted, at most 8; the entry shape is unchanged"
+      },
+      {
         "name": "two entries",
         "facts": {
           "agentId": "agt_4e8c1b6d",

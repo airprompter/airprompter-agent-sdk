@@ -543,15 +543,17 @@ def _step_digest_input(step: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def release_digest_input(slots: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The digest input: pins sorted by tag, projected to exactly the covered members (canonical-json.md). An open slot
-    projects the members it has."""
-    return [slot_digest_input(slot) for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass"))]
+def release_digest_input(slots: list[Mapping[str, Any]], segments: Optional[Mapping[str, Any]] = None) -> Any:
+    """The digest input (canonical-json.md): pins sorted by tag, projected to exactly the covered members. An open slot
+    projects the members it has. 4.8.0: with a ``segments`` block, ``{"segments": …, "slots": …}``, the block exactly
+    as the manifest carries it; without one, the bare pins list, so every release sealed without segments keeps its digest."""
+    pins = [slot_digest_input(slot) for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass"))]
+    return pins if segments is None else {"segments": segments, "slots": pins}
 
 
 def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
-    """One pin as the digest covers it. 4.4.0: ``variants`` only when present, in their given order (order is the rule),
-    each ``{variantId, when, pin}`` with the pin projected exactly as a slot is."""
+    """One pin as the digest covers it. 4.4.0: ``variants`` only when present, as carried, each ``{variantId, when, pin}``
+    with the pin projected exactly as a slot is; 4.8.0: a rule's ``segments`` too, only when present."""
     entry: dict[str, Any] = {key: slot[key] for key in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model") if key in slot}
     if slot.get("variables") is not None:
         # `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
@@ -576,9 +578,11 @@ def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
     if slot.get("steps") is not None:
         entry["steps"] = [_step_digest_input(s) for s in slot["steps"]]
     if slot.get("variants") is not None:
-        entry["variants"] = [{"variantId": rule["variantId"], "when": rule["when"], "pin": slot_digest_input(rule["pin"])} for rule in slot["variants"]]
+        entry["variants"] = [{"variantId": rule["variantId"], **({"segments": rule["segments"]} if "segments" in rule else {}), "when": rule["when"], "pin": slot_digest_input(rule["pin"])} for rule in slot["variants"]]
     return entry
 
 
-def release_digest(slots: list[Mapping[str, Any]]) -> str:
-    return sha256_prefixed(canonical_bytes(release_digest_input(slots)))
+def release_digest(slots: list[Mapping[str, Any]], segments: Optional[Mapping[str, Any]] = None) -> str:
+    """The release digest of these pins and, 4.8.0, the manifest's ``segments`` block when it carries one. An arm's
+    digest uses the manifest's block unchanged."""
+    return sha256_prefixed(canonical_bytes(release_digest_input(slots, segments)))

@@ -122,8 +122,9 @@ export function newSealer(scope, { hostedEnvironment = "prod" } = {}) {
         applyPolicy: release.applyPolicy ?? "auto",
         requireCountersign: false,
         slots,
-        // A slot with variant rules asks for `variant_rules`, as AirPrompter's manifest writer does.
-        ...(slots.some((slot) => slot.variants) ? { requiredCapabilities: ["variant_rules"] } : {}),
+        // A slot with variant rules asks for `variant_rules`, and a rule carrying `segments` for `segment_rules` (4.8.0), as
+        // AirPrompter's manifest writer does.
+        ...(slots.some((slot) => slot.variants) ? { requiredCapabilities: [...(slots.some((slot) => slot.variants?.some((rule) => rule.segments)) ? ["segment_rules"] : []), "variant_rules"] } : {}),
         ...(release.observations ? { observations: release.observations } : {}),
         ...(experiments.length ? { experiments } : {}),
         directives: (release.directives ?? []).map((directive) => ({ issuedAt: iso(nowMs), ...directive })),

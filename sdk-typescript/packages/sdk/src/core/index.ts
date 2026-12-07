@@ -64,8 +64,8 @@ export type { UploadSink, UploadSegment, UploadOutcome } from "./telemetry/uploa
 export { normalizeFeedback, outcomeTotalsFit, BOOLEAN_SIGNALS, UNIT_SIGNALS, COUNT_SIGNALS, RUNTIME_SIGNALS, CATALOGUE, OUTCOME_NAME, type NormalizedFeedback, type FeedbackRejection, type RunRating } from "./telemetry/feedback.js";
 
 // Audience primitives live with assignment; never export observed values.
-export { AUDIENCE_LIMITS, validAudienceKey, validAudienceLabel, validAudienceIds, validAudienceSelector, matchesAudience, copyAudienceTags, validAudienceManifest, capturedAudienceIds } from "./protocol/assignment.js";
-export type { AudienceCondition, AudienceSelector, AudienceSnapshot, AudienceObservation } from "./protocol/assignment.js";
+export { AUDIENCE_LIMITS, validAudienceKey, validAudienceLabel, validAudienceIds, validAudienceSelector, matchesAudience, copyAudienceTags, validAudienceManifest, capturedAudienceIds, readSegments, measureSegments, runAudienceIds } from "./protocol/assignment.js";
+export type { AudienceCondition, AudienceSelector, AudienceSnapshot, AudienceObservation, ManifestSegments, SealedSegments, SegmentMembership } from "./protocol/assignment.js";
 
 
 export { disabledFrom } from "./protocol/assignment.js";

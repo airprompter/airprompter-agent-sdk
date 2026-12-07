@@ -2057,6 +2057,470 @@
       "expectedRefusals": []
     },
     {
+      "name": "sealed segment ids split rows like any audienceIds",
+      "note": "4.8.0: two runs in different segment buckets are two rows; a run with eight ids (segment and observation ids together, sorted) is one row; delayed feedback carrying a run's ids folds into that cohort",
+      "instanceId": "i-7f3aQx9kLmN2pQ",
+      "instanceClass": "resident",
+      "sdk": "agent-sdk-ts/0.1.0",
+      "events": [
+        {
+          "kind": "recordRun",
+          "at": 1789221790000,
+          "run": {
+            "dimensions": {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "arm": "none",
+              "model": "claude-haiku-4-5",
+              "audienceIds": [
+                "aud_Pp00000000000000000000",
+                "aud_Sa00000000000000000000"
+              ]
+            },
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "callsReported": true,
+            "agentRun": 1,
+            "modelCalls": 1,
+            "latencyMs": 100,
+            "tokens": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0
+            },
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            }
+          }
+        },
+        {
+          "kind": "recordRun",
+          "at": 1789221790001,
+          "run": {
+            "dimensions": {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "arm": "none",
+              "model": "claude-haiku-4-5",
+              "audienceIds": [
+                "aud_Pe00000000000000000000",
+                "aud_Sb00000000000000000000"
+              ]
+            },
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "callsReported": true,
+            "agentRun": 1,
+            "modelCalls": 1,
+            "latencyMs": 200,
+            "tokens": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0
+            },
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            }
+          }
+        },
+        {
+          "kind": "recordRun",
+          "at": 1789221790002,
+          "run": {
+            "dimensions": {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "arm": "none",
+              "model": "claude-haiku-4-5",
+              "audienceIds": [
+                "aud_Da00000000000000000000",
+                "aud_Pp00000000000000000000",
+                "aud_Ra00000000000000000000",
+                "aud_Sa00000000000000000000",
+                "aud_Ta00000000000000000000",
+                "aud_Ua00000000000000000000",
+                "aud_oa00000000000000000000",
+                "aud_ob00000000000000000000"
+              ]
+            },
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "callsReported": true,
+            "agentRun": 1,
+            "modelCalls": 1,
+            "latencyMs": 300,
+            "tokens": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0
+            },
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            }
+          }
+        },
+        {
+          "kind": "recordRun",
+          "at": 1789221790003,
+          "run": {
+            "dimensions": {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "arm": "none",
+              "model": "claude-haiku-4-5",
+              "audienceIds": [
+                "aud_Pp00000000000000000000",
+                "aud_Sa00000000000000000000"
+              ]
+            },
+            "status": "ok",
+            "errorClass": null,
+            "usageSource": "reported",
+            "toolsReported": false,
+            "callsReported": true,
+            "agentRun": 1,
+            "modelCalls": 1,
+            "latencyMs": 400,
+            "tokens": {
+              "input": 0,
+              "cachedInput": 0,
+              "output": 0
+            },
+            "tools": {
+              "calls": 0,
+              "errors": 0
+            }
+          }
+        },
+        {
+          "kind": "close",
+          "at": 1789221790004
+        },
+        {
+          "kind": "feedback",
+          "at": 1789221850000,
+          "feedback": {
+            "tag": "support.triage",
+            "artifactId": "prm_support_triage",
+            "versionId": "ver_triage_7",
+            "arm": "none",
+            "model": "claude-haiku-4-5",
+            "audienceIds": [
+              "aud_Pp00000000000000000000",
+              "aud_Sa00000000000000000000"
+            ],
+            "outcomeRunMinute": "2026-09-12T14:03:00Z",
+            "outcomes": {
+              "thumbs": true
+            }
+          }
+        },
+        {
+          "kind": "close",
+          "at": 1789221850001
+        }
+      ],
+      "expectedWindows": [
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:03:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 2,
+          "modelCalls": 2,
+          "agentRun": 2,
+          "callsReportedRuns": 2,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 500
+          },
+          "tokens": {
+            "input": 0,
+            "output": 0
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "audienceIds": [
+            "aud_Pp00000000000000000000",
+            "aud_Sa00000000000000000000"
+          ],
+          "tokensSq": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "inputOutput": 0,
+            "inputCached": 0,
+            "cachedOutput": 0
+          }
+        },
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:03:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 1,
+          "modelCalls": 1,
+          "agentRun": 1,
+          "callsReportedRuns": 1,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 200
+          },
+          "tokens": {
+            "input": 0,
+            "output": 0
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "audienceIds": [
+            "aud_Pe00000000000000000000",
+            "aud_Sb00000000000000000000"
+          ],
+          "tokensSq": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "inputOutput": 0,
+            "inputCached": 0,
+            "cachedOutput": 0
+          }
+        },
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:03:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 1,
+          "modelCalls": 1,
+          "agentRun": 1,
+          "callsReportedRuns": 1,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 300
+          },
+          "tokens": {
+            "input": 0,
+            "output": 0
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "audienceIds": [
+            "aud_Da00000000000000000000",
+            "aud_Pp00000000000000000000",
+            "aud_Ra00000000000000000000",
+            "aud_Sa00000000000000000000",
+            "aud_Ta00000000000000000000",
+            "aud_Ua00000000000000000000",
+            "aud_oa00000000000000000000",
+            "aud_ob00000000000000000000"
+          ],
+          "tokensSq": {
+            "input": 0,
+            "cachedInput": 0,
+            "output": 0,
+            "inputOutput": 0,
+            "inputCached": 0,
+            "cachedOutput": 0
+          }
+        },
+        {
+          "type": "window",
+          "v": 5,
+          "artifactId": "prm_support_triage",
+          "minute": "2026-09-12T14:04:00Z",
+          "instanceId": "i-7f3aQx9kLmN2pQ",
+          "instanceClass": "resident",
+          "tag": "support.triage",
+          "versionId": "ver_triage_7",
+          "arm": "none",
+          "model": "claude-haiku-4-5",
+          "status": "ok",
+          "errorClass": null,
+          "usageSource": "reported",
+          "toolsReported": false,
+          "count": 0,
+          "modelCalls": 0,
+          "agentRun": 0,
+          "callsReportedRuns": 0,
+          "tools": {
+            "calls": 0,
+            "errors": 0
+          },
+          "latencyMs": {
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "sum": 0
+          },
+          "tokens": {
+            "input": 0,
+            "output": 0
+          },
+          "sdk": "agent-sdk-ts/0.1.0",
+          "audienceIds": [
+            "aud_Pp00000000000000000000",
+            "aud_Sa00000000000000000000"
+          ],
+          "outcomeRunMinute": "2026-09-12T14:03:00Z",
+          "outcomes": {
+            "thumbs": {
+              "n": 1,
+              "sum": 1,
+              "sumSq": 1
+            }
+          }
+        }
+      ],
+      "expectedSteps": [],
+      "expectedRefusals": []
+    },
+    {
       "name": "late completion never reopens a sealed minute",
       "note": "runMinute is feedback attribution only; observations aggregate by completion minute so a sealed SET key is never replaced",
       "instanceId": "i-7f3aQx9kLmN2pQ",

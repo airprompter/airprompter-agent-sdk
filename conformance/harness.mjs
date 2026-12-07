@@ -32,7 +32,7 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "segmentIds", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
 /** Which operations each protocol section needs; a section runs only when its adapter has them all. */
 export const PROTOCOL_SECTIONS = {
@@ -45,8 +45,11 @@ export const PROTOCOL_SECTIONS = {
   ramp: ["validateRamp", "rampWeightsAt", "effectiveArms", "assignArm"],
   // 4.2.0: the live step under a rollout hold, and each experiment's step from the newest read.
   "rollout-holds": ["liveRampStep", "heldRampStep"],
-  // 4.4.0: which pin a slot serves for a run's tags (first match, an unreadable rule stops, an unmet pin falls back).
+  // 4.4.0: which pin a slot serves for a run's tags (the one matching rule; none or several, the slot's own pin; an unmet pin falls back).
+  // 4.8.0: the served rule's segment combination, and whether rules overlapped.
   variants: ["resolveVariant"],
+  // 4.8.0: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8).
+  segments: ["segmentIds"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
   "trust-carry": ["carriedPayloads"],
@@ -299,7 +302,14 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     },
     variants: async () => {
       for (const c of readJson("variants.json").cases) {
-        await expectOk(`variant: ${c.name}`, "resolveVariant", { slot: c.slot, tags: c.tags, capabilities: c.capabilities ?? [] }, (r) => (r.variantId === c.expect.variantId && r.versionId === c.expect.versionId ? true : `got ${short(r)}, expected ${short(c.expect)}`));
+        await expectOk(`variant: ${c.name}`, "resolveVariant", { slot: c.slot, tags: c.tags, capabilities: c.capabilities ?? [] }, (r) => (r.variantId === c.expect.variantId && r.versionId === c.expect.versionId && sameJson(r.segments ?? null, c.expect.segments) && r.overlap === c.expect.overlap ? true : `got ${short(r)}, expected ${short(c.expect)}`));
+      }
+    },
+    segments: async () => {
+      const file = readJson("segments.json");
+      for (const c of file.cases) {
+        const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), tags: c.tags, observationIds: c.observationIds ?? [] };
+        await expectOk(`segments: ${c.name}`, "segmentIds", args, (r) => (r.readable === c.expected.readable && sameJson(r.segments, c.expected.segments) && sameJson(r.audienceIds, c.expected.audienceIds) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
       }
     },
     "trust-root": async () => {

@@ -470,6 +470,10 @@ Each framework has an adapter under `airprompter_agent.frameworks.<name>`. Every
 run for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost.
 The framework is an extra (`[openai]`, `[anthropic]`, `[litellm]`, `[langchain]`, `[langgraph]`, `[openai-agents]`, `[pydantic-ai]`): nothing else imports it.
 
+An adapter that wraps one call site (a client, LiteLLM) takes `slot=`, one slot name. An adapter that routes several
+agents, nodes or steps takes `slots=`: one slot for all of them, or a map from the framework's name for each to its slot
+(`"default"` for the rest; an unmapped name passes through). Options are keyword-only, after the object the adapter wraps.
+
 | Framework | Import | One line |
 | --- | --- | --- |
 | `openai` (`OpenAI` / `AsyncOpenAI`) | `airprompter_agent.frameworks.openai` | `openai = instrument(OpenAI(), ap, slot="support.reply")` |

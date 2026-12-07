@@ -6,7 +6,7 @@ AirPrompter's, on the approved prompt `support.reply`. The whole agent is
 [`agent.ts`](agent.ts), and this is the one line that adds AirPrompter:
 
 ```ts
-const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5-nano" })).bindTools([lookupOrder]);
+const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5-nano" }), { slots: "support.reply" }).bindTools([lookupOrder]);
 ```
 
 With it, every call the model node makes carries the release's system text

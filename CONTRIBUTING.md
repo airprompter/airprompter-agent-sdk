@@ -83,6 +83,28 @@ release. The rules are in the header of
 - `sdk-typescript/packages/sdk/src/frameworks/<name>.ts` (or a folder
   `frameworks/<name>/`), with a header and an `@example`, up to 300 lines in
   all (`npm run size` fails past 300).
+- The same entry point and option names in both languages, by one rule:
+  - **`slot`** when the adapter wraps one call site (a provider client, one
+    AI SDK model): a single slot name, `string`. Today: `instrument` (OpenAI,
+    Anthropic, LiteLLM) and `airprompterMiddleware`.
+  - **`slots`** when the adapter routes several agents, nodes or steps: one
+    slot for all of them, or a map from the framework's own name (agent
+    `name`, graph node, Mastra agent id) to a slot, with `default` for the
+    rest; an unmapped name passes through. Always the full type `string |
+    Readonly<Record<string, string>>` (Python `Union[str, Mapping[str,
+    str]]`), resolved with `run.slotFor` / `run.slot_for`. Today:
+    `airprompter` (LangChain), `airprompterChatModel` /
+    `airprompter_chat_model` (LangGraph), `airprompterProcessor` (Mastra),
+    `governAgent` / `govern_agent` (OpenAI Agents) and `AirPrompter`
+    (Pydantic AI).
+  - Never both, and no alias for the other spelling: the name says whether
+    the adapter routes.
+  - Positional arguments first, options last: an options object in
+    TypeScript, keyword-only arguments in Python, so the order is the same
+    in both. `ap` comes first, then the framework object the adapter wraps
+    or copies (`governAgent(ap, agent, { slots })`,
+    `airprompterChatModel(ap, model, { slots })`). `instrument(client, ap,
+    { slot })` keeps the client first, as a provider wrapper reads.
 - Imports of the contract, its own folder and the framework only, with an
   entry in `ADAPTERS` in `sdk-typescript/scripts/lint-imports.mjs` and in
   `sdk-python/tools/lint_imports.py`. Log with `ADAPTER_EVENTS`, and take a

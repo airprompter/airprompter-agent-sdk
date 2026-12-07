@@ -1,6 +1,6 @@
 // The LangGraph driver (TypeScript): a hand-built `StateGraph` over
-// `MessagesAnnotation`, each node calling `airprompterChatModel(ap, { slots,
-// modelFor, now }, new ChatOpenAI(...))`, with a `ToolNode` loop per node that
+// `MessagesAnnotation`, each node calling `airprompterChatModel(ap,
+// new ChatOpenAI(...), { slots, modelFor, now })`, with a `ToolNode` loop per node that
 // has tools, over the real `ChatOpenAI` and a recorded fetch, as a developer
 // would wire it. `ap.run` around `graph.invoke` is the run; a graph that
 // interrupts opens its run with `ap.openRun` and parks it, as the adapter's
@@ -50,7 +50,7 @@ export async function driveRun({ ap, fixture, clock, load }) {
       const chat = (id) => new ChatOpenAI({ model: id, apiKey: "test-only", maxRetries: 0, streamUsage: agent.stream ? true : undefined, configuration: { fetch: recorder.fetch }, ...(agent.modelParams ?? {}) });
       const caller = chat(agent.model ?? "gpt-5");
       const modelFor = agent.modelFor ? (id) => (agent.modelFor[id] == null ? undefined : chat(agent.modelFor[id])) : undefined;
-      const model = withAirprompter ? airprompterChatModel(ap, { slots: agent.slots, now: () => clock.ms, ...(modelFor ? { modelFor } : {}) }, caller) : caller;
+      const model = withAirprompter ? airprompterChatModel(ap, caller, { slots: agent.slots, now: () => clock.ms, ...(modelFor ? { modelFor } : {}) }) : caller;
       const nodes = agent.nodes ?? [{ name: "agent", systemPrompt: agent.systemPrompt, tools: agent.tools }];
       let graph = new StateGraph(MessagesAnnotation);
       nodes.forEach((node, index) => {

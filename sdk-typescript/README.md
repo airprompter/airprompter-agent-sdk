@@ -463,13 +463,19 @@ model and settings, puts them into the framework's call, and reports what the
 call cost. The framework package is an optional peer: install it to use its
 subpath, and no other subpath loads it.
 
+An adapter that wraps one call site (a client, one AI SDK model) takes
+`slot`, one slot name. An adapter that routes several agents, nodes or steps
+takes `slots`: one slot for all of them, or a map from the framework's name
+for each to its slot (`default` for the rest; an unmapped name passes
+through). Options come last, after the object the adapter wraps.
+
 | Framework | Import | One line |
 | --- | --- | --- |
 | OpenAI (`openai`) | `@airprompter/agent-sdk/frameworks/openai` | `const openai = instrument(new OpenAI(), ap, { slot: "support.reply" })` |
 | Anthropic (`@anthropic-ai/sdk`) | `@airprompter/agent-sdk/frameworks/anthropic` | `const anthropic = instrument(new Anthropic(), ap, { slot: "support.reply" })` |
 | Vercel AI SDK (`ai`) | `@airprompter/agent-sdk/frameworks/ai-sdk` | `wrapLanguageModel({ model, middleware: airprompterMiddleware(ap, { slot: "support.reply" }) })` |
 | LangChain (`langchain`) | `@airprompter/agent-sdk/frameworks/langchain` | `createAgent({ model, tools, middleware: [airprompter(ap, { slots: "support-reply" })] })` (below) |
-| LangGraph, a hand-built graph (`@langchain/langgraph`) | `@airprompter/agent-sdk/frameworks/langgraph` | `const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5" }))` (below) |
+| LangGraph, a hand-built graph (`@langchain/langgraph`) | `@airprompter/agent-sdk/frameworks/langgraph` | `const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5" }), { slots: "support.reply" })` (below) |
 | Mastra (`@mastra/core`) | `@airprompter/agent-sdk/frameworks/mastra` | `new Agent({ ..., inputProcessors: [p], outputProcessors: [p] })` with `p = airprompterProcessor(ap, { slots: "support.reply" })` (below) |
 | OpenAI Agents SDK (`@openai/agents`) | `@airprompter/agent-sdk/frameworks/openai-agents` | `const governed = governAgent(ap, triage, { slots: { triage: "triage", billing: "billing-reply" } })` (below) |
 
@@ -610,7 +616,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { MessagesAnnotation, StateGraph } from "@langchain/langgraph";
 import { airprompterChatModel } from "@airprompter/agent-sdk/frameworks/langgraph";
 
-const model = airprompterChatModel(ap, { slots: { research: "support.research", draft: "support.draft" } }, new ChatOpenAI({ model: "gpt-5" }));
+const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5" }), { slots: { research: "support.research", draft: "support.draft" } });
 const researcher = model.bindTools(tools);
 const graph = new StateGraph(MessagesAnnotation)
   .addNode("research", async (state) => ({ messages: [await researcher.invoke(state.messages)] }))

@@ -1,0 +1,36 @@
+id: sdk.open-union-default
+title: A switch over an open union has a default branch
+severity: warning
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+  frameworks:
+    - "*"
+rationale: Placement kinds, reasons, statuses and codes may gain a member in a minor release. A switch with no default silently skips the new member.
+fix: Add `default:` that treats an unknown member as the safe case (your own prompt runs, the request continues).
+source: docs/stability.md#what-10-promises
+limits: Looks 30 lines below a switch on `.kind`, `.reason`, `.status` or `.code` for `default`.
+check:
+  kind: near
+  pattern: 'switch\s*\(\s*[\w.]+\.(kind|reason|status|code)\s*\)'
+  context: '[\s\S]'
+  before: 0
+  after: 30
+  unlessNear: '\bdefault\s*:'
+fixtures:
+  failing:
+    language: typescript
+    code: |-
+      switch (placed.reason) {
+        case "no_slot": return own();
+        case "awaiting_unlock": return own();
+      }
+  passing:
+    language: typescript
+    code: |-
+      switch (placed.reason) {
+        case "no_slot": return own();
+        default: return own(); // a reason added later
+      }

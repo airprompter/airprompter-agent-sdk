@@ -16,7 +16,7 @@ class ToolFreeFake(GenericFakeChatModel):
 
 
 def test_graph_answers_when_nothing_is_served(tmp_path):
-    ap = start_airprompter(api_key=None, sync={"mode": "offline"}, state_dir=str(tmp_path))
+    ap = start_airprompter(organization_id="org_test", agent_id="agt_test", target="test", api_key=None, sync={"mode": "offline"}, state_dir=str(tmp_path))
     try:
         graph = create_support_graph(ap, ToolFreeFake(messages=iter([AIMessage("It shipped.")])))
         with ap.run(subject="user-1"):

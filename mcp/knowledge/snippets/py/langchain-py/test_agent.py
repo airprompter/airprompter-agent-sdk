@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage
 
 
 def test_agent_answers_when_nothing_is_served(tmp_path):
-    ap = start_airprompter(api_key=None, sync={"mode": "offline"}, state_dir=str(tmp_path))
+    ap = start_airprompter(organization_id="org_test", agent_id="agt_test", target="test", api_key=None, sync={"mode": "offline"}, state_dir=str(tmp_path))
     try:
         model = GenericFakeChatModel(messages=iter([AIMessage("It shipped.")]))
         agent = create_support_agent(ap, model=model, tools=[])

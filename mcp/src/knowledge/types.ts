@@ -32,8 +32,6 @@ export interface AdapterFact {
   entry: string;
   source: string;
   options: AdapterOption[];
-  hookPoint: string;
-  runRef: string;
   optionsType?: string;
   positional?: string[];
   peers?: Record<string, string>;
@@ -95,8 +93,14 @@ export interface Guide {
   summary: string;
   /** The framework's own seam, and where AirPrompter plugs into it. */
   seam: string;
+  /** Words in a customer's request that name the framework ("vercel ai", "lang graph"). */
+  aliases: string[];
   /** Package names that identify the framework in a manifest or an import. */
   packages: string[];
+  /** Where the adapter (or, for a fallback, your own code) plugs into the framework. */
+  hookPoint: string;
+  /** Where the run reference comes back. */
+  runRef: string;
   steps: string[];
   traps: string[];
   streaming: string;
@@ -109,10 +113,17 @@ export interface Guide {
   verifiedAgainst: string[];
 }
 
+/** An SDK rule every layout of this kind must keep, with the docs section that states it. */
+export interface StructureInvariant {
+  invariant: string;
+  why: string;
+  source: string;
+}
+
+/** A recommended file and what it is for: the layout we teach, never a requirement. */
 export interface StructureLine {
   path: string;
   role: string;
-  required: boolean;
   why: string;
 }
 
@@ -121,7 +132,8 @@ export interface Structure {
   title: string;
   summary: string;
   principles: string[];
-  layouts: Record<Language, StructureLine[]>;
+  sdkRequired: StructureInvariant[];
+  recommended: Record<Language, StructureLine[]>;
   files: Record<Language, SnippetRef[]>;
   citations: string[];
 }
@@ -132,20 +144,25 @@ export type Severity = "error" | "warning" | "info";
 export type RuleCheck =
   /** A match is a finding, unless its line matches `unlessLine` or the code matches `unless`. */
   | { kind: "forbid"; pattern: string; unlessLine?: string; unless?: string }
-  /** Where `when` matches, `require` must match somewhere in the code. */
-  | { kind: "require"; when: string; require: string }
+  /** Where `when` matches, `require` must match somewhere in the code, unless the code matches `unless`. */
+  | { kind: "require"; when: string; require: string; unless?: string }
   /** A `pattern` match with `context` within the window around it is a finding, unless `unlessNear` is in the window too. */
   | { kind: "near"; pattern: string; context: string; before: number; after: number; unlessNear?: string }
   /** More than `max` matches is a finding at the first one past it. */
   | { kind: "count-max"; pattern: string; max: number }
-  /** In each list `list` captures (group 1), an item matching `item` must be at `position`. */
-  | { kind: "position-in-list"; list: string; item: string; position: "first" | "last" }
+  /**
+   * In each list `list` captures (group 1), an item matching `item` must be at `position`. `itemAlias` (group 1)
+   * names variables bound to such an item (`const p = airprompterProcessor(…)`), which count as the item too.
+   */
+  | { kind: "position-in-list"; list: string; item: string; itemAlias?: string; position: "first" | "last" }
   /** The distinct values `pattern` captures (group 1) must number at most `max`. */
   | { kind: "distinct-max"; pattern: string; max: number };
 
 export interface RuleFixture {
   language: Language;
   code: string;
+  /** The manifest pasted beside the code, for a rule with `requiresPackage`. */
+  manifest?: string;
 }
 
 export interface Rule {
@@ -157,6 +174,15 @@ export interface Rule {
   appliesTo: { languages: Language[]; frameworks: string[] };
   /** Applies only when the code matches this (e.g. the framework is in use); otherwise not applicable. */
   onlyIf?: string;
+  /**
+   * Applies only when the pasted manifest names this package at or above `atLeast` (a release whose behaviour the rule
+   * describes). With no manifest the rule could not be checked; with the package absent or older it does not apply.
+   */
+  requiresPackage?: { name: string; atLeast: string };
+  /** SDK-required (the SDK's own rules) or recommended (the structure and hygiene we teach). */
+  label: "sdk-required" | "recommended";
+  /** Where an upstream fact the rule relies on was checked. */
+  verifiedAgainst?: string;
   rationale: string;
   fix: string;
   source: string;

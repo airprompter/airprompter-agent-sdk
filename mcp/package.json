@@ -2,6 +2,7 @@
   "name": "@airprompter/agent-sdk-mcp",
   "version": "1.0.0-rc.8",
   "description": "An open, read-only MCP server for coding agents adding the AirPrompter Agent SDK to an app or agent: integration plans, framework guides, project structure, a heuristic integration review and the SDK docs, all for the SDK version it ships with.",
+  "mcpName": "com.airprompter/agent-sdk",
   "license": "BSD-3-Clause",
   "private": true,
   "repository": {
@@ -25,15 +26,17 @@
   "files": [
     "dist",
     "tool-inventory.json",
+    "npm-shrinkwrap.json",
     "README.md"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test --test-timeout=120000 --test-force-exit \"test/**/*.test.ts\"",
-    "knowledge": "node ../scripts/build-knowledge.mjs",
-    "knowledge:check": "node ../scripts/build-knowledge.mjs --check",
-    "start": "node --import tsx src/main.ts"
+    "generate": "node scripts/bundle-knowledge.mjs",
+    "build": "npm run generate && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "npm run generate && tsc -p tsconfig.json --noEmit",
+    "test": "npm run generate && node --import tsx --test --test-timeout=120000 --test-force-exit \"test/**/*.test.ts\"",
+    "prepack": "npm run build",
+    "start": "npm run generate && node --import tsx src/main.ts",
+    "test:snippets": "npm run generate && node --import tsx --test --test-timeout=300000 --test-force-exit test/snippets.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -43,6 +46,7 @@
     "@types/node": "^26.6.11",
     "esbuild": "0.28.2",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "yaml": "2.9.1"
   }
 }

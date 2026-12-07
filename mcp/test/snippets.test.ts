@@ -2,7 +2,8 @@
  * Every snippet the server shows runs against the real thing. TypeScript: `tsc` over knowledge/snippets/ts against the
  * built SDK (sdk-typescript, `npm ci && npm run build` first) and the framework versions it installs. Python: every
  * import in every snippet resolves in a venv with the SDK and the framework extras (sdk-python/.venv, or MCP_PYTHON),
- * and the snippet tests run with pytest. Locally a missing build or venv skips with the reason; in CI it fails.
+ * and the snippet tests run with pytest. It runs when MCP_SNIPPETS=1 (`npm run test:snippets`, the mcp-snippets CI
+ * job), where a missing build or venv fails; `npm test` skips it with the reason.
  */
 
 import assert from "node:assert/strict";
@@ -16,13 +17,15 @@ const mcp = fileURLToPath(new URL("../", import.meta.url));
 const repo = join(mcp, "..");
 const tsDir = join(mcp, "knowledge", "snippets", "ts");
 const pyDir = join(mcp, "knowledge", "snippets", "py");
-const inCi = Boolean(process.env.CI);
+const enabled = process.env.MCP_SNIPPETS === "1";
 
 function need(ok: boolean, why: string, t: { skip(message: string): void }): boolean {
-  if (ok) return true;
-  assert.ok(!inCi, why);
-  t.skip(why);
-  return false;
+  if (!enabled) {
+    t.skip("snippet checks run with MCP_SNIPPETS=1 (npm run test:snippets)");
+    return false;
+  }
+  assert.ok(ok, why);
+  return true;
 }
 
 test("TypeScript snippets type-check against the built SDK and the installed frameworks", (t) => {

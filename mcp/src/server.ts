@@ -61,5 +61,7 @@ export function createSdkMcpServer(): McpServer {
       async (input: unknown) => callTool(tool, input, ctx),
     );
   }
+  // The tool list is fixed for a version: registering tools turns listChanged on, so it is set back before connect.
+  server.server.registerCapabilities({ tools: { listChanged: false } });
   return server;
 }

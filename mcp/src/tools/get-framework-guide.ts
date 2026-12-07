@@ -71,7 +71,7 @@ export const getFrameworkGuide = defineTool({
     const rules = guide.rules.map((id) => knowledge.rules.find((r) => r.id === id)).filter((r) => r !== undefined).map((r) => ({ id: r.id, title: r.title, severity: r.severity }));
     const withCode = input.includeCode !== false;
     const files = guide.files.map((f) => ({ role: f.role, path: f.path, title: f.title, language: snippetLanguage(f.path), code: withCode ? (knowledge.snippets.get(f.path) ?? "") : "" }));
-    const adapter = fact ? { import: fact.import, entry: fact.entry, options: fact.options.map((o) => ({ name: o.name, optional: o.optional, ...(o.doc ? { doc: o.doc } : {}) })), hookPoint: fact.hookPoint, runRef: fact.runRef, promise: promiseOf(knowledge, fact.import), source: fact.source } : undefined;
+    const adapter = fact ? { import: fact.import, entry: fact.entry, options: fact.options.map((o) => ({ name: o.name, optional: o.optional, ...(o.doc ? { doc: o.doc } : {}) })), hookPoint: guide.hookPoint, runRef: guide.runRef, promise: promiseOf(knowledge, fact.import), source: fact.source } : undefined;
 
     const lines = [versionLine(knowledge), "", `# ${guide.name} — ${guide.language === "typescript" ? "TypeScript" : "Python"} (${guide.id})`, "", guide.summary, "", `**The framework's seam.** ${guide.seam}`, ""];
     if (adapter) {

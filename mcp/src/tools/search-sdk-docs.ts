@@ -30,14 +30,13 @@ export const searchSdkDocs = defineTool({
   },
   outputSchema: {
     sdkVersion: sdkVersionSchema,
-    query: z.string(),
     results: z.array(z.object({ id: z.string(), title: z.string(), path: z.string(), score: z.number(), snippet: z.string() })),
   },
   run(input, ctx) {
     const results = searchIndex(ctx.index, input.query, { limit: input.limit ?? 8, ...(input.path ? { pathPrefix: input.path } : {}) });
-    const lines = [versionLine(ctx.knowledge), "", results.length ? `${results.length} sections for "${input.query}":` : `Nothing matched "${input.query}". Try other words, or a framework name.`, ""];
+    const lines = [versionLine(ctx.knowledge), "", results.length ? `${results.length} sections match:` : "Nothing matched. Try other words, or a framework name.", ""];
     for (const r of results) lines.push(`- **${r.title}** — id \`${r.id}\``, `  ${r.snippet}`);
     if (results.length) lines.push("", "Read one in full by passing its id to the doc reader.");
-    return { text: lines.join("\n"), structured: { sdkVersion: sdkVersion(ctx.knowledge), query: input.query, results } };
+    return { text: lines.join("\n"), structured: { sdkVersion: sdkVersion(ctx.knowledge), results } };
   },
 });

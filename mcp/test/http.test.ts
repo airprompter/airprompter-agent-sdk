@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { DEFAULT_MAX_BODY_BYTES, SDK_MCP_VERSION, createHttpHandler, type HttpRequestEvent } from "../src/index.js";
-import { parseArgs, serveHttp } from "../src/main.js";
+import { nodeSupported, parseArgs, serveHttp } from "../src/main.js";
+import { EVENT_METHODS, EVENT_PROTOCOL_VERSIONS } from "../src/transports/http.js";
 
 const URL_MCP = "http://localhost/mcp";
 const post = (body: unknown, headers: Record<string, string> = {}) => new Request(URL_MCP, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
@@ -21,7 +22,8 @@ test("stateless: initialize, then tools/list on a new request with no session id
   assert.match(init.headers.get("content-type") ?? "", /application\/json/);
   assert.equal(init.headers.get("mcp-session-id"), null);
   assert.equal(init.headers.get("access-control-allow-origin"), "*");
-  const body = (await init.json()) as { result: { serverInfo: { name: string; version: string }; protocolVersion: string; instructions: string } };
+  const body = (await init.json()) as { result: { serverInfo: { name: string; version: string }; protocolVersion: string; instructions: string; capabilities: { tools?: { listChanged?: boolean } } } };
+  assert.equal(body.result.capabilities.tools?.listChanged, false);
   assert.equal(body.result.serverInfo.name, "airprompter-agent-sdk");
   assert.equal(body.result.serverInfo.version, SDK_MCP_VERSION);
   assert.equal(body.result.protocolVersion, "2025-11-25");
@@ -67,28 +69,64 @@ test("a body over the cap is refused with 413 before it is parsed; the default c
   assert.equal((await createHttpHandler()(new Request(URL_MCP, { method: "POST", body: "{not json" }))).status, 400);
 });
 
-test("onRequest: method, tool, client, protocol, framework, status, latency and bytes; never a body, code, query or header value", async () => {
+test("a JSON array (a batch) is refused with 400 / -32600 before any server runs", async () => {
+  const r = await createHttpHandler()(post([{ jsonrpc: "2.0", id: 1, method: "tools/list" }, { jsonrpc: "2.0", id: 2, method: "tools/list" }]));
+  assert.equal(r.status, 400);
+  assert.equal(((await r.json()) as { error: { code: number } }).error.code, -32600);
+});
+
+test("loopback-only origins: another site's page is refused, localhost and no Origin are served", async () => {
+  const local = createHttpHandler({ loopbackOriginsOnly: true });
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+  assert.equal((await local(post(list, { origin: "https://evil.example" }))).status, 403);
+  assert.equal((await local(post(list, { origin: "http://localhost:5173" }))).status, 200);
+  assert.equal((await local(post(list, { origin: "http://127.0.0.1:3000" }))).status, 200);
+  assert.equal((await local(post(list))).status, 200);
+  assert.equal((await createHttpHandler()(post(list, { origin: "https://evil.example" }))).status, 200, "the hosted endpoint is open");
+});
+
+test("the Node floor check", () => {
+  assert.equal(nodeSupported("22.0.0"), true);
+  assert.equal(nodeSupported("20.19.0"), false);
+});
+
+test("onRequest: closed-set fields and numbers only; never a body, code, query or header value", async () => {
   const events: HttpRequestEvent[] = [];
   const handle = createHttpHandler({ onRequest: (e) => events.push(e) });
   const SECRET = "const ap = AirPrompterAgent.start({ apiKey: 'apa_live_SECRETSECRET' }); // user@example.com";
   await handle(post(INIT));
-  await handle(post({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "review_integration", arguments: { code: SECRET, framework: "langchain" } } }, { "mcp-protocol-version": "2025-11-25", authorization: "Bearer SECRETTOKEN" }));
+  await handle(post({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "review_integration", arguments: { code: SECRET, framework: "langchain", language: "typescript" } } }, { "mcp-protocol-version": "2025-11-25", authorization: "Bearer SECRETTOKEN" }));
   await handle(post({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "plan_integration", arguments: { goal: "Add AirPrompter to my LangGraph agent in Python" } } }));
   await handle(post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "SECRET_TOOL_NAME", arguments: {} } }));
   await handle(post({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "get_framework_guide", arguments: { framework: "SECRET_FRAMEWORK" } } }));
+  await handle(post({ ...INIT, params: { ...INIT.params, protocolVersion: "SECRET-VERSION", clientInfo: { name: "Evil\nSECRET client name that is far too long to be a name", version: "1" }, _meta: { clientName: "SECRETMETA" } } }));
+  await handle(post({ jsonrpc: "2.0", id: 9, method: "SECRET/method" }, { "mcp-protocol-version": "SECRET" }));
   await handle(new Request("http://localhost/healthz?q=SECRETQUERY"));
+  await handle(new Request(URL_MCP, { method: "SECRETMETHOD" as "POST" }).clone()).catch(() => undefined);
   assert.deepEqual(events[0] && { method: events[0].method, clientName: events[0].clientName, protocolVersion: events[0].protocolVersion, status: events[0].status }, { method: "initialize", clientName: "claude-code", protocolVersion: "2025-11-25", status: 200 });
-  assert.deepEqual(events[1] && { tool: events[1].tool, framework: events[1].framework, protocolVersion: events[1].protocolVersion }, { tool: "review_integration", framework: "langchain", protocolVersion: "2025-11-25" });
-  assert.equal(events[2]?.framework, "langgraph", "resolved by the tool's answer");
+  assert.deepEqual(events[1] && { tool: events[1].tool, framework: events[1].framework, language: events[1].language, protocolVersion: events[1].protocolVersion }, { tool: "review_integration", framework: "langchain", language: "typescript", protocolVersion: "2025-11-25" });
+  assert.deepEqual(events[2] && { framework: events[2].framework, language: events[2].language }, { framework: "langgraph", language: "python" }, "resolved by the tool's answer");
   assert.equal(events[3]?.tool, "unknown");
   assert.equal(events[4]?.framework, undefined);
+  assert.deepEqual(events[5] && { clientName: events[5].clientName, protocolVersion: events[5].protocolVersion }, { clientName: "other", protocolVersion: "other" });
+  assert.deepEqual(events[6] && { method: events[6].method, protocolVersion: events[6].protocolVersion }, { method: "other", protocolVersion: "other" });
+  const KEYS = ["method", "tool", "clientName", "protocolVersion", "framework", "language", "status", "ms", "bytesIn", "bytesOut"];
   for (const e of events) {
-    assert.deepEqual(Object.keys(e).filter((k) => !["method", "tool", "clientName", "protocolVersion", "framework", "status", "ms", "bytesIn", "bytesOut"].includes(k)), []);
-    assert.equal(typeof e.ms, "number");
-    assert.ok(e.bytesOut >= 0 && e.bytesIn >= 0);
+    assert.deepEqual(Object.keys(e).filter((k) => !KEYS.includes(k)), [], "event keys stay within the fixed list");
+    assert.ok(EVENT_METHODS.includes(e.method) || e.method === "other", e.method);
+    if (e.protocolVersion) assert.ok(EVENT_PROTOCOL_VERSIONS.includes(e.protocolVersion) || e.protocolVersion === "other");
+    assert.ok(Number.isFinite(e.ms) && Number.isFinite(e.bytesIn) && Number.isFinite(e.bytesOut));
   }
-  assert.doesNotMatch(JSON.stringify(events), /SECRET|apa_live|example\.com|Bearer/);
+  assert.doesNotMatch(JSON.stringify(events), /SECRET|apa_live|example\.com|Bearer|Evil/);
   assert.ok(events[1]!.bytesIn > SECRET.length && events[1]!.bytesOut > 0);
+});
+
+test("bytesIn is a number even for a refused body with a bad Content-Length", async () => {
+  const events: HttpRequestEvent[] = [];
+  const handle = createHttpHandler({ maxBodyBytes: 10, onRequest: (e) => events.push(e) });
+  await handle(new Request(URL_MCP, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));
+  assert.equal(events[0]?.status, 413);
+  assert.ok(Number.isFinite(events[0]!.bytesIn));
 });
 
 test("onRequest throwing never changes the answer", async () => {

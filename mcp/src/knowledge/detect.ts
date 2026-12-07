@@ -14,6 +14,7 @@
  */
 
 import type { Guide, Knowledge, Language } from "./types.js";
+import { compareVersions, isSemver, normalizeVersion, pep440 } from "./versions.js";
 
 export interface DetectedPackage {
   name: string;
@@ -37,10 +38,28 @@ export interface SdkPin {
 export interface VersionNotice {
   theirs: string;
   ours: string;
-  upgrade: string;
-  matchingServer: string;
+  /** Older: the customer pins an older SDK; newer: a newer one than this server's content; unknown: not comparable. */
+  direction: "older" | "newer" | "unknown";
+  /** Only when theirs is older: the exact install line at our version. Never a downgrade. */
+  upgrade?: string;
+  /** The server version that matches theirs, only when it is valid semver at or after the first published one. */
+  matchingServer?: string;
   message: string;
 }
+
+/** The first `@airprompter/agent-sdk-mcp` version on npm: earlier SDK versions have no matching server to name. */
+export const FIRST_PUBLISHED_MCP_VERSION = "1.0.0-rc.9";
+
+const NAME = /^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)?$/;
+const EXTRA = /^[A-Za-z0-9._-]+$/;
+const SPEC = /^[\w.^~<>=*!:@/ -]{1,64}$/;
+/** A version spec as it may appear in output: checked, or a fixed placeholder. */
+export const safeSpec = (spec: string): string => {
+  if (spec === "") return "no version";
+  // The pattern, and no word a version spec would not carry: prose in a spec is never repeated.
+  const words = spec.match(/[A-Za-z]{4,}/g) ?? [];
+  return SPEC.test(spec) && words.every((w) => /^(latest|next|workspace|alpha|beta|file|link)$/i.test(w)) ? spec : "(unrecognised spec)";
+};
 
 export interface DetectedStack {
   language: Language | undefined;
@@ -63,8 +82,13 @@ const SATELLITES = /^(@airprompter\/(agent-otel|datastore-[\w-]+|keyprovider-[\w
 /** Every package name and version spec a manifest or lockfile excerpt names. */
 export function readPackages(text: string): DetectedPackage[] {
   const out = new Map<string, DetectedPackage>();
-  const add = (name: string, spec: string, language: Language) => {
-    const key = `${language}:${name.toLowerCase()}`;
+  const add = (raw: string, spec: string, language: Language) => {
+    // Only a well-formed name (and well-formed extras) is kept: anything else in a pasted manifest is dropped here.
+    const extras = /\[([^\]]*)\]$/.exec(raw)?.[1]?.split(",").map((e) => e.trim()).filter((e) => EXTRA.test(e)) ?? [];
+    const base = raw.replace(/\[.*$/s, "");
+    if (!NAME.test(base) || base.length > 214) return;
+    const name = extras.length ? `${base}[${extras.join(",")}]` : base;
+    const key = `${language}:${base.toLowerCase()}`;
     if (!out.has(key) || (out.get(key)!.spec === "" && spec !== "")) out.set(key, { name, spec: spec.trim(), language });
   };
   const trimmed = text.trim();
@@ -90,7 +114,19 @@ export function readPackages(text: string): DetectedPackage[] {
   }
   const lines = text.split(/\r?\n/);
   let lockName: string | undefined;
+  let pnpmName: string | undefined;
   for (const line of lines) {
+    // pnpm-lock.yaml: a dependency key, then its `specifier:` and `version:` lines.
+    const pnpmKey = /^\s+'?(@?[a-z0-9][\w./-]*)'?:\s*$/i.exec(line);
+    if (pnpmKey) {
+      pnpmName = pnpmKey[1];
+      continue;
+    }
+    const pnpmField = /^\s+(specifier|version):\s*'?([^\s'(]+)/.exec(line);
+    if (pnpmField && pnpmName) {
+      add(pnpmName, pnpmField[2]!, "typescript");
+      continue;
+    }
     const npmLine = /^\s*"(@?[a-z0-9][\w./-]*)"\s*:\s*"([^"]*)"\s*,?\s*$/i.exec(line);
     if (npmLine && /^[\^~<>=*\d]|^(latest|next|workspace:|npm:)/.test(npmLine[2]!) && !/^(name|version|description|main|type|license|module|types)$/.test(npmLine[1]!)) {
       add(npmLine[1]!, npmLine[2]!, "typescript");
@@ -128,12 +164,16 @@ export function readPackages(text: string): DetectedPackage[] {
 }
 
 const bare = (name: string) => name.replace(/\[.*$/, "").toLowerCase().replace(/_/g, "-");
-const versionOf = (spec: string): string | undefined => /^(?:==|===)?\s*v?(\d+\.\d+[\w.+-]*)$/.exec(spec.trim())?.[1];
+/** The exact version a spec pins (`1.0.0-rc.8`, `=1.0.0-rc.8`, `==1.0.0rc8`, `===1.0.0RC8`), npm-spelled; else undefined. */
+const versionOf = (spec: string): string | undefined => {
+  const match = /^(?:===|==|=)?\s*(v?\d[\w.+-]*)$/.exec(spec.trim());
+  return match ? normalizeVersion(match[1]!) : undefined;
+};
 const isExact = (spec: string): boolean => versionOf(spec) !== undefined;
 
-/** `1.0.0rc8` (PEP 440) as npm's `1.0.0-rc.8`, and back. */
-export const pepToSemver = (v: string): string => v.replace(/^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$/, (_m, base: string, kind: string, n: string) => `${base}-${kind === "a" ? "alpha" : kind === "b" ? "beta" : "rc"}.${n}`);
-export const semverToPep = (v: string): string => v.replace(/^(\d+\.\d+\.\d+)-(alpha|beta|rc)\.(\d+)$/, (_m, base: string, kind: string, n: string) => `${base}${kind === "alpha" ? "a" : kind === "beta" ? "b" : "rc"}${n}`);
+/** `1.0.0rc8` (PEP 440, any spelling) as npm's `1.0.0-rc.8`, and back. */
+export const pepToSemver = (v: string): string => normalizeVersion(v) ?? v;
+export const semverToPep = (v: string): string => pep440(v) ?? v;
 
 function frameworksOf(knowledge: Knowledge, names: Set<string>, language: Language | undefined, versions: Map<string, string | undefined>): DetectedFramework[] {
   const found = new Map<string, DetectedFramework>();
@@ -165,28 +205,37 @@ export function detectStack(knowledge: Knowledge, manifests: ReadonlyArray<{ fil
   const versions = new Map(chosen.map((p) => [bare(p.name), versionOf(p.spec.replace(/^[\^~]/, ""))]));
   const frameworks = frameworksOf(knowledge, names, language, versions);
   const sdkPkg = chosen.find((p) => bare(p.name) === (language === "typescript" ? TS_SDK : PY_SDK));
-  const sdk: SdkPin | undefined = sdkPkg ? { package: sdkPkg.name, spec: sdkPkg.spec, exact: isExact(sdkPkg.spec), version: versionOf(sdkPkg.spec) } : undefined;
-  const satellites = chosen.filter((p) => SATELLITES.test(bare(p.name))).map((p) => ({ package: p.name, spec: p.spec, exact: isExact(p.spec), version: versionOf(p.spec) }));
+  const sdk: SdkPin | undefined = sdkPkg ? { package: sdkPkg.name, spec: safeSpec(sdkPkg.spec), exact: isExact(sdkPkg.spec), version: versionOf(sdkPkg.spec) } : undefined;
+  const satellites = chosen.filter((p) => SATELLITES.test(bare(p.name))).map((p) => ({ package: p.name, spec: safeSpec(p.spec), exact: isExact(p.spec), version: versionOf(p.spec) }));
   const notes: string[] = [];
-  if (sdk && !sdk.exact) notes.push(`${sdk.package} is not pinned exactly (${sdk.spec || "no version"}). While the SDK is on a release candidate, pin every AirPrompter package exactly, all on one version.`);
+  if (sdk && !sdk.exact) notes.push(`${sdk.package} is not pinned exactly (${sdk.spec}). While the SDK is on a release candidate, pin every AirPrompter package exactly, all on one version.`);
   const mismatch = language && sdk?.version ? noticeFor(knowledge, language, sdk, satellites) : undefined;
   return { language, frameworks, primary: frameworks[0]?.framework, sdk, satellites, mismatch, notes };
 }
 
 function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satellites: SdkPin[]): VersionNotice | undefined {
-  const ours = language === "typescript" ? knowledge.facts.sdkVersion.typescript : knowledge.facts.sdkVersion.python;
-  const theirs = sdk.version!;
-  if (theirs === ours) return undefined;
+  const oursNpm = knowledge.facts.sdkVersion.typescript;
+  const ours = language === "typescript" ? oursNpm : knowledge.facts.sdkVersion.python;
+  const theirsNpm = sdk.version!; // npm spelling, validated by normalizeVersion
+  const theirs = language === "typescript" ? theirsNpm : (pep440(theirsNpm) ?? theirsNpm);
+  const order = compareVersions(theirsNpm, oursNpm);
+  if (order === 0) return undefined;
+  const served = isSemver(theirsNpm) && (compareVersions(theirsNpm, FIRST_PUBLISHED_MCP_VERSION) ?? -1) >= 0 ? `npx -y @airprompter/agent-sdk-mcp@${theirsNpm}` : undefined;
+  if (order === undefined) return { theirs, ours, direction: "unknown", message: `Your manifest pins ${bare(sdk.package)} ${theirs}, which could not be compared with ${ours}, the version this content is for.` };
+  if (order > 0) {
+    return { theirs, ours, direction: "newer", ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}, newer than ${ours}, the version this content is for. Keep your pin${served ? `, and run the server that matches it: \`${served}\`` : ""}.` };
+  }
   const upgrade = installLine(language, ours, { extras: extrasOf(sdk.package), satellites: satellites.map((s) => bare(s.package)) });
-  const theirsSemver = language === "python" ? pepToSemver(theirs) : theirs;
-  const matchingServer = `npx -y @airprompter/agent-sdk-mcp@${theirsSemver}`;
-  return { theirs, ours, upgrade, matchingServer, message: `Your manifest pins ${sdk.package} ${theirs}; this content is for ${ours}. Upgrade with \`${upgrade}\`, or run the server that matches your version (\`${matchingServer}\`, if that version of the server was published).` };
+  return { theirs, ours, direction: "older", upgrade, ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}; this content is for ${ours}. Upgrade with \`${upgrade}\`${served ? `, or run the server that matches your version: \`${served}\`` : ""}.` };
 }
 
-const extrasOf = (name: string): string[] => /\[([^\]]*)\]/.exec(name)?.[1]?.split(",").map((e) => e.trim()).filter(Boolean) ?? [];
+const extrasOf = (name: string): string[] => /\[([^\]]*)\]/.exec(name)?.[1]?.split(",").map((e) => e.trim()).filter((e) => EXTRA.test(e)) ?? [];
 
 /** The exact install line for the SDK at a version, with Python extras and any satellites on the same version. */
 export function installLine(language: Language, version: string, options: { extras?: string[]; satellites?: string[] } = {}): string {
+  const extrasOk = (options.extras ?? []).filter((e) => EXTRA.test(e));
+  const satellitesOk = (options.satellites ?? []).filter((s) => NAME.test(s));
+  options = { extras: extrasOk, satellites: satellitesOk };
   if (language === "typescript") return ["npm install --save-exact", `${TS_SDK}@${version}`, ...(options.satellites ?? []).map((s) => `${s}@${version}`)].join(" ");
   const extras = options.extras?.length ? `[${options.extras.join(",")}]` : "";
   return ["pip install", `"${PY_SDK}${extras}==${version}"`, ...(options.satellites ?? []).map((s) => `"${s}==${version}"`)].join(" ");

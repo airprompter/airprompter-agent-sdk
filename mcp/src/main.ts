@@ -68,7 +68,9 @@ async function send(res: ServerResponse, response: Response): Promise<void> {
 }
 
 export async function serveHttp(port: number, host: string) {
-  const handle = createHttpHandler({ onRequest: (e) => process.stderr.write(`${JSON.stringify(e)}\n`) });
+  // Bound to a loopback address, a browser page from elsewhere must not reach it (DNS rebinding): loopback origins only.
+  const loopback = /^(127\.\d+\.\d+\.\d+|localhost|::1|\[::1\])$/.test(host);
+  const handle = createHttpHandler({ loopbackOriginsOnly: loopback, onRequest: (e) => process.stderr.write(`${JSON.stringify(e)}\n`) });
   const server = createServer((req, res) => {
     handle(toRequest(req, host)).then((response) => send(res, response)).catch(() => {
       res.statusCode = 500;
@@ -81,7 +83,16 @@ export async function serveHttp(port: number, host: string) {
   return server;
 }
 
+/** Node 22 or later (the SDK's floor): an older Node gets one clear line, not a stack trace. */
+export function nodeSupported(version = process.versions.node): boolean {
+  return Number(version.split(".")[0]) >= 22;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
+  if (!nodeSupported()) {
+    process.stderr.write(`airprompter-sdk-mcp needs Node.js 22 or later; this is ${process.versions.node}.\n`);
+    return 1;
+  }
   let options: CliOptions;
   try {
     options = parseArgs(argv);

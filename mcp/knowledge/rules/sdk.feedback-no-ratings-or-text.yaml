@@ -1,0 +1,25 @@
+id: sdk.feedback-no-ratings-or-text
+title: No star ratings or free-text feedback
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - "*"
+rationale: Feedback is a thumbs up or down, catalogue names and your own custom outcome names (docs/telemetry.md). A star rating or a comment is refused (feedback_rejected) and writes nothing, so it never leaves your process.
+fix: 'Send `ap.feedback(runRef, { thumbs: "up" })` (or "down"), a catalogue name, or `custom: { name: true }`; keep ratings and comments in your own system.'
+source: docs/telemetry.md#rate-a-run
+limits: Line-level match on rating and free-text keys in a feedback call.
+check:
+  kind: forbid
+  pattern: '\.feedback\([^\n]*(?:[{,]\s*["'']?|\b)(rating|stars|comment|comments|text|note|review|message)["'']?\s*[:=]'
+fixtures:
+  failing:
+    language: typescript
+    code: 'ap.feedback(runRef, { rating: 4, comment: "great" });'
+  passing:
+    language: typescript
+    code: 'ap.feedback(runRef, { thumbs: "up", custom: { upsold: true } });'

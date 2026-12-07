@@ -1,0 +1,30 @@
+id: sdk.root-pinned
+title: The root of trust is pinned in source
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - "*"
+onlyIf: 'AirPrompterAgent\.start\('
+rationale: A release is served only if it verifies under the pinned root key. A root read from configuration or the network can be swapped by whoever controls that source; a key in source is a visible, reviewed commit.
+fix: "Pass `root: { pinned: { kty: \"EC\", crv: \"P-256\", x: …, y: … } }` (Python `root={\"pinned\": {...}}`) with AirPrompter's production key written in the composition root; the local `airprompter dev` root may be read from prompts/.airprompter-dev/root.pub.json in development only."
+source: sdk-typescript/README.md#quick-start
+limits: Reads the file pasted, comments blanked. When the start's options are spread from a function (the composition root's) or the root is imported, the root is checked where it is defined, not here.
+check:
+  kind: require
+  when: 'AirPrompterAgent\.start\('
+  require: '\bpinned\s*[:=]|["'']pinned["'']\s*:'
+  unless: '\.\.\.\s*\w+\(|\*\*\s*\w+\(|import\s[^\n]*\b\w*ROOT\w*\b|from\s+\S+\s+import\s+[^\n]*\b\w*ROOT\w*\b'
+fixtures:
+  failing:
+    language: typescript
+    code: |-
+      // root: { pinned: PRODUCTION_ROOT }
+      const ap = await AirPrompterAgent.start({ organizationId, agentId, target: "prod", apiKey, root: await fetchRootFromConfig() });
+  passing:
+    language: typescript
+    code: 'const ap = await AirPrompterAgent.start({ organizationId, agentId, target: "prod", apiKey, root: { pinned: PRODUCTION_ROOT } });'

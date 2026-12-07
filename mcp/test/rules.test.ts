@@ -6,8 +6,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { existsSync } from "node:fs";
+
 import { loadKnowledge } from "../src/knowledge/load.js";
-import { applies, reviewCode, splitList } from "../src/review/engine.js";
+import { applies, blankComments, reviewCode, splitList } from "../src/review/engine.js";
 
 const knowledge = loadKnowledge();
 
@@ -16,7 +18,7 @@ for (const rule of knowledge.rules) {
     const frameworks = rule.appliesTo.frameworks.includes("*") ? [] : [rule.appliesTo.frameworks[0]!];
     for (const [kind, fixture] of Object.entries(rule.fixtures)) {
       assert.ok(rule.appliesTo.languages.includes(fixture.language), `${kind} fixture is in a language the rule applies to`);
-      const input = rule.target === "manifest" ? { code: "x", manifest: fixture.code } : { code: fixture.code };
+      const input = rule.target === "manifest" ? { code: "x", manifest: fixture.code } : { code: fixture.code, ...(fixture.manifest ? { manifest: fixture.manifest } : {}) };
       const report = reviewCode([rule], { ...input, language: fixture.language, frameworks });
       const hits = report.findings.filter((f) => f.ruleId === rule.id);
       assert.deepEqual(report.checked, [rule.id], `${kind}: the rule ran`);
@@ -29,7 +31,8 @@ for (const rule of knowledge.rules) {
 test("every rule names a cited source the docs have and a limit", () => {
   const ids = new Set(knowledge.docs.map((s) => s.id));
   for (const rule of knowledge.rules) {
-    assert.ok(ids.has(rule.source) || knowledge.docs.some((s) => s.path === rule.source), `${rule.id}: ${rule.source}`);
+    assert.ok(ids.has(rule.source) || existsSync(new URL(`../../${rule.source}`, import.meta.url)), `${rule.id}: ${rule.source}`);
+    if (!rule.source.includes(".md")) assert.ok(rule.verifiedAgainst, `${rule.id}: a source that is not a docs page names what was verified there`);
     assert.ok(rule.limits.length > 10, rule.id);
   }
 });
@@ -44,4 +47,25 @@ test("a rule for another language or framework is not applicable; a manifest rul
   const report = reviewCode(knowledge.rules, { code: "const a = 1;", language: "typescript", frameworks: [] });
   assert.ok(report.notApplicable.includes("langchain.middleware-last"));
   assert.ok(report.couldNotCheck.some((c) => c.ruleId === "sdk.one-version"));
+});
+
+test("comments and docstrings are blanked, offsets kept; strings stay", () => {
+  const ts = 'const url = "http://x"; // pinned: no\n/* pinned\n */ const k = 1;';
+  const blanked = blankComments(ts, "typescript");
+  assert.equal(blanked.length, ts.length);
+  assert.equal(blanked.split("\n").length, ts.split("\n").length);
+  assert.match(blanked, /"http:\/\/x"/);
+  assert.doesNotMatch(blanked, /pinned/);
+  const py = '"""Module docstring: root pinned."""\nx = f"""{a} pinned"""  # pinned\n';
+  const pyBlank = blankComments(py, "python");
+  assert.equal(pyBlank.length, py.length);
+  assert.equal((pyBlank.match(/pinned/g) ?? []).length, 1, "the expression string stays, the docstring and the comment go");
+});
+
+test("a comment cannot satisfy root-pinned, and a root from the composition root is checked there", () => {
+  const rule = knowledge.rules.find((r) => r.id === "sdk.root-pinned")!;
+  const commented = reviewCode([rule], { code: "// root: { pinned: KEY }\nconst ap = await AirPrompterAgent.start({ root: fromConfig() });", language: "typescript", frameworks: [] });
+  assert.equal(commented.findings.length, 1);
+  const spread = reviewCode([rule], { code: "const ap = await AirPrompterAgent.start({ ...airprompterOptions(), sync: { mode: \"on_invoke\" } });", language: "typescript", frameworks: [] });
+  assert.equal(spread.findings.length, 0);
 });

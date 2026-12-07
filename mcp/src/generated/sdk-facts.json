@@ -614,9 +614,7 @@
         ],
         "peers": {
           "openai": ">=4.50"
-        },
-        "hookPoint": "client proxy: every Chat Completions and Responses call",
-        "runRef": "inside ap.run(input, (run) => …), read run.runRef after the call"
+        }
       },
       {
         "id": "anthropic-ts",
@@ -646,9 +644,7 @@
         ],
         "peers": {
           "@anthropic-ai/sdk": ">=0.40"
-        },
-        "hookPoint": "client proxy: every Messages call",
-        "runRef": "inside ap.run(input, (run) => …), read run.runRef after the call"
+        }
       },
       {
         "id": "ai-sdk-ts",
@@ -683,9 +679,7 @@
         ],
         "peers": {
           "ai": ">=5"
-        },
-        "hookPoint": "language-model middleware in wrapLanguageModel",
-        "runRef": "inside ap.run(input, (run) => …), read run.runRef after the call"
+        }
       },
       {
         "id": "openai-agents-ts",
@@ -720,9 +714,7 @@
         ],
         "peers": {
           "@openai/agents": ">=0.21"
-        },
-        "hookPoint": "a governed copy of the agent and every agent it hands off to (wrapped Model)",
-        "runRef": "inside ap.run(…), the session's runRef after run(…)"
+        }
       },
       {
         "id": "langchain-ts",
@@ -769,9 +761,7 @@
           "langchain": ">=1.6",
           "@langchain/core": ">=1.3",
           "zod": ">=4"
-        },
-        "hookPoint": "createAgent middleware, listed last",
-        "runRef": "the agent's result: result.airprompter_run_ref"
+        }
       },
       {
         "id": "langgraph-ts",
@@ -802,9 +792,7 @@
         "peers": {
           "@langchain/core": ">=1.3",
           "langchain": ">=1.6"
-        },
-        "hookPoint": "a wrapped chat model in the graph's nodes; ap.run around graph.invoke",
-        "runRef": "run.runRef of the run you opened with ap.openRun (or ap.run)"
+        }
       },
       {
         "id": "mastra-ts",
@@ -839,9 +827,7 @@
         ],
         "peers": {
           "@mastra/core": ">=1.82 <2"
-        },
-        "hookPoint": "one processor, first in inputProcessors and in outputProcessors",
-        "runRef": "requestContext.get(\"airprompter.runRef\") after agent.generate"
+        }
       },
       {
         "id": "steps-ts",
@@ -924,9 +910,7 @@
             "doc": ""
           }
         ],
-        "peers": {},
-        "hookPoint": "a no-code automation step (Zapier, n8n): Get prompt, Report run",
-        "runRef": "Get Prompt's Run Reference output"
+        "peers": {}
       }
     ]
   },
@@ -1369,9 +1353,7 @@
         "extra": "openai",
         "extraRequires": [
           "openai>=1.40"
-        ],
-        "hookPoint": "client proxy: every Chat Completions and Responses call, sync and async",
-        "runRef": "with ap.run(...) as run: read run.run_ref after the call"
+        ]
       },
       {
         "id": "anthropic-py",
@@ -1402,9 +1384,7 @@
         "extra": "anthropic",
         "extraRequires": [
           "anthropic>=0.40"
-        ],
-        "hookPoint": "client proxy: every Messages call, sync and async",
-        "runRef": "with ap.run(...) as run: read run.run_ref after the call"
+        ]
       },
       {
         "id": "litellm-py",
@@ -1435,9 +1415,7 @@
         "extra": "litellm",
         "extraRequires": [
           "litellm>=1.50"
-        ],
-        "hookPoint": "proxy over litellm.completion / acompletion; a callback for calls outside a run",
-        "runRef": "with ap.run(...) as run: read run.run_ref after the call"
+        ]
       },
       {
         "id": "langchain-py",
@@ -1472,9 +1450,7 @@
         "extraRequires": [
           "langchain>=1.4,<2",
           "langgraph>=1.2,<2"
-        ],
-        "hookPoint": "create_agent middleware, listed last",
-        "runRef": "the agent's result: result[\"airprompter_run_ref\"]"
+        ]
       },
       {
         "id": "langgraph-py",
@@ -1507,9 +1483,7 @@
           "langchain-core>=1.7,<2",
           "langgraph>=1.2,<2",
           "langchain>=1.4,<2"
-        ],
-        "hookPoint": "a wrapped chat model in the graph's nodes; ap.run around graph.invoke",
-        "runRef": "run.run_ref of the run you opened with ap.open_run (or ap.run)"
+        ]
       },
       {
         "id": "openai-agents-py",
@@ -1544,9 +1518,7 @@
         "extra": "openai-agents",
         "extraRequires": [
           "openai-agents>=0.24"
-        ],
-        "hookPoint": "a governed copy of the agent and every agent it hands off to (wrapped Model)",
-        "runRef": "with ap.run(...) as run: run.run_ref after Runner.run"
+        ]
       },
       {
         "id": "pydantic-ai-py",
@@ -1580,9 +1552,7 @@
         "extra": "pydantic-ai",
         "extraRequires": [
           "pydantic-ai-slim>=2.65,<3"
-        ],
-        "hookPoint": "a capability in Agent(capabilities=[...])",
-        "runRef": "each response's metadata: result.response.metadata[\"airprompter_run_ref\"]"
+        ]
       }
     ]
   },

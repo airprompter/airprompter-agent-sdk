@@ -1,0 +1,25 @@
+id: sdk.no-key-literal
+title: No Agent key in source
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - "*"
+rationale: An Agent key in source ends up in git history, bundles and logs. The key is a secret; only the local `apa_dev_local` placeholder is safe to write down.
+fix: Read the key from your secret store or environment (`process.env.AIRPROMPTER_AGENT_KEY`) in the composition root, and pass it as `apiKey` / `api_key`.
+source: cli/README.md#the-contract-scripts-can-rely-on
+limits: Recognises `apa_` keys and string literals assigned to apiKey / api_key.
+check:
+  kind: forbid
+  pattern: '[\"'']apa_(?!dev_local[\"''])[A-Za-z0-9_-]{6,}[\"'']|\b(apiKey|api_key)\s*[:=]\s*[\"''](?!apa_dev_local)[^\"'']{8,}[\"'']'
+fixtures:
+  failing:
+    language: python
+    code: ap = AirPrompterAgent.start(organization_id=ORG, agent_id=AGENT, target="prod", api_key="apa_live_example_not_a_key", root=ROOT)
+  passing:
+    language: python
+    code: ap = AirPrompterAgent.start(organization_id=ORG, agent_id=AGENT, target="prod", api_key=os.environ["AIRPROMPTER_AGENT_KEY"], root=ROOT)

@@ -1,4 +1,4 @@
-# app/main.py — the entry: start AirPrompter once, build the agent with it, stop it on shutdown.
+# app/main.py — the production entry: start AirPrompter once, build the agent with it, stop it on shutdown.
 import atexit
 
 from agent import answer, create_support_agent
@@ -11,7 +11,7 @@ support_agent = create_support_agent(ap)
 
 def handle(user_id: str, question: str) -> dict:
     out = answer(support_agent, user_id, question)
-    # The run reference stays on your server: keep it beside the answer, keyed by your own message id.
+    # Keep the run reference beside the answer, keyed by your own message id; the client gets the id only.
     message_id = save_answer(user_id, out["text"], out["run_ref"])
     return {"message_id": message_id, "text": out["text"]}
 

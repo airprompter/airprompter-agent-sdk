@@ -6,7 +6,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { detectFromCode, detectStack, installLine, pepToSemver, readPackages, semverToPep } from "../src/knowledge/detect.js";
+import { FIRST_PUBLISHED_MCP_VERSION, detectFromCode, detectStack, installLine, pepToSemver, readPackages, semverToPep } from "../src/knowledge/detect.js";
+import { compareVersions, normalizeVersion } from "../src/knowledge/versions.js";
 import { loadKnowledge } from "../src/knowledge/load.js";
 
 const knowledge = loadKnowledge();
@@ -26,22 +27,52 @@ test("a package-lock excerpt and a range pin", () => {
   const stack = detectStack(knowledge, [{ content: lock }]);
   assert.equal(stack.primary, "mastra");
   assert.equal(stack.mismatch?.theirs, "1.0.0-rc.6");
+  assert.equal(stack.mismatch?.direction, "older");
   const ranged = detectStack(knowledge, [{ content: '{ "dependencies": { "@airprompter/agent-sdk": "^1.0.0-rc.5", "ai": "7.0.0" } }' }]);
   assert.equal(ranged.sdk?.exact, false);
   assert.ok(ranged.notes.some((n) => /pinned exactly/.test(n)));
 });
 
-test("pyproject and requirements: extras, exact pins, PEP 440 to npm spelling for the matching server", () => {
-  const stack = detectStack(knowledge, [{ filename: "pyproject.toml", content: '[project]\ndependencies = [\n  "airprompter-agent[pydantic-ai]==1.0.0rc7",\n  "pydantic-ai-slim[openai]==2.65.0",\n]\n' }]);
+test("pyproject and requirements: extras, exact pins, PEP 440 spellings; an older pin gets the upgrade, no unpublished server", () => {
+  const stack = detectStack(knowledge, [{ filename: "pyproject.toml", content: '[project]\ndependencies = [\n  "airprompter-agent[pydantic-ai]==1.0.0RC7",\n  "pydantic-ai-slim[openai]==2.65.0",\n]\n' }]);
   assert.equal(stack.language, "python");
   assert.equal(stack.primary, "pydantic-ai");
-  assert.equal(stack.mismatch?.matchingServer, "npx -y @airprompter/agent-sdk-mcp@1.0.0-rc.7");
+  assert.equal(stack.mismatch?.theirs, "1.0.0rc7");
+  assert.equal(stack.mismatch?.direction, "older");
   assert.equal(stack.mismatch?.upgrade, `pip install "airprompter-agent[pydantic-ai]==${ours.python}"`);
+  assert.equal(stack.mismatch?.matchingServer, undefined, `before ${FIRST_PUBLISHED_MCP_VERSION} no server was published`);
   const req = detectStack(knowledge, [{ filename: "requirements.txt", content: "langgraph==1.2.19\nlangchain-openai==1.7.3\nairprompter-agent[langgraph]\n" }]);
   assert.equal(req.primary, "langgraph");
   assert.equal(req.sdk?.exact, false);
   const lock = readPackages('[[package]]\nname = "openai-agents"\nversion = "0.24.0"\n');
   assert.deepEqual(lock, [{ name: "openai-agents", spec: "==0.24.0", language: "python" }]);
+});
+
+test("a newer pin: keep it, and the matching server is named only when it is valid semver at or after the first published", () => {
+  const newer = detectStack(knowledge, [{ filename: "pyproject.toml", content: '[project]\ndependencies = ["airprompter-agent==1.2.0.rc3"]\n' }]);
+  assert.equal(newer.mismatch?.direction, "newer");
+  assert.equal(newer.mismatch?.upgrade, undefined);
+  assert.equal(newer.mismatch?.matchingServer, "npx -y @airprompter/agent-sdk-mcp@1.2.0-rc.3");
+  assert.match(newer.mismatch!.message, /Keep your pin/);
+  const same = detectStack(knowledge, [{ content: JSON.stringify({ dependencies: { "@airprompter/agent-sdk": `=${ours.typescript}` } }) }]);
+  assert.equal(same.sdk?.exact, true, "a leading = is exact");
+  assert.equal(same.mismatch, undefined);
+});
+
+test("pnpm-lock: specifier and version lines", () => {
+  const pnpm = "importers:\n  .:\n    dependencies:\n      '@airprompter/agent-sdk':\n        specifier: 1.0.0-rc.6\n        version: 1.0.0-rc.6\n      langchain:\n        specifier: ^1.6.0\n        version: 1.6.8(zod@4.6.7)\n";
+  const stack = detectStack(knowledge, [{ filename: "pnpm-lock.yaml", content: pnpm }]);
+  assert.equal(stack.language, "typescript");
+  assert.equal(stack.primary, "langchain");
+  assert.equal(stack.sdk?.version, "1.0.0-rc.6");
+});
+
+test("version order across spellings", () => {
+  for (const spelling of ["1.0.0rc8", "1.0.0RC8", "1.0.0.rc8", "1.0.0-rc8", "1.0.0rc.8", "1.0.0-rc.8"]) assert.equal(normalizeVersion(spelling), "1.0.0-rc.8", spelling);
+  assert.equal(compareVersions("1.0.0-rc.7", "1.0.0rc8"), -1);
+  assert.equal(compareVersions("1.0.0", "1.0.0-rc.9"), 1);
+  assert.equal(compareVersions("1.0.0-beta.9", "1.0.0-rc.1"), -1);
+  assert.equal(compareVersions("latest", "1.0.0"), undefined);
 });
 
 test("version spellings and install lines", () => {

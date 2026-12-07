@@ -38,9 +38,9 @@ cd conformance && npm ci && npm test && npm run lint:openapi && cd ..
 # The CLI
 cd cli && npm ci && npm test && cd ..
 
-# The SDK MCP server (after the TypeScript build and the Python venv above, with the framework pins:
-# sdk-python/.venv/bin/python tools/install_dev.py $(node conformance/frameworks/pins.mjs py))
-node scripts/build-knowledge.mjs --check && cd mcp && npm ci && npm run typecheck && npm test && cd ..
+# The SDK MCP server; its snippet checks need the TypeScript build and a Python venv with the framework pins
+# (sdk-python/.venv/bin/python tools/install_dev.py $(node conformance/frameworks/pins.mjs py))
+node scripts/build-knowledge.mjs --check && cd mcp && npm ci && npm run typecheck && npm test && MCP_SNIPPETS=1 npm run test:snippets && cd ..
 ```
 
 CI runs the same commands on Ubuntu and Windows, Python 3.11 and 3.13, and
@@ -57,7 +57,7 @@ expects.
 | a framework adapter (`frameworks/<name>`) | the checklist in [Adding a framework adapter](#adding-a-framework-adapter); a fake-client or real-package test under `sdk-typescript/test/frameworks/` (and its Python twin); the live tests skip when the package is not installed; the conformance fixtures run its newest release weekly in `wrap-latest.yml`. |
 | a public function's name or shape | a line in [`CHANGELOG.md`](CHANGELOG.md) under **Unreleased** |
 | customer docs (`docs/`) | `node docs/check-links.mjs` — every relative link and anchor must resolve. |
-| anything the SDK MCP server describes (a public name, an adapter's options, the docs, a README, `docs/stability.md`, the CLI's commands) | `node scripts/build-knowledge.mjs` and commit `mcp/src/generated/`; CI fails while it is stale. A guide or rule in `mcp/knowledge/` changes with it when what it teaches changed. |
+| a fact the SDK MCP server states (a public name, an adapter's options, a peer or extra, `docs/stability.md`, the CLI's commands, the adapter contract) | `node scripts/build-knowledge.mjs` and commit `mcp/src/generated/sdk-facts.json`; CI fails while it is stale. A guide or rule in `mcp/knowledge/` changes with it when what it teaches changed. Docs and READMEs need nothing: the server bundles them at its own build. |
 
 ### Conventions
 
@@ -151,11 +151,13 @@ release. The rules are in the header of
   example).
 - The framework's section in prompt-haven's public `frameworks.mdx`
   (AIR-2239).
-- A guide in `mcp/knowledge/frameworks/` (`<adapter>-ts.json` or
-  `<adapter>-py.json`) with its snippets under `mcp/knowledge/snippets/`, a
-  `TS_ADAPTERS` / `PY_ADAPTERS` entry in `scripts/build-knowledge.mjs`, and
-  `node scripts/build-knowledge.mjs` re-run: the SDK MCP server's drift test
-  fails while an adapter has no guide ([`mcp/README.md`](mcp/README.md)).
+- A guide in `mcp/knowledge/frameworks/` (`<adapter>-ts.md` or
+  `<adapter>-py.md`, Markdown with YAML front matter) with its snippets under
+  `mcp/knowledge/snippets/`, a `TS_ADAPTERS` / `PY_ADAPTERS` entry in
+  `scripts/build-knowledge.mjs`, and `node scripts/build-knowledge.mjs` re-run:
+  the SDK MCP server's drift test fails while an adapter has no guide, and
+  names the fallback guide to convert when one exists
+  ([`mcp/README.md`](mcp/README.md)).
 
 `frameworks/contract` is public so a third-party adapter can read it, but it
 is outside the stability promise until the LangChain and OpenAI Agents adapters

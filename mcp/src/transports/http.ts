@@ -34,15 +34,18 @@ import { createSdkMcpServer } from "../server.js";
 import { TOOL_NAMES as NAMES } from "../tools/registry.js";
 import { SDK_MCP_VERSION } from "../version.js";
 
+/**
+ * One request, as the log may see it. Every field is from a closed set or a number: an MCP method name (else
+ * `other`), one of our tool names (else `unknown`), a lower-cased client name of the safe shape (else `other`), a known
+ * protocol version (else `other`), one of `FRAMEWORK_IDS`, a language. Never a body, code, query or header value.
+ */
 export interface HttpRequestEvent {
   method: string;
   tool?: string;
-  /** The client's own name (initialize `clientInfo.name`, or `params._meta.clientName`), raw, at most 64 characters. */
   clientName?: string;
-  /** The protocol version the client asked for (initialize `protocolVersion`, else the `MCP-Protocol-Version` header). */
   protocolVersion?: string;
-  /** The framework id a tool call resolved, only ever one of `FRAMEWORK_IDS`. */
   framework?: string;
+  language?: "typescript" | "python";
   status: number;
   ms: number;
   bytesIn: number;
@@ -54,7 +57,17 @@ export interface HttpHandlerOptions {
   maxBodyBytes?: number;
   /** Called once per request with counts only, never a body. An exception it throws is ignored. */
   onRequest?: (event: HttpRequestEvent) => void;
+  /**
+   * Refuse (403) a request whose `Origin` is not a loopback address: DNS-rebinding protection for a server bound to
+   * localhost (`--http` on 127.0.0.1 turns it on). The hosted endpoint leaves it off: it is open, with CORS.
+   */
+  loopbackOriginsOnly?: boolean;
 }
+
+/** The event's `method` values: MCP's own method names, and the HTTP methods for the routes that are not MCP. */
+export const EVENT_METHODS: readonly string[] = ["initialize", "notifications/initialized", "notifications/cancelled", "notifications/progress", "ping", "tools/list", "tools/call", "resources/list", "resources/templates/list", "resources/read", "prompts/list", "prompts/get", "completion/complete", "logging/setLevel", "server/discover", "GET", "HEAD", "POST", "OPTIONS", "DELETE", "PUT", "PATCH"];
+/** The event's `protocolVersion` values (else `other`). */
+export const EVENT_PROTOCOL_VERSIONS: readonly string[] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
 
 /**
  * 128 KiB. A call carries at most 64 KiB of code (review) or of manifests (plan), plus a manifest of at most 16 KiB
@@ -72,7 +85,16 @@ const CORS: Record<string, string> = {
 
 const TOOL_NAMES = new Set(NAMES);
 const FRAMEWORKS = new Set(frameworkIds());
-const short = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value.slice(0, 64) : undefined);
+const METHODS = new Set(EVENT_METHODS);
+const VERSIONS = new Set(EVENT_PROTOCOL_VERSIONS);
+const closed = (value: unknown, set: ReadonlySet<string>): string | undefined => (typeof value !== "string" || value === "" ? undefined : set.has(value) ? value : "other");
+const clientNameOf = (value: unknown): string | undefined => {
+  if (typeof value !== "string" || value === "") return undefined;
+  const name = value.toLowerCase();
+  return /^[a-z0-9][a-z0-9._ -]{0,39}$/.test(name) ? name : "other";
+};
+const languageOf = (value: unknown): "typescript" | "python" | undefined => (value === "typescript" || value === "python" ? value : undefined);
+const LOOPBACK = /^https?:\/\/(localhost|127(?:\.\d{1,3}){3}|\[::1\])(:\d+)?$/i;
 
 function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...CORS, ...extra } });
@@ -107,39 +129,38 @@ async function readCapped(request: Request, max: number): Promise<Uint8Array | u
   return out;
 }
 
-type Described = Pick<HttpRequestEvent, "method" | "tool" | "clientName" | "protocolVersion" | "framework">;
+type Described = Pick<HttpRequestEvent, "method" | "tool" | "clientName" | "protocolVersion" | "framework" | "language">;
 
-/**
- * What the log may say about a request: the JSON-RPC method; for a tool call, the tool's name if it is one of ours;
- * the client's name and protocol version; and a framework id only when it is one of ours. Nothing else is read.
- */
-function describe(body: unknown, headers: Headers): Described {
-  const first = Array.isArray(body) ? body[0] : body;
-  const message = (typeof first === "object" && first !== null ? first : {}) as { method?: unknown; params?: { name?: unknown; protocolVersion?: unknown; clientInfo?: { name?: unknown }; _meta?: { clientName?: unknown }; arguments?: { framework?: unknown; id?: unknown } } };
-  const method = Array.isArray(body) ? "batch" : typeof message.method === "string" && message.method.length <= 64 ? message.method : "unknown";
+/** What the log may say about a request, from closed sets only (see `HttpRequestEvent`). */
+function describe(body: Record<string, unknown>, headers: Headers): Described {
+  const message = body as { method?: unknown; params?: { name?: unknown; protocolVersion?: unknown; clientInfo?: { name?: unknown }; arguments?: { framework?: unknown; id?: unknown; language?: unknown } } };
+  const method = closed(message.method, METHODS) ?? "other";
   const params = message.params ?? {};
   const out: Described = { method };
-  const clientName = short(params.clientInfo?.name) ?? short(params._meta?.clientName);
+  const clientName = method === "initialize" ? clientNameOf(params.clientInfo?.name) : undefined;
   if (clientName) out.clientName = clientName;
-  const protocolVersion = short(method === "initialize" ? params.protocolVersion : undefined) ?? short(headers.get("mcp-protocol-version") ?? undefined);
+  const protocolVersion = closed(method === "initialize" ? params.protocolVersion : (headers.get("mcp-protocol-version") ?? undefined), VERSIONS);
   if (protocolVersion) out.protocolVersion = protocolVersion;
   if (method !== "tools/call") return out;
   out.tool = typeof params.name === "string" && TOOL_NAMES.has(params.name) ? params.name : "unknown";
   const args = params.arguments ?? {};
   const named = typeof args.framework === "string" ? args.framework : typeof args.id === "string" ? args.id.replace(/-(ts|py)$/, "") : undefined;
   if (named && FRAMEWORKS.has(named)) out.framework = named;
+  const language = languageOf(args.language) ?? (typeof args.id === "string" ? (args.id.endsWith("-ts") ? "typescript" : args.id.endsWith("-py") ? "python" : undefined) : undefined);
+  if (language) out.language = language;
   return out;
 }
 
-/** The framework a tool's answer resolved (plan_integration, a guide, a review), if it is one of ours. */
-function frameworkOf(bytes: Uint8Array): string | undefined {
+/** The framework and language a tool's answer resolved (a plan, a guide, a review), only from the closed sets. */
+function resolvedBy(bytes: Uint8Array): Pick<Described, "framework" | "language"> {
   try {
-    const answer = JSON.parse(new TextDecoder().decode(bytes)) as { result?: { structuredContent?: { framework?: unknown; frameworks?: unknown } } };
+    const answer = JSON.parse(new TextDecoder().decode(bytes)) as { result?: { structuredContent?: { framework?: unknown; frameworks?: unknown; language?: unknown } } };
     const content = answer.result?.structuredContent;
     const candidate = typeof content?.framework === "string" ? content.framework : Array.isArray(content?.frameworks) && typeof content.frameworks[0] === "string" ? content.frameworks[0] : undefined;
-    return candidate !== undefined && FRAMEWORKS.has(candidate) ? candidate : undefined;
+    const language = languageOf(content?.language);
+    return { ...(candidate !== undefined && FRAMEWORKS.has(candidate) ? { framework: candidate } : {}), ...(language ? { language } : {}) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -167,7 +188,7 @@ export function createHttpHandler(options: HttpHandlerOptions = {}): (request: R
   const max = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   return async (request: Request): Promise<Response> => {
     const started = performance.now();
-    let event: Omit<HttpRequestEvent, "status" | "ms" | "bytesOut"> = { method: request.method, bytesIn: 0 };
+    let event: Omit<HttpRequestEvent, "status" | "ms" | "bytesOut"> = { method: closed(request.method, METHODS) ?? "other", bytesIn: 0 };
     let response: Response;
     try {
       response = await route(request);
@@ -187,10 +208,13 @@ export function createHttpHandler(options: HttpHandlerOptions = {}): (request: R
       if (req.method === "OPTIONS" && (path === "/mcp" || path === "/healthz")) return new Response(null, { status: 204, headers: CORS });
       if (path === "/healthz") return req.method === "GET" || req.method === "HEAD" ? json(200, { status: "ok", version: SDK_MCP_VERSION }) : json(405, { error: "method_not_allowed" }, { allow: "GET, HEAD, OPTIONS" });
       if (path !== "/mcp") return json(404, { error: "not_found" });
+      const origin = req.headers.get("origin");
+      if (options.loopbackOriginsOnly && origin !== null && !LOOPBACK.test(origin)) return rpcError(403, -32000, "Forbidden: this server answers only pages served from localhost.");
       if (req.method !== "POST") return rpcError(405, -32000, "Method not allowed: this server is stateless and answers POST only (no SSE stream, no session).", { allow: "POST, OPTIONS" });
       const bytes = await readCapped(req, max);
       if (bytes === undefined) {
-        event = { method: "POST", bytesIn: Number(req.headers.get("content-length") ?? max + 1) };
+        const declared = Number(req.headers.get("content-length"));
+        event = { method: "POST", bytesIn: Number.isFinite(declared) && declared > 0 ? declared : max + 1 };
         return rpcError(413, -32600, `Request body over ${max} bytes.`);
       }
       let body: unknown;
@@ -200,12 +224,14 @@ export function createHttpHandler(options: HttpHandlerOptions = {}): (request: R
         event = { method: "POST", bytesIn: bytes.byteLength };
         return rpcError(400, -32700, "Parse error: the body is not JSON.");
       }
-      event = { ...describe(body, req.headers), bytesIn: bytes.byteLength };
-      const served = await serveMcp(req, body);
-      if (event.method === "tools/call" && !event.framework) {
-        const framework = frameworkOf(served.bytes);
-        if (framework) event = { ...event, framework };
+      // One message per request: JSON-RPC batches left MCP in 2025-06-18, and one call is what the caps bound.
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        event = { method: "POST", bytesIn: bytes.byteLength };
+        return rpcError(400, -32600, "Invalid request: send one JSON-RPC message per request (no batches).");
       }
+      event = { ...describe(body as Record<string, unknown>, req.headers), bytesIn: bytes.byteLength };
+      const served = await serveMcp(req, body);
+      if (event.method === "tools/call") event = { ...resolvedBy(served.bytes), ...event };
       return served.response;
     }
   };

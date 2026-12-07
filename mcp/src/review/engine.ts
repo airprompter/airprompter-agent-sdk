@@ -1,12 +1,14 @@
 /**
- * A generic rule engine for `review_integration`. Rules are data (`mcp/knowledge/rules/*.json`): each names the
- * languages and frameworks it applies to, what it reads (the pasted code or the pasted manifest), and one check
- * (`RuleCheck`): a forbidden pattern, a required companion, a pattern near a context, a count, an item's place in a
- * list, or how many distinct values a pattern captures. This file knows no rule by name, so adding a rule is a JSON
- * file with a failing and a passing fixture, and the fixture test proves it.
+ * A generic rule engine for `review_integration`. Rules are data (`mcp/knowledge/rules/*.yaml`): each names the
+ * languages and frameworks it applies to, what it reads (the pasted code or the pasted manifest), an optional
+ * package-version condition read from the manifest, and one check (`RuleCheck`): a forbidden pattern, a required
+ * companion, a pattern near a context, a count, an item's place in a list, or how many distinct values a pattern
+ * captures. This file knows no rule by name, so adding a rule is a YAML file with a failing and a passing fixture.
  *
- * Every check is a heuristic over text, never a parse: the result says so, and names the rules it could not check
- * (a manifest rule with no manifest pasted) apart from the ones that do not apply (another language or framework).
+ * Every check is a heuristic over text, never a parse. Comments (and Python docstrings) are blanked before matching,
+ * keeping every offset, so a comment can neither satisfy nor trip a rule. The output is bounded whatever the input:
+ * at most `MAX_PER_RULE` findings per rule and `MAX_FINDINGS` in all, with the counts per rule beside them; a rule
+ * stops after 1000 matches, and line numbers come from a binary search over line starts computed once.
  *
  * @example
  * ```ts
@@ -17,7 +19,14 @@
  * ```
  */
 
+import { readPackages } from "../knowledge/detect.js";
 import type { Language, Rule, RuleCheck, Severity } from "../knowledge/types.js";
+import { compareVersions } from "../knowledge/versions.js";
+
+export const MAX_PER_RULE = 3;
+export const MAX_FINDINGS = 50;
+/** A rule stops looking after this many matches: enough to count, bounded on hostile input. */
+export const MAX_MATCHES = 1000;
 
 export interface ReviewInput {
   code: string;
@@ -29,6 +38,7 @@ export interface ReviewInput {
 export interface Finding {
   ruleId: string;
   severity: Severity;
+  label: Rule["label"];
   title: string;
   line: number;
   excerpt: string;
@@ -39,6 +49,9 @@ export interface Finding {
 
 export interface ReviewReport {
   findings: Finding[];
+  /** Matches per rule that found any (counted up to 1000), including those past the caps. */
+  counts: Record<string, number>;
+  truncated: boolean;
   checked: string[];
   notApplicable: string[];
   couldNotCheck: Array<{ ruleId: string; reason: string }>;
@@ -46,67 +59,157 @@ export interface ReviewReport {
 
 const SEVERITY_ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
 
-/** The 1-based line of a character offset. */
-function lineAt(text: string, offset: number): number {
-  let line = 1;
-  for (let i = 0; i < offset && i < text.length; i += 1) if (text.charCodeAt(i) === 10) line += 1;
-  return line;
+/** Line starts, computed once per text; `lineOf` finds an offset's 1-based line by binary search. */
+export class Lines {
+  readonly starts: number[] = [0];
+  constructor(readonly text: string) {
+    for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) this.starts.push(i + 1);
+  }
+  lineOf(offset: number): number {
+    let lo = 0;
+    let hi = this.starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.starts[mid]! <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  }
+  /** Lines `from`..`to` (1-based, inclusive, clamped) as one string. */
+  slice(from: number, to: number): string {
+    const a = this.starts[Math.max(0, from - 1)] ?? this.text.length;
+    const b = to >= this.starts.length ? this.text.length : this.starts[to]! - 1;
+    return this.text.slice(a, Math.max(a, b));
+  }
 }
 
-const lineText = (text: string, line: number) => (text.split("\n")[line - 1] ?? "").trim().slice(0, 200);
 const re = (source: string, flags = "gm") => new RegExp(source, flags);
+const blank = (s: string) => s.replace(/[^\n]/g, " ");
 
-/** The offsets a check flags in `text` (empty: the rule passes). */
-export function runCheck(check: RuleCheck, text: string): number[] {
+/** The code with comments (and Python docstrings) replaced by spaces: same length, same line breaks. */
+export function blankComments(code: string, language: Language): string {
+  const out: string[] = [];
+  let i = 0;
+  const n = code.length;
+  if (language === "typescript") {
+    while (i < n) {
+      const c = code[i]!;
+      if (c === "/" && code[i + 1] === "/") {
+        const end = code.indexOf("\n", i);
+        const stop = end === -1 ? n : end;
+        out.push(blank(code.slice(i, stop)));
+        i = stop;
+      } else if (c === "/" && code[i + 1] === "*") {
+        const end = code.indexOf("*/", i + 2);
+        const stop = end === -1 ? n : end + 2;
+        out.push(blank(code.slice(i, stop)));
+        i = stop;
+      } else if (c === '"' || c === "'" || c === "`") {
+        let j = i + 1;
+        while (j < n && code[j] !== c && !(c !== "`" && code[j] === "\n")) j += code[j] === "\\" ? 2 : 1;
+        out.push(code.slice(i, Math.min(n, j + 1)));
+        i = j + 1;
+      } else {
+        out.push(c);
+        i += 1;
+      }
+    }
+    return out.join("");
+  }
+  let statementStart = true;
+  while (i < n) {
+    const c = code[i]!;
+    if (code.startsWith('"""', i) || code.startsWith("'''", i)) {
+      const quote = code.slice(i, i + 3);
+      const end = code.indexOf(quote, i + 3);
+      const stop = end === -1 ? n : end + 3;
+      // A triple-quoted string that starts a statement is a docstring: blanked. One in an expression is a string.
+      out.push(statementStart ? blank(code.slice(i, stop)) : code.slice(i, stop));
+      i = stop;
+      statementStart = false;
+    } else if (c === "#") {
+      const end = code.indexOf("\n", i);
+      const stop = end === -1 ? n : end;
+      out.push(blank(code.slice(i, stop)));
+      i = stop;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < n && code[j] !== c && code[j] !== "\n") j += code[j] === "\\" ? 2 : 1;
+      out.push(code.slice(i, Math.min(n, j + 1)));
+      i = j + 1;
+      statementStart = false;
+    } else {
+      out.push(c);
+      if (c === "\n") statementStart = true;
+      else if (c !== " " && c !== "\t") statementStart = false;
+      i += 1;
+    }
+  }
+  return out.join("");
+}
+
+function* matches(pattern: string, text: string): Generator<RegExpMatchArray> {
+  let count = 0;
+  for (const match of text.matchAll(re(pattern))) {
+    yield match;
+    if (++count >= MAX_MATCHES) return;
+  }
+}
+
+/** The offsets a check flags in `text` (empty: the rule passes), at most 1000. */
+export function runCheck(check: RuleCheck, text: string, lines = new Lines(text)): number[] {
   switch (check.kind) {
     case "forbid": {
       if (check.unless && re(check.unless, "m").test(text)) return [];
-      const lines = text.split("\n");
       const hits: number[] = [];
-      for (const match of text.matchAll(re(check.pattern))) {
-        const line = lineAt(text, match.index);
-        if (check.unlessLine && re(check.unlessLine, "m").test(lines[line - 1] ?? "")) continue;
-        hits.push(match.index);
+      for (const match of matches(check.pattern, text)) {
+        if (check.unlessLine) {
+          const line = lines.lineOf(match.index!);
+          if (re(check.unlessLine, "m").test(lines.slice(line, line))) continue;
+        }
+        hits.push(match.index!);
       }
       return hits;
     }
     case "require": {
       const when = re(check.when, "m").exec(text);
       if (!when) return [];
+      if (check.unless && re(check.unless, "m").test(text)) return [];
       return re(check.require, "m").test(text) ? [] : [when.index];
     }
     case "near": {
-      const lines = text.split("\n");
       const hits: number[] = [];
-      for (const match of text.matchAll(re(check.pattern))) {
-        const line = lineAt(text, match.index) - 1;
-        const window = lines.slice(Math.max(0, line - check.before), line + check.after + 1).join("\n");
+      for (const match of matches(check.pattern, text)) {
+        const line = lines.lineOf(match.index!);
+        const window = lines.slice(line - check.before, line + check.after);
         if (!re(check.context, "m").test(window)) continue;
         if (check.unlessNear && re(check.unlessNear, "m").test(window)) continue;
-        hits.push(match.index);
+        hits.push(match.index!);
       }
       return hits;
     }
     case "count-max": {
-      const matches = [...text.matchAll(re(check.pattern))];
-      return matches.length > check.max ? [matches[check.max]!.index] : [];
+      const found = [...matches(check.pattern, text)];
+      return found.length > check.max ? found.slice(check.max).map((m) => m.index!) : [];
     }
     case "position-in-list": {
+      const aliases = new Set(check.itemAlias ? [...matches(check.itemAlias, text)].map((m) => m[1]).filter((a): a is string => a !== undefined) : []);
+      const isItem = (item: string) => re(check.item, "m").test(item) || aliases.has(item.trim());
       const hits: number[] = [];
-      for (const match of text.matchAll(re(check.list))) {
+      for (const match of matches(check.list, text)) {
         const body = match[1] ?? "";
         const items = splitList(body);
-        const at = items.findIndex((item) => re(check.item, "m").test(item));
+        const at = items.findIndex(isItem);
         if (at === -1) continue;
         const ok = check.position === "first" ? at === 0 : at === items.length - 1;
-        if (!ok) hits.push(match.index + match[0].indexOf(body) + body.indexOf(items[at]!));
+        if (!ok) hits.push(match.index! + match[0].indexOf(body) + Math.max(0, body.indexOf(items[at]!)));
       }
       return hits;
     }
     case "distinct-max": {
       const values = new Map<string, number>();
-      for (const match of text.matchAll(re(check.pattern))) if (match[1] !== undefined && !values.has(match[1])) values.set(match[1], match.index);
-      return values.size > check.max ? [[...values.values()][check.max]!] : [];
+      for (const match of matches(check.pattern, text)) if (match[1] !== undefined && !values.has(match[1])) values.set(match[1], match.index!);
+      return values.size > check.max ? [...values.values()].slice(check.max) : [];
     }
   }
 }
@@ -132,33 +235,70 @@ export function splitList(body: string): string[] {
   return items;
 }
 
-/** Whether a rule applies to this input at all. */
-export function applies(rule: Rule, input: ReviewInput): boolean {
+/** Whether a rule applies to this input's language, frameworks and code (the manifest condition is separate). */
+export function applies(rule: Rule, input: ReviewInput, code = input.code): boolean {
   if (!rule.appliesTo.languages.includes(input.language)) return false;
   if (!rule.appliesTo.frameworks.includes("*") && !rule.appliesTo.frameworks.some((f) => input.frameworks.includes(f))) return false;
-  if (rule.onlyIf && !re(rule.onlyIf, "m").test(input.code)) return false;
+  if (rule.onlyIf && !re(rule.onlyIf, "m").test(code)) return false;
   return true;
 }
 
-/** Runs every rule that applies; findings sorted by severity, then line. */
+/** The manifest condition: "yes", "no", or why it could not be checked. */
+export function packageCondition(rule: Rule, manifest: string | undefined): "yes" | "no" | string {
+  if (!rule.requiresPackage) return "yes";
+  const { name, atLeast } = rule.requiresPackage;
+  if (manifest === undefined || manifest.trim() === "") return `it applies only to ${name} ${atLeast} or later, read from the manifest, and none was passed`;
+  const found = readPackages(manifest).find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (!found) return "no";
+  const version = /(\d+(?:\.\d+){0,2}(?:-?(?:alpha|beta|rc)\.?\d+)?)/i.exec(found.spec)?.[1];
+  if (!version) return `${name}'s version in the manifest could not be read`;
+  const parts = version.split("-")[0]!.split(".").length;
+  const order = compareVersions(parts < 3 ? version.replace(/^(\d+(?:\.\d+)?)/, (m) => `${m}${".0".repeat(3 - parts)}`) : version, atLeast);
+  if (order === undefined) return `${name}'s version in the manifest could not be read`;
+  return order >= 0 ? "yes" : "no";
+}
+
+/** Runs every rule that applies; findings sorted by severity, then line, and capped. */
 export function reviewCode(rules: readonly Rule[], input: ReviewInput): ReviewReport {
-  const report: ReviewReport = { findings: [], checked: [], notApplicable: [], couldNotCheck: [] };
+  const report: ReviewReport = { findings: [], counts: {}, truncated: false, checked: [], notApplicable: [], couldNotCheck: [] };
+  const code = blankComments(input.code, input.language);
+  const codeLines = new Lines(code);
+  const sourceLines = new Lines(input.code);
+  const manifestLines = input.manifest ? new Lines(input.manifest) : undefined;
+  const all: Finding[] = [];
   for (const rule of rules) {
-    if (!applies(rule, input)) {
+    if (!applies(rule, input, code)) {
       report.notApplicable.push(rule.id);
       continue;
     }
-    const text = rule.target === "manifest" ? input.manifest : input.code;
-    if (text === undefined || text.trim() === "") {
+    const condition = packageCondition(rule, input.manifest);
+    if (condition === "no") {
+      report.notApplicable.push(rule.id);
+      continue;
+    }
+    if (condition !== "yes") {
+      report.couldNotCheck.push({ ruleId: rule.id, reason: condition });
+      continue;
+    }
+    const onManifest = rule.target === "manifest";
+    if (onManifest && !manifestLines) {
       report.couldNotCheck.push({ ruleId: rule.id, reason: "it reads the manifest (package.json, pyproject.toml, requirements or a lockfile excerpt), and none was passed" });
       continue;
     }
     report.checked.push(rule.id);
-    for (const offset of runCheck(rule.check, text)) {
-      const line = lineAt(text, offset);
-      report.findings.push({ ruleId: rule.id, severity: rule.severity, title: rule.title, line, excerpt: lineText(text, line), why: rule.rationale, fix: rule.fix, source: rule.source });
+    const lines = onManifest ? manifestLines! : codeLines;
+    const shown = onManifest ? manifestLines! : sourceLines;
+    const offsets = runCheck(rule.check, lines.text, lines);
+    if (offsets.length === 0) continue;
+    report.counts[rule.id] = offsets.length;
+    if (offsets.length > MAX_PER_RULE) report.truncated = true;
+    for (const offset of offsets.slice(0, MAX_PER_RULE)) {
+      const line = lines.lineOf(offset);
+      all.push({ ruleId: rule.id, severity: rule.severity, label: rule.label, title: rule.title, line, excerpt: shown.slice(line, line).trim().slice(0, 160), why: rule.rationale, fix: rule.fix, source: rule.source });
     }
   }
-  report.findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.line - b.line || (a.ruleId < b.ruleId ? -1 : 1));
+  all.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.line - b.line || (a.ruleId < b.ruleId ? -1 : 1));
+  if (all.length > MAX_FINDINGS) report.truncated = true;
+  report.findings = all.slice(0, MAX_FINDINGS);
   return report;
 }

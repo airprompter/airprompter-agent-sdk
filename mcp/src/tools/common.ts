@@ -41,7 +41,8 @@ export function unknownId(knowledge: Knowledge, what: string, given: string, val
   const list = [...valid];
   return {
     isError: true,
-    text: `${versionLine(knowledge)}\n\nNo ${what} "${given.slice(0, 120)}". Valid ${what} ids: ${list.join(", ")}.`,
+    // The id the caller gave is not repeated: what a caller sends never comes back as text a model reads as guidance.
+    text: `${versionLine(knowledge)}\n\nNo ${what} with that id (${given.length} characters). Valid ${what} ids: ${list.join(", ")}.`,
     structured: { error: `unknown_${what.replace(/\s+/g, "_")}`, validIds: list, sdkVersion: { typescript: knowledge.facts.sdkVersion.typescript, python: knowledge.facts.sdkVersion.python } },
   };
 }

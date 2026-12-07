@@ -1,0 +1,34 @@
+id: ai-sdk.telemetry-content-off
+title: AI SDK telemetry records no inputs or outputs
+severity: warning
+label: recommended
+target: code
+appliesTo:
+  languages:
+    - typescript
+  frameworks:
+    - ai-sdk
+requiresPackage:
+  name: ai
+  atLeast: 7.0.0
+rationale: AI SDK telemetry records inputs and outputs by default, so the approved text and your users' messages land in your traces.
+fix: "Set `recordInputs: false` and `recordOutputs: false` in the `telemetry` option."
+source: sdk-typescript/package-lock.json
+verifiedAgainst: "ai@7.0.183 (the version sdk-typescript/package-lock.json pins): TelemetryOptions.recordInputs and recordOutputs, each documented 'Enabled by default'"
+limits: AI SDK 7 or later, read from the pasted manifest; only sees a telemetry option written in the pasted code.
+check:
+  kind: near
+  pattern: '\b(experimental_)?telemetry\s*[:=]\s*\{'
+  context: '[\s\S]'
+  before: 0
+  after: 4
+  unlessNear: 'recordInputs:\s*false[\s\S]*recordOutputs:\s*false|recordOutputs:\s*false[\s\S]*recordInputs:\s*false'
+fixtures:
+  failing:
+    language: typescript
+    code: "await generateText({ model, prompt, telemetry: { isEnabled: true } });"
+    manifest: '{ "dependencies": { "ai": "7.0.183" } }'
+  passing:
+    language: typescript
+    code: "await generateText({ model, prompt, telemetry: { isEnabled: true, recordInputs: false, recordOutputs: false } });"
+    manifest: '{ "dependencies": { "ai": "7.0.183" } }'

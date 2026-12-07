@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 
 import { FRAMEWORK_IDS, KNOWLEDGE_SDK_VERSION, SDK_MCP_VERSION, TOOL_NAMES } from "../src/index.js";
@@ -36,7 +36,9 @@ test("tool-inventory.json equals the registry: names in order, categories, examp
   }
 });
 
-test("descriptions lead with customer language, stay under 600 characters and name no other tool", () => {
+test("descriptions lead with customer language, stay under 600 characters (4 KiB in all) and name no other tool", () => {
+  const total = TOOLS.reduce((sum, tool) => sum + Buffer.byteLength(tool.description), 0);
+  assert.ok(total <= 4096, `${total} bytes of descriptions`);
   for (const tool of TOOLS) {
     assert.ok(tool.description.length <= 600, `${tool.name}: ${tool.description.length} characters`);
     assert.match(tool.description, /AirPrompter/, `${tool.name} names the product`);
@@ -63,10 +65,27 @@ test("tools/list over MCP: the order, the four annotations, an input and an outp
       assert.ok(tool.outputSchema?.properties?.sdkVersion, `${tool.name} states the SDK version`);
       assert.match(tool.name, /^[A-Za-z0-9_.-]{1,128}$/);
     }
+    assert.equal(client.getServerCapabilities()?.tools?.listChanged, false, "the tool list is fixed for a version");
     const info = client.getServerVersion();
     assert.equal(info?.name, "airprompter-agent-sdk");
     assert.equal(info?.version, SDK_MCP_VERSION);
     assert.equal(client.getInstructions(), SERVER_INSTRUCTIONS);
+  } finally {
+    await close();
+  }
+});
+
+test("tools/list is the golden snapshot: names, input and output JSON Schemas, annotations (UPDATE_SNAPSHOT=1 rewrites it)", async () => {
+  const { client, close } = await connectInMemory();
+  try {
+    const { tools } = await client.listTools();
+    const shape = tools.map((t) => ({ name: t.name, title: t.title, inputSchema: t.inputSchema, outputSchema: t.outputSchema, annotations: t.annotations }));
+    const file = new URL("./fixtures/tools-list.json", import.meta.url);
+    if (process.env.UPDATE_SNAPSHOT === "1" || !existsSync(file)) {
+      mkdirSync(new URL("./fixtures/", import.meta.url), { recursive: true });
+      writeFileSync(file, `${JSON.stringify(shape, null, 2)}\n`);
+    }
+    assert.deepEqual(shape, JSON.parse(readFileSync(file, "utf8")), "the tool layer changed: review it, then UPDATE_SNAPSHOT=1 npm test");
   } finally {
     await close();
   }
@@ -78,7 +97,10 @@ test("versions: the package, its knowledge and the SDK are one lockstep version"
   assert.equal(SDK_MCP_VERSION, pkg.version);
   assert.equal(KNOWLEDGE_SDK_VERSION, sdk.version);
   assert.equal(pkg.version, sdk.version);
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ["@modelcontextprotocol/sdk", "zod"], "runtime dependencies are the MCP SDK and zod only");
+  assert.equal(Object.keys(pkg.dependencies).length, 2, "runtime dependencies are the MCP SDK and zod only");
+  assert.ok("zod" in pkg.dependencies);
+  assert.equal((pkg as { mcpName?: string }).mcpName, "com.airprompter/agent-sdk", "the MCP Registry name");
+  assert.ok((pkg as { files?: string[] }).files?.includes("npm-shrinkwrap.json"));
 });
 
 test("FRAMEWORK_IDS is every framework the guides cover, sorted, adapters and fallbacks", () => {

@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 /**
- * Builds the SDK facts and docs sections the SDK MCP server (`mcp/`) serves, from this repository and nothing else:
- * the TypeScript exports per subpath (the exports map and each entry's `export` statements), each Python module's
- * `__all__`, every adapter's option names, the optional peers and extras, the floors, the examples, the CLI commands,
- * the 1.0 promise from `docs/stability.md`, and the docs and READMEs split into sections. The server never reads the
- * repository or any file at run time; it imports the three JSON modules this writes (the third bundles
- * mcp/knowledge/), which are checked in, and CI regenerates them and fails on any difference, so a fact the server states cannot drift from the code it describes.
+ * Builds the SDK facts the SDK MCP server (`mcp/`) states, from this repository and nothing else: the TypeScript
+ * exports per subpath (the exports map and each entry's `export` statements), each Python module's `__all__`, every
+ * adapter's entry and option names, the optional peers and extras, the floors, the examples, the CLI's commands, the
+ * 1.0 promise from `docs/stability.md` and the adapter contract's rules. It writes `mcp/src/generated/sdk-facts.json`,
+ * which is checked in as the drift contract: CI regenerates it and fails on any difference, so a fact the server
+ * states cannot drift from the code it describes. (The curated knowledge and the docs sections are bundled at the
+ * package's own build, by `mcp/scripts/bundle-knowledge.mjs`, so a docs change never has to touch `mcp/`.)
  *
  * A new adapter file under `frameworks/` that this script does not know fails the build: give it an entry in
  * `TS_ADAPTERS` / `PY_ADAPTERS` below, and a guide in `mcp/knowledge/frameworks/` (the MCP drift test fails without one).
  * Plain Node, no dependencies:
  *
- *   $ node scripts/build-knowledge.mjs           # writes mcp/src/generated/{sdk-facts,sdk-docs,knowledge}.json
- *   $ node scripts/build-knowledge.mjs --check   # exit 1 when any of them differs from what the repository says now
+ *   $ node scripts/build-knowledge.mjs           # writes mcp/src/generated/sdk-facts.json
+ *   $ node scripts/build-knowledge.mjs --check   # exit 1 when it differs from what the repository says now
  */
 
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -26,41 +27,30 @@ const posix = (path) => path.split(sep).join("/");
 
 /** The TypeScript adapters: the subpath's entry function and its options interface. A file not listed here fails the build. */
 const TS_ADAPTERS = {
-  openai: { entry: "instrument", options: "InstrumentOptions", framework: "openai", hook: "client proxy: every Chat Completions and Responses call", runRef: "inside ap.run(input, (run) => …), read run.runRef after the call" },
-  anthropic: { entry: "instrument", options: "InstrumentOptions", framework: "anthropic", hook: "client proxy: every Messages call", runRef: "inside ap.run(input, (run) => …), read run.runRef after the call" },
-  "ai-sdk": { entry: "airprompterMiddleware", options: "AiSdkMiddlewareOptions", framework: "ai-sdk", hook: "language-model middleware in wrapLanguageModel", runRef: "inside ap.run(input, (run) => …), read run.runRef after the call" },
-  "openai-agents": { entry: "governAgent", options: "GovernAgentOptions", framework: "openai-agents", hook: "a governed copy of the agent and every agent it hands off to (wrapped Model)", runRef: "inside ap.run(…), the session's runRef after run(…)" },
-  langchain: { entry: "airprompter", options: "AirPrompterMiddlewareOptions", framework: "langchain", hook: "createAgent middleware, listed last", runRef: "the agent's result: result.airprompter_run_ref" },
-  langgraph: { entry: "airprompterChatModel", options: "AirPrompterChatModelOptions", framework: "langgraph", hook: "a wrapped chat model in the graph's nodes; ap.run around graph.invoke", runRef: "run.runRef of the run you opened with ap.openRun (or ap.run)" },
-  mastra: { entry: "airprompterProcessor", options: "MastraProcessorOptions", framework: "mastra", hook: "one processor, first in inputProcessors and in outputProcessors", runRef: 'requestContext.get("airprompter.runRef") after agent.generate' },
-  steps: { entry: "createAutomationClient", options: "AutomationClientOptions", optionsFile: "steps/types.ts", framework: "steps", hook: "a no-code automation step (Zapier, n8n): Get prompt, Report run", runRef: "Get Prompt's Run Reference output" },
+  openai: { entry: "instrument", options: "InstrumentOptions", framework: "openai" },
+  anthropic: { entry: "instrument", options: "InstrumentOptions", framework: "anthropic" },
+  "ai-sdk": { entry: "airprompterMiddleware", options: "AiSdkMiddlewareOptions", framework: "ai-sdk" },
+  "openai-agents": { entry: "governAgent", options: "GovernAgentOptions", framework: "openai-agents" },
+  langchain: { entry: "airprompter", options: "AirPrompterMiddlewareOptions", framework: "langchain" },
+  langgraph: { entry: "airprompterChatModel", options: "AirPrompterChatModelOptions", framework: "langgraph" },
+  mastra: { entry: "airprompterProcessor", options: "MastraProcessorOptions", framework: "mastra" },
+  steps: { entry: "createAutomationClient", options: "AutomationClientOptions", optionsFile: "steps/types.ts", framework: "steps" },
 };
 
 /** The Python adapters: the module's entry and how to read its keyword options. */
 const PY_ADAPTERS = {
-  openai: { entry: "instrument", framework: "openai", hook: "client proxy: every Chat Completions and Responses call, sync and async", runRef: "with ap.run(...) as run: read run.run_ref after the call" },
-  anthropic: { entry: "instrument", framework: "anthropic", hook: "client proxy: every Messages call, sync and async", runRef: "with ap.run(...) as run: read run.run_ref after the call" },
-  litellm: { entry: "instrument", framework: "litellm", hook: "proxy over litellm.completion / acompletion; a callback for calls outside a run", runRef: "with ap.run(...) as run: read run.run_ref after the call" },
-  langchain: { entry: "airprompter", framework: "langchain", hook: "create_agent middleware, listed last", runRef: 'the agent\'s result: result["airprompter_run_ref"]' },
-  langgraph: { entry: "airprompter_chat_model", framework: "langgraph", hook: "a wrapped chat model in the graph's nodes; ap.run around graph.invoke", runRef: "run.run_ref of the run you opened with ap.open_run (or ap.run)" },
-  openai_agents: { entry: "govern_agent", framework: "openai-agents", hook: "a governed copy of the agent and every agent it hands off to (wrapped Model)", runRef: "with ap.run(...) as run: run.run_ref after Runner.run" },
-  pydantic_ai: { entry: "AirPrompter", entryKind: "class", framework: "pydantic-ai", hook: "a capability in Agent(capabilities=[...])", runRef: 'each response\'s metadata: result.response.metadata["airprompter_run_ref"]' },
+  openai: { entry: "instrument", framework: "openai" },
+  anthropic: { entry: "instrument", framework: "anthropic" },
+  litellm: { entry: "instrument", framework: "litellm" },
+  langchain: { entry: "airprompter", framework: "langchain" },
+  langgraph: { entry: "airprompter_chat_model", framework: "langgraph" },
+  openai_agents: { entry: "govern_agent", framework: "openai-agents" },
+  pydantic_ai: { entry: "AirPrompter", entryKind: "class", framework: "pydantic-ai" },
 };
 
 /** Which framework a peer or an extra serves, for the guides' install lines. */
 const TS_PEERS_OF = { openai: ["openai"], anthropic: ["@anthropic-ai/sdk"], "ai-sdk": ["ai"], "openai-agents": ["@openai/agents"], langchain: ["langchain", "@langchain/core", "zod"], langgraph: ["@langchain/core", "langchain"], mastra: ["@mastra/core"], steps: [] };
 const PY_EXTRA_OF = { openai: "openai", anthropic: "anthropic", litellm: "litellm", langchain: "langchain", langgraph: "langgraph", openai_agents: "openai-agents", pydantic_ai: "pydantic-ai" };
-
-/** Docs the search and read tools serve: the customer pages, the READMEs, the contribution guide. */
-function docFiles() {
-  const files = ["README.md", "CONTRIBUTING.md", "sdk-typescript/README.md", "sdk-python/README.md", "cli/README.md", "examples/README.md", "conformance/frameworks/README.md"];
-  for (const entry of readdirSync(join(root, "docs")).sort()) if (entry.endsWith(".md")) files.push(`docs/${entry}`);
-  for (const entry of readdirSync(join(root, "examples")).sort()) {
-    const path = `examples/${entry}/README.md`;
-    if (existsSync(join(root, path))) files.push(path);
-  }
-  return files.filter((file) => existsSync(join(root, file)));
-}
 
 // ---------------------------------------------------------------- TypeScript
 
@@ -154,7 +144,7 @@ function typescriptFacts() {
     if (!sub.values.includes(spec.entry)) throw new Error(`${specifier}: does not export ${spec.entry}`);
     const optionsFile = `${frameworkDir}/${spec.optionsFile ?? `${id}.ts`}`;
     const peers = Object.fromEntries(TS_PEERS_OF[id].map((name) => [name, pkg.peerDependencies[name]]));
-    return { id: `${id}-ts`, adapter: id, framework: spec.framework, language: "typescript", import: specifier, entry: spec.entry, source: sub.source, optionsType: spec.options, options: tsInterfaceOptions(optionsFile, spec.options), peers, hookPoint: spec.hook, runRef: spec.runRef };
+    return { id: `${id}-ts`, adapter: id, framework: spec.framework, language: "typescript", import: specifier, entry: spec.entry, source: sub.source, optionsType: spec.options, options: tsInterfaceOptions(optionsFile, spec.options), peers };
   });
   const satellites = readdirSync(join(root, "sdk-typescript/packages")).filter((dir) => dir !== "sdk").sort().map((dir) => JSON.parse(read(`sdk-typescript/packages/${dir}/package.json`)).name);
   return { name: pkg.name, version: pkg.version, node: pkg.engines.node, subpaths, peers: pkg.peerDependencies, satellites, adapters };
@@ -221,7 +211,7 @@ function pythonFacts() {
     if (!found.all.includes(spec.entry)) throw new Error(`${module}: __all__ does not list ${spec.entry}`);
     const signature = pyKeywords(found.source, spec.entry, spec.entryKind ?? "function");
     const extra = PY_EXTRA_OF[id];
-    return { id: `${id.replace(/_/g, "-")}-py`, adapter: id, framework: spec.framework, language: "python", import: module, entry: spec.entry, source: found.source, positional: signature.positional, options: signature.keywords.map((k) => ({ name: k.name, optional: k.optional })), extra, extraRequires: extras[extra] ?? [], hookPoint: spec.hook, runRef: spec.runRef };
+    return { id: `${id.replace(/_/g, "-")}-py`, adapter: id, framework: spec.framework, language: "python", import: module, entry: spec.entry, source: found.source, positional: signature.positional, options: signature.keywords.map((k) => ({ name: k.name, optional: k.optional })), extra, extraRequires: extras[extra] ?? [] };
   });
   return { name: /^name\s*=\s*"([^"]+)"/m.exec(pyproject)[1], version, python: requires, modules, extras, adapters };
 }
@@ -271,77 +261,6 @@ function contractFacts() {
   return { typescript: { source: ts, import: "@airprompter/agent-sdk/frameworks/contract", text: upTo(tsHeader, "@example") }, python: { source: py, import: "airprompter_agent.frameworks.contract", text: upTo(pyHeader, "Example::") } };
 }
 
-// ---------------------------------------------------------------- Docs sections
-
-function slug(heading) {
-  return heading
-    .trim()
-    .toLowerCase()
-    .replace(/[`*_~]/g, "")
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
-    .replace(/\s+/g, "-");
-}
-
-function docSections() {
-  const sections = [];
-  for (const file of docFiles()) {
-    const lines = read(file).split("\n");
-    const seen = new Map();
-    let fence = false;
-    let current = { id: file, path: file, anchor: "", title: "", level: 1, lines: [] };
-    const flush = () => {
-      const text = current.lines.join("\n").trim();
-      if (text.length > 0 || current.title) sections.push({ id: current.id, path: current.path, anchor: current.anchor, title: current.title || file, level: current.level, text });
-    };
-    for (const line of lines) {
-      if (/^\s*```/.test(line)) fence = !fence;
-      const heading = fence ? null : /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
-      if (heading) {
-        const base = slug(heading[2]);
-        const n = seen.get(base) ?? 0;
-        seen.set(base, n + 1);
-        const anchor = n === 0 ? base : `${base}-${n}`;
-        const level = heading[1].length;
-        if (level === 1) {
-          current.title = heading[2].replace(/`/g, "");
-          continue;
-        }
-        if (level <= 3) {
-          flush();
-          current = { id: `${file}#${anchor}`, path: file, anchor, title: heading[2].replace(/`/g, ""), level, lines: [] };
-          continue;
-        }
-      }
-      current.lines.push(line);
-    }
-    flush();
-  }
-  return sections;
-}
-
-// ---------------------------------------------------------------- The curated knowledge, bundled
-
-/**
- * Everything under mcp/knowledge/ (guides, structures, rules, snippet text) and the package's own version, as one JSON
- * module the server imports. The server reads no file at run time, so it works bundled into a single file (a Lambda).
- */
-function curatedBundle() {
-  const base = "mcp/knowledge";
-  const jsonDir = (dir) => readdirSync(join(root, base, dir)).filter((f) => f.endsWith(".json")).sort().map((f) => JSON.parse(read(`${base}/${dir}/${f}`)));
-  const snippets = {};
-  const walk = (dir, prefix) => {
-    for (const entry of readdirSync(join(root, dir)).sort()) {
-      if (entry === "node_modules" || entry === "__pycache__" || entry.startsWith(".")) continue;
-      const path = `${dir}/${entry}`;
-      const rel = prefix ? `${prefix}/${entry}` : entry;
-      if (statSync(join(root, path)).isDirectory()) walk(path, rel);
-      else if (/\.(ts|py)$/.test(entry)) snippets[rel] = read(path);
-    }
-  };
-  walk(`${base}/snippets`, "");
-  return { $comment: "Generated by scripts/build-knowledge.mjs from mcp/knowledge/ and mcp/package.json. Do not edit.", mcpVersion: JSON.parse(read("mcp/package.json")).version, guides: jsonDir("frameworks"), structures: jsonDir("structures"), rules: jsonDir("rules"), snippets };
-}
-
 // ---------------------------------------------------------------- Write or check
 
 function build() {
@@ -363,8 +282,7 @@ function build() {
       { name: "AIRPROMPTER_SPOOL_DIR", readBy: "the SDK and airprompterd: where the content-free spool lives", source: "docs/telemetry.md" },
     ],
   };
-  const docs = { $comment: facts.$comment, sections: docSections() };
-  return { "sdk-facts.json": `${JSON.stringify(facts, null, 2)}\n`, "sdk-docs.json": `${JSON.stringify(docs, null, 1)}\n`, "knowledge.json": `${JSON.stringify(curatedBundle(), null, 1)}\n` };
+  return { "sdk-facts.json": `${JSON.stringify(facts, null, 2)}\n` };
 }
 
 const outputs = build();

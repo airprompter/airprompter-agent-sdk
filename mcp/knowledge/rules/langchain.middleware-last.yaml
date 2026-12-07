@@ -1,0 +1,27 @@
+id: langchain.middleware-last
+title: AirPrompter's middleware is the last entry
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - langchain
+rationale: "The middleware list runs outermost first: a middleware after AirPrompter's (a fallback model, a retry to another model) receives the approved text and can send it to a model the release did not pin."
+fix: Move `airprompter(ap, …)` to the end of `middleware`.
+source: sdk-typescript/README.md#langchain
+limits: Reads list literals passed as `middleware`; a list built elsewhere is not seen.
+check:
+  kind: position-in-list
+  list: 'middleware\s*[:=]\s*\[([\s\S]{0,4000}?)\]\s*[,)}\n]'
+  item: '\bairprompter\('
+  position: last
+fixtures:
+  failing:
+    language: typescript
+    code: 'createAgent({ model, tools, middleware: [airprompter(ap, { slots: "support.reply" }), modelFallbackMiddleware("openai:gpt-5-mini")] });'
+  passing:
+    language: typescript
+    code: 'createAgent({ model, tools, middleware: [modelFallbackMiddleware("openai:gpt-5-mini"), airprompter(ap, { slots: "support.reply" })] });'

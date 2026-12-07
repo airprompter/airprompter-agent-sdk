@@ -1,29 +1,41 @@
 /**
- * Content cannot drift from the repository: the generated JSON is what the generator writes now; every path a guide,
- * structure or rule cites exists (and its anchor); every adapter the SDK ships has a guide and every adapter guide's
- * adapter exists; every SDK name a snippet imports is exported by that subpath or listed in that module's `__all__`;
- * every snippet is shown somewhere.
+ * Content cannot drift from the repository: the generated SDK facts are what the generator writes now; every path a
+ * guide, structure or rule cites exists (and its anchor); every adapter the SDK ships has a guide and every adapter
+ * guide's adapter exists; every SDK name a snippet imports is exported by that subpath or listed in that module's
+ * `__all__`; every snippet is shown somewhere; and the SDK's own code passes its own review: every snippet but the
+ * "before" ones, and every example's integration file, yields no error or warning.
  */
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { loadKnowledge } from "../src/knowledge/load.js";
+import { callTool, toolContext } from "../src/server.js";
+import { TOOLS } from "../src/tools/registry.js";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const knowledge = loadKnowledge();
 const docIds = new Set(knowledge.docs.map((s) => s.id));
 
-test("the generated facts, docs and knowledge bundle are current (build-knowledge --check)", () => {
+/** Every SDK import a TypeScript snippet makes, single or double quotes, one line or several. */
+export function tsSdkImports(code: string): Array<{ specifier: string; names: string[] }> {
+  return [...code.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["'](@airprompter\/agent-sdk[^"']*)["']/g)].map((m) => ({ specifier: m[2]!, names: m[1]!.split(",").map((raw) => raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]!).filter(Boolean) }));
+}
+
+test("the generated SDK facts are current (build-knowledge --check)", () => {
   execFileSync(process.execPath, [join(repo, "scripts", "build-knowledge.mjs"), "--check"], { stdio: "pipe" });
 });
 
 test("every cited path exists, and every cited anchor is a docs section", () => {
-  const cited = [...knowledge.guides.flatMap((g) => g.citations.map((c) => [g.id, c] as const)), ...knowledge.structures.flatMap((s) => s.citations.map((c) => [s.id, c] as const)), ...knowledge.rules.map((r) => [r.id, r.source] as const)];
+  const cited = [
+    ...knowledge.guides.flatMap((g) => g.citations.map((c) => [g.id, c] as const)),
+    ...knowledge.structures.flatMap((s) => [...s.citations, ...s.sdkRequired.map((r) => r.source)].map((c) => [s.id, c] as const)),
+    ...knowledge.rules.map((r) => [r.id, r.source] as const),
+  ];
   for (const [owner, citation] of cited) {
     const [path, anchor] = citation.split("#");
     assert.ok(existsSync(join(repo, path!)), `${owner}: ${path} does not exist`);
@@ -36,7 +48,8 @@ test("every adapter the SDK ships has a guide, and every adapter guide's adapter
   const facts = [...knowledge.facts.typescript.adapters, ...knowledge.facts.python.adapters];
   for (const fact of facts) {
     const guide = knowledge.guides.find((g) => g.adapter === fact.id);
-    assert.ok(guide, `${fact.import} has no guide in mcp/knowledge/frameworks/ (CONTRIBUTING.md › Adding a framework adapter)`);
+    const fallback = knowledge.guides.find((g) => g.kind === "fallback" && g.framework === fact.framework && g.language === fact.language);
+    assert.ok(guide, fallback ? `${fact.import} now ships: convert mcp/knowledge/frameworks/${fallback.id}.md from fallback to adapter (kind: adapter, adapter: ${fact.id}, its snippets)` : `${fact.import} has no guide in mcp/knowledge/frameworks/ (CONTRIBUTING.md › Adding a framework adapter)`);
     assert.equal(guide.language, fact.language, fact.id);
     assert.equal(guide.framework, fact.framework, fact.id);
     assert.equal(guide.id, fact.id, "a guide's id is its adapter's id");
@@ -50,7 +63,7 @@ test("every adapter the SDK ships has a guide, and every adapter guide's adapter
 test("guides name rules, related guides and snippets that exist; every snippet is shown somewhere", () => {
   const rules = new Set(knowledge.rules.map((r) => r.id));
   const guides = new Set(knowledge.guides.map((g) => g.id));
-  const shown = new Set<string>();
+  const shown = new Set<string>(["ts/root/airprompter.dev.ts", "py/root/airprompter_dev.py"]); // plan_integration adds the dev roots to every plan
   for (const guide of knowledge.guides) {
     for (const id of guide.rules) assert.ok(rules.has(id), `${guide.id}: rule ${id}`);
     for (const id of guide.related) assert.ok(guides.has(id), `${guide.id}: related ${id}`);
@@ -60,29 +73,31 @@ test("guides name rules, related guides and snippets that exist; every snippet i
   for (const path of knowledge.snippets.keys()) assert.ok(shown.has(path), `snippet ${path} is shown by no guide or structure`);
 });
 
+test("the TypeScript import reader takes single quotes and imports over several lines", () => {
+  assert.deepEqual(tsSdkImports("import {\n  airprompter,\n  type X as Y,\n} from '@airprompter/agent-sdk/frameworks/langchain';"), [{ specifier: "@airprompter/agent-sdk/frameworks/langchain", names: ["airprompter", "X"] }]);
+});
+
 test("every SDK name a snippet imports is exported by that subpath (TypeScript) or in that module's __all__ (Python)", () => {
   const subpaths = new Map(knowledge.facts.typescript.subpaths.map((s) => [s.specifier, new Set([...s.values, ...s.types])]));
   const modules = new Map(knowledge.facts.python.modules.map((m) => [m.module, new Set(m.all)]));
   let checked = 0;
   for (const [path, code] of knowledge.snippets) {
     if (path.endsWith(".ts")) {
-      for (const m of code.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+"(@airprompter\/agent-sdk[^"]*)"/g)) {
-        const exported = subpaths.get(m[2]!);
-        assert.ok(exported, `${path}: ${m[2]} is not a subpath`);
-        for (const raw of m[1]!.split(",")) {
-          const name = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]!;
-          if (name) {
-            assert.ok(exported.has(name), `${path}: ${m[2]} does not export ${name}`);
-            checked += 1;
-          }
+      for (const { specifier, names } of tsSdkImports(code)) {
+        const exported = subpaths.get(specifier);
+        assert.ok(exported, `${path}: ${specifier} is not a subpath`);
+        for (const name of names) {
+          assert.ok(exported.has(name), `${path}: ${specifier} does not export ${name}`);
+          checked += 1;
         }
       }
     } else {
-      for (const m of code.matchAll(/^from\s+(airprompter_agent[\w.]*)\s+import\s+([^\n]+)$/gm)) {
+      for (const m of code.matchAll(/^from\s+(airprompter_agent[\w.]*)\s+import\s+\(?([^\n)]+)\)?$/gm)) {
         const all = modules.get(m[1]!);
         assert.ok(all, `${path}: ${m[1]} has no __all__`);
         for (const raw of m[2]!.split(",")) {
           const name = raw.trim().split(/\s+as\s+/)[0]!;
+          if (!name) continue;
           assert.ok(all.has(name), `${path}: ${m[1]}.__all__ does not list ${name}`);
           checked += 1;
         }
@@ -90,4 +105,25 @@ test("every SDK name a snippet imports is exported by that subpath (TypeScript) 
     }
   }
   assert.ok(checked > 40, `checked ${checked} imported names`);
+});
+
+test("the SDK's own code passes its own review: no error or warning on any snippet (but 'before') or example", () => {
+  const ctx = toolContext();
+  const review = TOOLS.find((t) => t.name === "review_integration")!;
+  const files: Array<{ path: string; code: string; manifest?: string }> = [];
+  for (const [path, code] of knowledge.snippets) if (!/before/.test(path)) files.push({ path, code });
+  for (const dir of readdirSync(join(repo, "examples"))) {
+    const at = join(repo, "examples", dir);
+    const manifestPath = ["package.json", "pyproject.toml"].map((f) => join(at, f)).find(existsSync);
+    for (const f of ["agent.ts", "agent.py", "worker.py"]) {
+      if (existsSync(join(at, f))) files.push({ path: `examples/${dir}/${f}`, code: readFileSync(join(at, f), "utf8"), ...(manifestPath ? { manifest: readFileSync(manifestPath, "utf8").slice(0, 16 * 1024) } : {}) });
+    }
+  }
+  assert.ok(files.length > 40, `${files.length} files`);
+  const failures: string[] = [];
+  for (const file of files) {
+    const out = callTool(review, { code: file.code, ...(file.manifest ? { manifest: file.manifest } : {}) }, ctx).structuredContent as { findings: Array<{ ruleId: string; severity: string; line: number }> };
+    for (const f of out.findings) if (f.severity !== "info") failures.push(`${file.path}:${f.line} ${f.ruleId}`);
+  }
+  assert.deepEqual(failures, []);
 });

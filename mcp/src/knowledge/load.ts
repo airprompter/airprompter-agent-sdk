@@ -34,7 +34,10 @@ const guideSchema = z
     adapter: z.string().optional(),
     summary: z.string().min(1),
     seam: z.string().min(1),
+    aliases: z.array(z.string().min(2)).min(1),
     packages: z.array(z.string()),
+    hookPoint: z.string().min(1),
+    runRef: z.string().min(1),
     steps: z.array(z.string()).min(1),
     traps: z.array(z.string()),
     streaming: z.string().min(1),
@@ -47,26 +50,28 @@ const guideSchema = z
   })
   .strict();
 
-const structureLine = z.object({ path: z.string().min(1), role: z.string().min(1), required: z.boolean(), why: z.string().min(1) }).strict();
+const structureLine = z.object({ path: z.string().min(1), role: z.string().min(1), why: z.string().min(1) }).strict();
+const invariant = z.object({ invariant: z.string().min(1), why: z.string().min(1), source: z.string().min(1) }).strict();
 const structureSchema = z
   .object({
     id: z.enum(["new-app", "existing-codebase", "serverless", "worker"]),
     title: z.string().min(1),
     summary: z.string().min(1),
     principles: z.array(z.string()).min(1),
-    layouts: z.object({ typescript: z.array(structureLine).min(1), python: z.array(structureLine).min(1) }).strict(),
+    sdkRequired: z.array(invariant).min(1),
+    recommended: z.object({ typescript: z.array(structureLine).min(1), python: z.array(structureLine).min(1) }).strict(),
     files: z.object({ typescript: z.array(snippetRef), python: z.array(snippetRef) }).strict(),
     citations: z.array(z.string()),
   })
   .strict();
 
-const fixture = z.object({ language, code: z.string().min(1) }).strict();
+const fixture = z.object({ language, code: z.string().min(1), manifest: z.string().optional() }).strict();
 const check = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("forbid"), pattern: z.string(), unlessLine: z.string().optional(), unless: z.string().optional() }).strict(),
-  z.object({ kind: z.literal("require"), when: z.string(), require: z.string() }).strict(),
+  z.object({ kind: z.literal("require"), when: z.string(), require: z.string(), unless: z.string().optional() }).strict(),
   z.object({ kind: z.literal("near"), pattern: z.string(), context: z.string(), before: z.number().int().min(0), after: z.number().int().min(0), unlessNear: z.string().optional() }).strict(),
   z.object({ kind: z.literal("count-max"), pattern: z.string(), max: z.number().int().min(0) }).strict(),
-  z.object({ kind: z.literal("position-in-list"), list: z.string(), item: z.string(), position: z.enum(["first", "last"]) }).strict(),
+  z.object({ kind: z.literal("position-in-list"), list: z.string(), item: z.string(), itemAlias: z.string().optional(), position: z.enum(["first", "last"]) }).strict(),
   z.object({ kind: z.literal("distinct-max"), pattern: z.string(), max: z.number().int().min(1) }).strict(),
 ]);
 const ruleSchema = z
@@ -77,6 +82,9 @@ const ruleSchema = z
     target: z.enum(["code", "manifest"]),
     appliesTo: z.object({ languages: z.array(language).min(1), frameworks: z.array(z.string()).min(1) }).strict(),
     onlyIf: z.string().optional(),
+    requiresPackage: z.object({ name: z.string().min(1), atLeast: z.string().regex(/^\d+\.\d+\.\d+/) }).strict().optional(),
+    label: z.enum(["sdk-required", "recommended"]),
+    verifiedAgainst: z.string().optional(),
     rationale: z.string().min(1),
     fix: z.string().min(1),
     source: z.string().min(1),
@@ -111,10 +119,10 @@ function regexSources(rule: Rule): string[] {
   const c = rule.check;
   const sources = [rule.onlyIf ?? ""];
   if (c.kind === "forbid") sources.push(c.pattern, c.unlessLine ?? "", c.unless ?? "");
-  if (c.kind === "require") sources.push(c.when, c.require);
+  if (c.kind === "require") sources.push(c.when, c.require, c.unless ?? "");
   if (c.kind === "near") sources.push(c.pattern, c.context, c.unlessNear ?? "");
   if (c.kind === "count-max" || c.kind === "distinct-max") sources.push(c.pattern);
-  if (c.kind === "position-in-list") sources.push(c.list, c.item);
+  if (c.kind === "position-in-list") sources.push(c.list, c.item, c.itemAlias ?? "");
   return sources.filter(Boolean);
 }
 

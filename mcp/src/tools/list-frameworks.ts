@@ -64,8 +64,8 @@ export const listFrameworks = defineTool({
           language: g.language,
           kind: g.kind,
           ...(fact ? { import: fact.import, entry: fact.entry } : {}),
-          hookPoint: fact?.hookPoint ?? "no adapter: instrument the client underneath, or place the slot by hand at the framework's instructions seam",
-          runRef: fact?.runRef ?? "inside ap.run, read the run's reference after the call",
+          hookPoint: g.hookPoint,
+          runRef: g.runRef,
           streaming: g.streaming,
           promise: fact ? promiseOf(knowledge, fact.import) : ("no adapter" as const),
         };

@@ -14,6 +14,9 @@
 #                          every @airprompter/datastore-* package). A version
 #                          with a prerelease part (X.Y.Z-rc.N) goes out under
 #                          the dist-tag `next`, so `latest` does not move.
+#                          Then @airprompter/agent-sdk-mcp (mcp/), on the same
+#                          version and dist-tag, once mcp/package.json is no
+#                          longer "private": until then that step is a notice.
 #                          npm registers a
 #                          trusted publisher only on a package that already
 #                          exists: a NEW package's first version is published
@@ -167,13 +170,15 @@ jobs:
           generate_release_notes: true
 
   npm:
-    name: Publish @airprompter/* (five packages, one tag)
+    name: Publish @airprompter/* (five packages, one tag; then the SDK MCP server once it is public)
     if: startsWith(github.ref, 'refs/tags/sdk-typescript/v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
+    outputs:
+      mcp-published: ${{ steps.mcp.outputs.published }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -239,6 +244,31 @@ jobs:
           publish "@airprompter/agent-otel"
           for adapter in s3 postgres redis; do publish "@airprompter/datastore-$adapter"; done
         working-directory: sdk-typescript
+      - name: The SDK MCP server (@airprompter/agent-sdk-mcp) after the SDK, same version, same dist-tag
+        id: mcp
+        # In place, but it publishes nothing while mcp/package.json says "private": true; a release pull request flips
+        # it. Its knowledge is the SDK's, so it goes out after the SDK, on the same version and dist-tag. The first
+        # publish of a new name needs its npm trusted publisher configured (release.yml, no environment) by hand once.
+        env:
+          DIST_TAG: ${{ steps.channel.outputs.dist-tag }}
+        run: |
+          echo "published=false" >> "$GITHUB_OUTPUT"
+          if [ "$(node -p "require('./package.json').private === true")" = "true" ]; then
+            echo "::notice::@airprompter/agent-sdk-mcp is private (mcp/package.json); not published"
+            exit 0
+          fi
+          v=$(node -p "require('../sdk-typescript/packages/sdk/package.json').version")
+          test "$(node -p "require('./package.json').version")" = "$v" || { echo "mcp/package.json is not on $v"; exit 1; }
+          npm ci --ignore-scripts --no-audit --no-fund
+          node ../scripts/build-knowledge.mjs --check
+          npm run build
+          if npm view "@airprompter/agent-sdk-mcp@$v" version >/dev/null 2>&1; then
+            echo "@airprompter/agent-sdk-mcp@$v is already on the registry; skipped"
+          else
+            npm publish --provenance --access public --tag "$DIST_TAG"
+          fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+        working-directory: mcp
       - uses: softprops/action-gh-release@v3
         with:
           files: agent-sdk.spdx.json
@@ -325,6 +355,20 @@ jobs:
           VERSION: ${{ steps.published.outputs.version }}
         # The sync refuses a release that speaks a protocol prompt-haven has not vendored, naming the tag to vendor first.
         run: node packages/contracts/scripts/protocol-sync.mjs --sdk-release "$VERSION"
+      - name: Pin the SDK MCP server too, when this release published it
+        # The hosted SDK MCP endpoint runs @airprompter/agent-sdk-mcp at an exact version. The pin moves in the same
+        # pull request, through the sync's --sdk-mcp-release once prompt-haven's script has it; until then this says so.
+        if: steps.gate.outputs.enabled == 'true' && needs.npm.outputs.mcp-published == 'true'
+        working-directory: prompt-haven
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.published.outputs.version }}
+        run: |
+          if grep -q -- '--sdk-mcp-release' packages/contracts/scripts/protocol-sync.mjs; then
+            node packages/contracts/scripts/protocol-sync.mjs --sdk-mcp-release "$VERSION"
+          else
+            echo "::warning::prompt-haven's protocol-sync.mjs has no --sdk-mcp-release yet: pin @airprompter/agent-sdk-mcp@$VERSION by hand in the same pull request"
+          fi
       - name: Push sdk-sync/<version> and open the draft pull request
         if: steps.gate.outputs.enabled == 'true'
         working-directory: prompt-haven

@@ -391,11 +391,52 @@ jobs:
           path: cli/dist/${{ matrix.artifact }}
           retention-days: 7
 
-  mcp:
-    # The SDK MCP server (mcp/): its knowledge is generated from this commit and checked byte for byte, every
-    # TypeScript snippet it serves type-checks against the SDK built here, and every Python snippet imports (and its
-    # tests run) in a venv with the SDK and the framework versions CI pins.
-    name: SDK MCP server
+  mcp-unit:
+    # The SDK MCP server (mcp/) on its own: the generated facts match this commit byte for byte, the sources
+    # type-check, and the unit tests run (registry, rules, detection, tools, HTTP, an esbuild bundle) on Linux and
+    # Windows. No SDK build: the snippet checks are the mcp-snippets job.
+    name: SDK MCP server (${{ matrix.os }})
+    needs: packages
+    if: needs.packages.outputs.mcp == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: The generated SDK facts are current
+        run: node scripts/build-knowledge.mjs --check
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: mcp
+      - run: npm run typecheck
+        working-directory: mcp
+      - run: npm test
+        working-directory: mcp
+      - name: The packed tarball holds the entry, the inventory and the shrinkwrap
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          npm run build
+          npm pack --dry-run --json --ignore-scripts > /tmp/mcp-pack.json
+          node -e '
+            const files = new Set(require("/tmp/mcp-pack.json")[0].files.map((f) => f.path));
+            const missing = ["dist/main.js", "dist/index.js", "tool-inventory.json", "npm-shrinkwrap.json", "package.json"].filter((f) => !files.has(f));
+            if (missing.length) { console.error("missing from the tarball:", missing.join(", ")); process.exit(1); }
+            console.log(files.size, "files packed");'
+        working-directory: mcp
+
+  mcp-snippets:
+    # Every snippet the server serves, against the real thing: TypeScript type-checks against the SDK built from this
+    # commit and the framework versions it installs; Python imports, and its snippet tests run, in a venv with the SDK
+    # and the framework pins. It builds the SDK itself: the sdk-typescript job's dist alone is not enough (the snippets
+    # also need its node_modules, the pinned frameworks, which are too large to pass as an artifact); pip's cache keeps
+    # the venv cheap.
+    name: SDK MCP server snippets
     needs: packages
     if: needs.packages.outputs.mcp == 'true'
     runs-on: ubuntu-latest
@@ -408,6 +449,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            sdk-python/packages/*/pyproject.toml
+            conformance/frameworks/pins.mjs
       - name: The SDK, built (the snippets type-check against its dist)
         run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
         working-directory: sdk-typescript
@@ -418,15 +463,10 @@ jobs:
         working-directory: sdk-python
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: mcp
-      - name: The generated facts, docs and knowledge bundle are current
-        run: node scripts/build-knowledge.mjs --check
-      - run: npm run typecheck
-        working-directory: mcp
-      - run: npm run build
-        working-directory: mcp
-      - run: npm test
+      - run: npm run test:snippets
         working-directory: mcp
         env:
+          MCP_SNIPPETS: "1"
           MCP_PYTHON: ${{ github.workspace }}/sdk-python/.venv/bin/python
 
   examples:

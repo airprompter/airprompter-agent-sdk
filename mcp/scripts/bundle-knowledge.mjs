@@ -56,8 +56,21 @@ function structures() {
   });
 }
 
+/**
+ * Rule texts name SDK versions only through placeholders, filled from the checked-in facts (mcp/package.json's
+ * `airprompter` block): `{{signatureChange}}` and `{{sdkVersion}}`, npm-spelled. A renumber changes the facts, not the rules.
+ */
+const facts = JSON.parse(read(join(out, "sdk-facts.json")));
+const VERSIONS = { signatureChange: facts.signatureChange.typescript, sdkVersion: facts.sdkVersion.typescript };
+function fill(text, file) {
+  return text.replace(/\{\{(\w+)\}\}/g, (whole, name) => {
+    if (!(name in VERSIONS)) throw new Error(`knowledge/rules/${file}: unknown placeholder ${whole}; known: ${Object.keys(VERSIONS).join(", ")}`);
+    return VERSIONS[name];
+  });
+}
+
 function rules() {
-  return readdirSync(join(knowledge, "rules")).filter((f) => f.endsWith(".yaml")).sort().map((f) => parse(read(join(knowledge, "rules", f))));
+  return readdirSync(join(knowledge, "rules")).filter((f) => f.endsWith(".yaml")).sort().map((f) => parse(fill(read(join(knowledge, "rules", f)), f)));
 }
 
 function snippets() {

@@ -4,6 +4,10 @@
     "typescript": "1.0.0-rc.9",
     "python": "1.0.0rc9"
   },
+  "signatureChange": {
+    "typescript": "1.0.0-rc.9",
+    "python": "1.0.0rc9"
+  },
   "sdkPackageVersion": {
     "typescript": "1.0.0-rc.8",
     "python": "1.0.0rc8"

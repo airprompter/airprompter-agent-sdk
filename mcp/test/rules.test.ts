@@ -198,3 +198,86 @@ test("kept visible: env names, short arguments, and literals elsewhere on the li
   assert.equal(redact('api_key = os.environ.get("AIRPROMPTER_AGENT_KEY", "sk-live-123456")'), 'api_key = os.environ.get("AIRPROMPTER_AGENT_KEY", "…redacted")');
   assert.equal(redact('api_key = os.getenv("K", "sk-live-123456")'), 'api_key = os.getenv("K", "…redacted")');
 });
+
+/** Round 7's corpora (p1r7-adv, p1r7-e2e, p1r7-over): concatenation, f-strings, splats, env defaults, upper-case values, JSON / YAML / .env, comments, look-alike names, argv. */
+const R7_LINES: string[] = [
+  'ap = AirPrompterAgent.start(api_key="LEAKED-part-a" + "LEAKED-part-b")',
+  'ap = AirPrompterAgent.start(api_key="sk-" + suffix)  ; suffix = "LEAKEDsuffix-123"',
+  'suffix = "LEAKED-suffix-123"; ap = AirPrompterAgent.start(api_key="sk-live-" + suffix)',
+  'const ap = await AirPrompterAgent.start({ apiKey: "LEAKED-" + `${"LEAKED-tpl-123"}` });',
+  'ap = AirPrompterAgent.start(api_key=f"LEAKED-{env}-123456")',
+  'ap = AirPrompterAgent.start(api_key=f"{prefix}LEAKED123456")',
+  'ap = AirPrompterAgent.start(**{"api_key": "LEAKED-splat-123456"})',
+  'ap = AirPrompterAgent.start(api_key=key, **{"agent_key": "LEAKED-mixed-123456"})',
+  'const cfg = { apiKey: process.env.K, "agent_key": "LEAKED-mixed-ts-123" };',
+  'ap = AirPrompterAgent.start(api_key=k, root=ROOT); backup = {"apiKey": "LEAKED-other-123456"}',
+  'ap = AirPrompterAgent.start(**dict(api_key="LEAKED-dict-123456"))',
+  'ap = AirPrompterAgent.start(api_key=os.getenv("AIRPROMPTER_API_KEY", "LEAKEDUPPERDEFAULT9"))',
+  'ap = AirPrompterAgent.start(api_key=os.environ.get("K") or "LEAKED-or-123456")',
+  'const ap = await AirPrompterAgent.start({ apiKey: process.env.K ?? "LEAKED-nullish-1" });',
+  'ap = AirPrompterAgent.start(api_key="LEAKEDAKIA4EXAMPLE7Q")',
+  'def make(api_key="LEAKEDUPPERDEFAULTKEY"):',
+  'ap = AirPrompterAgent.start(organization_id=ORG, api_key="LEAKED_PROD_KEY_9F3A")',
+  '{"apiKey": "LEAKED-json-123456", "baseUrl": "https://api.airprompter.com"}',
+  'api_key: LEAKED-yaml-unquoted-123456',
+  'apiKey: "LEAKED-yaml-quoted-123456"',
+  'AIRPROMPTER_API_KEY=LEAKED-dotenv-unquoted-1234',
+  'AIRPROMPTER_AGENT_KEY="LEAKED-dotenv-quoted-1234"',
+  'export AIRPROMPTER_API_KEY=LEAKED-export-123456',
+  'ap = AirPrompterAgent.start(api_key=key)  # old api_key LEAKED-comment-123456',
+  'const ap = await AirPrompterAgent.start({ apiKey: key }); // was LEAKED-comment-ts-123',
+  'ap = AirPrompterAgent.start(ａpi_key="LEAKED-fullwidth-123456")',
+  'ap = AirPrompterAgent.start(api_kеy="LEAKED-cyrillic-123456")',
+  'headers = {"x‑api‑key": "LEAKED-nbhyphen-123456"}',
+  'if (api_key := "LEAKEDWALRUSUPPER"): pass',
+  'ap = AirPrompterAgent.start(api_key\t=\t"LEAKED-tab-123456")',
+  'ap = AirPrompterAgent.start(api_key="LEAK1x")',
+  'api_key = secrets["LEAKEDUPPERINDEXVAL"]',
+];
+const R7_CODE: Array<[string, "python" | "typescript"]> = [
+  ['KEY = "LEAKED-prev-line-123456"\nap = AirPrompterAgent.start(api_key=KEY)\nprint("x", api_key)', "python"],
+  ['ap = AirPrompterAgent.start(\n    organization_id=ORG,\n    api_key=\n        "LEAKED-nextline-123456",\n    root=ROOT,\n)', "python"],
+  ['const ap = await AirPrompterAgent.start({\n  apiKey:\n    "LEAKED-" +\n    "LEAKED-cont-123",\n});', "typescript"],
+  ['ap = AirPrompterAgent.start(\n  api_key="LEAKED-a"\n  "LEAKED-implicit-concat",\n)', "python"],
+  ['console.log("starting", process.env.AIRPROMPTER_AGENT_KEY, "LEAKED-log-123456");', "typescript"],
+  ['logging.info("api_key=%s", "LEAKED-logging-123456")', "python"],
+  ['subprocess.run(["airprompter", "--api-key", "LEAKED-argv-123456"])', "python"],
+  ['subprocess.run(["airprompter", "--api-key", "LEAKEDARGVUPPER99"])', "python"],
+  ['subprocess.run(["airprompter", "--api-key",\n  "LEAKED-argv-nextline-123"])', "python"],
+  ['spawn("airprompter", ["--api-key", "LEAKED-spawn-123456"]);', "typescript"],
+  ['suffix = "LEAKED-suffix-123"; ap = AirPrompterAgent.start(api_key="sk-live-" + suffix)', "python"],
+  ['ap = AirPrompterAgent.start(api_key=key, **{"agent_key": "LEAKED-mixed-123456"})', "python"],
+  ['const cfg = { apiKey: process.env.K, "agent_key": "LEAKED-mixed-ts-123" }; const ap = await AirPrompterAgent.start(cfg);', "typescript"],
+  ['ap = AirPrompterAgent.start(api_key=os.getenv("AIRPROMPTER_API_KEY", "LEAKEDUPPERDEFAULT9"))', "python"],
+  ['ap = AirPrompterAgent.start(api_key="LEAKEDAKIA4EXAMPLE7Q")', "python"],
+  ['ap = AirPrompterAgent.start(organization_id=ORG, api_key="LEAKED_PROD_KEY_9F3A")', "python"],
+  ['ap = AirPrompterAgent.start(api_key=key)  # old api_key LEAKED-comment-123456', "python"],
+  ['const ap = await AirPrompterAgent.start({ apiKey: key }); // was LEAKED-comment-ts-123', "typescript"],
+  ['ap = AirPrompterAgent.start(ａpi_key="LEAKED-fullwidth-123456")', "python"],
+  ['print("key", os.environ["AIRPROMPTER_AGENT_KEY"], api_key)  # LEAKED-c-123456', "python"],
+  ['AIRPROMPTER_API_KEY=LEAKED-dotenv-unquoted-1234\nap = AirPrompterAgent.start(api_key=os.environ["AIRPROMPTER_API_KEY"])', "python"],
+  ['airprompter run --api-key LEAKED-shell-unquoted-123', "python"],
+  ['os.system("airprompter run --api-key " + "LEAKED-sys-123456")', "python"],
+];
+
+test("round 7: deny-by-default on key lines leaks nothing, by redact and through every rule", () => {
+  for (const line of R7_LINES) assert.doesNotMatch(redact(line), /LEAK/, line);
+  for (const [code, language] of R7_CODE) assert.doesNotMatch(JSON.stringify(reviewCode(knowledge.rules, { code, language, frameworks: [] }).findings), /LEAK/, code);
+});
+
+test("round 7: what stays visible on a key line: URLs, env names, target, the call shape", () => {
+  assert.equal(redact('ap = AirPrompterAgent.start(api_key=os.environ["AIRPROMPTER_AGENT_KEY"], base_url="https://api.airprompter.com", target="prod")'), 'ap = AirPrompterAgent.start(api_key=os.environ["AIRPROMPTER_AGENT_KEY"], base_url="https://api.airprompter.com", target="prod")');
+  assert.equal(redact('const ap = await AirPrompterAgent.start({ apiKey: process.env.AIRPROMPTER_AGENT_KEY!, baseUrl: "https://api.airprompter.com", target: "prod" });'), 'const ap = await AirPrompterAgent.start({ apiKey: process.env.AIRPROMPTER_AGENT_KEY!, baseUrl: "https://api.airprompter.com", target: "prod" });');
+  assert.equal(redact('ap = AirPrompterAgent.start(api_key=settings.api_key, organization_id="org_example_corp_123")'), 'ap = AirPrompterAgent.start(api_key=settings.api_key, organization_id="…redacted")');
+  assert.equal(redact("airprompter run --api-key LEAKED-shell-1234"), "airprompter run --api-key …redacted");
+  assert.equal(redact('base = "https://api.airprompter.com/v1?token=abc123456"; api_key = k'), 'base = "…redacted"; api_key = k', "a URL with a query string is not kept");
+});
+
+test("argument order: an Optional-typed alias, and an item far below its call", () => {
+  const rule = knowledge.rules.find((r) => r.id === "sdk.adapter-argument-order")!;
+  const run = (code: string, language: "typescript" | "python" = "python") => reviewCode([rule], { code, language, frameworks: ["openai"] });
+  assert.equal(run("agent: AirPrompterAgent | None = AirPrompterAgent.start(**options)\nc = instrument(agent, OpenAI(), slot=\"s\")").findings.length, 0);
+  const far = run(`c = instrument(\n${"    OpenAI(),\n".slice(0, 0)}${Array.from({ length: 15 }, (_, i) => `    # line ${i}`).join("\n")}\n    OpenAI(),\n    ap,\n    slot="s",\n)`);
+  assert.equal(far.findings.length, 1);
+  assert.match(far.findings[0]!.excerpt, /^c = instrument\( .* … ap,$/);
+});

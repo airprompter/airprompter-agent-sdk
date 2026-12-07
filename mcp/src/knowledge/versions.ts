@@ -58,5 +58,24 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 | undefined {
   return x.pre.n === y.pre.n ? 0 : x.pre.n < y.pre.n ? -1 : 1;
 }
 
+/** Whether a version is on the 1.0.0 release-candidate line (`1.0.0-rc.8`, `1.0.0rc8`), which 0.x renumbers. */
+export const isRcLine = (text: string): boolean => {
+  const v = parseVersion(text);
+  return !!v && v.release.join(".") === "1.0.0" && v.pre !== undefined;
+};
+
+/**
+ * The AirPrompter SDK's own order: `compareVersions`, except that every `1.0.0` candidate sorts below every other
+ * version, 0.x included (the candidates came first and were renumbered to 0.x). Use it only for AirPrompter SDK
+ * versions; third-party floors use `compareVersions`.
+ */
+export function compareSdkVersions(a: string, b: string): -1 | 0 | 1 | undefined {
+  if (!parseVersion(a) || !parseVersion(b)) return undefined;
+  const x = isRcLine(a);
+  const y = isRcLine(b);
+  if (x !== y) return x ? -1 : 1;
+  return compareVersions(a, b);
+}
+
 /** Whether `text` is a valid semver an npm package could carry (what may be named in a `npx …@version` line). */
 export const isSemver = (text: string): boolean => /^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/.test(text);

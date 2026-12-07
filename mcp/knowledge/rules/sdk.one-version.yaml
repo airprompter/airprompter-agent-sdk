@@ -23,8 +23,8 @@ fixtures:
     code: |-
       {
         "dependencies": {
-          "@airprompter/agent-sdk": "1.0.0-rc.8",
-          "@airprompter/datastore-s3": "1.0.0-rc.6"
+          "@airprompter/agent-sdk": "0.9.1",
+          "@airprompter/datastore-s3": "0.9.0"
         }
       }
   passing:
@@ -32,7 +32,7 @@ fixtures:
     code: |-
       {
         "dependencies": {
-          "@airprompter/agent-sdk": "1.0.0-rc.8",
-          "@airprompter/datastore-s3": "1.0.0-rc.8"
+          "@airprompter/agent-sdk": "0.9.1",
+          "@airprompter/datastore-s3": "0.9.1"
         }
       }

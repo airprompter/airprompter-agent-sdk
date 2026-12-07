@@ -12,12 +12,14 @@ It is **not** for saving, finding, sharing or running prompts in an
 AirPrompter account. That is the AirPrompter MCP server. It does nothing for
 work you want kept local or done in another product.
 
-> Status: in this repository, versioned with the SDK packages here
-> (`1.0.0-rc.8`), not yet published to npm. Its content is for the SDK release
-> it will ship with, `airprompter.knowledgeFor` in package.json (`1.0.0-rc.9`):
-> the code here is past rc.8 (`ap.judge` criteria lists, root grace), so a
-> project pinned to rc.8 is told it is older. `build-knowledge.mjs --check`
-> fails if that field names a tagged release this tree differs from.
+> Status: in this repository, versioned with the SDK packages here, not yet
+> published to npm. Its content is for the SDK release it will ship with,
+> `airprompter.knowledgeFor` in package.json: the code here is past the last
+> release (`ap.judge` criteria lists, root grace), so a project pinned to that
+> release is told it is older. `build-knowledge.mjs --check` fails if that field
+> names a tagged release this tree differs from. Every SDK version the server
+> names comes from that block (`knowledgeFor`, `signatureChange`); rule texts
+> use `{{sdkVersion}}` and `{{signatureChange}}`, so a renumber edits only it.
 
 ## Tools
 

@@ -105,20 +105,22 @@ function literalEnd(line: string, at: number): number {
   return line.length;
 }
 
-/** One string literal on a line, and what encloses it: a call's arguments, an index, or anything else. */
+/** One string literal on a line: where it is, its quote, its text, and whether it is an env accessor's first argument. */
 interface Literal {
   from: number;
   to: number;
   quote: string;
   closed: boolean;
   content: string;
-  within: "call" | "index" | "other";
+  envName: boolean;
 }
 
-/** Every literal on the line, with its enclosing bracket read outside literals (a call or an index follows a name). */
+/** `os.environ[`, `os.getenv(`, `environ.get(`, `process.env[`, `Deno.env.get(`, `ENV[`: where an env name is read. */
+const ENV_ACCESSOR = /(?:\bos\.environ(?:\.get)?|\benviron(?:\.get)?|\bos\.getenv|\bgetenv|\bprocess\.env|\bDeno\.env\.get|\bimport\.meta\.env|\bENV)\s*$/;
+
+/** Every literal on the line (a string prefix such as f, r or b stays outside it), in order. */
 function literalsOf(line: string): Literal[] {
   const out: Literal[] = [];
-  const stack: Array<Literal["within"]> = [];
   for (let i = 0; i < line.length; ) {
     const c = line[i]!;
     if (c === '"' || c === "'" || c === "`") {
@@ -126,28 +128,44 @@ function literalsOf(line: string): Literal[] {
       const text = line.slice(i, to);
       const quote = text.startsWith('"""') || text.startsWith("'''") ? text.slice(0, 3) : c;
       const closed = text.length >= quote.length * 2 && text.endsWith(quote);
-      out.push({ from: i, to, quote, closed, content: text.slice(quote.length, closed ? -quote.length : undefined), within: stack.at(-1) ?? "other" });
+      const content = text.slice(quote.length, closed ? -quote.length : undefined);
+      const before = line.slice(0, i).trimEnd();
+      const opener = before.at(-1);
+      const envName = (opener === "(" || opener === "[") && ENV_ACCESSOR.test(before.slice(0, -1)) && /^[A-Z][A-Z0-9_]*$/.test(content);
+      out.push({ from: i, to, quote, closed, content, envName });
       i = to;
       continue;
     }
-    if (c === "(" || c === "[") {
-      const before = line.slice(0, i).trimEnd().at(-1) ?? "";
-      stack.push(/[\w$)\]]/.test(before) ? (c === "(" ? "call" : "index") : "other");
-    } else if (c === "{") stack.push("other");
-    else if (")]}".includes(c)) stack.pop();
     i += 1;
   }
   return out;
 }
 
-/**
- * A literal that names rather than holds a key: an argument or an index (`environ["NAME"]`, `getenv("K", …)`) that is
- * short or an upper-case env name. A value given to a key is never kept, upper-case or not.
- */
-const keepLiteral = (literal: Literal) => literal.within !== "other" && (literal.content.length <= 7 || /^[A-Z][A-Z0-9_]*$/.test(literal.content));
+/** Look-alike letters and dashes a key name could hide behind, mapped to ASCII (NFKC handles fullwidth forms). */
+const CONFUSABLES: Record<string, string> = {
+  а: "a", е: "e", о: "o", р: "p", с: "c", у: "y", х: "x", к: "k", і: "i", ј: "j", ѕ: "s", ԁ: "d", ɡ: "g", ɑ: "a",
+  А: "A", Е: "E", О: "O", Р: "P", С: "C", Т: "T", Х: "X", К: "K", І: "I", Ј: "J", Ү: "Y", Υ: "Y",
+  α: "a", ε: "e", ο: "o", ρ: "p", κ: "k", ι: "i", ν: "v", τ: "t", υ: "u", χ: "x", Α: "A", Ε: "E", Ο: "O", Ρ: "P", Κ: "K", Ι: "I", Τ: "T", Χ: "X",
+  "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "―": "-", "−": "-", "﹘": "-", "﹣": "-", "­": "-", "‗": "_",
+};
 
-/** Where a key's value starts: after `apiKey:`, `api_key =`, `api_key: str =`, `AIRPROMPTER_API_KEY =`, `agentKey:` … */
-const KEY_VALUE = /(?:api|agent)[_-]?key\w*\s*(?::\s*[\w.[\]]+\s*)?(?<![=!<>])[:=](?!=)\s*/gi;
+/** The line as a key-name matcher reads it: each character NFKC-normalised and de-confused, offsets unchanged. */
+export function skeleton(line: string): string {
+  let out = "";
+  for (const c of line) {
+    const n = c.normalize("NFKC");
+    const one = n.length === 1 ? n : c;
+    const mapped = CONFUSABLES[one] ?? one;
+    out += mapped.length === c.length ? mapped : c.length === 2 ? `${mapped}\u0000` : mapped.slice(0, 1);
+  }
+  return out;
+}
+
+/** A key line: one that names an API or Agent key, in any case or spelling, after the skeleton. */
+export const KEY_LINE = /(?:api|agent)[_-]?key/i;
+
+/** Where a key's value starts: the name (quoted or bare, any case or separator) then `:`, `=`, `:=` or `,`. */
+const KEY_VALUE = /(?:api|agent)[_-]?key\w*["']?\s*(?::\s*[\w.[\]|]+(?:\s*\|\s*None)?\s*)?(?:[:=,](?!=)|:=)\s*/gi;
 
 /** Where the value expression starting at `start` ends: the next top-level `,`, `;`, `)` or `}`, literals skipped. */
 function valueEnd(line: string, start: number, byStart: ReadonlyMap<number, Literal>): number {
@@ -168,10 +186,20 @@ function valueEnd(line: string, start: number, byStart: ReadonlyMap<number, Lite
   return line.length;
 }
 
+const isUrl = (content: string) => /^https?:\/\/[^\s?#"'`]+$/.test(content);
+const NOT_NAMES = new Set(["None", "null", "undefined", "true", "false", "True", "False", "or", "and", "not", "await", "new", "if", "else"]);
+
+/**
+ * Deny by default: on a key line, every literal is replaced except a plain http(s) URL, an env-shaped name read by an
+ * env accessor (`environ["AIRPROMPTER_AGENT_KEY"]`, `getenv("K", …)`'s first argument), and a literal of 7 characters
+ * or fewer outside every key value (`target="prod"`). A key value (after apiKey / api_key / api-key / agentKey /
+ * agent_key and `:`, `=` or `,`, to the next top-level `,`, `)` or `}`) and the same-line assignment of every name it
+ * uses are key values too. Unquoted values (`.env`, YAML, `--api-key <token>`) and comments are replaced as well.
+ */
 function redactLine(line: string): string {
+  const sk = skeleton(line);
   const literals = literalsOf(line);
   const byStart = new Map(literals.map((l) => [l.from, l]));
-  // Literals are in order and disjoint: whether an offset falls inside one is a binary search.
   const inside = (at: number) => {
     let lo = 0;
     let hi = literals.length - 1;
@@ -184,51 +212,91 @@ function redactLine(line: string): string {
     }
     return false;
   };
-  const starts = (pattern: RegExp) => [...line.matchAll(pattern)].filter((m) => !inside(m.index!)).map((m) => m.index! + m[0].length);
   const ranges: Array<[number, number]> = [];
-  const names = new Set<string>();
-  for (const start of starts(KEY_VALUE)) {
+  const followed = new Set<string>();
+  const follow = (from: number, to: number) => {
+    // Every non-member name the value uses: its own assignment on this line holds the key too.
+    let code = "";
+    for (let i = from; i < to; i += 1) code += inside(i) || byStart.has(i) ? " " : line[i];
+    for (const m of code.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?!\s*\()/g)) {
+      const name = m[0];
+      if (NOT_NAMES.has(name) || followed.has(name) || followed.size >= 16) continue;
+      followed.add(name);
+      for (const a of line.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}\\s*(?::\\s*[\\w.[\\]|]+\\s*)?(?:=(?!=)|:=)\\s*`, "g"))) {
+        if (inside(a.index!)) continue;
+        const start = a.index! + a[0].length;
+        ranges.push([start, valueEnd(line, start, byStart)]);
+      }
+    }
+  };
+  for (const m of sk.matchAll(KEY_VALUE)) {
+    if (inside(m.index!) && !byStart.has(m.index! - 1)) {
+      // A quoted name ("api_key": …): the match starts inside its literal; the value is after it.
+      const literal = literals.find((l) => m.index! > l.from && m.index! < l.to);
+      if (!literal || !/^\s*["']?\s*[:=,]/.test(sk.slice(literal.to - 1))) continue;
+    }
+    const start = m.index! + m[0].length;
     const end = valueEnd(line, start, byStart);
     ranges.push([start, end]);
-    // A value that is a bare name (`apiKey: key`): that name's own value on the line is the key too (once per name).
-    const name = line.slice(start, end).trim();
-    if (/^[A-Za-z_$][\w$]*$/.test(name) && !names.has(name) && names.size < 8) {
-      names.add(name);
-      for (const at of starts(new RegExp(`(?<![\\w$.])${name}\\s*(?::\\s*[\\w.[\\]]+\\s*)?(?<![=!<>])[:=](?!=)\\s*`, "g"))) ranges.push([at, valueEnd(line, at, byStart)]);
+    follow(start, end);
+  }
+  const inRange = (at: number) => ranges.some(([a, b]) => at >= a && at < b);
+  const edits: Array<[number, number, string]> = [];
+  for (const literal of literals) {
+    const keep = isUrl(literal.content) || literal.envName || (literal.content.length <= 7 && !inRange(literal.from));
+    if (!keep) edits.push([literal.from, literal.to, `${literal.quote}…redacted${literal.closed ? literal.quote : ""}`]);
+  }
+  // Unquoted values: `KEY=value` / `key: value` lines (.env, YAML, shell), and `--api-key <token>` / `--api-key=<token>`.
+  // A whole-line `.env` assignment (`AIRPROMPTER_API_KEY=…`, no spaces) always; a `key: value` / `key = value` line
+  // unless its value is plainly code (a name or a member chain with no digit or dash, as in `api_key = settings.key`).
+  const bare = /^(\s*(?:export\s+)?["']?[\w.-]*(?:api|agent)[_-]?key[\w.-]*["']?\s*[:=]\s*)([^\s"'`({[\]]+?)(?=[,;]?\s*(?:#.*|\/\/.*)?$)/i.exec(sk);
+  if (bare) {
+    const envFile = /^\s*(?:export\s+)?[A-Za-z_][\w.-]*=\S/.test(sk);
+    const code = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*!?$/.test(bare[2]!) && !/[\d-]/.test(bare[2]!) && bare[2]!.length <= 32;
+    if (envFile || !code) edits.push([bare[1]!.length, bare[1]!.length + bare[2]!.length, "…redacted"]);
+  }
+  for (const m of sk.matchAll(/--(?:api|agent)[_-]?key(?:=|\s+)([^\s"'`,)\]]+)/gi)) {
+    const at = m.index! + m[0].length - m[1]!.length;
+    if (!inside(at)) edits.push([at, at + m[1]!.length, "…redacted"]);
+  }
+  // Inside a key value, an unquoted token that looks like a secret (8+ characters with a digit or a dash).
+  for (const [a, b] of ranges) {
+    for (const t of line.slice(a, b).matchAll(/[A-Za-z0-9_+/=.-]{8,}/g)) {
+      const at = a + t.index!;
+      if (!inside(at) && !byStart.has(at) && /[\d-]/.test(t[0]) && !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(t[0])) edits.push([at, at + t[0].length, "…redacted"]);
     }
   }
-  // No value position (the key is a call argument, a log line, a quoted name): every literal on the line is suspect.
-  let chosen = literals;
-  if (ranges.length > 0) {
-    // One sweep over the sorted ranges and the ordered literals.
-    ranges.sort((x, y) => x[0] - y[0]);
-    chosen = [];
-    let r = 0;
-    let reach = -1;
-    for (const literal of literals) {
-      while (r < ranges.length && ranges[r]![0] <= literal.from) reach = Math.max(reach, ranges[r++]![1]);
-      if (literal.from < reach) chosen.push(literal);
+  // A comment on a key line can carry the old key: its text goes.
+  for (let i = 0; i < line.length; i += 1) {
+    if (inside(i) || byStart.has(i)) continue;
+    const hash = line[i] === "#" && (i === 0 || /\s/.test(line[i - 1]!));
+    const slashes = line.startsWith("//", i) && !/:$/.test(line.slice(0, i));
+    if (hash || slashes) {
+      edits.push([i, line.length, `${hash ? "#" : "//"} …redacted`]);
+      break;
     }
   }
-  let out = line;
-  for (const literal of [...chosen].reverse()) {
-    if (keepLiteral(literal)) continue;
-    out = `${out.slice(0, literal.from)}${literal.quote}…redacted${literal.closed ? literal.quote : ""}${out.slice(literal.to)}`;
+  // Apply, outermost first, skipping any edit inside one already taken.
+  edits.sort((x, y) => x[0] - y[0] || y[1] - x[1]);
+  let out = "";
+  let at = 0;
+  for (const [from, to, text] of edits) {
+    if (from < at) continue;
+    out += line.slice(at, from) + text;
+    at = to;
   }
-  return out;
+  return out + line.slice(at);
 }
 
 /**
- * An excerpt never repeats a key. Agent keys (`apa_…`) are replaced anywhere. On a line that names an API or Agent
- * key (`apiKey`, `ApiKey`, `api_key`, `API_KEY`, `agentKey`, `"x-api-key"`, …), the literals in each value given to
- * such a name are replaced (up to the next top-level `,`, `;`, `)` or `}`), and those given to a bare name that value
- * refers to; with no value position on the line, every literal on it is. Kept: short or upper-case-name arguments and
- * indexes (`environ["AIRPROMPTER_AGENT_KEY"]`, `getenv("K", …)`'s first argument), and the rest of the line.
+ * An excerpt never repeats a key. Agent keys (`apa_…`) are replaced anywhere. A key line (one that names an API or
+ * Agent key after NFKC normalisation and look-alike mapping, or carries `--api-key`) is redacted deny-by-default
+ * (`redactLine`): what stays is the code's shape, URLs, env names and short literals outside the key's value.
  */
 export function redact(text: string): string {
   return text
     .split("\n")
-    .map((line) => (/api[_-]?key|agent[_-]?key/i.test(line) ? redactLine(line) : line))
+    .map((line) => (KEY_LINE.test(skeleton(line)) ? redactLine(line) : line))
     .join("\n")
     .replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted");
 }
@@ -418,6 +486,16 @@ export function packageCondition(rule: Rule, manifest: string | undefined): "yes
   return order >= 0 ? "yes" : "no";
 }
 
+/**
+ * A finding's excerpt: its line, or for a list finding the call's line through the misplaced item's (past 12 lines,
+ * the first three, `…`, and the item's line), joined, redacted and cut to 160 characters.
+ */
+function excerptOf(lines: Lines, first: number, last: number): string {
+  const all = lines.slice(first, last).split("\n");
+  const kept = all.length <= 12 ? all : [...all.slice(0, 3), "…", all.at(-1)!];
+  return redact(kept.map((l) => l.trim()).join(" ").slice(0, 400)).slice(0, 160);
+}
+
 /** Runs every rule that applies; findings sorted by severity, then line, and capped. */
 export function reviewCode(rules: readonly Rule[], input: ReviewInput): ReviewReport {
   const report: ReviewReport = { findings: [], counts: {}, truncated: false, checked: [], notApplicable: [], couldNotCheck: [] };
@@ -452,8 +530,8 @@ export function reviewCode(rules: readonly Rule[], input: ReviewInput): ReviewRe
     if (hits.length > MAX_PER_RULE) report.truncated = true;
     for (const hit of hits.slice(0, MAX_PER_RULE)) {
       const line = lines.lineOf(hit.at);
-      const last = hit.to === undefined ? line : Math.min(lines.lineOf(hit.to), line + 5);
-      all.push({ ruleId: rule.id, severity: rule.severity, label: rule.label, title: rule.title, line, excerpt: redact(lines.slice(line, last).split("\n").map((l) => l.trim()).join(" ").slice(0, 400)).slice(0, 160), why: rule.rationale, fix: rule.fix, source: rule.source });
+      const last = hit.to === undefined ? line : lines.lineOf(hit.to);
+      all.push({ ruleId: rule.id, severity: rule.severity, label: rule.label, title: rule.title, line, excerpt: excerptOf(lines, line, last), why: rule.rationale, fix: rule.fix, source: rule.source });
     }
   }
   all.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.line - b.line || (a.ruleId < b.ruleId ? -1 : 1));

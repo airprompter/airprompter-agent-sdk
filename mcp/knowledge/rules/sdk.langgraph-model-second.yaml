@@ -1,5 +1,5 @@
 id: sdk.langgraph-model-second
-title: airprompterChatModel takes the model second (the 1.0.0-rc.9 signature)
+title: airprompterChatModel takes the model second (the {{signatureChange}} signature)
 severity: error
 label: sdk-required
 target: code
@@ -8,7 +8,7 @@ appliesTo:
     - typescript
   frameworks:
     - langgraph
-rationale: From 1.0.0-rc.9 every adapter takes `ap`, then the object it wraps, then its options. The rc.8 order (`instrument(client, ap, …)`, `airprompterChatModel(ap, { slots }, model)`) does not type-check, and in Python it fails at the call.
+rationale: From {{signatureChange}} every adapter takes `ap`, then the object it wraps, then its options. The earlier order (`instrument(client, ap, …)`, `airprompterChatModel(ap, { slots }, model)`) does not type-check, and in Python it fails at the call.
 fix: "Move the chat model to the second argument: `airprompterChatModel(ap, model, { slots })`."
 source: CHANGELOG.md
 limits: Matches the call text.

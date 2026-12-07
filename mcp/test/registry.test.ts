@@ -95,7 +95,8 @@ export function toolsListSnapshot(tools: ReadonlyArray<{ name: string; title?: s
 function golden(name: string, actual: string, what: string): void {
   const file = new URL(`./fixtures/${name}`, import.meta.url);
   // In CI a missing snapshot is a failure, never a fresh file: the check would otherwise pass against itself.
-  assert.ok(existsSync(file) || !process.env.CI, `test/fixtures/${name} is missing: write it locally with UPDATE_SNAPSHOT=1 npm test and commit it`);
+  const ci = process.env.CI === "1" || process.env.CI?.toLowerCase() === "true";
+  assert.ok(existsSync(file) || !ci, `test/fixtures/${name} is missing: write it locally with UPDATE_SNAPSHOT=1 npm test and commit it`);
   if (process.env.UPDATE_SNAPSHOT === "1" || !existsSync(file)) {
     mkdirSync(new URL("./fixtures/", import.meta.url), { recursive: true });
     writeFileSync(file, actual);

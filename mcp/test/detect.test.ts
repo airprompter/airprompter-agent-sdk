@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { FIRST_PUBLISHED_MCP_VERSION, safeSpec, detectFromCode, detectStack, installLine, pepToSemver, readPackages, semverToPep } from "../src/knowledge/detect.js";
-import { compareVersions, normalizeVersion } from "../src/knowledge/versions.js";
+import { compareSdkVersions, compareVersions, normalizeVersion, pep440 } from "../src/knowledge/versions.js";
 import { loadKnowledge } from "../src/knowledge/load.js";
 
 const knowledge = loadKnowledge();
@@ -116,4 +116,52 @@ test("a project on the last release (rc.8) is told it is older than this content
   assert.doesNotMatch(mastra.mismatch!.message, /instrument|airprompterChatModel/, "no swap for an adapter that did not move");
   const lite = detectStack(knowledge, [{ filename: "requirements.txt", content: "airprompter-agent[litellm]==1.0.0rc8\nlitellm==1.111.0\n" }]);
   assert.match(lite.mismatch!.message, /instrument\(ap, litellm, …\) where you had instrument\(litellm, ap, …\)/);
+});
+
+test("SDK order: every 1.0.0 candidate sorts below every 0.x; third-party order is unchanged", () => {
+  assert.equal(compareSdkVersions("1.0.0-rc.9", "0.4.8"), -1);
+  assert.equal(compareSdkVersions("1.0.0rc9", "0.0.1"), -1);
+  assert.equal(compareSdkVersions("0.4.8", "1.0.0-rc.8"), 1);
+  assert.equal(compareSdkVersions("1.0.0-rc.8", "1.0.0rc9"), -1);
+  assert.equal(compareSdkVersions("0.4.8", "0.4.9"), -1);
+  assert.equal(compareSdkVersions("1.0.0", "0.4.8"), 1);
+  assert.equal(compareVersions("1.0.0-rc.9", "0.4.8"), 1, "compareVersions keeps semver order for third-party floors");
+});
+
+/** The bundled knowledge with its SDK versions replaced, as after a renumber. */
+const withVersions = (knowledgeFor: string, signatureChange: string) => ({
+  ...knowledge,
+  facts: {
+    ...knowledge.facts,
+    sdkVersion: { typescript: knowledgeFor, python: pep440(knowledgeFor)! },
+    signatureChange: { typescript: signatureChange, python: pep440(signatureChange)! },
+  },
+});
+
+for (const [label, k] of [
+  ["the bundled knowledgeFor", knowledge],
+  ["a 0.x knowledgeFor (renumbered)", withVersions("0.4.8", "0.4.8")],
+] as const) {
+  test(`an rc.8 pin against ${label}: older, the swap advice, no matching server`, () => {
+    const manifest = { dependencies: { "@airprompter/agent-sdk": "1.0.0-rc.8", openai: "6.1.0" } };
+    const stack = detectStack(k, [{ content: JSON.stringify(manifest) }]);
+    assert.equal(stack.mismatch?.direction, "older");
+    assert.equal(stack.mismatch?.ours, k.facts.sdkVersion.typescript);
+    assert.equal(stack.mismatch?.matchingServer, undefined);
+    assert.match(stack.mismatch!.message, new RegExp(`From ${k.facts.signatureChange.typescript.replace(/\./g, "\\.")} adapters take ap first.*instrument\\(ap, client, …\\)`));
+    assert.doesNotMatch(stack.mismatch!.message, /npx/);
+    const py = detectStack(k, [{ filename: "requirements.txt", content: "airprompter-agent[openai]==1.0.0rc8\nopenai==2.3.0\n" }]);
+    assert.equal(py.mismatch?.direction, "older");
+    assert.equal(py.mismatch?.matchingServer, undefined);
+  });
+}
+
+test("a 0.x pin newer than a 0.x knowledgeFor gets its matching server; any candidate pin never does", () => {
+  const k = withVersions("0.4.8", "0.4.8");
+  const newer = detectStack(k, [{ content: JSON.stringify({ dependencies: { "@airprompter/agent-sdk": "0.4.9" } }) }]);
+  assert.equal(newer.mismatch?.direction, "newer");
+  assert.equal(newer.mismatch?.matchingServer, "npx -y @airprompter/agent-sdk-mcp@0.4.9");
+  const rc = detectStack(knowledge, [{ content: JSON.stringify({ dependencies: { "@airprompter/agent-sdk": "1.0.0-rc.10" } }) }]);
+  assert.equal(rc.mismatch?.direction, "newer");
+  assert.equal(rc.mismatch?.matchingServer, undefined);
 });

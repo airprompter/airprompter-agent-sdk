@@ -14,7 +14,8 @@
  */
 
 import type { Guide, Knowledge, Language } from "./types.js";
-import { compareVersions, isSemver, normalizeVersion, pep440 } from "./versions.js";
+import facts from "../generated/sdk-facts.json" with { type: "json" };
+import { compareSdkVersions, isRcLine, isSemver, normalizeVersion, pep440 } from "./versions.js";
 
 export interface DetectedPackage {
   name: string;
@@ -47,11 +48,11 @@ export interface VersionNotice {
   message: string;
 }
 
-/** The first `@airprompter/agent-sdk-mcp` version on npm: earlier SDK versions have no matching server to name. */
-export const FIRST_PUBLISHED_MCP_VERSION = "1.0.0-rc.9";
-
 /** The release whose adapters take `ap` first (#205): an upgrade across it swaps the first two arguments. */
-export const SIGNATURE_CHANGE = "1.0.0-rc.9";
+export const SIGNATURE_CHANGE: string = facts.signatureChange.typescript;
+
+/** The first `@airprompter/agent-sdk-mcp` version on npm, the same release: earlier SDK versions have no matching server. */
+export const FIRST_PUBLISHED_MCP_VERSION: string = SIGNATURE_CHANGE;
 
 const NAME = /^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)?$/;
 const EXTRA = /^[A-Za-z0-9._-]+$/;
@@ -231,9 +232,11 @@ function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satell
   const ours = language === "typescript" ? oursNpm : knowledge.facts.sdkVersion.python;
   const theirsNpm = sdk.version!; // npm spelling, validated by normalizeVersion
   const theirs = language === "typescript" ? theirsNpm : (pep440(theirsNpm) ?? theirsNpm);
-  const order = compareVersions(theirsNpm, oursNpm);
+  const change = knowledge.facts.signatureChange.typescript; // also the first published server
+  const order = compareSdkVersions(theirsNpm, oursNpm);
   if (order === 0) return undefined;
-  const served = isSemver(theirsNpm) && (compareVersions(theirsNpm, FIRST_PUBLISHED_MCP_VERSION) ?? -1) >= 0 ? `npx -y @airprompter/agent-sdk-mcp@${theirsNpm}` : undefined;
+  // A 1.0.0 candidate never had a server of its own on npm under that number: no matching-server line for it.
+  const served = isSemver(theirsNpm) && !isRcLine(theirsNpm) && (compareSdkVersions(theirsNpm, change) ?? -1) >= 0 ? `npx -y @airprompter/agent-sdk-mcp@${theirsNpm}` : undefined;
   if (order === undefined) return { theirs, ours, direction: "unknown", message: `Your manifest pins ${bare(sdk.package)} ${theirs}, which could not be compared with ${ours}, the version this content is for.` };
   if (order > 0) {
     return { theirs, ours, direction: "newer", ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}, newer than ${ours}, the version this content is for. Keep your pin${served ? `, and run the server that matches it: \`${served}\`` : ""}.` };
@@ -241,13 +244,13 @@ function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satell
   const upgrade = installLine(language, ours, { extras: extrasOf(sdk.package), satellites: satellites.map((s) => bare(s.package)) });
   // The one breaking change a customer upgrading across it must make in code (CHANGELOG, #205).
   // Named only for the adapters whose arguments moved, and only those the manifest shows.
-  const before = (compareVersions(theirsNpm, SIGNATURE_CHANGE) ?? 0) < 0;
+  const before = (compareSdkVersions(theirsNpm, change) ?? 0) < 0;
   const swaps: string[] = [];
   for (const [framework, wrapped] of [["openai", "client"], ["anthropic", "client"], ["litellm", "litellm"]] as const) {
     if (before && frameworks.includes(framework)) swaps.push(`instrument(ap, ${wrapped}, …) where you had instrument(${wrapped}, ap, …) (${framework})`);
   }
   if (before && language === "typescript" && frameworks.includes("langgraph")) swaps.push("airprompterChatModel(ap, model, { slots }) where you had airprompterChatModel(ap, { slots }, model)");
-  const swap = swaps.length ? ` From ${SIGNATURE_CHANGE} adapters take ap first, then what they wrap: write ${swaps.join("; ")}.` : "";
+  const swap = swaps.length ? ` From ${change} adapters take ap first, then what they wrap: write ${swaps.join("; ")}.` : "";
   return { theirs, ours, direction: "older", upgrade, ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}; this content is for ${ours}. Upgrade with \`${upgrade}\`${served ? `, or run the server that matches your version: \`${served}\`` : ""}.${swap}` };
 }
 

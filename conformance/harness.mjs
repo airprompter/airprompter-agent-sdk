@@ -32,7 +32,7 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "segmentIds", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "segmentIds", "bySegment", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
 /** Which operations each protocol section needs; a section runs only when its adapter has them all. */
 export const PROTOCOL_SECTIONS = {
@@ -50,6 +50,9 @@ export const PROTOCOL_SECTIONS = {
   variants: ["resolveVariant"],
   // 4.8.0: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8).
   segments: ["segmentIds"],
+  // AIR-2683: `by_segment` over the slot's segments and the served block (refusals, set-asides, reasons), and the
+  // served variant's segment decoded from its variant id alone.
+  "by-segment": ["bySegment"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
   "trust-carry": ["carriedPayloads"],
@@ -310,6 +313,18 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       for (const c of file.cases) {
         const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), tags: c.tags, observationIds: c.observationIds ?? [] };
         await expectOk(`segments: ${c.name}`, "segmentIds", args, (r) => (r.readable === c.expected.readable && sameJson(r.segments, c.expected.segments) && sameJson(r.audienceIds, c.expected.audienceIds) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      }
+    },
+    "by-segment": async () => {
+      const file = readJson("segments.json");
+      for (const c of file.bySegment) {
+        // The key form only: each branch is the key the customer writes (ids joined by `&`), malformed keys included.
+        const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), ...(c.block === undefined ? {} : { block: c.block }), branches: c.branches.map(({ key, value }) => ({ key, value })), default: c.default };
+        if (c.expected.refused) await expectRefusal(`by_segment: ${c.name}`, "bySegment", args, c.expected.refused);
+        else {
+          const expected = { value: c.expected.value, reasons: c.expected.reasons ?? [] };
+          await expectOk(`by_segment: ${c.name}`, "bySegment", args, (r) => (sameJson({ value: r.value, reasons: r.reasons }, expected) && r.reasons.join() === expected.reasons.join() ? true : `got ${short(r)}, expected ${short(expected)}`));
+        }
       }
     },
     "trust-root": async () => {

@@ -26,6 +26,7 @@ from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment
 from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
 from airprompter_agent.core import SealedSegments, SegmentMembership, measure_segments, read_segments, run_audience_ids
+from airprompter_agent.core import SegmentIndexEntry, segment_attribute_index
 from airprompter_agent.core import DEFAULT_VARIANT, resolve_variant
 from airprompter_agent.core import slot_hashes
 from airprompter_agent.core import minute_of
@@ -156,6 +157,12 @@ class AudienceReleaseSlot(ReleaseSlot):
     #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). Both are per
     #: slot: a run reads them through the slot's pin, never by measuring the tags again.
     segments: Optional[Mapping[str, SegmentMembership]] = None
+    #: Internal (AIR-2683; in no promise, hence the underscores): the placing release's id → (key, unknown) over the
+    #: attributes it reads (``segment_attribute_index``), None exactly when that release has no block; and its
+    #: generation. ``by_segment`` reads both from the pin, so a later release never re-reads a placed slot. A forced pin
+    #: carries neither.
+    _segment_attributes: Optional[Mapping[str, SegmentIndexEntry]] = field(default=None, compare=False, repr=False)
+    _generation: Optional[int] = field(default=None, compare=False)
 
 
 class ReleaseResolver:
@@ -203,6 +210,8 @@ class ReleaseResolver:
         #: 4.8.0 (internal): False when part of that block went unread, for the host's one ``segments_unreadable`` line per
         #: activation; True with no block.
         self._segments_whole: bool = self._sealed is None or self._sealed.whole
+        #: AIR-2683: the block's id → (key, unknown) index, built once per resolver and shared by every pin it places.
+        self._segment_attributes: Optional[Mapping[str, SegmentIndexEntry]] = segment_attribute_index(self._sealed)
 
     @property
     def _payload(self) -> Mapping[str, Any]:
@@ -282,6 +291,8 @@ class ReleaseResolver:
         if slot is None or not present(slot):
             return ResolveOutcome(False, reason="no_slot", tag=tag)
         cohort = self._cohort(tag, local_tags)
+        # AIR-2683: the placing release's index and generation ride a served pin, beside (never inside) its cohort.
+        placing = {"_segment_attributes": self._segment_attributes, "_generation": self.release.generation}
         # S16: the experiment for this slot — its own salt and arms, so two slots split independently.
         experiment = self.experiment_for(tag)
         # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
@@ -292,14 +303,14 @@ class ReleaseResolver:
         if variant.overlap and self._on_variant_rules_overlap is not None:
             self._on_variant_rules_overlap(tag)
         if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
-            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id, served_segments=variant.served_segments))
+            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id, served_segments=variant.served_segments, **placing))
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
         if experiment and any(entry["tag"] == tag and not present(entry) for arm in experiment["arms"] for entry in arm.get("overrides", [])):
-            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort))
+            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort, **placing))
         if not experiment or (experiment.get("audience") and not matches_audience(experiment["audience"]["selector"],local_tags)):
-            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort))
+            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort, **placing))
         # The instance id only when the experiment asks for it: hashing the instance for an absent subject would split instances, not users.
         subject_value = self._instance_id if experiment.get("subjectKey") == "instance" else (subject if subject is not None else new_subject())
         arms = self.arms(experiment)
@@ -307,7 +318,7 @@ class ReleaseResolver:
             return ResolveOutcome(False, reason="disabled", tag=tag)
         assigned = assign_arm(salt=experiment["salt"], subject=subject_value, arms=arms)
         override = next((entry for entry in assigned.arm.get("overrides", []) if entry["tag"] == tag), None)
-        return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(assigned.arm["arm"]), assigned.bucket, **cohort))
+        return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(assigned.arm["arm"]), assigned.bucket, **cohort, **placing))
 
     def _cohort(self, tag: str, tags: Mapping[str, str]) -> dict[str, Any]:
         """4.8.0: what a run is measured in, from the tag snapshot the variant reads, as ``AudienceReleaseSlot`` fields.

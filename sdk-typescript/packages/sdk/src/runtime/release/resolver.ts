@@ -25,7 +25,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentMembership, type Target } from "../../core/index.js";
+import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -98,8 +98,15 @@ export interface ResolverInput {
  * `variantId`, or when the rule names none. `segments` (4.8.0): the slot's bucket per sealed attribute of the served release (ids only, never
  * labels), from the same tag snapshot as the variant; absent exactly when nothing is measured (no block, or none of it
  * readable). Both are per slot: a run reads them through the slot's pin, never by measuring the tags again.
+ * `segmentIndex` (AIR-2683, internal: stripped from the public types): the placing release's id → `{ key, unknown }`
+ * over the attributes it can read; absent exactly when it has no block. `generation` (internal): the placing release's.
+ * Both ride a served pin (never `cohort`), and are what `bySegment` reads through it.
  */
-export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
+export type ResolveOutcome = ({
+  ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
+  /** @internal */ segmentIndex?: SegmentIndex;
+  /** @internal */ generation?: number;
+} & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
 
 export { disabledFrom } from "../../core/index.js";
 
@@ -113,10 +120,14 @@ export class ReleaseResolver {
   private readonly sealed: SealedSegments;
   /** @internal 4.8.0: false when part of the block went unread (the host logs `segments_unreadable`); true with none. */
   readonly segmentsWhole: boolean;
+  /** AIR-2683: what a served pin carries for `bySegment`: the block's id → `{ key, unknown }` index (absent: no block) and this release's generation. */
+  private readonly placing: { segmentIndex?: SegmentIndex; generation: number };
 
   constructor(private readonly input: ResolverInput) {
     this.sealed = readSegments(input.release.manifest.payload.segments);
     this.segmentsWhole = this.sealed === null || this.sealed.whole;
+    const segmentIndex = segmentAttributeIndex(this.sealed);
+    this.placing = { ...(segmentIndex ? { segmentIndex } : {}), generation: input.release.generation };
   }
 
   get release(): LoadedRelease {
@@ -206,18 +217,18 @@ export class ReleaseResolver {
     const variant = resolveVariant(slot, tags);
     // 4.8.0: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
     if (variant.overlap) this.input.onVariantRulesOverlap?.(tag);
-    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.servedSegments ? { servedSegments: variant.servedSegments } : {}), ...cohort };
+    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.servedSegments ? { servedSegments: variant.servedSegments } : {}), ...cohort, ...this.placing };
     if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
-    if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
-    if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
+    if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
+    if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
     const subjectValue = experiment.subjectKey === "instance" ? this.input.instanceId : subject ?? newSubject();
     const arms = this.arms(experiment);
     if (!arms) return { ok: false, reason: "disabled", tag };
     const assigned = assignArm({ salt: experiment.salt, subject: subjectValue, arms });
     const override = assigned.arm.overrides.find((entry) => entry.tag === tag);
     if (override) slot = override;
-    return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...cohort };
+    return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...cohort, ...this.placing };
   }
 
   /**

@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 from airprompter_agent.core.checks import checks_refusals, evaluate_checks, pattern_refusal, project_checks
 from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, measure_segments, read_segments, run_audience_ids, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
+from airprompter_agent.core.protocol.segments import SEGMENT_KEY_INVALID, by_segment, segment_attribute_index, segment_key_ids
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
 from airprompter_agent.core.protocol.live_ramp_step import held_ramp_step, live_ramp_step, parse_rollout_holds
 from airprompter_agent.core.protocol.types import HoldObservation
@@ -186,6 +187,21 @@ def op_segment_ids(a: dict) -> dict:
     }
 
 
+def op_by_segment(a: dict) -> dict:
+    # AIR-2683: the key form only, split as the prompt handle splits it; the block is read as a release reads it.
+    branches = a.get("branches")
+    if not isinstance(branches, list) or not all(isinstance(branch, dict) and isinstance(branch.get("key"), str) for branch in branches):
+        raise _Refused(SEGMENT_KEY_INVALID)
+    try:
+        value, reasons = by_segment(a.get("segments"), segment_attribute_index(read_segments(a.get("block"))), [{"ids": segment_key_ids(branch["key"]), "value": branch.get("value")} for branch in branches], a.get("default"))
+    except TypeError as error:
+        # Only the SDK's own refusal is one; any other TypeError is a bug in the adapter or the SDK, and is raised as is.
+        if getattr(error, "code", None) != SEGMENT_KEY_INVALID:
+            raise
+        raise _Refused(SEGMENT_KEY_INVALID) from None
+    return {"value": value, "reasons": reasons}
+
+
 def op_verify_root_metadata(a: dict) -> dict:
     trusted = a.get("trusted") or trusted_root_from_pinned_key(purpose=a["pinned"]["purpose"], environment=a["pinned"]["environment"], pinned_root=a["pinned"]["pinnedRoot"])
     return _verdict(verify_root_metadata(candidate=a["candidate"], trusted=trusted, now=a["now"]))
@@ -284,6 +300,7 @@ OPS: dict[str, Callable[[dict], dict]] = {
     "heldRampStep": op_held_ramp_step,
     "resolveVariant": op_resolve_variant,
     "segmentIds": op_segment_ids,
+    "bySegment": op_by_segment,
     "verifyRootMetadata": op_verify_root_metadata,
     "verifyManifest": op_verify_manifest,
     "latencyBucketIndex": op_latency_bucket_index,

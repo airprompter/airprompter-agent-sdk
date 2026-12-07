@@ -66,6 +66,9 @@ export { normalizeFeedback, outcomeTotalsFit, BOOLEAN_SIGNALS, UNIT_SIGNALS, COU
 // Audience primitives live with assignment; never export observed values.
 export { AUDIENCE_LIMITS, validAudienceKey, validAudienceLabel, validAudienceIds, validAudienceSelector, matchesAudience, copyAudienceTags, validAudienceManifest, capturedAudienceIds, readSegments, measureSegments, runAudienceIds } from "./protocol/assignment.js";
 export type { AudienceCondition, AudienceSelector, AudienceSnapshot, AudienceObservation, ManifestSegments, SealedSegments, SegmentMembership } from "./protocol/assignment.js";
+// AIR-2683: `bySegment`, for the prompt handle (internal: not on `/core`).
+export { bySegment, segmentAttributeIndex, segmentBranches, segmentKeyIds, segmentLogKeys, SEGMENT_KEY_INVALID } from "./protocol/segments.js";
+export type { SegmentIndex } from "./protocol/segments.js";
 
 
 export { disabledFrom } from "./protocol/assignment.js";

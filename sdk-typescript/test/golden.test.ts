@@ -283,7 +283,7 @@ test("AIR-2687: a bare criteria list is a rubric: graded in order with the prote
   }
 });
 
-test("AIR-2687: \"sealed\" is no rubric (typed out, refused before the model is asked); a leftover 4.7.0 rubric slot is an open slot with an unmet capability, skipped", async () => {
+test("AIR-2687: \"sealed\" is no rubric (typed out, refused before the model is asked); a leftover 0.4.7 rubric slot is an open slot with an unmet capability, skipped", async () => {
   const stateDir = tempDir();
   const plane = new FakeControlPlane(scope);
   const leftover = { tag: "support.triage.rubric", kind: "rubric", requires: ["rubric_slots"], contentHash: `sha256:${"e".repeat(64)}`, byteLength: 12 } as ManifestSlot;

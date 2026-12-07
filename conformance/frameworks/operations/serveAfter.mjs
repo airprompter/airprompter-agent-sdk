@@ -1,7 +1,7 @@
 // Section `no-stranding` (AIR-2002): every case of protocol/vectors/no-stranding.json through the adapter's
 // `serveAfter`. A host that verified a release keeps serving it whatever AirPrompter does — its key revoked, the
-// service refusing or gone, a payload no longer stored, a protocol major or a capability it does not speak, a later
-// or earlier minor, a root rotation, a lapsed lease, a restart through any of these, a new host from the fleet's copy
+// service refusing or gone, a payload no longer stored, another protocol line or a capability it does not speak, a later
+// or earlier patch, a root rotation, a lapsed lease, a restart through any of these, a new host from the fleet's copy
 // (a datastore row or a vendored bundle, AIR-2673) — and a host with nothing verified starts and passes through. The SDK runs a real agent against its own fake control plane; the harness
 // judges only what the agent serves afterwards and what its healthz says.
 //

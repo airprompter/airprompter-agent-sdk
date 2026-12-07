@@ -18,12 +18,13 @@ moved.
 
 from __future__ import annotations
 
+import inspect
 import random
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from airprompter_agent.core import HoldObservation, RolloutHold, instant, parse_rollout_holds, servable_pins
-from airprompter_agent.core import Verdict, referenced_payloads, verify_manifest, verify_root_metadata
+from airprompter_agent.core import Verdict, protocol_line_refusal, referenced_payloads, verify_manifest, verify_root_metadata
 from ..store.slot_store import LoadedSlot, SlotStore
 from airprompter_agent.core import SyncClient
 
@@ -44,8 +45,10 @@ class SyncPassOutput:
     reason: Optional[str] = None
     #: The generation this pass, or an earlier one, tried to complete. Hand it to the next pass: one try per generation.
     stranded_tried: Optional[int] = None
-    #: 4.2.0: the holds of the pointer last fetched. Hand them to the next pass, like ``edge_etag``: a 304 re-reads them.
+    #: 0.4.2: the holds of the pointer last fetched. Hand them to the next pass, like ``edge_etag``: a 304 re-reads them.
     edge_holds: Optional[list[RolloutHold]] = None
+    #: Why a release's protocol line is not this SDK's (as TypeScript's ``detail``), for a release refused at M2.
+    detail: Optional[str] = None
 
 
 def required_models_missing(payload: Mapping[str, Any], catalog: Optional[Sequence[str]]) -> list[str]:
@@ -54,6 +57,16 @@ def required_models_missing(payload: Mapping[str, Any], catalog: Optional[Sequen
         return []
     declared = set(catalog)
     return sorted({slot["model"] for slot, _arm in servable_pins(payload) if slot.get("modelRequired") is True and slot["model"] not in declared})
+
+
+def _takes_detail(callback: Callable[..., None]) -> bool:
+    """Whether ``on_refusal`` takes ``detail`` by keyword: a parameter of that name, or ``**kwargs``."""
+    try:
+        parameters = inspect.signature(callback).parameters
+    except (TypeError, ValueError):
+        return False
+    named = parameters.get("detail")
+    return (named is not None and named.kind in (named.POSITIONAL_OR_KEYWORD, named.KEYWORD_ONLY)) or any(p.kind is p.VAR_KEYWORD for p in parameters.values())
 
 
 def _is_stranded(active: Optional[LoadedSlot]) -> bool:
@@ -77,7 +90,7 @@ def sync_once(
     skip_pointer: bool = False,
     require_countersign: Optional[bool] = None,
     countersign_root: Optional[Mapping[str, Any]] = None,
-    on_refusal: Optional[Callable[[str, Optional[int]], None]] = None,
+    on_refusal: Optional[Callable[..., None]] = None,
     on_root_refusal: Optional[Callable[[str], None]] = None,
     on_root_accepted: Optional[Callable[[], None]] = None,
     on_directives: Optional[Callable[..., None]] = None,
@@ -96,12 +109,12 @@ def sync_once(
     stands, a lift included. A pass that stops before the stage never makes that call; the next pass that stages does.
     ``stranded_tried``
     is the generation the last pass tried to complete, from its output: pass it back, one try per generation.
-    ``on_holds`` (4.2.0) is called with every read of the rollout holds this pass made: the edge pointer's ``holds`` (a 304
+    ``on_holds`` (0.4.2) is called with every read of the rollout holds this pass made: the edge pointer's ``holds`` (a 304
     re-reads ``edge_holds``, the holds of the pointer last fetched) and the manifest answer's ``x-agent-holds``, each at its
     answer's time. The caller keeps the newest; this never decides a step.
     ``on_refusal`` is called for a release refused (``generation`` set) and for a pass the origin did not answer
     (``unauthorized``, ``forbidden``, ``network:<message>``; ``generation`` None), never for a root document.
-    ``on_root_refusal`` (4.3.0) is called when a candidate root document fails R1–R5: the pass keeps the root it trusted
+    ``on_root_refusal`` (0.4.3) is called when a candidate root document fails R1–R5: the pass keeps the root it trusted
     and goes on to the manifest, so it says nothing about the release (the heartbeat's ``rootRefusal``, never
     ``applyState: refused``). ``on_root_accepted`` is called when one is accepted, an identical copy of the trusted one
     included."""
@@ -110,17 +123,21 @@ def sync_once(
     current_edge_etag = edge_etag
     current_edge_holds = edge_holds
 
-    def done(outcome: str, *, active_slot: Optional[LoadedSlot] = active, next_etag: Optional[str] = etag, generation: Optional[int] = None, reason: Optional[str] = None) -> SyncPassOutput:
-        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried, current_edge_holds)
+    def done(outcome: str, *, active_slot: Optional[LoadedSlot] = active, next_etag: Optional[str] = etag, generation: Optional[int] = None, reason: Optional[str] = None, detail: Optional[str] = None) -> SyncPassOutput:
+        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried, current_edge_holds, detail)
 
     def heard(holds: Optional[list[RolloutHold]]) -> None:
         # A read counts at the moment its answer came back, not when the pass began.
         if holds is not None and on_holds:
             on_holds(HoldObservation(holds=tuple(holds), read_at_ms=instant(now())))
 
-    def refuse(reason: str, generation: Optional[int]) -> None:
+    def refuse(reason: str, generation: Optional[int], detail: Optional[dict[str, Any]] = None) -> None:
         if on_refusal:
-            on_refusal(reason, generation)
+            # ``detail`` is additive: it goes by keyword, and only to a callback that names it or takes ``**kwargs``.
+            if detail is not None and _takes_detail(on_refusal):
+                on_refusal(reason, generation, detail=detail)
+            else:
+                on_refusal(reason, generation)
 
     # A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
     # the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
@@ -184,8 +201,9 @@ def sync_once(
         if not envelope.ok:
             if envelope.directives_stand and on_directives:
                 on_directives(manifest["payload"], reduce_only=True, manifest=manifest)
-            refuse(envelope.reason or "signature_invalid", generation)
-            return done("refused", reason=envelope.reason, generation=generation)
+            line = protocol_line_refusal(manifest["payload"]) if envelope.reason == "protocol_unsupported" else None
+            refuse(envelope.reason or "signature_invalid", generation, line)
+            return done("refused", reason=envelope.reason, generation=generation, detail=line["message"] if line else None)
         # The signature verified and the generation is not a rollback: its disables stand from here on. Its lifts wait for the
         # stage (AIR-2610): a release this host never staged does not loosen what it serves.
         # With nothing active the stored generation is one this runtime could not load: the same generation is the way back.

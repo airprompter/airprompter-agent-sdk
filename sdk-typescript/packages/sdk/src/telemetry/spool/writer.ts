@@ -495,9 +495,9 @@ export class SpoolWriter {
     if (row.outcomeRunMinute === row.minute) delete row.outcomeRunMinute;
     row.count += 1;
     row.agentRun += totals.agentRun;
-    // A measure, not in the key: a 4.0 reader strips it (spool-format.md).
+    // A measure, not in the key: a 0.4.0 reader strips it (spool-format.md).
     if (totals.callsReported) row.callsReportedRuns = (row.callsReportedRuns ?? 0) + 1;
-    // 4.6.0 (AIR-2576): the same kind of measure, written only once a run left a sealed setting off.
+    // 0.4.6 (AIR-2576): the same kind of measure, written only once a run left a sealed setting off.
     if (totals.settingsLeftOff === true) row.settingsLeftOffRuns = (row.settingsLeftOffRuns ?? 0) + 1;
     row.modelCalls += countOf(totals.modelCalls);
     addTools(row, totals.tools);

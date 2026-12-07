@@ -31,8 +31,56 @@ from .assignment import AssignmentError, capabilities_implemented, servable_expe
 from ._version import PROTOCOL_VERSION
 from .canonical_json import MAX_SAFE_INTEGER, canonical_bytes, canonical_json, sha256_prefixed
 
-SUPPORTED_PROTOCOL_MAJORS = frozenset({4})
 _PROTOCOL_SHAPE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+def protocol_line(protocol: object) -> str | None:
+    """The line a well-formed protocol version belongs to: ``0.4`` for 0.4.8, ``1`` for 1.2.3; None for anything else.
+    The digits are compared as text, so a version past Python's integer-parsing limit is simply no line this SDK reads."""
+    version = _PROTOCOL_SHAPE.fullmatch(protocol) if isinstance(protocol, str) else None
+    if version is None:
+        return None
+    return f"0.{version.group(2)}" if version.group(1) == "0" else version.group(1)
+
+
+#: The protocol lines this SDK reads, caret-style: the line of ``PROTOCOL_VERSION`` (``major.minor`` while the major is 0,
+#: so ``"0.4"`` takes any 0.4.x and refuses 0.3.x and 0.5.x; the major alone from 1 on). A feature inside a line is gated
+#: by ``requiredCapabilities``, never by the patch number.
+SUPPORTED_PROTOCOL_LINES = frozenset({protocol_line(PROTOCOL_VERSION)})
+
+
+def protocol_line_refusal(payload: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]:
+    """What a log line or an error says of a release refused at the line check (M2); None when this SDK reads its line.
+    ``protocol`` echoes the release's version only when it is one (at most 32 characters), else None. The direction rule:
+    on a 0.x SDK, another 0.x line is older (ask for a new promote) or newer (ask for a newer SDK); a major of 1 to 4 may
+    be the retired numbering or a future 1.x, so both remedies are named; a major of 5 or more is newer. From 1.0 on, a
+    lower major is older and a higher one newer. A malformed or missing protocol is a writer's bug: contact support."""
+    if payload is None:
+        return None
+    raw = payload.get("protocol")
+    line = protocol_line(raw) if isinstance(raw, str) and len(raw) <= 32 else None
+    if line is not None and line in SUPPORTED_PROTOCOL_LINES:
+        return None
+    reads = protocol_line(PROTOCOL_VERSION)
+    if line is None:
+        what = "no protocol" if raw is None else "a malformed protocol"
+        return {"protocol": None, "reads": reads, "message": f"This release has {what}. Contact AirPrompter support."}
+    major, minor = (int(part) for part in raw.split(".")[:2])
+    own = [int(part) for part in reads.split(".")]
+    own_major, own_minor = own[0], (own[1] if len(own) > 1 else 0)
+    if own_major == 0:
+        direction = ("older" if minor < own_minor else "newer") if major == 0 else ("either" if major <= 4 else "newer")
+    else:
+        direction = "older" if major < own_major else "newer"
+    if direction == "older":
+        message = f"This release was made for an older protocol ({raw}). Promote it again in AirPrompter so this SDK ({reads}.x) can read it."
+    elif direction == "newer":
+        message = f"This release needs protocol {raw}; this SDK reads {reads}.x. Upgrade the SDK."
+    else:
+        message = f"This release's protocol ({raw}) is not one this SDK reads ({reads}.x). Promote it again in AirPrompter, or upgrade the SDK."
+    return {"protocol": raw, "reads": reads, "message": message}
+
+
 _CONTENT_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 #: The shape of a stage: the only check a target gets. It feeds store paths and spool directories, so a start refuses anything else.
 TARGET_SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -242,7 +290,7 @@ def slot_hashes(entry: Mapping[str, Any]) -> dict[str, int]:
 
 
 def referenced_payloads(payload: Mapping[str, Any]) -> dict[str, int]:
-    """Every content hash a manifest references, with the declared length: servable slots, their variant pins (4.4.0),
+    """Every content hash a manifest references, with the declared length: servable slots, their variant pins (0.4.4),
     their steps, arm overrides."""
     hashes: dict[str, int] = {}
     for pin, _arm in servable_pins(payload):
@@ -274,7 +322,7 @@ def carried_payloads(payload: Mapping[str, Any]) -> dict[str, int]:
 
 
 def optional_payloads(payload: Mapping[str, Any]) -> set[str]:
-    """The hashes named only under a slot, a slot's variant pin (4.4.0) or an arm override carrying ``requires``, by the
+    """The hashes named only under a slot, a slot's variant pin (0.4.4) or an arm override carrying ``requires``, by the
     same walk: the only payloads a store or a carrier may go without (M9). A hash named anywhere else is required, so a
     ``requires`` slot sharing it cannot excuse it, and a ``requires`` anywhere but those positions excuses nothing."""
     positions: set[int] = set()
@@ -432,13 +480,7 @@ def _verify_manifest(
     expires = instant(root_signed["expires"])
     if not expires > _checked_at(root_expiry, payload, now, expires, graceless):
         return Verdict(False, "root_expired")
-    protocol = payload.get("protocol")
-    version = _PROTOCOL_SHAPE.fullmatch(protocol) if isinstance(protocol, str) else None
-    try:
-        major = int(version.group(1)) if version else None
-    except ValueError:  # past Python's integer-parsing limit: no major this SDK reads
-        major = None
-    if major not in SUPPORTED_PROTOCOL_MAJORS:
+    if protocol_line(payload.get("protocol")) not in SUPPORTED_PROTOCOL_LINES:
         return Verdict(False, "protocol_unsupported")
     if "requiredCapabilities" in payload and not isinstance(payload["requiredCapabilities"], list):
         return Verdict(False, "protocol_unsupported")
@@ -545,18 +587,18 @@ def _step_digest_input(step: Mapping[str, Any]) -> dict[str, Any]:
 
 def release_digest_input(slots: list[Mapping[str, Any]], segments: Optional[Mapping[str, Any]] = None) -> Any:
     """The digest input (canonical-json.md): pins sorted by tag, projected to exactly the covered members. An open slot
-    projects the members it has. 4.8.0: with a ``segments`` block, ``{"segments": …, "slots": …}``, the block exactly
+    projects the members it has. 0.4.8: with a ``segments`` block, ``{"segments": …, "slots": …}``, the block exactly
     as the manifest carries it; without one, the bare pins list, so every release sealed without segments keeps its digest."""
     pins = [slot_digest_input(slot) for slot in sorted(slots, key=lambda s: s["tag"].encode("utf-16-be", "surrogatepass"))]
     return pins if segments is None else {"segments": segments, "slots": pins}
 
 
 def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
-    """One pin as the digest covers it. 4.4.0: ``variants`` only when present, as carried, each ``{variantId, when, pin}``
-    with the pin projected exactly as a slot is; 4.8.0: a rule's ``segments`` too, only when present."""
+    """One pin as the digest covers it. 0.4.4: ``variants`` only when present, as carried, each ``{variantId, when, pin}``
+    with the pin projected exactly as a slot is; 0.4.8: a rule's ``segments`` too, only when present."""
     entry: dict[str, Any] = {key: slot[key] for key in ("tag", "kind", "artifactId", "versionId", "versionOrdinal", "contentHash", "byteLength", "model") if key in slot}
     if slot.get("variables") is not None:
-        # `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
+        # `default`, `source` (0.3.4), `type` and `choices` (0.4.5) ride the digest only when the pin carries them, so a slot without them keeps its digest.
         entry["variables"] = [
             {"name": v["name"], "required": v["required"], "trust": v["trust"], **({"default": v["default"]} if v.get("default") is not None else {}), **({"source": v["source"]} if v.get("source") is not None else {}), **({"type": v["type"]} if v.get("type") is not None else {}), **({"choices": list(v["choices"])} if v.get("choices") is not None else {})}
             for v in slot["variables"]
@@ -570,7 +612,7 @@ def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
     golden = slot.get("goldenSet")
     if golden:
         entry["goldenSet"] = {"setId": golden["setId"], "cases": golden["cases"], "contentHash": golden["contentHash"], "byteLength": golden["byteLength"], "minPassBps": golden["minPassBps"]}
-        if golden.get("repeats") is not None:  # 4.7.0: only when present, so a set run once keeps its digest
+        if golden.get("repeats") is not None:  # 0.4.7: only when present, so a set run once keeps its digest
             entry["goldenSet"]["repeats"] = golden["repeats"]
     inference = slot.get("inference")
     if inference is not None:
@@ -583,6 +625,6 @@ def slot_digest_input(slot: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def release_digest(slots: list[Mapping[str, Any]], segments: Optional[Mapping[str, Any]] = None) -> str:
-    """The release digest of these pins and, 4.8.0, the manifest's ``segments`` block when it carries one. An arm's
+    """The release digest of these pins and, 0.4.8, the manifest's ``segments`` block when it carries one. An arm's
     digest uses the manifest's block unchanged."""
     return sha256_prefixed(canonical_bytes(release_digest_input(slots, segments)))

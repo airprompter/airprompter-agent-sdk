@@ -103,9 +103,9 @@ default above (`daemon.md` › What an SDK does).
 
 ## Readers
 
-A reader of 4.x ignores what it does not know. An uploader strips unknown fields, nested ones too, and serialises the line again, so no field it cannot vouch for leaves the host. It skips a row of an unknown `type` or `v`, or a `status` outside its row type's list, line by line, and counts those lines in one `dropped` row: `lines` holds the count and `segments` stays 0, because a line is not a segment. The row schemas are a writer's contract: a reader accepts any slug of 32 characters in `errorClass`, `usageSource` and `reason`. A member of the other row form is a crossed row and corrupt: `step` on a window row, or `tokensSq`, `count`, `outcomes` or `checks` on a step row. Only corruption quarantines a segment: a line that is not JSON, a row from another instance, or a known row whose fields do not fit.
+A reader of 0.4.x ignores what it does not know. An uploader strips unknown fields, nested ones too, and serialises the line again, so no field it cannot vouch for leaves the host. It skips a row of an unknown `type` or `v`, or a `status` outside its row type's list, line by line, and counts those lines in one `dropped` row: `lines` holds the count and `segments` stays 0, because a line is not a segment. The row schemas are a writer's contract: a reader accepts any slug of 32 characters in `errorClass`, `usageSource` and `reason`. A member of the other row form is a crossed row and corrupt: `step` on a window row, or `tokensSq`, `count`, `outcomes` or `checks` on a step row. Only corruption quarantines a segment: a line that is not JSON, a row from another instance, or a known row whose fields do not fit.
 
-A reader checks each catalogue outcome against what its signal can reach (4.5.0). For `n` values of a signal whose one value lies in `[min, max]`, the totals hold `n·min ≤ sum ≤ n·max` and `n·min² ≤ sumSq ≤ n·max²`, both whole numbers for a whole-valued signal, and `n: 0` holds zeros. The ranges are the catalogue's (`schemas/feedback-signals.schema.json`): `thumbs` (1 for up, 0 for down) and every boolean signal, `goldenPass` included, 0 to 1, whole; `editDistanceRatio` and `judgeScore` 0 to 1; `regenerations` and `timeToAcceptMs` 0 up, whole. An outcome that does not fit is dropped alone and counted as a stripped field (`outcomes.<name>`), and the row keeps its runs and its other outcomes. A feedback-only row left with no outcome is corruption. A `rating` outcome (1 to 5 stars, retired from the catalogue in 4.5.0: a run is rated thumbs up or down only) fits no range, so a reader drops it the same way. A custom name is never range-checked.
+A reader checks each catalogue outcome against what its signal can reach (0.4.5). For `n` values of a signal whose one value lies in `[min, max]`, the totals hold `n·min ≤ sum ≤ n·max` and `n·min² ≤ sumSq ≤ n·max²`, both whole numbers for a whole-valued signal, and `n: 0` holds zeros. The ranges are the catalogue's (`schemas/feedback-signals.schema.json`): `thumbs` (1 for up, 0 for down) and every boolean signal, `goldenPass` included, 0 to 1, whole; `editDistanceRatio` and `judgeScore` 0 to 1; `regenerations` and `timeToAcceptMs` 0 up, whole. An outcome that does not fit is dropped alone and counted as a stripped field (`outcomes.<name>`), and the row keeps its runs and its other outcomes. A feedback-only row left with no outcome is corruption. A `rating` outcome (1 to 5 stars, retired from the catalogue in 0.4.5: a run is rated thumbs up or down only) fits no range, so a reader drops it the same way. A custom name is never range-checked.
 
 A field that changes a row's identity bumps `v`; a measure keeps it.
 
@@ -161,7 +161,7 @@ field or a row it does not know is under Readers.
   carries `toolCalls`; a run session reports them for a slot once a tool call
   is recorded, a model call says its tools are observed, or a folded
   observation carries `toolCalls`. A feedback-only row carries `false`.
-- `callsReportedRuns` (4.1.0) counts this row's runs whose model calls were
+- `callsReportedRuns` (0.4.1) counts this row's runs whose model calls were
   all measured: none was recorded without its usage, and none had begun and
   not yet settled when the run's row was written. A run that made no model
   call counts, so `modelCalls: 0` with the run counted means it made none.
@@ -182,10 +182,10 @@ field or a row it does not know is under Readers.
   - Readers: the measured runs of a row are `count` when `usageSource` is not
     `unavailable`, else `callsReportedRuns`; the measured tokens and
     `tokensSq` are those of the rows that are not `unavailable`. A row
-    without the field comes from a writer before 4.1.0: read its measured
+    without the field comes from a writer before 0.4.1: read its measured
     runs as `count` when `usageSource` is not `unavailable`, else 0. A reader
-    on 4.0 strips the field.
-- `settingsLeftOffRuns` (4.6.0, AIR-2576) counts this row's runs
+    on 0.4.0 strips the field.
+- `settingsLeftOffRuns` (0.4.6, AIR-2576) counts this row's runs
   that made at least one model call without a sealed setting their release
   carries: the adapter left it off because the installed client refuses the
   keyword or the API version it sends refuses it (`client`), or the request
@@ -201,17 +201,17 @@ field or a row it does not know is under Readers.
     one-call observation counts when its call left one off. A writer should
     omit the field when no run of the row left a setting off, and a
     feedback-only row never carries it: a row where nothing was left off is
-    byte-for-byte what a 4.5.0 writer wrote.
+    byte-for-byte what a 0.4.5 writer wrote.
   - Readers: 0 reads as absent. Only the run count splits: `count` less
     `settingsLeftOffRuns` runs went out at their release's settings, but the
     row's tokens, latency, `tokensSq`, outcomes and checks cannot be split, so
     a comparison flags a row that carries the field or leaves the whole row
     out (an instance on an older client fills rows that are all one or the
-    other). Absent means none reported: from an SDK at 4.6.0 or later, none
+    other). Absent means none reported: from an SDK speaking 0.4.6 or later, none
     left off; from an earlier writer, unknown. The row does not say which:
     the instance's heartbeat `protocol`, joined on `instanceId`, does. A
     value that is not a whole number or is above `count` is corruption. A
-    reader before 4.6.0 strips the field and reads the row as it always did,
+    reader before 0.4.6 strips the field and reads the row as it always did,
     so a newer writer's rows never cost an older service a row.
 - `tokensSq` holds the second moments of each run's token totals, summed over
   runs: `input`, `cachedInput` and `output` squared, and the products
@@ -235,7 +235,7 @@ field or a row it does not know is under Readers.
   without that authenticated run minute; without it, feedback may attach only
   to an already measured matching run in the writer's open minute. Writers
   refuse malformed calendar minutes and audience identifiers outside the
-  opaque `aud_…` grammar before creating a row. From 4.8.0 a run's sealed
+  opaque `aud_…` grammar before creating a row. From 0.4.8 a run's sealed
   segment ids ride `audienceIds` beside its observation ids, sorted, at most 8
   (`audiences.md` › Segments): no new field, and `v` does not move. Measurements use the minute in
   which they complete; `runMinute` on an SDK observation is attribution for
@@ -440,11 +440,11 @@ those.
 `runRef` is a compact, content-free token a customer keeps beside their own trace to attach feedback later.
 
 - **Body:** `JSON.stringify([agentId, target, runId, entries])`, UTF-8. **Token:** `base64url(body).mac`, where `mac` is the first 22 characters of the base64url HMAC-SHA256 of the body.
-- **Entries:** one per slot the run used, so a one-slot run is a list of one. Each holds `tag`, `artifactId`, `versionId`, `model`, `arm`, `bucket` (null with no experiment), `runMinute` and optional `audienceIds` (4.8.0: the run's sealed segment ids and observation ids, sorted, at most 8; `audiences.md` › Segments). Tags are unique. `feedback` reads only the token, because the release may have moved by then.
+- **Entries:** one per slot the run used, so a one-slot run is a list of one. Each holds `tag`, `artifactId`, `versionId`, `model`, `arm`, `bucket` (null with no experiment), `runMinute` and optional `audienceIds` (0.4.8: the run's sealed segment ids and observation ids, sorted, at most 8; `audiences.md` › Segments). Tags are unique. `feedback` reads only the token, because the release may have moved by then.
 - **`runId`:** 22 base64url characters from 16 random bytes. It is fixed: a token that grows cannot be the run's identity.
-- **Bounds:** minting stops at 8 entries and 12,288 characters (eight worst-case entries are about 9,700). Reading accepts 32 entries and 40,960 characters, so a later minor can raise minting. A token above the minting bounds can be read but not re-minted.
+- **Bounds:** minting stops at 8 entries and 12,288 characters (eight worst-case entries are about 9,700). Reading accepts 32 entries and 40,960 characters, so a later patch can raise minting. A token above the minting bounds can be read but not re-minted.
 - **Readers are tolerant.** A body element past the fourth lands in `extra`, unknown keys on an entry stay on the entry, and both survive a re-mint, so a host can grow a ref a later SDK wrote.
-- **Forced runs (4.7.0, AIR-2227).** A run forced to a version under test (a golden case's `run`, or `testing(ap).run`) mints its ref with one more body element, `{"forced": true}`, and so does every ref it hands out (a rendered prompt's, and each workflow step's, re-minted under the forced run's id). Inside a forced run a resume gets the forced run; outside it a forced ref never resumes (`run_resume_refused`), so no production run carries a forced run's id. `feedback` and `reportRun` refuse a ref whose `extra` holds an object with `forced: true`, on every instance, and write nothing; a judge returns its result and files nothing. The mark is the object's `forced: true` alone: a later minor may add members to that object, and a reader still treats it as the mark. A 4.6.0 or older reader keeps the element in `extra` and would file the ref as any other.
+- **Forced runs (0.4.7, AIR-2227).** A run forced to a version under test (a golden case's `run`, or `testing(ap).run`) mints its ref with one more body element, `{"forced": true}`, and so does every ref it hands out (a rendered prompt's, and each workflow step's, re-minted under the forced run's id). Inside a forced run a resume gets the forced run; outside it a forced ref never resumes (`run_resume_refused`), so no production run carries a forced run's id. `feedback` and `reportRun` refuse a ref whose `extra` holds an object with `forced: true`, on every instance, and write nothing; a judge returns its result and files nothing. The mark is the object's `forced: true` alone: a later patch may add members to that object, and a reader still treats it as the mark. A 0.4.6 or older reader keeps the element in `extra` and would file the ref as any other.
 - A ref with no entries parses, and `feedback` on it returns `false`.
 
 **Key.** `runRefKeyFrom(secret, agentId, target)` is HMAC-SHA256(`secret`, `"airprompter runRef v1\0" + agentId + "\0" + target`). The secret is `runRefSecret`, else the Agent key, so instances of one agent and target share it with no new setting, and a ref minted on one pod parses on another.

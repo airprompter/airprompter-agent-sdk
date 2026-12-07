@@ -144,7 +144,7 @@ def ramp_weights_at(arms: Sequence[Mapping[str, Any]], ramp: Any, now_ms: float)
 def effective_arms(*, arms: Sequence[A], ramp: Any = None, disabled_arms: Any = None, now_ms: float, weight_bps: Optional[Sequence[int]] = None) -> list[dict[str, Any]] | None:
     """The arms as they stand at ``now_ms``: the plan's weights, then any disabled arm's share handed to the first arm in manifest
     order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (None). ``weight_bps``
-    (4.2.0): the step's weights already chosen (``held_ramp_step``), instead of the clock's walk."""
+    (0.4.2): the step's weights already chosen (``held_ramp_step``), instead of the clock's walk."""
     weights = [int(w) for w in weight_bps] if weight_bps is not None else ramp_weights_at(arms, ramp, now_ms)
     disabled = set(disabled_arms or ())
     first_live = next((i for i, arm in enumerate(arms) if arm["arm"] not in disabled), -1)
@@ -326,7 +326,7 @@ def servable_experiments(payload: Mapping[str, Any]) -> list[Any]:
     kept = [experiment for experiment in experiments if isinstance(experiment, Mapping) and isinstance(experiment.get("tag"), str) and experiment["tag"] in tags and not _sits_out(experiment)] if isinstance(experiments, list) else []
     return [{**experiment, "arms": [{**arm, "overrides": servable_overrides(arm)} if isinstance(arm, Mapping) else arm for arm in experiment["arms"]]} if isinstance(experiment.get("arms"), list) else experiment for experiment in kept]
 
-# 4.4.0: signed per-slot variant rules (``audiences.md`` › Variant rules).
+# 0.4.4: signed per-slot variant rules (``audiences.md`` › Variant rules).
 #: A slot's variants: at most this many rules, each ``variantId`` this shape. ``"default"`` names "no variant" and is never an id.
 VARIANT_LIMITS = {"maxVariants": 16}
 VARIANT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -394,7 +394,7 @@ def servable_pins(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], s
 
 
 def _valid_variants(slot: Mapping[str, Any], segment_rules: bool) -> bool:
-    """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, ``segments`` (4.8.0) when present
+    """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, ``segments`` (0.4.8) when present
     1–8 sorted unique ``aud_`` ids, and only in a manifest that lists ``segment_rules``, pins of the slot's own tag and
     kind with no rules of their own. A ``when`` it cannot read is not malformed: it matches nothing. Whether
     ``segments`` name the release's block is the writer's to keep."""
@@ -444,7 +444,7 @@ def _valid_audience(e: Mapping[str, Any], observations: list[Any]) -> bool:
 
 def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
     """The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it
-    lacks is refused after the signature instead. Sealed segments (4.8.0) are not part of it: what a reader cannot read
+    lacks is refused after the signature instead. Sealed segments (0.4.8) are not part of it: what a reader cannot read
     there, it does not measure (``read_segments``)."""
     if not isinstance(p, Mapping): return False
     # 5000.0 is the weight 5000, and a selector bound 1.0 is the bound 1, as in JavaScript (AIR-2611).
@@ -457,8 +457,8 @@ def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
     if "observations" in p:
         listed = p["observations"]
         if not isinstance(listed, list) or not 1 <= len(listed) <= 8: return False
-    # 4.4.0: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
-    # 4.8.0: a rule's ``segments`` only in a manifest that asks for ``segment_rules``.
+    # 0.4.4: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
+    # 0.4.8: a rule's ``segments`` only in a manifest that asks for ``segment_rules``.
     segment_rules = isinstance(p.get("requiredCapabilities"), list) and "segment_rules" in p["requiredCapabilities"]
     if not all(_valid_variants(slot, segment_rules) for slot in servable_slots(p)):
         return False
@@ -479,7 +479,7 @@ def captured_audience_ids(observations: Sequence[Mapping[str, Any]], tag: str, t
     return tuple(sorted(o["audienceId"] for o in observations if o["tag"] == tag and instant(o["observeFrom"]) <= now_ms and matches_audience(o["selector"], tags)))
 
 
-# 4.8.0: sealed segments (``audiences.md`` › Segments).
+# 0.4.8: sealed segments (``audiences.md`` › Segments).
 _SEGMENT_LIMITS = {"maxAttributes": 8, "maxBuckets": 16, "maxValues": 64}
 _AUDIENCE_ID = re.compile(r"aud_[A-Za-z0-9_-]{22}")
 

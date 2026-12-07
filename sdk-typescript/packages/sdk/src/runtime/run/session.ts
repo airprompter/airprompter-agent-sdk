@@ -59,7 +59,7 @@ interface SlotState extends Counts {
   toolsReported: boolean;
   /** Model calls begun through `callBegun` and not yet recorded. One still open when the run ends means a call the row does not hold. */
   inFlight: number;
-  /** 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting. */
+  /** 0.4.6 (AIR-2576): a recorded call or folded observation went out without a sealed setting. */
   settingsLeftOff: boolean;
 }
 
@@ -501,7 +501,7 @@ export class Session implements RunSession {
     const release = this.host.release();
     if (!("resolver" in release)) return "stands";
     const { resolver } = release;
-    // 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+    // 0.4.4: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
     const frozen = this.resolved.get(slot)?.variantId !== undefined ? false : resolver.frozen(slot, this.tags());
     const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen, experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
     if (verdict.kind === "disabled") {

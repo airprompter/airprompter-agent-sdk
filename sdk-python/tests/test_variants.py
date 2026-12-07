@@ -1,4 +1,4 @@
-"""Signed per-slot variant rules (protocol 4.4.0, AIR-2223): parity with ``sdk-typescript/test/variants.test.ts``.
+"""Signed per-slot variant rules (protocol 0.4.4, AIR-2223): parity with ``sdk-typescript/test/variants.test.ts``.
 
 The shared vectors through ``resolve_variant``, the digest, the manifest checks, and the runtime end to end over the
 fake control plane: a variant's payload is fetched and served through the real store, a run reads its tags once per
@@ -142,7 +142,7 @@ def test_the_manifest_checks_malformed_rules_refuse_and_an_unreadable_when_does_
     assert reason({**base, "variants": []}) == "protocol_unsupported", "one rule at least"
     assert reason({**base, "variants": [rule(f"r{i}", when, v7) for i in range(17)]}) == "protocol_unsupported", "sixteen at most"
     assert reason({**base, "variants": [{**rule("a", when, v7), "weight": 1}]}) == "protocol_unsupported", "a rule has its listed members only"
-    # 4.8.0: a rule's ``segments`` is checked for shape (1–8 sorted unique aud_ ids), never against the block.
+    # 0.4.8: a rule's ``segments`` is checked for shape (1–8 sorted unique aud_ ids), never against the block.
     ent, eu = "aud_Pe" + "0" * 20, "aud_Re" + "0" * 20
     assert reason({**base, "variants": [{**rule("a", when, v7), "segments": [ent, eu]}]}) == "ok", "segments: sorted aud_ ids"
     assert reason({**base, "variants": [{**rule("a", when, v7), "segments": [ent]}]}) == "ok", "segments not in any block load: the writer keeps that"

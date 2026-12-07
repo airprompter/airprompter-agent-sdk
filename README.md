@@ -17,7 +17,8 @@ content-free measurements.
 Nothing in AirPrompter can open a connection to you, read your end-user
 content, or make bytes live on a locked runtime.
 
-> Status: **protocol 4.7.0** (`protocol/v4.7.0`) and **SDK 1.0.0-rc.8**<!-- release-candidate -->, a release candidate for 1.0.0<!-- /release-candidate -->.
+> Status: beta, numbered 0.x. **protocol 0.4.8** (`protocol/v0.4.8`) and **SDK 0.4.8**; a breaking change takes a new
+> 0.MINOR line ([docs/stability.md](docs/stability.md)).
 > One SDK release publishes five lockstep npm packages and five lockstep
 > PyPI distributions through the repository release workflow.
 
@@ -55,7 +56,7 @@ your application ──(render / wrap)──▶ SDK ──▶ encrypted slot sto
 
 ## Protocol
 
-This SDK speaks protocol 4.x. The hosted service vendors the same tag
+This SDK speaks protocol 0.4.x. The hosted service vendors the same tag
 (manifest, payload and key routes shipped). The `airprompter` CLI on `main` — pull, verify, apply,
 status, diff, keygen, daemon — is built and smoke-tested on three
 platforms in CI (release tag pending signing identities).

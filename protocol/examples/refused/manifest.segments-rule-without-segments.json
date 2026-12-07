@@ -1,9 +1,9 @@
 {
   "schema": "manifest",
-  "reason": "with a segments block every variant rule names its segment combination in segments (4.8.0)",
+  "reason": "with a segments block every variant rule names its segment combination in segments (0.4.8)",
   "document": {
     "payload": {
-      "protocol": "4.7.0",
+      "protocol": "0.4.8",
       "organizationId": "org_7d3f9a2b",
       "agentId": "agt_4e8c1b6d",
       "target": "prod",

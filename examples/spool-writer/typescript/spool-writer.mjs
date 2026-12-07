@@ -54,7 +54,7 @@ export class SpoolWriter {
 
   /** One run's totals: the only place `count` rises. Moments are over the run's totals, never per model call. */
   // `callsReported` (required): every model call of the run gave you its usage, or it made none. Unsure is false.
-  // `settingsLeftOff` (protocol 4.6.0, optional): a model call of the run went out without a sealed setting its release carries.
+  // `settingsLeftOff` (protocol 0.4.6, optional): a model call of the run went out without a sealed setting its release carries.
   recordRun({ dimensions, status, errorClass = null, usageSource = "reported", toolsReported = false, callsReported, settingsLeftOff = false, agentRun, modelCalls, latencyMs, tokens, tools, checks = null }, at = this.now()) {
     const row = this.window(at, { ...dimensions, status, errorClass, usageSource, toolsReported });
     if (row.outcomeRunMinute === row.minute) delete row.outcomeRunMinute;

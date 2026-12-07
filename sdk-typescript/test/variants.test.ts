@@ -1,5 +1,5 @@
 /**
- * Signed per-slot variant rules (protocol 4.4.0, AIR-2223): the shared vectors through `resolveVariant`, the digest,
+ * Signed per-slot variant rules (protocol 0.4.4, AIR-2223): the shared vectors through `resolveVariant`, the digest,
  * the manifest checks, and the runtime end to end over the fake control plane: a variant's payload is fetched and
  * served through the real store, a run reads its tags once per slot and keeps the variant, late tags reach a later
  * slot only, and process tags < `RunInput.tags` < `setTags`.
@@ -107,7 +107,7 @@ test("the manifest checks: malformed rules refuse the manifest, an unreadable wh
   assert.equal(reason({ ...base, variants: [] }), "protocol_unsupported", "one rule at least");
   assert.equal(reason({ ...base, variants: Array.from({ length: 17 }, (_, i) => rule(`r${i}`, when, v7)) }), "protocol_unsupported", "sixteen at most");
   assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), weight: 1 } as SlotVariant] }), "protocol_unsupported", "a rule has its listed members only");
-  // 4.8.0: a rule's `segments` is checked for shape (1–8 sorted unique aud_ ids), never against the block.
+  // 0.4.8: a rule's `segments` is checked for shape (1–8 sorted unique aud_ ids), never against the block.
   const [ent, eu] = [`aud_Pe${"0".repeat(20)}`, `aud_Re${"0".repeat(20)}`];
   assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments: [ent, eu] }] }), "ok", "segments: sorted aud_ ids");
   assert.equal(reason({ ...base, variants: [{ ...rule("a", when, v7), segments: [ent] }] }), "ok", "segments not in any block load: the writer keeps that");
@@ -131,7 +131,7 @@ test("the manifest checks: malformed rules refuse the manifest, an unreadable wh
   const promoted = plane.promote([{ ...base, variants: [rule("enterprise", when, v7)] }], { requiredCapabilities: CAPS });
   assert.equal(validate(promoted), true, JSON.stringify(validate.errors));
   assert.equal(validate(plane.promote([{ ...base, variants: [rule("enterprise", when, v7)] }])), false, "the schema asks for variant_rules");
-  // 4.8.0: with a segments block every rule names its combination; without one, none does. Only the schema says so.
+  // 0.4.8: with a segments block every rule names its combination; without one, none does. Only the schema says so.
   const block = { attributes: [{ key: "plan", match: "values" as const, unknownId: `aud_Pu${"0".repeat(20)}`, buckets: [{ id: ent, values: ["enterprise"] }] }] };
   assert.equal(validate(plane.promote([{ ...base, variants: [{ ...rule("enterprise", when, v7), segments: [ent] }] }], { requiredCapabilities: CAPS, segments: block })), true, JSON.stringify(validate.errors));
   assert.equal(validate(plane.promote([{ ...base, variants: [{ ...rule("enterprise", when, v7), segments: [ent] }] }], { requiredCapabilities: ["variant_rules"], segments: block })), false, "a rule with segments asks for segment_rules");

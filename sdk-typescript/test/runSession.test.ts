@@ -318,7 +318,7 @@ test("toolsReported: a tool record makes it true, a slot with no tool hook is fa
   await ap.stop();
 });
 
-// ---------------------------------------------------------------------------------------------- protocol 4.1.0: callsReportedRuns
+// ---------------------------------------------------------------------------------------------- protocol 0.4.1: callsReportedRuns
 
 /** Session vectors both SDKs run, in AIR-2233's run-session step format, so the two sessions answer the same cases. */
 type SessionVectors = {
@@ -331,7 +331,7 @@ type SessionVectors = {
   }>;
 };
 const sessionVectors = (file: string) => JSON.parse(readFileSync(new URL(`../../conformance/frameworks/vectors/${file}`, import.meta.url), "utf8")) as SessionVectors;
-// AIR-2576 (4.6.0): `settingsLeftOffRuns` in the same step format; `null` expects the field absent.
+// AIR-2576 (0.4.6): `settingsLeftOffRuns` in the same step format; `null` expects the field absent.
 const sessionCases = [...sessionVectors("calls-reported.json").vectors.map((vector) => ["callsReported", vector] as const), ...sessionVectors("settings-left-off.json").vectors.map((vector) => ["settingsLeftOff", vector] as const)];
 
 for (const [kind, vector] of sessionCases) {

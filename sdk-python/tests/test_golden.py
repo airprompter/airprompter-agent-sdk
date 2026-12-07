@@ -278,7 +278,7 @@ def test_a_bare_criteria_list_is_a_rubric_and_an_out_of_bounds_list_raises_befor
 
 
 def test_sealed_is_no_rubric_and_a_leftover_rubric_slot_is_skipped(state_dir):
-    """AIR-2687: ``"sealed"`` is refused before the model is asked; a leftover 4.7.0 rubric slot is an open slot with an
+    """AIR-2687: ``"sealed"`` is refused before the model is asked; a leftover 0.4.7 rubric slot is an open slot with an
     unmet capability, skipped."""
     plane = FakeControlPlane(SCOPE)
     leftover = {"tag": "support.triage.rubric", "kind": "rubric", "requires": ["rubric_slots"], "contentHash": "sha256:" + "e" * 64, "byteLength": 12}

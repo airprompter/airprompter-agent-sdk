@@ -89,7 +89,7 @@ test("manifest-verify.json", () => {
         if (!arm.overrides?.length) continue;
         const byTag = new Map(payload.slots.map((slot: { tag: string }) => [slot.tag, slot]));
         for (const override of arm.overrides) byTag.set(override.tag, override);
-        // 4.8.0: an arm's digest covers the manifest's segments block unchanged.
+        // 0.4.8: an arm's digest covers the manifest's segments block unchanged.
         assert.equal(arm.releaseDigest, digestOf([...byTag.values()] as never, payload.segments), `${c.name}: arm ${arm.arm}`);
         armsChecked += 1;
       }
@@ -145,7 +145,7 @@ test("feedback.json: the one run reference form, the same in every language", ()
   const key = Buffer.from(rr.keyHex, "hex");
   for (const c of rr.tokens) {
     assert.deepEqual(parseRunRef(c.token, key), c.facts, `parse: ${c.name}`);
-    assert.equal(isForcedRunRef(parseRunRef(c.token, key)), c.forced ?? false, `forced: ${c.name}`); // 4.7.0
+    assert.equal(isForcedRunRef(parseRunRef(c.token, key)), c.forced ?? false, `forced: ${c.name}`); // 0.4.7
     if (c.mintRefused) assert.throws(() => mintRunRef(c.facts, key), /run_ref_facts_invalid/, c.name);
     else {
       assert.equal(mintRunRef(c.facts, key), c.token, `mint: ${c.name}`);

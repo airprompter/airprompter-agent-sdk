@@ -155,9 +155,9 @@ export class WindowAggregator {
     if (row.outcomeRunMinute === row.minute) delete row.outcomeRunMinute;
     row.count += 1;
     row.agentRun += totals.agentRun;
-    // 4.1.0: a measure, never in the key.
+    // 0.4.1: a measure, never in the key.
     if (totals.callsReported) row.callsReportedRuns += 1;
-    // 4.6.0 (AIR-2576): a measure, never in the key, written only once a run left a sealed setting off.
+    // 0.4.6 (AIR-2576): a measure, never in the key, written only once a run left a sealed setting off.
     if (totals.settingsLeftOff) row.settingsLeftOffRuns = (row.settingsLeftOffRuns ?? 0) + 1;
     row.modelCalls += countOf(totals.modelCalls);
     row.tools.calls += countOf(totals.tools.calls);
@@ -256,20 +256,20 @@ export class WindowAggregator {
 }
 
 // ---------------------------------------------------------------------------
-// A reader's tolerance: rows a later 4.x wrote
+// A reader's tolerance: rows a later 0.4.x wrote
 // ---------------------------------------------------------------------------
 
 const WINDOW_NESTED = { latencyMs: ["buckets", "sum"], tokens: ["input", "cachedInput", "output"], tools: ["calls", "errors"], tokensSq: ["input", "cachedInput", "output", "inputOutput", "inputCached", "cachedOutput"], checks: ["passed", "failed"] };
 const WINDOW_FIELDS = ["type", "v", "artifactId", "audienceIds", "outcomeRunMinute", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "status", "errorClass", "usageSource", "toolsReported", "count", "modelCalls", "agentRun", "callsReportedRuns", "settingsLeftOffRuns", "tools", "latencyMs", "tokens", "tokensSq", "checks", "outcomes", "sdk"];
-/** What a reader on protocol 4.5.0 knew of a window row: the reader before `settingsLeftOffRuns`, for `inspectLines`'s `windowFields`. */
-export const WINDOW_FIELDS_4_5_0 = Object.freeze(WINDOW_FIELDS.filter((field) => field !== "settingsLeftOffRuns"));
+/** What a reader on protocol 0.4.5 knew of a window row: the reader before `settingsLeftOffRuns`, for `inspectLines`'s `windowFields`. */
+export const WINDOW_FIELDS_0_4_5 = Object.freeze(WINDOW_FIELDS.filter((field) => field !== "settingsLeftOffRuns"));
 const STEP_FIELDS = ["type", "v", "artifactId", "audienceIds", "minute", "instanceId", "instanceClass", "tag", "versionId", "arm", "model", "step", "status", "errorClass", "usageSource", "toolsReported", "modelCalls", "latencyMs", "tokens", "tools", "sdk"];
 const ROW_FIELDS = { window: { v: 5, fields: WINDOW_FIELDS }, step: { v: 2, fields: STEP_FIELDS }, refusal: { v: 1, fields: ["type", "v", "at", "instanceId", "reason", "generation", "tag"] }, dropped: { v: 1, fields: ["type", "v", "at", "instanceId", "segments", "bytes"] } };
 
 /** Lines to rows: unknown fields stripped, later rows skipped and counted, only corruption refused. */
 const ROW_STATUSES = { window: ["ok", "error", "refused", "interrupted"], step: ["ok", "error"] };
 
-/** `windowFields` stands in for an earlier reader's list (`WINDOW_FIELDS_4_5_0`), so a test can read a row as that reader would. */
+/** `windowFields` stands in for an earlier reader's list (`WINDOW_FIELDS_0_4_5`), so a test can read a row as that reader would. */
 export function inspectLines({ instanceId, lines, nowMs, windowFields = WINDOW_FIELDS }) {
   const rows = [], invalid = [], skipped = [], stripped = [];
   let skippedBytes = 0;
@@ -301,12 +301,12 @@ export function inspectLines({ instanceId, lines, nowMs, windowFields = WINDOW_F
       invalid.push({ line: index + 1, reason: "instance_mismatch" });
       return;
     }
-    // 4.1.0: absent on an earlier writer's row; present, a count of this row's runs.
+    // 0.4.1: absent on an earlier writer's row; present, a count of this row's runs.
     if (value.type === "window" && value.callsReportedRuns !== undefined && !(Number.isSafeInteger(value.callsReportedRuns) && value.callsReportedRuns >= 0 && value.callsReportedRuns <= value.count)) {
       invalid.push({ line: index + 1, reason: "callsReportedRuns" });
       return;
     }
-    // 4.6.0: present, a count of this row's runs. A reader that does not know the field strips it, unchecked.
+    // 0.4.6: present, a count of this row's runs. A reader that does not know the field strips it, unchecked.
     if (value.type === "window" && windowFields.includes("settingsLeftOffRuns") && value.settingsLeftOffRuns !== undefined && !(Number.isSafeInteger(value.settingsLeftOffRuns) && value.settingsLeftOffRuns >= 0 && value.settingsLeftOffRuns <= value.count)) {
       invalid.push({ line: index + 1, reason: "settingsLeftOffRuns" });
       return;
@@ -350,7 +350,7 @@ export const COUNT_SIGNALS = ["regenerations", "timeToAcceptMs"];
 export const RUNTIME_SIGNALS = ["goldenPass"];
 export const CATALOGUE = new Set(["thumbs", "correctedValue", "custom", ...BOOLEAN_SIGNALS, ...UNIT_SIGNALS, ...COUNT_SIGNALS, ...RUNTIME_SIGNALS]);
 
-/** AIR-2318 (4.5.0): a run is rated thumbs up or down only; `rating` left the catalogue and stays reserved under custom. */
+/** AIR-2318 (0.4.5): a run is rated thumbs up or down only; `rating` left the catalogue and stays reserved under custom. */
 export const RETIRED_SIGNALS = new Set(["rating"]);
 
 /**

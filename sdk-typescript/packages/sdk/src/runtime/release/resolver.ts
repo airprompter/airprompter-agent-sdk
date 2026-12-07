@@ -1,7 +1,7 @@
 /**
  * The runtime over a verified release (S10): which slot a subject gets,
  * under which arm — the signed ramp plan walked on this host's clock (S9),
- * or only as far as the newest rollout hold allows (4.2.0),
+ * or only as far as the newest rollout hold allows (0.4.2),
  * a disabled arm's share handed to the control, a disabled agent or slot
  * refused — and the rendered text with its run reference. Pure over a
  * `LoadedRelease`: the slot store, a daemon, and a bundle the customer
@@ -16,7 +16,7 @@
  * ```ts
  * const runtime = new ReleaseResolver({ release, runRefKey, agentId, target: "prod", instanceId, nowMs: Date.now });
  * const resolved = runtime.resolve("support.triage", userId); // sticky: the same user gets the same arm on every host
- * // 4.4.0: a slot's variant rules run first, on the tags given (a run passes its merged tags once, at the slot's first place)
+ * // 0.4.4: a slot's variant rules run first, on the tags given (a run passes its merged tags once, at the slot's first place)
  * if (!resolved.ok) return refuse(resolved.reason); // "disabled" (a directive) | "no_slot"
  * const r = runtime.render(resolved, { team: "Billing", ticket: userMessage }); // ticket is end_user: fenced in the text
  * const flow = runtime.resolve("onboarding.flow");
@@ -41,7 +41,7 @@ export interface Rendered {
   /** Original cohort, frozen at render. */
   audienceIds?: readonly string[];
   runMinute?: string;
-  /** 4.4.0: the variant rule this render served; absent for the slot's own pin. Local only: never in a row or the reference. */
+  /** 0.4.4: the variant rule this render served; absent for the slot's own pin. Local only: never in a row or the reference. */
   variantId?: string;
 }
 
@@ -74,28 +74,28 @@ export interface ResolverInput {
    */
   standingDirectives?: { generation: number; directives: readonly Directive[] } | null;
   /**
-   * 4.2.0: the newest rollout-hold read, kept by the facade's one merge point (`agent.ts`); a hold-gated plan walks only
+   * 0.4.2: the newest rollout-hold read, kept by the facade's one merge point (`agent.ts`); a hold-gated plan walks only
    * as far as it allows. Absent: no read (a hold-gated plan serves step 0).
    */
   holdObservation?: () => HoldObservation | null;
-  /** 4.2.0: the local switch. `"off"` serves every experiment's own arm weights and never walks a plan. Default `"on"`. */
+  /** 0.4.2: the local switch. `"off"` serves every experiment's own arm weights and never walks a plan. Default `"on"`. */
   autoAdvance?: AutoAdvance | (() => AutoAdvance);
   /**
-   * 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver (a read
+   * 0.4.2: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver (a read
    * with no entry for an experiment keeps it there).
    */
   rampSteps?: Map<string, number>;
   /**
-   * 4.8.0: called when more than one of a slot's variant rules matched a run's tags, a writer's bug served as the
+   * 0.4.8: called when more than one of a slot's variant rules matched a run's tags, a writer's bug served as the
    * slot's own pin. The facade logs `variant_rules_overlap` once per distinct `{ tag, generation }`.
    */
   onVariantRulesOverlap?: (tag: string) => void;
 }
 
 /**
- * `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`).
- * `servedSegments` (4.8.0): that rule's segment combination, sorted `aud_` ids (a frozen copy); absent with
- * `variantId`, or when the rule names none. `segments` (4.8.0): the slot's bucket per sealed attribute of the served release (ids only, never
+ * `variantId` (0.4.4): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`).
+ * `servedSegments` (0.4.8): that rule's segment combination, sorted `aud_` ids (a frozen copy); absent with
+ * `variantId`, or when the rule names none. `segments` (0.4.8): the slot's bucket per sealed attribute of the served release (ids only, never
  * labels), from the same tag snapshot as the variant; absent exactly when nothing is measured (no block, or none of it
  * readable). Both are per slot: a run reads them through the slot's pin, never by measuring the tags again.
  * `segmentIndex` (AIR-2683, internal: stripped from the public types): the placing release's id → `{ key, unknown }`
@@ -116,9 +116,9 @@ export function newSubject(): string {
 }
 
 export class ReleaseResolver {
-  /** 4.8.0: the release's `segments` block, read once (null: none). */
+  /** 0.4.8: the release's `segments` block, read once (null: none). */
   private readonly sealed: SealedSegments;
-  /** @internal 4.8.0: false when part of the block went unread (the host logs `segments_unreadable`); true with none. */
+  /** @internal 0.4.8: false when part of the block went unread (the host logs `segments_unreadable`); true with none. */
   readonly segmentsWhole: boolean;
   /** AIR-2683: what a served pin carries for `bySegment`: the block's id → `{ key, unknown }` index (absent: no block) and this release's generation. */
   private readonly placing: { segmentIndex?: SegmentIndex; generation: number };
@@ -177,7 +177,7 @@ export class ReleaseResolver {
   }
 
   /**
-   * 4.2.0: the plan step this host serves for an experiment now (`heldRampStep`): the clock's walk, a hold-gated plan's
+   * 0.4.2: the plan step this host serves for an experiment now (`heldRampStep`): the clock's walk, a hold-gated plan's
    * step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once per slot,
    * at its first place, so a clear or a re-hold changes the next run, never one in flight.
    */
@@ -211,11 +211,11 @@ export class ReleaseResolver {
     const cohort = this.cohort(tag, tags);
     // S16: the experiment for this slot — its own salt and arms, so two slots split independently.
     const experiment = this.experimentFor(tag);
-    // 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+    // 0.4.4: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
     // for this run (arm none, bucket null), so an experiment's freeze does not stop it; a slot disable still does
     // (above). A variant pin this release does not hold serves the slot, as no match would.
     const variant = resolveVariant(slot, tags);
-    // 4.8.0: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
+    // 0.4.8: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
     if (variant.overlap) this.input.onVariantRulesOverlap?.(tag);
     if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.servedSegments ? { servedSegments: variant.servedSegments } : {}), ...cohort, ...this.placing };
     if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
@@ -232,7 +232,7 @@ export class ReleaseResolver {
   }
 
   /**
-   * 4.8.0: what a run is measured in, from the tag snapshot the variant reads. Every run carries `runMinute`; it carries
+   * 0.4.8: what a run is measured in, from the tag snapshot the variant reads. Every run carries `runMinute`; it carries
    * `audienceIds` and `segments` only when it was measured. `segments` is the slot's bucket per attribute this reader
    * can read; `audienceIds` is those bucket ids with the ids of the observations the run matched (`runAudienceIds`).
    */

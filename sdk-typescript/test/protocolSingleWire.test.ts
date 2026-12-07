@@ -1,6 +1,6 @@
 /**
- * One wire: with `protocolVectors.test.ts` (every vector passes), this proves the SDK speaks exactly protocol 4.x.
- * Older majors are refused, any 4.x loads, the capability registry has one source, the older shapes fail the schema,
+ * One wire: with `protocolVectors.test.ts` (every vector passes), this proves the SDK speaks exactly protocol 0.4.x.
+ * Other protocol lines are refused, any 0.4.x loads, the capability registry has one source, the older shapes fail the schema,
  * and every refused example is refused for the code it names. Older literals are built here, so the repository's
  * search for them stays clean.
  *
@@ -20,7 +20,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { SUPPORTED_CAPABILITIES } from "../packages/sdk/src/core/protocol/capabilities.js";
 import { canonicalBytes } from "../packages/sdk/src/core/protocol/canonicalJson.js";
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
-import { keyThumbprint, publicJwkOf, signBytes, SUPPORTED_PROTOCOL_MAJORS, verifyManifest } from "../packages/sdk/src/core/protocol/trust.js";
+import { keyThumbprint, publicJwkOf, signBytes, protocolLine, protocolLineRefusal, SUPPORTED_PROTOCOL_LINES, verifyManifest } from "../packages/sdk/src/core/protocol/trust.js";
 import type { Manifest, ManifestPayload } from "../packages/sdk/src/core/protocol/types.js";
 import { PROTOCOL_VERSION } from "../packages/sdk/src/core/protocol/version.js";
 import { FakeControlPlane } from "./helpers/controlPlane.js";
@@ -28,8 +28,9 @@ import { FakeControlPlane } from "./helpers/controlPlane.js";
 const scope = { organizationId: "org_1", agentId: "agt_wire", target: "prod" };
 const protocolPath = (path: string) => new URL(`../../protocol/${path}`, import.meta.url);
 const OLDER_FIELD = ["onLease", "Expiry"].join("");
-/** A later minor than this tag, which a reader must take (derived, so it stays later after the next tag). */
-const LATER_MINOR = PROTOCOL_VERSION.replace(/^(\d+)\.(\d+)\.\d+$/, (_, major: string, minor: string) => `${major}.${Number(minor) + 1}.0`);
+/** Derived from protocol/VERSION as the generators derive them (conformance/trust.mjs › lineCases): this line's .0 and .99 load; the next line, the previous one and the retired 4.7.0 are refused. */
+const { lineCases } = (await import(new URL("../../conformance/trust.mjs", import.meta.url).href)) as { lineCases: (version: string) => { accepted: string[]; refused: string[] } };
+const { accepted: LINE_ACCEPTED, refused: LINE_REFUSED } = lineCases(PROTOCOL_VERSION);
 
 function promoted(patch: Partial<ManifestPayload> & Record<string, unknown>): { plane: FakeControlPlane; manifest: Manifest } {
   const plane = new FakeControlPlane(scope);
@@ -39,18 +40,28 @@ function promoted(patch: Partial<ManifestPayload> & Record<string, unknown>): { 
 }
 const verdict = ({ plane, manifest }: ReturnType<typeof promoted>) => verifyManifest({ manifest, root: plane.root, now: new Date().toISOString(), scope, storedGeneration: 0, payloads: null });
 
-test("PROTOCOL_VERSION is protocol/VERSION, and the only major this SDK reads is 4", () => {
+test("PROTOCOL_VERSION is protocol/VERSION, and the only line this SDK reads is its own", () => {
   assert.equal(PROTOCOL_VERSION, readFileSync(protocolPath("VERSION"), "utf8").trim());
-  assert.deepEqual([...SUPPORTED_PROTOCOL_MAJORS], [4]);
+  assert.deepEqual([...SUPPORTED_PROTOCOL_LINES], [protocolLine(PROTOCOL_VERSION)]);
 });
 
-test("other majors get the unsupported-major refusal", () => {
-  for (const protocol of [[0, 3, 5].join("."), "2.0.0", "3.1.0", "5.0.0"]) assert.deepEqual(verdict(promoted({ protocol })), { ok: false, reason: "protocol_unsupported" }, protocol);
+test("a release refused at the line check says why by direction, never echoing a malformed value (vectors/protocol-line-refusal.json, as Python)", () => {
+  const vector = JSON.parse(readFileSync(protocolPath("vectors/protocol-line-refusal.json"), "utf8")) as { reads: string; cases: Array<{ name: string; payload: Record<string, unknown>; expected: unknown }> };
+  assert.equal(vector.reads, protocolLine(PROTOCOL_VERSION), "the vector is written for this line: edit it by hand when the line moves");
+  for (const c of vector.cases) assert.deepEqual(protocolLineRefusal(c.payload), c.expected, c.name);
 });
 
-test("any 4.x loads: a reader checks the major and the capabilities, never the minor", () => {
-  assert.equal(verdict(promoted({ protocol: LATER_MINOR })).ok, true);
-  assert.equal(verdict(promoted({ protocol: "4.0.0" })).ok, true);
+// Edit by hand when the line moves (CONTRIBUTING.md › Opening a new line): the derived set must still be this literal.
+test("SUPPORTED_PROTOCOL_LINES is the literal line this SDK was written for", () => {
+  assert.deepEqual([...SUPPORTED_PROTOCOL_LINES], ["0.4"]);
+});
+
+test("other lines get the unsupported-protocol refusal", () => {
+  for (const protocol of [...LINE_REFUSED, "1.0.0", "2.0.0", "3.1.0", "4.0.0", "5.0.0", "0.4", "00.4.0", "0.04.0", "0.4.0-rc.1"]) assert.deepEqual(verdict(promoted({ protocol })), { ok: false, reason: "protocol_unsupported" }, protocol);
+});
+
+test("any patch of its line loads: a reader checks the line and the capabilities, never the patch", () => {
+  for (const protocol of LINE_ACCEPTED) assert.equal(verdict(promoted({ protocol })).ok, true, protocol);
 });
 
 test("a manifest naming a capability this SDK does not implement is refused whole", () => {
@@ -58,7 +69,7 @@ test("a manifest naming a capability this SDK does not implement is refused whol
   assert.equal(verdict(promoted({ requiredCapabilities: [] })).ok, true, "asking for nothing asks for nothing");
 });
 
-test("a 4.0.0 manifest without observations loads", () => {
+test("a 0.4.0 manifest without observations loads", () => {
   const made = promoted({});
   assert.equal("observations" in made.manifest.payload, false);
   assert.equal(verdict(made).ok, true);
@@ -68,7 +79,7 @@ test("the capability registry has one source: capabilities.md equals SUPPORTED_C
   const rows = readFileSync(protocolPath("capabilities.md"), "utf8").split("## Registry")[1]!.split("\n").filter((line) => line.startsWith("|")).slice(2);
   const names = rows.map((row) => row.split("|")[1]!.trim().replaceAll("`", ""));
   assert.deepEqual(names.sort(), [...SUPPORTED_CAPABILITIES].sort());
-  assert.deepEqual([...SUPPORTED_CAPABILITIES].sort(), ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"], "4.2.0 registers rollout_hold, 4.4.0 variant_rules, 4.5.0 variable_details, 4.7.0 scenario_input and scenario_repeats, 4.8.0 segments and segment_rules");
+  assert.deepEqual([...SUPPORTED_CAPABILITIES].sort(), ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"], "0.4.2 registers rollout_hold, 0.4.4 variant_rules, 0.4.5 variable_details, 0.4.7 scenario_input and scenario_repeats, 0.4.8 segments and segment_rules");
 });
 
 const addFormats = createRequire(import.meta.url)("ajv-formats").default as (ajv: Ajv2020) => void;
@@ -99,7 +110,8 @@ test("the older shapes fail the manifest schema, and a heartbeat with capabiliti
   const { observations: _observations, ...noObservations } = good.payload;
   const withoutAudience = { ...noObservations, experiments: noObservations.experiments.map(({ audience: _audience, ...experiment }: Record<string, unknown>) => experiment) };
   assert.equal(manifest({ ...good, payload: withoutAudience }), true, "observations are optional");
-  assert.equal(manifest({ ...good, payload: { ...good.payload, protocol: LATER_MINOR } }), true, "any 4.x");
+  for (const protocol of LINE_ACCEPTED) assert.equal(manifest({ ...good, payload: { ...good.payload, protocol } }), true, `any 0.4.x: ${protocol}`);
+  for (const protocol of LINE_REFUSED) assert.equal(manifest({ ...good, payload: { ...good.payload, protocol } }), false, `only 0.4.x: ${protocol}`);
   const heartbeat = schema("heartbeat#/$defs/request");
   const request = example("heartbeat.request.json");
   assert.deepEqual(request.capabilities, []);
@@ -122,7 +134,7 @@ test("a live heartbeat is the one schema: the fields older runtimes left out are
     assert.equal(heartbeat(body), true, JSON.stringify(heartbeat.errors));
     assert.deepEqual(body.capabilities, [...SUPPORTED_CAPABILITIES]);
     assert.deepEqual(body.runCounters, { passthrough: {} });
-    // 4.3.0: a root document turned down rides its own member, and the body still validates.
+    // 0.4.3: a root document turned down rides its own member, and the body still validates.
     plane.root.signed.version = 0;
     await ap.syncNow();
     const refused = ap.heartbeatBody();

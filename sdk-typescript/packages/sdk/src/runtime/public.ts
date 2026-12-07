@@ -1,5 +1,5 @@
 /**
- * `@airprompter/agent-sdk/runtime`, the names 1.0 promises: serving a release the application already holds. Which
+ * `@airprompter/agent-sdk/runtime`, the names the SDK promises: serving a release the application already holds. Which
  * slot a subject gets under which arm, the rendered text and its reference, the slot's sealed settings applied to a
  * request, the run's types, `observeCall`, the `ap.attribute` scope, and the variable sources a render reads.
  *

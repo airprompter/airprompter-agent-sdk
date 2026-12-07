@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate protocol/vectors/variable-values.json: how a typed slot variable's value is read and normalised (4.5.0,
+"""Generate protocol/vectors/variable-values.json: how a typed slot variable's value is read and normalised (0.4.5,
 ``variable-values.md``), from an independent implementation of that page.
 
 Every case carries a hand-written answer as well; the generator refuses to write a file where its own implementation

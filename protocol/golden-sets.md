@@ -15,7 +15,7 @@ A manifest slot (or an arm override) that carries a golden set names it:
 "goldenSet": { "setId": "gs_20260912", "cases": 24, "contentHash": "sha256:…", "byteLength": 5120, "minPassBps": 10000 }
 ```
 
-4.7.0: `"repeats": 3` (2–5) asks for each case to run that many times
+0.4.7: `"repeats": 3` (2–5) asks for each case to run that many times
 (below). A writer omits it for once, so "once" has one encoding, and it is
 in the digest input only when present, so every release sealed before it
 keeps its digest. A manifest whose any servable pin's set carries `repeats`
@@ -59,10 +59,10 @@ treated as such end to end.
   unique per case. A case passes when every expectation passes.
 - `minPassBps`: the pass-rate floor in basis points; 10000 (every case)
   unless the author lowers it.
-- `repeats` (4.7.0, optional, 2–5): how many times each case runs. It
+- `repeats` (0.4.7, optional, 2–5): how many times each case runs. It
   equals the pin's `repeats` (absent on both is once), else the payload is
   `reference_mismatch`.
-- `input` (4.7.0, optional, per case, 1–4096 characters, like a variable
+- `input` (0.4.7, optional, per case, 1–4096 characters, like a variable
   value): the user's message, for an agent whose prompt is its system
   message. The runtime hands it to the model call as `input`. A manifest
   whose any set has a case with `input` lists `scenario_input` in
@@ -90,7 +90,7 @@ override on its arm — the runtime:
 `passBps = floor(passed / cases × 10000)`; the set is met when
 `passBps ≥ minPassBps`. A release is met when every set it carries is.
 
-### Repeats: pass^k (4.7.0)
+### Repeats: pass^k (0.4.7)
 
 With `repeats: k`, steps 1–4 run k times per case, and the case passes
 only when every repeat passes, so a lucky pass does not count. `passed` is
@@ -99,7 +99,7 @@ above: no second threshold. A runner may stop a case's remaining repeats
 after its first failure (both SDKs do); the case has failed either way.
 Repeats of one case run one after another; cases still run side by side.
 
-### The whole agent (4.7.0)
+### The whole agent (0.4.7)
 
 The model call receives, besides the rendered `text`, the case's `input`,
 the `versionId` under test, the `repeat` (1-based) and `run(fn)`. `run`
@@ -123,8 +123,8 @@ golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.inv
   files against its references either: the run's, a rendered prompt's and
   each workflow step's carry a `{"forced": true}` body element
   (spool-format.md, Run reference), so `ap.feedback()` and
-  `ap.reportRun()` on any 4.7.0 instance of the agent refuse it and write
-  nothing. An instance on 4.6.0 or older does not know the mark: keep a
+  `ap.reportRun()` on any instance speaking 0.4.7 or later refuse it and write
+  nothing. An instance speaking 0.4.6 or older does not know the mark: keep a
   forced run's reference away from one.
 - A rendered prompt or step from a forced run is never counted, even when
   it is observed outside the run (another thread, or after the run ended):
@@ -223,6 +223,6 @@ model is asked.
 `vectors/manifest-verify.json` carries a slot with a golden set: the
 reference changes the release digest, the payload verifies like any other,
 and a set whose payload was not fetched is `payload_missing`. Its `digests`
-section (4.7.0) pins that `repeats` changes the digest and that a set
+section (0.4.7) pins that `repeats` changes the digest and that a set
 without it keeps the digest it had.
 `vectors/feedback.json` pins `goldenPass` as reserved.

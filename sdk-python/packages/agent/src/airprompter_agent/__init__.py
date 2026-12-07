@@ -127,7 +127,7 @@ def __dir__() -> list[str]:
     return sorted({*globals(), *_HOME, *_LAYERS, "__version__"})
 
 
-# The names 1.0 promises (docs/stability.md), one per line: tests/test_package_shape.py pins them.
+# The names the SDK promises (docs/stability.md), one per line: tests/test_package_shape.py pins them.
 __all__ = [
     "AgentRuntime",
     "AgentStartError",

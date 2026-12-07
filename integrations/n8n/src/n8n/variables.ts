@@ -1,6 +1,6 @@
 /**
- * Slot variables in the n8n resource mapper. Each variable's `type` (protocol 4.5.0, `protocol/variable-values.md`)
- * picks the field type n8n checks and converts, and its `choices` become options. An SDK before 4.5.0 serves neither,
+ * Slot variables in the n8n resource mapper. Each variable's `type` (protocol 0.4.5, `protocol/variable-values.md`)
+ * picks the field type n8n checks and converts, and its `choices` become options. An SDK speaking a protocol before 0.4.5 serves neither,
  * so every field is then a plain string. Values still reach AirPrompter as text: `variableText` turns a mapped number,
  * boolean or date into the text the SDK's Get prompt checks and normalises.
  *
@@ -15,7 +15,7 @@
 import type { VariableInfo } from "@airprompter/agent-sdk/frameworks/steps";
 import type { FieldType, ResourceMapperField } from "n8n-workflow";
 
-/** A slot variable as the SDK serves it from protocol 4.5.0. */
+/** A slot variable as the SDK serves it from protocol 0.4.5. */
 export type TypedVariable = VariableInfo & { type?: string; choices?: string[] };
 
 /** The n8n field type for each variable type. Integer and email stay number and string here: the SDK's Get prompt checks them. */

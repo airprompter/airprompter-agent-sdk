@@ -113,8 +113,40 @@ export function verifyRootMetadata({ candidate, trusted, now }) {
   return { ok: true };
 }
 
-const SUPPORTED_PROTOCOL_MAJORS = new Set([4]);
-/** capabilities.md: the reference reads variant rules (`resolveVariant`, 4.4.0) and their `segments` (4.8.0), so a release with them loads; no other. */
+/** A protocol version's line, caret-style: `major.minor` while the major is 0, the major alone from 1 on; null for a non-version. */
+export function protocolLine(version) {
+  const m = typeof version === "string" ? /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(version) : null;
+  return m ? (m[1] === "0" ? `0.${m[2]}` : m[1]) : null;
+}
+
+/**
+ * The versions a reader of `version`'s line must take and refuse, derived (the generators and tests read them, so the
+ * next line moves them with `protocol/VERSION`): the line's `.0` and `.99`; the next line, the previous line, and the
+ * retired 4.x numbering's last release (4.7.0), refused.
+ */
+export function lineCases(version) {
+  const [major, minor] = version.split(".").map(Number);
+  const at = (line, patch) => (major === 0 ? `0.${line}.${patch}` : `${line}.${patch}.0`);
+  const own = major === 0 ? minor : major;
+  return { accepted: [at(own, 0), at(own, 99)], refused: [at(own + 1, 0), at(own - 1, 0), "4.7.0"].filter((v, i, all) => protocolLine(v) !== protocolLine(version) && all.indexOf(v) === i) };
+}
+
+/**
+ * The owner's literal line cases for 0.4 (2026-12-07), pinned in the generated vectors beside the derived ones: edit by
+ * hand when the line moves (CONTRIBUTING.md › Opening a new line).
+ */
+export const PINNED_LINE_CASES = Object.freeze({ accepted: ["0.4.0", "0.4.99"], refused: ["0.5.0", "0.3.5", "4.7.0"] });
+
+/** The derived line cases and the pinned literals, once each: what the generators seal. */
+export function lineVectorCases(version) {
+  const derived = lineCases(version);
+  const once = (list) => [...new Set(list)];
+  return { accepted: once([...PINNED_LINE_CASES.accepted, ...derived.accepted]), refused: once([...PINNED_LINE_CASES.refused, ...derived.refused]) };
+}
+
+/** The protocol lines the reference reads: the line of `protocol/VERSION`. */
+export const SUPPORTED_PROTOCOL_LINES = new Set([protocolLine(PROTOCOL_VERSION)]);
+/** capabilities.md: the reference reads variant rules (`resolveVariant`, 0.4.4) and their `segments` (0.4.8), so a release with them loads; no other. */
 const SUPPORTED_CAPABILITIES = new Set(["segment_rules", "variant_rules"]);
 /** M13 (S4): the directive kinds a runtime honours. */
 const DIRECTIVE_KINDS = new Set(["request_unlock", "disable"]);
@@ -197,7 +229,7 @@ export function carriedHashes(payload) {
   return hashes;
 }
 
-/** The hashes named only under a slot, a slot's variant pin (4.4.0) or an arm override carrying `requires`: all M9 may excuse, and only for a store or a carrier. */
+/** The hashes named only under a slot, a slot's variant pin (0.4.4) or an arm override carrying `requires`: all M9 may excuse, and only for a store or a carrier. */
 export function optionalHashes(payload) {
   const positions = new Set(Array.isArray(payload.slots) ? payload.slots : []);
   for (const slot of Array.isArray(payload.slots) ? payload.slots : []) for (const rule of Array.isArray(slot?.variants) ? slot.variants : []) if (isObject(rule)) positions.add(rule.pin);
@@ -248,7 +280,8 @@ export function verifyManifest({
   const payload = manifest.payload;
   if (!(instant(root.signed.expires) > instant(now))) return { ok: false, reason: "root_expired" };
   const version = typeof payload.protocol === "string" ? /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(payload.protocol) : null;
-  if (!version || !SUPPORTED_PROTOCOL_MAJORS.has(Number(version[1]))) return { ok: false, reason: "protocol_unsupported" };
+  const line = version ? (version[1] === "0" ? `0.${version[2]}` : version[1]) : null;
+  if (line === null || !SUPPORTED_PROTOCOL_LINES.has(line)) return { ok: false, reason: "protocol_unsupported" };
   if (payload.requiredCapabilities !== undefined && !Array.isArray(payload.requiredCapabilities)) return { ok: false, reason: "protocol_unsupported" };
   const capable = (payload.requiredCapabilities ?? []).every((capability) => SUPPORTED_CAPABILITIES.has(capability));
   if (capable && !validAudiencePayload(payload)) return { ok: false, reason: "protocol_unsupported" };
@@ -310,7 +343,7 @@ export function verifyManifest({
 /**
  * A slot's rules as a reader checks them (audiences.md › Variant rules, › Segments › Segment rules): 1–16 rules, each
  * `{ variantId, segments?, when, pin }`; a unique `variantId` of `^[a-z0-9-]{1,32}$` that is not `default`; `segments`
- * (4.8.0), when present, 1–8 `aud_` ids sorted in UTF-16 code-unit order and unique, never checked against the block,
+ * (0.4.8), when present, 1–8 `aud_` ids sorted in UTF-16 code-unit order and unique, never checked against the block,
  * and only in a manifest that lists `segment_rules`; a pin of the slot's own tag and kind with no rules of its own. A
  * `when` the reader cannot read is not malformed: it matches nothing (`resolveVariant`).
  */
@@ -345,7 +378,7 @@ function validAudiencePayload(p) {
   if (p.observations !== undefined && (!Array.isArray(p.observations) || p.observations.length<1 || p.observations.length>8)) return false;
   if ((p.experiments??[]).length>32) return false;
   const served=servableSlots(p);
-  // 4.4.0: variant rules on a slot this reader serves, and never on an arm override. 4.8.0: `segments` only with `segment_rules`.
+  // 0.4.4: variant rules on a slot this reader serves, and never on an arm override. 0.4.8: `segments` only with `segment_rules`.
   const segmentRules=Array.isArray(p.requiredCapabilities) && p.requiredCapabilities.includes("segment_rules");
   if (!served.every(slot=>validVariants(slot,segmentRules)) || servableExperiments(p).some(e=>Array.isArray(e.arms) && e.arms.some(arm=>object(arm) && Array.isArray(arm.overrides) && arm.overrides.some(o=>object(o) && Object.hasOwn(o,"variants"))))) return false;
   const observations=(p.observations??[]).filter(o=>!object(o) || served.some(slot=>slot.tag===o.tag) || !p.slots.some(slot=>object(slot)&&slot.tag===o.tag));

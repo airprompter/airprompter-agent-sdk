@@ -1,4 +1,4 @@
-/** Deterministic review-owned variant-rule vectors (protocol 4.4.0, audiences.md › Variant rules; segment rules 4.8.0,
+/** Deterministic review-owned variant-rule vectors (protocol 0.4.4, audiences.md › Variant rules; segment rules 0.4.8,
  * › Segments › Segment rules). Every expected answer is written here by hand, never computed by an implementation under
  * test. Each case is one slot with its `variants`, the run's merged tags, the capabilities the reader implements, and
  * what it serves: `variantId` ("default" for the slot's own pin), the served pin's `versionId`, the served rule's
@@ -25,7 +25,7 @@ const hash = (digit) => `sha256:${digit.repeat(64)}`;
 /** A prompt pin of `support.reply` at a version; the digit names its payload. */
 const pin = (versionId, digit, extra = {}) => ({ tag: TAG, kind: "prompt", artifactId: "art_reply", versionId, versionOrdinal: Number(versionId.replace(/\D/g, "")) || 1, contentHash: hash(digit), byteLength: 32, model: "gpt-5-mini", variables: [], ...extra });
 const rule = (variantId, when, versionId, digit, extra = {}) => ({ variantId, when, pin: pin(versionId, digit, extra) });
-/** 4.8.0: a segment rule names its combination (sorted ids) and its `when` is the AND of their buckets' leaves. */
+/** 0.4.8: a segment rule names its combination (sorted ids) and its `when` is the AND of their buckets' leaves. */
 const segmentRule = (variantId, segments, when, versionId, digit) => ({ variantId, segments, when, pin: pin(versionId, digit) });
 const slot = (...variants) => ({ ...pin("ver_1", "1"), ...(variants.length > 0 ? { variants } : {}) });
 const BASE = "ver_1";
@@ -88,7 +88,7 @@ const cases = [
   c("a matching rule whose pin requires a capability the reader has: the variant", slot(rule("held", is("plan", "enterprise"), "ver_13", "d", { requires: ["rollout_hold"] })), { plan: "enterprise" }, "held", "ver_13", ["rollout_hold"]),
   c("an unmet matching rule overlapping another: the slot's own pin, still an overlap", slot(rule("future", is("plan", "enterprise"), "ver_13", "d", { requires: ["later_slots"] }), enterprise), { plan: "enterprise" }, "default", BASE, [], OVERLAP),
   c("a non-matching rule with an unmet requires, then a matching readable rule: the later rule", slot(rule("future", is("plan", "free"), "ver_13", "d", { requires: ["later_slots"] }), enterprise), { plan: "enterprise" }, "enterprise", "ver_7", []),
-  // 4.8.0: segment rules (audiences.md › Segments › Segment rules). Each names its combination in `segments` (sorted ids)
+  // 0.4.8: segment rules (audiences.md › Segments › Segment rules). Each names its combination in `segments` (sorted ids)
   // and its `when` is the AND of those buckets' leaves; the reader matches on `when` and reports the served `segments`.
   ...segmentCases(),
 ];

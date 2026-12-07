@@ -44,11 +44,11 @@ SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-red
 PACKAGES = ["agent", *SATELLITES]
 SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
 #: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions, plus AIR-2683's segment reads on the prompt handle. A change that grows it moves this on purpose.
-AGENT_PY_LINES = 3344
+AGENT_PY_LINES = 3346
 #: Modules that import but promise nothing (docs/stability.md, "Outside the promise").
 OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph", "airprompter_agent.frameworks.openai_agents", "airprompter_agent.frameworks.pydantic_ai"}
-#: The 1.0 promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
-#: a promise made on purpose, in a minor release; a name removed is a major release.
+#: The stability promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
+#: a promise made on purpose, in a patch release; a name removed takes a new 0.MINOR line.
 PROMISE = {
     "airprompter_agent": [
         "AgentRuntime",
@@ -376,7 +376,7 @@ def test_direction_is_pinned_and_a_planted_upward_or_deep_import_fails_the_lint(
     util = planted(otel, "from airprompter_agent.core._util import iso_ms\nPROBE = iso_ms\n")
     assert util.returncode == 1, "core._util is the distribution's own: a satellite that names it breaks on a private tidy"
     internal = planted(otel, "from airprompter_agent.sync import resolve_hydration\nPROBE = resolve_hydration\n")
-    assert internal.returncode == 1 and "resolve_hydration is not in airprompter_agent.sync.__all__" in internal.stderr, "a satellite imports only what 1.0 promises"
+    assert internal.returncode == 1 and "resolve_hydration is not in airprompter_agent.sync.__all__" in internal.stderr, "a satellite imports only what the SDK promises"
     assert planted(otel, "from airprompter_agent.core import SDK_VERSION\nPROBE = SDK_VERSION\n").returncode == 0, "a promised name is fine"
     whole = planted(otel, "import airprompter_agent.sync as s\nPROBE = s.resolve_hydration\n")
     assert whole.returncode == 1 and "never the module whole" in whole.stderr, "a layer bound whole would hide which names a satellite uses"
@@ -564,7 +564,7 @@ def test_each_promised_module_lists_exactly_its_pinned_names_one_per_line():
 def test_the_stability_page_promises_each_pinned_module_and_puts_the_contract_outside():
     with open(os.path.join(SDK_PY, "..", "docs", "stability.md"), encoding="utf-8") as f:
         page = f.read()
-    inside = page[page.index("\n## What 1.0 promises\n") : page.index("\n## Outside the promise\n")]
+    inside = page[page.index("\n## The promised names\n") : page.index("\n## Outside the promise\n")]
     outside = page[page.index("\n## Outside the promise\n") :]
     for name in PROMISE:
         assert f"| `{name}` |" in inside, f"docs/stability.md promises {name}"
@@ -752,6 +752,19 @@ def test_version_lockstep_set_a_candidate_pins_exactly_and_a_final_version_moves
     with open(tmp_path / "README.md", "a", encoding="utf-8") as f:
         f.write("<!-- release-candidate -->x<!-- /release-candidate -->\n")
     assert "a release-candidate block on 1.0.0" in subprocess.run(tool, capture_output=True, text=True).stderr
+    # A 0.x (beta) version pins exactly and stays Beta, like a candidate: a 0.x minor is a breaking line. --set moves
+    # install pins only, never a protocol mention of the same number.
+    with open(tmp_path / "README.md", "a", encoding="utf-8") as f:
+        f.write("\nSealed at protocol 1.0.0 (protocol/v1.0.0).\n")
+    assert subprocess.run([*tool, "--set", "0.7.0"], capture_output=True, text=True).returncode == 0
+    assert "Sealed at protocol 1.0.0 (protocol/v1.0.0)." in (tmp_path / "README.md").read_text(), "a protocol mention is not an install pin"
+    assert subprocess.run([*tool, "--set", "0.6.0"], capture_output=True, text=True).returncode == 1, "0.6 is spent"
+    for name in PACKAGES:
+        text = (tmp_path / "packages" / name / "pyproject.toml").read_text()
+        assert '"Development Status :: 4 - Beta"' in text, f"{name}: a 0.x version is Beta"
+        if name != "agent":
+            assert '"airprompter-agent==0.7.0"' in text, f"{name}: exact on a 0.x version"
+    assert subprocess.run(tool, capture_output=True, text=True).returncode == 0, "the check passes on a 0.x version"
 
 
 def test_no_removed_name_is_left_under_sdk_python():

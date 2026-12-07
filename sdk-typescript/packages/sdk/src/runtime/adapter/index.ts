@@ -1,7 +1,7 @@
 /**
  * What the framework adapters share, for `frameworks/contract` alone: the
  * one file allowed to import this barrel (`scripts/lint-imports.mjs`). It is
- * not on `/runtime`, so none of it falls under the 1.0 promise until the
+ * not on `/runtime`, so none of it falls under the stability promise until the
  * contract itself does.
  *
  * @example

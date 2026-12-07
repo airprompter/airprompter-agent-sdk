@@ -95,7 +95,7 @@ class SpoolWriter:
         # A measure, never in the key.
         if run["callsReported"]:
             row["callsReportedRuns"] += 1
-        # ``settingsLeftOff`` (protocol 4.6.0, optional): a model call of the run went out without a sealed setting its
+        # ``settingsLeftOff`` (protocol 0.4.6, optional): a model call of the run went out without a sealed setting its
         # release carries. The same kind of measure, absent until a run left one off.
         if run.get("settingsLeftOff"):
             row["settingsLeftOffRuns"] = row.get("settingsLeftOffRuns", 0) + 1

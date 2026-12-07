@@ -155,9 +155,9 @@ class Aggregator:
             row.pop("outcomeRunMinute")
         row["count"] += 1
         row["agentRun"] += r["agentRun"]
-        # A measure, never a dimension (4.1.0): the run counts when every model call it made was measured.
+        # A measure, never a dimension (0.4.1): the run counts when every model call it made was measured.
         row["callsReportedRuns"] += 1 if r["callsReported"] else 0
-        # 4.6.0 (AIR-2576): a measure, never a dimension, written only once a run left a sealed setting off.
+        # 0.4.6 (AIR-2576): a measure, never a dimension, written only once a run left a sealed setting off.
         if r.get("settingsLeftOff"):
             row["settingsLeftOffRuns"] = row.get("settingsLeftOffRuns", 0) + 1
         row["modelCalls"] += count_of(r["modelCalls"])
@@ -298,7 +298,7 @@ COUNT_SIGNALS = ["regenerations", "timeToAcceptMs"]
 # T34: written by the runtime on a window (a golden-set run), never accepted from ap.feedback(); reserved so custom cannot shadow it.
 RUNTIME_SIGNALS = ["goldenPass"]
 CATALOGUE = set(["thumbs", "correctedValue", "custom"] + BOOLEAN_SIGNALS + UNIT_SIGNALS + COUNT_SIGNALS + RUNTIME_SIGNALS)
-# AIR-2318 (4.5.0): a run is rated thumbs up or down only. `rating` (1 to 5 stars) left the catalogue: it is an unknown
+# AIR-2318 (0.4.5): a run is rated thumbs up or down only. `rating` (1 to 5 stars) left the catalogue: it is an unknown
 # signal from feedback, still a reserved name under custom, and a reader drops it from a row.
 RETIRED_SIGNALS = ["rating"]
 
@@ -353,7 +353,7 @@ def normalize_feedback(signals: dict):
 # ----------------------------------------------------------------------------- vectors
 
 T0 = 1789221790000  # 2026-09-12T14:03:10Z
-# 4.8.0 (AIR-2694): sealed segment ids are aud_ ids like observation ids; a run carries them sorted, at most 8.
+# 0.4.8 (AIR-2694): sealed segment ids are aud_ ids like observation ids; a run carries them sorted, at most 8.
 SEGMENT_ID = lambda label: "aud_" + label.ljust(22, "0")  # noqa: E731
 SEGMENTS_PRO_SMALL = [SEGMENT_ID("Pp"), SEGMENT_ID("Sa")]
 SEGMENTS_ENTERPRISE_MID = [SEGMENT_ID("Pe"), SEGMENT_ID("Sb")]
@@ -485,8 +485,8 @@ def spool_vectors():
             {"kind": "feedback", "at": T0 + 3, "feedback": {**triage, "audienceIds": ["aud_AAAAAAAAAAAAAAAAAAAAAA"], "outcomes": {"thumbs": False}}},
             {"kind": "close", "at": T0 + 4},
         ]),
-        # 4.8.0 (AIR-2694): sealed segment ids ride audienceIds as observation ids do: no new field, no v bump.
-        windows("sealed segment ids split rows like any audienceIds", "4.8.0: two runs in different segment buckets are two rows; a run with eight ids (segment and observation ids together, sorted) is one row; delayed feedback carrying a run's ids folds into that cohort", [
+        # 0.4.8 (AIR-2694): sealed segment ids ride audienceIds as observation ids do: no new field, no v bump.
+        windows("sealed segment ids split rows like any audienceIds", "0.4.8: two runs in different segment buckets are two rows; a run with eight ids (segment and observation ids together, sorted) is one row; delayed feedback carrying a run's ids folds into that cohort", [
             {"kind": "recordRun", "at": T0, "run": run({**dims, "audienceIds": SEGMENTS_PRO_SMALL}, latency=100)},
             {"kind": "recordRun", "at": T0 + 1, "run": run({**dims, "audienceIds": SEGMENTS_ENTERPRISE_MID}, latency=200)},
             {"kind": "recordRun", "at": T0 + 2, "run": run({**dims, "audienceIds": SEGMENTS_EIGHT}, latency=300)},
@@ -634,7 +634,7 @@ def spool_vectors():
             {"kind": "feedback", "at": T0 + 3, "feedback": {**triage, "outcomeRunMinute": minute_of(T0), "outcomes": {"accepted": True}}},
             {"kind": "close", "at": T0 + 4},
         ]),
-        windows("calls reported: a run with no model call and a run whose call was not measured", "callsReportedRuns is a measure, not a dimension (4.1.0): a run that made no model call counts, and a run whose call was begun and never settled before its row was written (its record dropped as late) does not, so the two share one unavailable row with count 2 and callsReportedRuns 1", [
+        windows("calls reported: a run with no model call and a run whose call was not measured", "callsReportedRuns is a measure, not a dimension (0.4.1): a run that made no model call counts, and a run whose call was begun and never settled before its row was written (its record dropped as late) does not, so the two share one unavailable row with count 2 and callsReportedRuns 1", [
             {"kind": "recordRun", "at": T0, "run": run(usage="unavailable", model_calls=0, latency=40)},
             {"kind": "recordRun", "at": T0 + 1, "run": run(usage="unavailable", model_calls=0, latency=60, calls_reported=False)},
             {"kind": "close", "at": T0 + 2},
@@ -652,7 +652,7 @@ def spool_vectors():
             {"kind": "feedback", "at": T0 + 60003, "feedback": {**triage, "outcomeRunMinute": minute_of(T0), "outcomes": {"thumbs": True}}},
             {"kind": "close", "at": T0 + 60004},
         ]),
-        windows("settings left off: a measure, written only once a run left a sealed setting off", "settingsLeftOffRuns (4.6.0) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field", [
+        windows("settings left off: a measure, written only once a run left a sealed setting off", "settingsLeftOffRuns (0.4.6) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field", [
             {"kind": "recordRun", "at": T0, "run": run(usage="reported", model_calls=2, latency=400, tokens=(200, 0, 40), settings_left_off=True)},
             {"kind": "recordRun", "at": T0 + 1, "run": run(usage="reported", model_calls=1, latency=300, tokens=(100, 0, 20))},
             {"kind": "recordRun", "at": T0 + 2, "run": run({**reply}, usage="reported", model_calls=1, latency=200, tokens=(100, 0, 20))},
@@ -691,13 +691,13 @@ def spool_vectors():
     }
 
 def tolerance_cases():
-    """What a reader does with rows a later 4.x wrote. Expected answers are written here by hand."""
+    """What a reader does with rows a later 0.4.x wrote. Expected answers are written here by hand."""
     aggregator = Aggregator(INSTANCE, "resident", SDK)
     aggregator.observe(T0, {"tag": "support.triage", "artifactId": "prm_support_triage", "versionId": "ver_1", "arm": "none", "model": "gpt-5", "status": "ok", "latencyMs": 10})
     aggregator.close(T0)
     run = aggregator.emitted[0]
     text = lambda row: json.dumps(row, separators=(",", ":"), ensure_ascii=False)
-    later_type = {"type": "trace", "v": 1, "instanceId": INSTANCE, "body": "from a later minor"}
+    later_type = {"type": "trace", "v": 1, "instanceId": INSTANCE, "body": "from a later patch"}
     later_v = {**run, "v": 6, "somethingNew": 1}
     earlier = {key: value for key, value in run.items() if key != "callsReportedRuns"}
     with_fields = {**run, "laterField": "gone", "tokens": {**run["tokens"], "laterToken": 3}, "tools": {**run["tools"], "names": ["never"]}}
@@ -725,9 +725,9 @@ def tolerance_cases():
         case("an unknown version is skipped and counted", [text(later_v), text(run)], [run, dropped(text(later_v))], skipped=[{"line": 1, "reason": "v"}]),
         case("a later error class is taken", [text({**run, "status": "error", "errorClass": "guardrail_tripped"})], [{**run, "status": "error", "errorClass": "guardrail_tripped"}]),
         case("a later status is skipped and counted: a closed list per row type", [text({**run, "status": "paused"}), text(run)], [run, dropped(text({**run, "status": "paused"}))], skipped=[{"line": 1, "reason": "status"}]),
-        case("a window row from a writer before 4.1.0 passes without callsReportedRuns", [text(earlier)], [earlier]),
+        case("a window row from a writer before 0.4.1 passes without callsReportedRuns", [text(earlier)], [earlier]),
         case("callsReportedRuns above count is corruption", [text({**run, "callsReportedRuns": 2})], [], invalid=[{"line": 1, "reason": "callsReportedRuns"}]),
-        case("a window row with settingsLeftOffRuns (4.6.0) passes", [text({**run, "settingsLeftOffRuns": 1})], [{**run, "settingsLeftOffRuns": 1}]),
+        case("a window row with settingsLeftOffRuns (0.4.6) passes", [text({**run, "settingsLeftOffRuns": 1})], [{**run, "settingsLeftOffRuns": 1}]),
         case("settingsLeftOffRuns 0 passes and reads as absent: a writer should omit it", [text({**run, "settingsLeftOffRuns": 0})], [{**run, "settingsLeftOffRuns": 0}]),
         case("settingsLeftOffRuns above count is corruption", [text({**run, "settingsLeftOffRuns": 2})], [], invalid=[{"line": 1, "reason": "settingsLeftOffRuns"}]),
         case("settingsLeftOffRuns that is not a whole count is corruption", [text({**run, "settingsLeftOffRuns": -1})], [], invalid=[{"line": 1, "reason": "settingsLeftOffRuns"}]),
@@ -778,21 +778,21 @@ def run_ref_vectors():
     eight = facts([worst(i) for i in range(8)])
     nine = facts([worst(i) for i in range(9)])
     thirty_two = facts([{**entry, "tag": f"slot.{i}"} for i in range(32)])
-    extended = facts([{**entry, "laterField": {"kept": True}}], extra=[{"addedBy": "a later minor"}, 7])
+    extended = facts([{**entry, "laterField": {"kept": True}}], extra=[{"addedBy": "a later patch"}, 7])
     one = minted("one entry", facts([entry]))
     tokens = [
         one,
         minted("audience memberships ride their entry", facts([{**entry, "arm": "candidate", "bucket": 42, "audienceIds": ["aud_AAAAAAAAAAAAAAAAAAAAAA"]}])),
-        minted("sealed segment ids and observation ids ride one sorted audienceIds", facts([{**entry, "audienceIds": SEGMENTS_EIGHT}]), note="4.8.0: a run's sealed segment ids (one per attribute, Unknown included) and its observation ids, sorted, at most 8; the entry shape is unchanged"),
+        minted("sealed segment ids and observation ids ride one sorted audienceIds", facts([{**entry, "audienceIds": SEGMENTS_EIGHT}]), note="0.4.8: a run's sealed segment ids (one per attribute, Unknown included) and its observation ids, sorted, at most 8; the entry shape is unchanged"),
         minted("two entries", facts([entry, {**entry, "tag": "support.reply", "arm": "candidate", "bucket": 7}])),
         minted("no entries", facts([]), note="a ref with no entries parses, and feedback on it returns false"),
         minted("eight worst-case entries", eight, note="the largest ref a mint may write"),
         minted("32 entries read", thirty_two, mintRefused=True, note="readers accept 32 entries; minting stops at 8"),
         minted("a fifth body element and unknown entry keys", extended, note="both survive parse and re-mint, so a 1.0 host can grow a ref a later SDK wrote"),
-        # 4.7.0 (AIR-2227): a forced run's reference carries {"forced": true} past the fourth element; nothing files against it.
-        minted("a forced run's reference", facts([entry], extra=[{"forced": True}]), forced=True, note="4.7.0: feedback and reportRun refuse it and write nothing; a 4.6.0 reader keeps it in extra and would file it"),
+        # 0.4.7 (AIR-2227): a forced run's reference carries {"forced": true} past the fourth element; nothing files against it.
+        minted("a forced run's reference", facts([entry], extra=[{"forced": True}]), forced=True, note="0.4.7: feedback and reportRun refuse it and write nothing; a 0.4.6 reader keeps it in extra and would file it"),
         minted("the forced mark after another element", facts([entry], extra=[7, {"forced": True}]), forced=True),
-        minted("the forced mark with another member is still the mark", facts([entry], extra=[{"forced": True, "generation": 7}]), forced=True, note="a later minor may add members to the mark's object (a release generation, say); a reader keys on forced alone"),
+        minted("the forced mark with another member is still the mark", facts([entry], extra=[{"forced": True, "generation": 7}]), forced=True, note="a later patch may add members to the mark's object (a release generation, say); a reader keys on forced alone"),
         minted("look-alikes are not the forced mark", facts([{**entry, "forced": True}], extra=[{"forced": "true"}, {"forced": 1}, [{"forced": True}]]), forced=False, note="only an object element whose forced is the boolean true marks a ref; an entry key does not"),
     ]
     forged = one["token"].rsplit(".", 1)
@@ -828,7 +828,7 @@ def feedback_vectors():
         case("thumbs up", {"thumbs": "up"}, "thumbs is stored as a boolean: up = true"),
         case("thumbs down", {"thumbs": "down"}),
         case("thumbs sideways", {"thumbs": "sideways"}),
-        case("a star rating is not a signal", {"rating": 4}, "AIR-2318 (4.5.0): a run is rated thumbs up or down only"),
+        case("a star rating is not a signal", {"rating": 4}, "AIR-2318 (0.4.5): a run is rated thumbs up or down only"),
         case("every boolean", {b: (i % 2 == 0) for i, b in enumerate(BOOLEAN_SIGNALS)}),
         case("boolean as number", {"accepted": 1}),
         case("unit ratios", {"editDistanceRatio": 0.25, "judgeScore": 1}),
@@ -852,7 +852,7 @@ def feedback_vectors():
     ]
     return {
         "protocol": PROTOCOL,
-        "description": "ap.feedback(runRef, signals) normalisation against feedback-signals.schema.json: what becomes a window outcome, what is rejected and why. `accepted` is the call's return value. `runRef` pins the one token form (spool-format.md › Run reference): a token minted in either SDK parses in the other. A token case's `forced` (4.7.0, absent is false) says whether the reference carries the forced-run mark, so nothing files against it.",
+        "description": "ap.feedback(runRef, signals) normalisation against feedback-signals.schema.json: what becomes a window outcome, what is rejected and why. `accepted` is the call's return value. `runRef` pins the one token form (spool-format.md › Run reference): a token minted in either SDK parses in the other. A token case's `forced` (0.4.7, absent is false) says whether the reference carries the forced-run mark, so nothing files against it.",
         "cases": cases,
         "runRef": run_ref_vectors(),
     }

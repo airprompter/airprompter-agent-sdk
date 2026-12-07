@@ -1,5 +1,5 @@
 {
-  "protocol": "4.7.0",
+  "protocol": "0.4.8",
   "description": "Spool writer conformance (spool-format.md): latency bucket index, minute formatting, segment naming, rotation, and minute-window aggregation. `count` means runs. Rows compare as sets (order of emission is not significant).",
   "segmentMaxBytes": 1048576,
   "stepBounds": {
@@ -2058,7 +2058,7 @@
     },
     {
       "name": "sealed segment ids split rows like any audienceIds",
-      "note": "4.8.0: two runs in different segment buckets are two rows; a run with eight ids (segment and observation ids together, sorted) is one row; delayed feedback carrying a run's ids folds into that cohort",
+      "note": "0.4.8: two runs in different segment buckets are two rows; a run with eight ids (segment and observation ids together, sorted) is one row; delayed feedback carrying a run's ids folds into that cohort",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "instanceClass": "resident",
       "sdk": "agent-sdk-ts/0.1.0",
@@ -10672,7 +10672,7 @@
     },
     {
       "name": "calls reported: a run with no model call and a run whose call was not measured",
-      "note": "callsReportedRuns is a measure, not a dimension (4.1.0): a run that made no model call counts, and a run whose call was begun and never settled before its row was written (its record dropped as late) does not, so the two share one unavailable row with count 2 and callsReportedRuns 1",
+      "note": "callsReportedRuns is a measure, not a dimension (0.4.1): a run that made no model call counts, and a run whose call was begun and never settled before its row was written (its record dropped as late) does not, so the two share one unavailable row with count 2 and callsReportedRuns 1",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "instanceClass": "resident",
       "sdk": "agent-sdk-ts/0.1.0",
@@ -11392,7 +11392,7 @@
     },
     {
       "name": "settings left off: a measure, written only once a run left a sealed setting off",
-      "note": "settingsLeftOffRuns (4.6.0) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field",
+      "note": "settingsLeftOffRuns (0.4.6) counts the runs that made a model call without a sealed setting their release carries; it is not in the key, so a run that left one off and a run that did not share one row (count 2, settingsLeftOffRuns 1), and a row where no run left one off does not carry the field",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "instanceClass": "resident",
       "sdk": "agent-sdk-ts/0.1.0",
@@ -12201,7 +12201,7 @@
       "nowMs": 1789221790000,
       "lines": [
         "{\"type\":\"window\",\"v\":5,\"artifactId\":\"prm_support_triage\",\"minute\":\"2026-09-12T14:03:00Z\",\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"instanceClass\":\"resident\",\"tag\":\"support.triage\",\"versionId\":\"ver_1\",\"arm\":\"none\",\"model\":\"gpt-5\",\"status\":\"ok\",\"errorClass\":null,\"usageSource\":\"reported\",\"toolsReported\":false,\"count\":1,\"modelCalls\":1,\"agentRun\":1,\"callsReportedRuns\":1,\"tools\":{\"calls\":0,\"errors\":0},\"latencyMs\":{\"buckets\":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":10},\"tokens\":{\"input\":0,\"output\":0},\"sdk\":\"agent-sdk-ts/0.1.0\",\"tokensSq\":{\"input\":0,\"cachedInput\":0,\"output\":0,\"inputOutput\":0,\"inputCached\":0,\"cachedOutput\":0}}",
-        "{\"type\":\"trace\",\"v\":1,\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"body\":\"from a later minor\"}"
+        "{\"type\":\"trace\",\"v\":1,\"instanceId\":\"i-7f3aQx9kLmN2pQ\",\"body\":\"from a later patch\"}"
       ],
       "expected": {
         "rows": [
@@ -12561,7 +12561,7 @@
       }
     },
     {
-      "name": "a window row from a writer before 4.1.0 passes without callsReportedRuns",
+      "name": "a window row from a writer before 0.4.1 passes without callsReportedRuns",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "nowMs": 1789221790000,
       "lines": [
@@ -12659,7 +12659,7 @@
       }
     },
     {
-      "name": "a window row with settingsLeftOffRuns (4.6.0) passes",
+      "name": "a window row with settingsLeftOffRuns (0.4.6) passes",
       "instanceId": "i-7f3aQx9kLmN2pQ",
       "nowMs": 1789221790000,
       "lines": [

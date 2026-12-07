@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { SUPPORTED_PROTOCOL_LINES } from "../trust.mjs";
 import { OPERATIONS, PROTOCOL_OPERATIONS, PROTOCOL_SECTIONS, SECTIONS, commandAdapter, moduleAdapter, runHarness, vectorsDir } from "../harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -156,4 +157,10 @@ test("audience harness rejects broadening a targeted deployment", async () => {
   const report = await runHarness({adapter,vectors:vectorsDir(),only:"audiences",log:quiet});
   assert.equal(report.ok,false);
   assert.ok(report.failed >= 10);
+});
+
+// Edit by hand when the line moves (CONTRIBUTING.md › Opening a new line): the set derived from protocol/VERSION must
+// still be this literal, so a VERSION edit alone cannot move the line the reference reads.
+test("the reference reads the literal line it was written for", () => {
+  assert.deepEqual([...SUPPORTED_PROTOCOL_LINES], ["0.4"]);
 });

@@ -38,7 +38,7 @@ on one byte disagree on everything, which is the point.
 A runtime holds one **trusted root document** per environment: at first
 boot, a synthetic document containing only the pinned root key in the
 `root` role with threshold 1; afterwards, the latest root document it
-accepted. A candidate root document is accepted when, in this order:
+accepted. A root document's `protocol` is informational and never checked (a root is signed offline and outlives a protocol line), so AirPrompter's production root, signed before the renumber, still reads `"protocol": "4.0.0"`. A candidate root document is accepted when, in this order:
 
 | # | Check | Refusal |
 |---|---|---|
@@ -55,7 +55,7 @@ A refused root document changes nothing the runtime serves: it keeps the
 root it trusted and verifies the manifest against that one, so the active
 release keeps serving and a release signed under the kept root still
 activates. The heartbeat reports the refusal in its own member,
-`rootRefusal: { reason, at }` (4.3.0), never as `applyState: refused` or
+`rootRefusal: { reason, at }` (0.4.3), never as `applyState: refused` or
 `refusal`, which speak only about releases. A stale cache serving the old
 `root.json` beside the new one at a rotation (`root_rollback`) therefore
 leaves every instance reporting the release it serves. `rootRefusal` is
@@ -170,7 +170,7 @@ this order:
 | # | Check | Refusal |
 |---|---|---|
 | M1 | root document not expired at `now` (for the release in hand: at its `issuedAt` until 60 days past `expires`, "Expiry degrades" below) | `root_expired` |
-| M2 | `payload.protocol` is `major.minor.patch` and the major is one the runtime speaks. Minors are never compared | `protocol_unsupported` |
+| M2 | `payload.protocol` is `major.minor.patch` and its line is one the runtime speaks: `major.minor` while the major is 0 (a 0.4 runtime takes any 0.4.x and refuses 0.3.x, 0.5.x and 4.x), the major alone from 1 on. Patches within a line are never compared | `protocol_unsupported` |
 | M3 | at least one signature names a key in the root's `targets` role | `unknown_signing_key` |
 | M4 | each such key is within its `notBefore`/`notAfter` at `now` (for the release in hand: at its `issuedAt` until 60 days past `notAfter`) (absent means unbounded) | `signing_key_expired` |
 | M5 | signatures from those keys verify over the canonical `payload` bytes; at least one | `signature_invalid` |
@@ -178,7 +178,7 @@ this order:
 | M7 | `organizationId`, `agentId`, `target` equal the runtime's configuration | `scope_mismatch` |
 | M8 | `generation` ≥ the stored generation (equal is a no-op re-fetch, not a refusal) | `generation_rollback` |
 | M8b | every `requiredCapabilities` value is one the runtime implements (`capabilities.md`). Checked after M3–M8, so a host that cannot read a release still takes its `disable` directives, on a sync pass, a bundle or a datastore read (`capabilities.md`) | `protocol_unsupported` |
-| M9 | every payload the manifest references is present (slots, their variant pins (4.4.0), steps, arm overrides). A store and a carrier may go without a payload named only under a slot, a variant pin or an arm override carrying `requires`: that slot is absent, not a failure. Every other reader refuses | `payload_missing` |
+| M9 | every payload the manifest references is present (slots, their variant pins (0.4.4), steps, arm overrides). A store and a carrier may go without a payload named only under a slot, a variant pin or an arm override carrying `requires`: that slot is absent, not a failure. Every other reader refuses | `payload_missing` |
 | M10 | every present payload's SHA-256 equals its `contentHash` and its length its `byteLength` | `payload_hash_mismatch` |
 | M11 | when `requireCountersign` (or the target is locally configured to require it): every release the manifest can activate — the manifest's `releaseDigest` and each experiment arm's — carries a countersignature from a key in the **customer** root's `targets` role | `countersign_missing` |
 | M12 | …and each of those signatures verifies over the UTF-8 digest string | `countersign_invalid` |

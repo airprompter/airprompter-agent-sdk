@@ -148,8 +148,8 @@ release. The rules are in the header of
   (AIR-2239).
 
 `frameworks/contract` is public so a third-party adapter can read it, but it
-is outside the 1.0 promise until the LangChain and OpenAI Agents adapters
-have proved its shapes: a minor release may change it.
+is outside the stability promise until the LangChain and OpenAI Agents adapters
+have proved its shapes: any release may change it.
 
 The repository's top-level `integrations/` folder (the Zapier and n8n
 platforms) is not an adapter: those packages import the SDK only as
@@ -228,6 +228,68 @@ examples, the tools and the scripts — and CI runs it.
    certifies is missing; re-run that job once the cause is fixed
    ([`forks/README.md`](forks/README.md)). You do not need to bump versions in a PR
    unless asked.
+
+## Releasing
+
+The owner tags a release (`tag-release.yml`), and `release.yml` publishes it.
+The SDK and the protocol share the `0.MINOR` line, and their patches move
+independently ([docs/stability.md](docs/stability.md)). Some numbers are burned
+by the beta renumber, with one floor per prefix:
+
+- `sdk-typescript/`, `sdk-python/` and `cli/` tags: 0.5.x and 0.6.x are spent
+  (the SDK published 0.5.0 and 0.6.0) and 0.4.1 and older predate the 0.4 line,
+  so the next breaking line is 0.7. `tag-release.yml` refuses them
+  (`scripts/burned-tags.mjs`), and both `version-lockstep` scripts refuse them
+  in every mode, `--expect` included, which the npm and PyPI jobs run before
+  they publish.
+- `protocol/` tags: 0.4.7 and older are the renumbered 4.Y.0 history, refused, and so are 0.5.x and
+  0.6.x (the SDK and the protocol share the 0.MINOR line). A guarded tag the rule cannot read is refused too,
+  so tag a release candidate in the npm form, `-rc.N`, for Python as well (`sdk-python/v0.7.0-rc.0`, not `v0.7.0rc0`).
+- `n8n/` and `conformance/` tags keep versions of their own and are never
+  refused.
+
+After 0.4.8, the first release under the beta numbering, is published, clean
+up the registries so nothing older is installed by default:
+
+- **PyPI** (web UI, per project): yank 0.3.0, 0.4.0, 0.4.1 and 0.5.0 of
+  `airprompter-agent` and the three `airprompter-datastore-*` projects, and
+  every 1.0.0rc version of those four and of `airprompter-agent-otel`. Check
+  with `pip index versions airprompter-agent`.
+- **npm** (all five packages): deprecate every version except 0.4.8 and later
+  **by exact version** (0.5.0, 0.6.0 and each 1.0.0-rc.N included; a range
+  misses prereleases), with the message "Superseded: AirPrompter Agents is in
+  beta and numbered 0.x. Install 0.4.8 or later." Then `npm dist-tag rm
+  <package> next` on all five, and `npm dist-tag ls` to check.
+- Move the Zapier and n8n integrations to the new SDK (their pins and their
+  fixtures' `packages["@airprompter/agent-sdk"]`), which ends their hold
+  (`conformance/frameworks/heldPins.mjs`).
+
+**Before 0.4.9** two things must land, or its checks fail: the Zapier and n8n
+bump above (a hold past SDK 0.4.8 fails), and the dev dependency
+`"agent-sdk-previous": "npm:@airprompter/agent-sdk@0.4.8"` with `PREVIOUS` set
+to it in `sdk-typescript/test/noStrandingAcrossVersions.test.ts` (it asserts
+`SDK_VERSION` is 0.4.8 until then).
+
+### Opening a new line (0.7, say)
+
+Editing `protocol/VERSION` moves the line every reader takes. Update each of these; the literal tests among them fail on purpose until you do:
+
+- `protocol/VERSION` (and `openapi.yaml`'s `info.version`).
+- The literal `SUPPORTED_PROTOCOL_LINES` tests: `sdk-typescript/test/protocolSingleWire.test.ts`,
+  `sdk-python/tests/test_protocol_single_wire.py` and `conformance/test/harness.test.mjs`; the owner's pinned
+  line cases (`PINNED_LINE_CASES` in `conformance/trust.mjs`); and `protocol/vectors/protocol-line-refusal.json`.
+- `noStrandingAcrossVersions.test.ts`: `PREVIOUS` goes back to null (no published SDK speaks the new line yet), and its
+  `SDK_VERSION` guard moves to the new line's first release (0.7.0, say).
+- `heldPins.mjs`: an entry in `HELD_PINS` for each integration still pinned to the old line, and `HELD_UNTIL_SDK` set
+  to the new line's first release (its candidates hold too).
+- The refusal direction rule in `protocolLineRefusal` (`core/protocol/trust.ts`) and `protocol_line_refusal`
+  (`core/protocol/trust.py`): which majors and lines read as older, newer or either, and their messages.
+- The `protocolVersion` pattern in `schemas/manifest.schema.json` (the heartbeat, bundle and spool manifest refer to
+  it), and whether a cutover must accept two lines for a while.
+- The schema `$id`s (`/protocol/0.4/`) and their consumers: `conformance/run.mjs`, `conformance/live.mjs` and
+  `sdk-python/tests/test_protocol_vectors.py`.
+- The last released version of the old line (0.4.8, say) added to the refused vectors (`PINNED_LINE_CASES`).
+- The burned-number floors above, if the old line's numbers must never be reused.
 
 ## Questions
 

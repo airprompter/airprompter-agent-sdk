@@ -1,5 +1,5 @@
 /**
- * Rollout holds (protocol 4.2.0, AIR-2251): a hold-gated plan waits at each step until AirPrompter clears it. The
+ * Rollout holds (protocol 0.4.2, AIR-2251): a hold-gated plan waits at each step until AirPrompter clears it. The
  * protocol's vectors (`live-step.json`, `ramp.json › holds`) are the rule; these cases drive a real agent over the fake
  * control plane with a fake clock: each carrier (edge pointer, `x-agent-holds`, the datastore edge record), the one
  * merge in `agent.ts`, the local switch, and a run in flight keeping its pin across a clear.

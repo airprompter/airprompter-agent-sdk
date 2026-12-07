@@ -146,7 +146,7 @@ def test_manifest_verify_vectors_and_cross_language_digests():
                         # generator; it must reproduce here, an override with `requires` included (the digest projects it).
                         by_tag = {slot["tag"]: slot for slot in payload["slots"]}
                         by_tag.update({override["tag"]: override for override in arm["overrides"]})
-                        # 4.8.0: with the manifest's segments block unchanged.
+                        # 0.4.8: with the manifest's segments block unchanged.
                         assert release_digest(list(by_tag.values()), payload.get("segments")) == arm["releaseDigest"], f"{c['name']}: arm {arm['arm']} digest differs across languages"
                         arms_checked += 1
             digests_checked += 1
@@ -197,7 +197,7 @@ def test_manifest_verify_vectors_a_slot_with_an_unmet_requires_is_absent_and_eve
 def test_heartbeat_reader_vectors_each_document_gets_the_writer_schema_verdict_the_vector_names():
     documents = [json.loads(path.read_text(encoding="utf-8")) for path in (Path(VECTORS).parent / "schemas").glob("*.schema.json")]
     registry = Registry().with_resources((document["$id"], Resource.from_contents(document, default_specification=DRAFT202012)) for document in documents)
-    writer = Draft202012Validator({"$ref": "https://airprompter.com/protocol/4/heartbeat.schema.json#/$defs/request"}, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER)
+    writer = Draft202012Validator({"$ref": "https://airprompter.com/protocol/0.4/heartbeat.schema.json#/$defs/request"}, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER)
     cases = vector("heartbeat-readers.json")["cases"]
     assert len(cases) >= 3, "the vector carries the cases"
     assert {c["writerSchema"] for c in cases} == {True, False}, "a verdict each way"
@@ -216,7 +216,7 @@ def test_feedback_vectors_the_one_run_reference_form_the_same_in_every_language(
     for c in rr["tokens"]:
         facts = RunRefFacts.from_wire(c["facts"])
         assert parse_run_ref(c["token"], key).to_wire() == c["facts"], f"parse: {c['name']}"
-        assert is_forced_run_ref(parse_run_ref(c["token"], key)) is c.get("forced", False), f"forced: {c['name']}"  # 4.7.0
+        assert is_forced_run_ref(parse_run_ref(c["token"], key)) is c.get("forced", False), f"forced: {c['name']}"  # 0.4.7
         if c.get("mintRefused"):
             with pytest.raises(ValueError, match="run_ref_facts_invalid"):
                 mint_run_ref(facts, key)
@@ -311,7 +311,7 @@ def test_signed_audience_vectors():
 
 
 def test_a_variables_type_and_choices_ride_the_release_digest_only_when_present():
-    """4.5.0: ``type`` and ``choices`` are in the digest input when present; a null is unset (canonical-json.md)."""
+    """0.4.5: ``type`` and ``choices`` are in the digest input when present; a null is unset (canonical-json.md)."""
     base = {"tag": "support.reply", "kind": "prompt", "artifactId": "art_1", "versionId": "ver_1", "versionOrdinal": 1, "contentHash": "sha256:" + "0" * 64, "byteLength": 1, "model": "m", "variables": [{"name": "due", "required": False, "trust": "operator"}]}
     typed = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": "date", "choices": ["2026-11-29"]}]}
     nulls = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": None, "choices": None}]}

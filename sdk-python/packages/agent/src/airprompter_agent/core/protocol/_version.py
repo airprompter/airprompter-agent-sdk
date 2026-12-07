@@ -8,4 +8,4 @@ Example::
     heartbeat = {"protocol": PROTOCOL_VERSION}
 """
 
-PROTOCOL_VERSION = "4.7.0"
+PROTOCOL_VERSION = "0.4.8"

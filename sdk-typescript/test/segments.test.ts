@@ -1,5 +1,5 @@
 /**
- * 4.8.0 (AIR-2694): sealed segments (`protocol/audiences.md` › Segments). The shared vectors (`vectors/segments.json`),
+ * 0.4.8 (AIR-2694): sealed segments (`protocol/audiences.md` › Segments). The shared vectors (`vectors/segments.json`),
  * the digest, and a run end to end: the resolver reads the served release's block from the same tag snapshot as the
  * variant, the ids ride `audienceIds` on the reference and the window row, and no tag value or label leaves the process.
  * AIR-2683: the prompt handle's `servedSegments`, `segments` and `bySegment`, read through the slot's pin, and the shared

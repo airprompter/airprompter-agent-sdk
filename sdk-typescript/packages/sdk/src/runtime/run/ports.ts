@@ -32,7 +32,7 @@ export interface RunHost {
   /** Stamps a lapsed lease. A lapsed lease never stops rendering. */
   stampLease(): void;
   stampDisabled(generation: number, tag: string | null): void;
-  /** The output checks the active release declares for a slot on an arm; with the variant the run chose, that pin's own (4.4.0). */
+  /** The output checks the active release declares for a slot on an arm; with the variant the run chose, that pin's own (0.4.4). */
   checksFor(tag: string, arm: string, variantId?: string): readonly DeclaredCheck[];
   /** Mint a run reference under this agent's key (`extra`: body elements past the fourth), and read one back (null when it does not verify). */
   mintRunRef(runId: string, entries: readonly RunRefEntry[], extra?: readonly unknown[]): string;

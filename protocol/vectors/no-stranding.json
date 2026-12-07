@@ -183,7 +183,7 @@
       }
     },
     {
-      "name": "the next release is sealed at protocol 5.0.0: refused protocol_unsupported, still serving",
+      "name": "the next release is sealed at protocol 0.5.0, another line: refused protocol_unsupported, still serving",
       "verified": {
         "text": "Reply from generation 1",
         "leaseSeconds": 3600
@@ -191,7 +191,7 @@
       "events": [
         {
           "kind": "next_manifest_protocol",
-          "protocol": "5.0.0",
+          "protocol": "0.5.0",
           "text": "Reply from generation 2"
         }
       ],
@@ -208,7 +208,7 @@
       }
     },
     {
-      "name": "the next release is sealed at protocol 3.0.0, an older major: refused protocol_unsupported, still serving",
+      "name": "the next release is sealed at protocol 0.3.5, another line: refused protocol_unsupported, still serving",
       "verified": {
         "text": "Reply from generation 1",
         "leaseSeconds": 3600
@@ -216,7 +216,57 @@
       "events": [
         {
           "kind": "next_manifest_protocol",
-          "protocol": "3.0.0",
+          "protocol": "0.3.5",
+          "text": "Reply from generation 2"
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": true,
+        "placement": "approved",
+        "text": "Reply from generation 1",
+        "generation": 1,
+        "healthz": "ok",
+        "healthzReasons": [],
+        "refusal": "protocol_unsupported",
+        "rootRefusal": null
+      }
+    },
+    {
+      "name": "the next release is sealed at protocol 4.7.0, another line: refused protocol_unsupported, still serving",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "next_manifest_protocol",
+          "protocol": "4.7.0",
+          "text": "Reply from generation 2"
+        }
+      ],
+      "expected": {
+        "started": true,
+        "renders": true,
+        "placement": "approved",
+        "text": "Reply from generation 1",
+        "generation": 1,
+        "healthz": "ok",
+        "healthzReasons": [],
+        "refusal": "protocol_unsupported",
+        "rootRefusal": null
+      }
+    },
+    {
+      "name": "the next release is sealed at protocol 0.3.0, another line: refused protocol_unsupported, still serving",
+      "verified": {
+        "text": "Reply from generation 1",
+        "leaseSeconds": 3600
+      },
+      "events": [
+        {
+          "kind": "next_manifest_protocol",
+          "protocol": "0.3.0",
           "text": "Reply from generation 2"
         }
       ],
@@ -258,7 +308,7 @@
       }
     },
     {
-      "name": "the next release is sealed at a later minor (4.99.0): it activates, as a 4.5.0 SDK takes a 4.6.0 release",
+      "name": "the next release is sealed at 0.4.0, another patch of this line: it activates",
       "verified": {
         "text": "Reply from generation 1",
         "leaseSeconds": 3600
@@ -266,7 +316,7 @@
       "events": [
         {
           "kind": "next_manifest_protocol",
-          "protocol": "4.99.0",
+          "protocol": "0.4.0",
           "text": "Reply from generation 2"
         }
       ],
@@ -283,7 +333,7 @@
       }
     },
     {
-      "name": "the next release is sealed at an earlier minor (4.0.0): it activates, as this SDK takes a release from an older service",
+      "name": "the next release is sealed at 0.4.99, another patch of this line: it activates",
       "verified": {
         "text": "Reply from generation 1",
         "leaseSeconds": 3600
@@ -291,7 +341,7 @@
       "events": [
         {
           "kind": "next_manifest_protocol",
-          "protocol": "4.0.0",
+          "protocol": "0.4.99",
           "text": "Reply from generation 2"
         }
       ],
@@ -480,7 +530,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the root expires while the service is down, in this process: still serving, degraded lease_expired and root_expired",
@@ -512,7 +562,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "an offline host restarted after its root expired: the store serves the release it verified (D39), degraded lease_expired and root_expired",
@@ -548,7 +598,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the root expires, then the service renews it and promotes the next release: it activates",
@@ -801,7 +851,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the root expires while the service is down, then a new host starts from a vendored bundle: it serves the release, degraded root_expired (D39); the bundle's notAfter still holds the lease",
@@ -837,7 +887,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "a new host from the fleet's datastore after the root expired, then the service renews the root and promotes the next release: it activates",
@@ -995,7 +1045,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "a release issued after its root expired, on a fresh host from the fleet's datastore, signed by a key that root lists: refused root_expired",
@@ -1034,7 +1084,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "an offline host restarted exactly 60 days past its root's expiry: the store still serves the release it verified",
@@ -1074,7 +1124,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "an offline host restarted 60 days and a second past its root's expiry: no verified release, healthz grace_expired, refused root_expired",
@@ -1114,7 +1164,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9",
+      "sdkSince": "0.4.8",
       "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
     },
     {
@@ -1156,7 +1206,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9",
+      "sdkSince": "0.4.8",
       "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
     },
     {
@@ -1198,7 +1248,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "a new host from the fleet's datastore 60 days and a second past its root's expiry: refused root_expired",
@@ -1238,7 +1288,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9",
+      "sdkSince": "0.4.8",
       "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
     },
     {
@@ -1279,7 +1329,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "a new host from a vendored bundle 60 days and a second past its root's expiry: refused root_expired",
@@ -1319,7 +1369,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9",
+      "sdkSince": "0.4.8",
       "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
     },
     {
@@ -1360,7 +1410,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "restart while the service is down 60 days and a second past the release's signing key's notAfter: no verified release, healthz grace_expired, refused signing_key_expired",
@@ -1401,7 +1451,7 @@
         "refusal": "signing_key_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9",
+      "sdkSince": "0.4.8",
       "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
     },
     {
@@ -1444,7 +1494,7 @@
         "refusal": "signing_key_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9",
+      "sdkSince": "0.4.8",
       "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
     },
     {
@@ -1489,7 +1539,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: within the 60-day grace a new host serves it",
@@ -1537,7 +1587,7 @@
         "refusal": null,
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "a rotation retired the copy's signing key, both roots expired, and that key, stolen, re-signs the fleet's copy an hour before its own root's expiry: past the 60-day grace a new host refuses it root_expired",
@@ -1584,7 +1634,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9",
+      "sdkSince": "0.4.8",
       "pastGrace": "AIR-2673 owner decision: a host keeps an expired root, or a key past its notAfter, 60 days (HELD_ROOT_GRACE_DAYS), then stops serving what it holds"
     },
     {
@@ -1625,7 +1675,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the fleet's copy after its root expired, its own issuedAt written loosely (space_separator): a new host refuses it root_expired",
@@ -1665,7 +1715,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the fleet's copy after its root expired, its own issuedAt written loosely (extended_year): a new host refuses it root_expired",
@@ -1705,7 +1755,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the fleet's copy after its root expired, its own issuedAt written loosely (no_offset): a new host refuses it root_expired",
@@ -1745,7 +1795,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the fleet's copy after its root expired, its own issuedAt written loosely (bom): a new host refuses it root_expired",
@@ -1785,7 +1835,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the fleet's copy after its root expired, its own issuedAt written loosely (next_line): a new host refuses it root_expired",
@@ -1825,7 +1875,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "the fleet's copy after its root expired, its own issuedAt written loosely (leading_space): a new host refuses it root_expired",
@@ -1865,7 +1915,7 @@
         "refusal": "root_expired",
         "rootRefusal": null
       },
-      "sdkSince": "1.0.0-rc.9"
+      "sdkSince": "0.4.8"
     },
     {
       "name": "key revoked, lease lapsed, then an unsupported major once the key works again: still serving, degraded lease_expired and sync_failing",

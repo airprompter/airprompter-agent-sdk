@@ -148,7 +148,7 @@ test("export packs the closed segments and moves them aside; import heartbeats p
 
 test("AIR-2609: the import heartbeat is a complete heartbeat request for a file written before it carried a policy, and for one whose policy fields are not the protocol's", () => {
   const request = heartbeatRequestValidator();
-  const base: TelemetryExportFile = { kind: "airprompter-telemetry-export", v: 1, protocol: "4.4.0", organizationId: "org_1", agentId: "agt_1", target: "prod", exportedAt: "2026-09-12T14:08:10.000Z", generation: 12, cli: "1.0.0-rc.5", segments: [] };
+  const base: TelemetryExportFile = { kind: "airprompter-telemetry-export", v: 1, protocol: "0.4.4", organizationId: "org_1", agentId: "agt_1", target: "prod", exportedAt: "2026-09-12T14:08:10.000Z", generation: 12, cli: "1.0.0-rc.5", segments: [] };
   const old = importHeartbeatBody(base, WRITER, 2, 400);
   assert.equal(request(old), true, JSON.stringify(request.errors));
   assert.deepEqual(

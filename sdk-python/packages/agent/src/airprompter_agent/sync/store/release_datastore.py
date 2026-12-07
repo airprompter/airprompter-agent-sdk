@@ -85,7 +85,7 @@ UNSET: Any = object()
 
 @dataclass(frozen=True)
 class DisablesRecord:
-    """4.6.0 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
+    """0.4.6 (AIR-2632): the signed manifest of the newest generation the puller verified and could not carry
     (a payload missing, a payload refused), whose disables stand fleet-wide. A carrier like every row: each reader
     re-verifies the manifest against its own pinned root and scope and takes its disables only; a reader that has
     staged a release at or above ``generation`` ignores it. Never deleted to lift."""
@@ -171,7 +171,7 @@ class HydrationPlan:
     control_scope: Optional[str] = None  # "region" | "global"
     rows_from: Optional[str] = None  # "region" | "global"
     missing_rollback_generation: Optional[int] = None
-    #: 4.2.0: the edge state beside the rows served (its ``holds`` and ``holds_fetched_at`` are a hold read); None when
+    #: 0.4.2: the edge state beside the rows served (its ``holds`` and ``holds_fetched_at`` are a hold read); None when
     #: there is none or it could not be read — a datastore whose edge record is unreadable still serves its rows.
     edge: Optional[PullEdgeState] = None
     #: AIR-2632: the shared disables record beside the rows (the region's own, else the global one), unverified: the

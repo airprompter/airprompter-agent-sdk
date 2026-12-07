@@ -210,7 +210,7 @@ class AirPrompterLiteLLMCallback(_Base):
         usage = normalize_usage(response_obj) if error is None else None
         error_class = classify_error(error) if error is not None else classify_result(response_obj)
         run = opened[0] if opened is not None else self._run_of(fields, entry)
-        # Passed only when set: a RunSession or runtime of the caller's own written before 4.6.0 keeps working.
+        # Passed only when set: a RunSession or runtime of the caller's own written before 0.4.6 keeps working.
         left_off = {"settings_left_off": True} if self._left_off(kwargs, fields, entry, run, slot, model) else {}
         call = {"model": model, "latency_ms": latency, "step": step, "usage": usage, "error_class": error_class, "output_text": output_text_of(response_obj) if error is None else None, **left_off}
         if opened is not None:

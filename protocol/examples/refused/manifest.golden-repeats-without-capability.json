@@ -1,9 +1,9 @@
 {
   "schema": "manifest",
-  "reason": "a manifest whose slot's golden set carries repeats lists scenario_repeats in requiredCapabilities (4.7.0)",
+  "reason": "a manifest whose slot's golden set carries repeats lists scenario_repeats in requiredCapabilities (0.4.7)",
   "document": {
     "payload": {
-      "protocol": "4.7.0",
+      "protocol": "0.4.8",
       "organizationId": "org_7d3f9a2b",
       "agentId": "agt_4e8c1b6d",
       "target": "prod",

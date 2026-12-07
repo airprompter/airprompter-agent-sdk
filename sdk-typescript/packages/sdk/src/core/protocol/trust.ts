@@ -20,8 +20,40 @@ import { canonicalBytes, canonicalJson, sha256Prefixed } from "./canonicalJson.j
 import { PROTOCOL_VERSION } from "./version.js";
 import { DIRECTIVE_KINDS, experimentConflict, type HostedEnvironment, type Manifest, type ManifestPayload, type ManifestSlot, type P256PrivateJwk, type P256PublicJwk, type RefusalCode, type RootMetadata, type RootMetadataSigned, type Signature, type SlotInference, type Target } from "./types.js";
 
-export const SUPPORTED_PROTOCOL_MAJORS: ReadonlySet<number> = new Set([4]);
 const PROTOCOL_SHAPE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+
+/** The line of a well-formed protocol version (`0.4` for 0.4.8, `1` for 1.2.3), else null. */
+export function protocolLine(protocol: unknown): string | null {
+  const v = typeof protocol === "string" ? PROTOCOL_SHAPE.exec(protocol) : null;
+  return v ? (v[1] === "0" ? `0.${v[2]}` : v[1]!) : null;
+}
+
+/** The protocol lines this SDK reads: the line of `PROTOCOL_VERSION` (`major.minor` while the major is 0, else the major). */
+export const SUPPORTED_PROTOCOL_LINES: ReadonlySet<string> = new Set([protocolLine(PROTOCOL_VERSION)!]);
+
+/**
+ * What a log line or an error says of a release refused at the line check (M2); null when this SDK reads its line.
+ * `protocol` echoes the release's version only when it is one (at most 32 characters), else null. The direction rule:
+ * on a 0.x SDK, another 0.x line is older (ask for a new promote) or newer (ask for a newer SDK); a major of 1 to 4 may be
+ * the retired numbering or a future 1.x, so both remedies are named; a major of 5 or more is newer. From 1.0 on, a lower
+ * major is older and a higher one newer. A malformed or missing protocol is a writer's bug: contact support.
+ */
+export function protocolLineRefusal(payload: { protocol?: unknown } | null | undefined): { protocol: string | null; reads: string; message: string } | null {
+  if (!payload) return null;
+  const raw = payload.protocol;
+  const line = typeof raw === "string" && raw.length <= 32 ? protocolLine(raw) : null;
+  if (line !== null && SUPPORTED_PROTOCOL_LINES.has(line)) return null;
+  const reads = protocolLine(PROTOCOL_VERSION)!;
+  if (line === null) return { protocol: null, reads, message: `This release has ${raw === undefined || raw === null ? "no protocol" : "a malformed protocol"}. Contact AirPrompter support.` };
+  const [major, minor] = (raw as string).split(".").map(Number) as [number, number];
+  const [ownMajor, ownMinor] = reads.split(".").map(Number) as [number, number];
+  const direction = ownMajor === 0 ? (major === 0 ? (minor < ownMinor ? "older" : "newer") : major <= 4 ? "either" : "newer") : major < ownMajor ? "older" : "newer";
+  const message =
+    direction === "older" ? `This release was made for an older protocol (${raw}). Promote it again in AirPrompter so this SDK (${reads}.x) can read it.`
+    : direction === "newer" ? `This release needs protocol ${raw}; this SDK reads ${reads}.x. Upgrade the SDK.`
+    : `This release's protocol (${raw}) is not one this SDK reads (${reads}.x). Promote it again in AirPrompter, or upgrade the SDK.`;
+  return { protocol: raw as string, reads, message };
+}
 
 /** RFC 7638: sha256 over canonical {crv, kty, x, y}, lowercase hex. */
 export function keyThumbprint(jwk: P256PublicJwk): string {
@@ -188,7 +220,7 @@ export function slotHashes(entry: ManifestSlot): Map<string, number> {
   return hashes;
 }
 
-/** Every content hash a manifest references, with the declared length: servable slots, their variant pins (4.4.0), their steps, arm overrides. */
+/** Every content hash a manifest references, with the declared length: servable slots, their variant pins (0.4.4), their steps, arm overrides. */
 export function referencedPayloads(payload: ManifestPayload): Map<string, number> {
   const hashes = new Map<string, number>();
   for (const { pin } of servablePins(payload)) for (const [hash, byteLength] of slotHashes(pin)) hashes.set(hash, byteLength);
@@ -222,7 +254,7 @@ export function carriedPayloads(payload: ManifestPayload): Map<string, number> {
 }
 
 /**
- * The hashes named only under a slot, a slot's variant pin (4.4.0) or an arm override carrying `requires`, by the same
+ * The hashes named only under a slot, a slot's variant pin (0.4.4) or an arm override carrying `requires`, by the same
  * walk: the only payloads a store or a carrier may go without (M9). A hash named anywhere else is required, so a
  * `requires` slot sharing it cannot excuse it, and a `requires` anywhere but those positions excuses nothing.
  */
@@ -344,8 +376,8 @@ function verifyManifestWith(input: VerifyManifestInput, graceless: boolean): Ver
   const payload = manifest.payload;
   const expires = instant(root.signed.expires);
   if (!(expires > checkedAt(input, expires, graceless))) return { ok: false, reason: "root_expired" };
-  const version = typeof payload.protocol === "string" ? PROTOCOL_SHAPE.exec(payload.protocol) : null;
-  if (!version || !SUPPORTED_PROTOCOL_MAJORS.has(Number(version[1]))) return { ok: false, reason: "protocol_unsupported" };
+  const line = protocolLine(payload.protocol);
+  if (line === null || !SUPPORTED_PROTOCOL_LINES.has(line)) return { ok: false, reason: "protocol_unsupported" };
   if (payload.requiredCapabilities !== undefined && !Array.isArray(payload.requiredCapabilities)) return { ok: false, reason: "protocol_unsupported" };
   // A manifest asking for a capability this SDK lacks may use shapes it cannot read, so only the envelope is checked.
   const capable = capabilitiesImplemented(payload);
@@ -428,7 +460,7 @@ export function inferenceDigestInput(inference: SlotInference): Record<string, u
 }
 
 /**
- * The digest input (canonical-json.md): pins sorted by tag, projected to exactly the covered members. 4.8.0: with a
+ * The digest input (canonical-json.md): pins sorted by tag, projected to exactly the covered members. 0.4.8: with a
  * `segments` block, `{ segments, slots }`, the block exactly as the manifest carries it; without one, the bare pins
  * array, so every release sealed without segments keeps its digest.
  */
@@ -438,8 +470,8 @@ export function releaseDigestInput(slots: readonly ManifestSlot[], segments?: Ma
 }
 
 /**
- * One pin as the digest covers it. 4.4.0: `variants` only when present, as carried, each `{ variantId, when, pin }`
- * with the pin projected exactly as a slot is; 4.8.0: a rule's `segments` too, only when present.
+ * One pin as the digest covers it. 0.4.4: `variants` only when present, as carried, each `{ variantId, when, pin }`
+ * with the pin projected exactly as a slot is; 0.4.8: a rule's `segments` too, only when present.
  */
 export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
   const pin = {
@@ -455,7 +487,7 @@ export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
     ...(Array.isArray(slot.outputChecks) && slot.outputChecks.length > 0 ? { outputChecks: slot.outputChecks } : {}),
     ...(slot.goldenSet ? { goldenSet: { setId: slot.goldenSet.setId, cases: slot.goldenSet.cases, contentHash: slot.goldenSet.contentHash, byteLength: slot.goldenSet.byteLength, minPassBps: slot.goldenSet.minPassBps, ...(slot.goldenSet.repeats !== undefined && slot.goldenSet.repeats !== null ? { repeats: slot.goldenSet.repeats } : {}) } } : {}),
     ...(slot.inference ? { inference: inferenceDigestInput(slot.inference) } : {}),
-    // `default`, `source` (0.3.4), `type` and `choices` (4.5.0) ride the digest only when the pin carries them, so a slot without them keeps its digest.
+    // `default`, `source` (0.3.4), `type` and `choices` (0.4.5) ride the digest only when the pin carries them, so a slot without them keeps its digest.
     variables: slot.variables?.map((v) => ({ name: v.name, required: v.required, trust: v.trust, ...(v.default !== undefined && v.default !== null ? { default: v.default } : {}), ...(v.source !== undefined && v.source !== null ? { source: v.source } : {}), ...(v.type !== undefined && v.type !== null ? { type: v.type } : {}), ...(v.choices !== undefined && v.choices !== null ? { choices: [...v.choices] } : {}) })),
     ...(slot.requires !== undefined && slot.requires !== null ? { requires: slot.requires } : {}),
     ...(slot.steps
@@ -467,7 +499,7 @@ export function slotDigestInput(slot: ManifestSlot): Record<string, unknown> {
   return Object.fromEntries(Object.entries(pin).filter(([, value]) => value !== undefined));
 }
 
-/** The release digest of these pins and, 4.8.0, the manifest's `segments` block when it carries one. An arm's digest uses the manifest's block unchanged. */
+/** The release digest of these pins and, 0.4.8, the manifest's `segments` block when it carries one. An arm's digest uses the manifest's block unchanged. */
 export function releaseDigest(slots: readonly ManifestSlot[], segments?: ManifestSegments | null): `sha256:${string}` {
   return sha256Prefixed(canonicalBytes(releaseDigestInput(slots, segments)));
 }

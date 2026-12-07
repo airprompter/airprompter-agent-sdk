@@ -70,7 +70,7 @@ class Observation:
     #: An opaque step name: a ``<slotTag>#<ordinal>`` step id, or a framework node or agent name.
     step: Optional[str] = None
     tool_calls: Optional[Mapping[str, int]] = None  # calls / errors
-    #: Protocol 4.6.0 (AIR-2576): the call went out without a sealed setting its release carries. Adds 1 to
+    #: Protocol 0.4.6 (AIR-2576): the call went out without a sealed setting its release carries. Adds 1 to
     #: the row's ``settingsLeftOffRuns``.
     settings_left_off: bool = False
 
@@ -135,7 +135,7 @@ class RunTotals:
     tokens: Mapping[str, int]  # input / cachedInput / output
     tools: Mapping[str, int]  # calls / errors
     checks: Optional[Mapping[str, int]] = None  # passed / failed
-    #: Protocol 4.6.0 (AIR-2576): a model call of this run on the slot went out without a sealed setting its
+    #: Protocol 0.4.6 (AIR-2576): a model call of this run on the slot went out without a sealed setting its
     #: release carries (left off for the client, the API version, the framework or the request shape). Adds 1 to the
     #: row's ``settingsLeftOffRuns``.
     settings_left_off: bool = False

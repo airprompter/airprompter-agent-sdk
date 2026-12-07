@@ -37,7 +37,7 @@ import {
   segmentKeyIds,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
-import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_4_5_0 } from "./spool.mjs";
+import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_0_4_5 } from "./spool.mjs";
 import { checksRefusals, evaluateChecks, patternRefusal, projectChecks } from "./checks.mjs";
 import { spoolRowsToOtlp } from "./otel.mjs";
 import { datastoreKeys, decodeRecord, encodeRecord } from "./datastore.mjs";
@@ -132,7 +132,7 @@ for (const vector of audienceVectors.manifests.filter((entry) => typeof entry.sc
 
 section("segment vectors: the schema describes the block a writer emits (a reader loads every one either way)");
 const segmentVectors = readJson(join(protocolDir, "vectors", "segments.json"));
-const validateSegments = ajv.getSchema("https://airprompter.com/protocol/4/manifest.schema.json#/$defs/segments");
+const validateSegments = ajv.getSchema("https://airprompter.com/protocol/0.4/manifest.schema.json#/$defs/segments");
 for (const vector of segmentVectors.schema) {
   const accepted = validateSegments(vector.block);
   if (accepted === vector.schemaOk) ok(`segments schema: ${vector.name}`);
@@ -298,13 +298,13 @@ for (const r of as.refused) {
   }
 }
 
-section("vectors: live step and rollout holds (4.2.0)");
+section("vectors: live step and rollout holds (0.4.2)");
 for (const c of readJson(join(protocolDir, "vectors", "live-step.json")).cases) {
   const got = liveRampStep(c.plan, { at: c.at, atStepIndex: c.atStepIndex });
   if (got.index === c.expected.index && got.weightBps === c.expected.weightBps) ok(`live step: ${c.name}`);
   else fail(`live step: ${c.name}`, `${JSON.stringify(got)} ≠ ${JSON.stringify(c.expected)}`);
 }
-const holdValidate = ajv.getSchema("https://airprompter.com/protocol/4/manifest.schema.json#/$defs/rolloutHold");
+const holdValidate = ajv.getSchema("https://airprompter.com/protocol/0.4/manifest.schema.json#/$defs/rolloutHold");
 for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
   const nowMs = Date.parse(c.now);
   const observation = newestHoldRead(c.reads, { nowMs, leaseSeconds: c.leaseSeconds });
@@ -319,7 +319,7 @@ for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
   else fail(`holds: ${c.name}`, wrong.join("; "));
 }
 
-section("vectors: variant rules (4.4.0; segment rules and overlap 4.8.0)");
+section("vectors: variant rules (0.4.4; segment rules and overlap 0.4.8)");
 const variantVectors = readJson(join(protocolDir, "vectors", "variants.json"));
 if (variantVectors.cases.length >= 30) ok(`variants.json carries ${variantVectors.cases.length} cases (at least 30)`);
 else fail("variants.json", `${variantVectors.cases.length} cases, fewer than 30`);
@@ -330,7 +330,7 @@ for (const c of variantVectors.cases) {
   else fail(`variant: ${c.name}`, `${JSON.stringify(answer)} ≠ ${JSON.stringify(c.expect)}`);
 }
 
-section("vectors: by_segment (4.8.0, AIR-2683), against the reference (an SDK answers them through the harness's by-segment section)");
+section("vectors: by_segment (0.4.8, AIR-2683), against the reference (an SDK answers them through the harness's by-segment section)");
 for (const c of segmentVectors.bySegment) {
   const wrong = [];
   // A case gives each branch's `ids` and its `key` (the ids joined by `&`), or the key alone (a malformed key).
@@ -419,7 +419,7 @@ for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).m
 }
 section("vectors: heartbeat readers");
 for (const c of readJson(join(protocolDir, "vectors", "heartbeat-readers.json")).cases) {
-  const writer = ajv.getSchema("https://airprompter.com/protocol/4/heartbeat.schema.json#/$defs/request")(c.document);
+  const writer = ajv.getSchema("https://airprompter.com/protocol/0.4/heartbeat.schema.json#/$defs/request")(c.document);
   if (writer === c.writerSchema && c.reader === "accepted") ok(`heartbeat reader: ${c.name}`);
   else fail(`heartbeat reader: ${c.name}`, `writer schema ${writer}, expected ${c.writerSchema}`);
 }
@@ -546,16 +546,16 @@ for (const c of sp.tolerance) {
   if (sameJson(sortStripped(got), sortStripped(c.expected))) ok(`tolerance: ${c.name}`);
   else fail(`tolerance: ${c.name}`, JSON.stringify(got));
 }
-// AIR-2576 (4.6.0): a reader on 4.5.0, the platform's included, takes a row carrying settingsLeftOffRuns as the
+// AIR-2576 (0.4.6): a reader on 0.4.5, the platform's included, takes a row carrying settingsLeftOffRuns as the
 // row it already knew: the field is stripped and counted, never a refusal, and every other field reads as before.
 {
   const leftOff = sp.windows.find((c) => c.name.startsWith("settings left off: a measure")).expectedWindows.find((row) => row.settingsLeftOffRuns !== undefined);
   const { settingsLeftOffRuns: _measure, ...asBefore } = leftOff;
   const lines = [JSON.stringify(leftOff), JSON.stringify({ ...leftOff, settingsLeftOffRuns: leftOff.count + 5 })];
-  const got = inspectLines({ instanceId: leftOff.instanceId, lines, nowMs: Date.parse(leftOff.minute), windowFields: WINDOW_FIELDS_4_5_0 });
+  const got = inspectLines({ instanceId: leftOff.instanceId, lines, nowMs: Date.parse(leftOff.minute), windowFields: WINDOW_FIELDS_0_4_5 });
   const want = { rows: [asBefore, asBefore], invalid: [], skipped: [], stripped: [{ line: 1, field: "settingsLeftOffRuns" }, { line: 2, field: "settingsLeftOffRuns" }] };
-  if (sameJson(got, want)) ok("tolerance: a reader on 4.5.0 strips settingsLeftOffRuns and keeps the row, even a value it could not have checked");
-  else fail("tolerance: a reader on 4.5.0 strips settingsLeftOffRuns", JSON.stringify(got));
+  if (sameJson(got, want)) ok("tolerance: a reader on 0.4.5 strips settingsLeftOffRuns and keeps the row, even a value it could not have checked");
+  else fail("tolerance: a reader on 0.4.5 strips settingsLeftOffRuns", JSON.stringify(got));
 }
 for (const c of sp.invalidArtifactIds) {
   try {

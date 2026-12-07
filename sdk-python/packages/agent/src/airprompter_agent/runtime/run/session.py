@@ -105,7 +105,7 @@ class _SlotState(_Counts):
         self.steps: dict[tuple[str, str, str], _StepCounts] = {}
         #: Model calls begun through ``_call_begun`` and not yet recorded. One still open at the end is a call the row lacks.
         self.in_flight = 0
-        #: 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting.
+        #: 0.4.6 (AIR-2576): a recorded call or folded observation went out without a sealed setting.
         self.settings_left_off = False
 
     @property
@@ -300,7 +300,7 @@ class Session:
     def record_model_call(self, slot: str, *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, tools_observed: bool = False, settings_left_off: bool = False) -> None:
         """``output_text`` is read once for the slot's declared checks, then dropped: never kept, never recorded.
         ``tools_observed=True`` says the adapter sees this run's tool calls, so a run with none writes ``toolsReported``
-        true and ``tools.calls`` 0. ``settings_left_off=True`` (protocol 4.6.0) says the call went out without a
+        true and ``tools.calls`` 0. ``settings_left_off=True`` (protocol 0.4.6) says the call went out without a
         sealed setting its release carries, so the slot's run row counts the run in ``settingsLeftOffRuns``."""
         self._add_model_call(slot, None, model=model, latency_ms=latency_ms, step=step, usage=usage, error_class=error_class, output_text=output_text, tools_observed=tools_observed, settings_left_off=settings_left_off)
 
@@ -694,7 +694,7 @@ class Session:
             return "stands"
         resolver = release
         experiment = resolver.experiment_for(slot)
-        # 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+        # 0.4.4: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
         frozen = False if getattr(self._resolved.get(slot), "variant_id", None) is not None else resolver.frozen(slot, self._tags())
         verdict = pin_verdict(slot=slot, arm=arm, disabled=resolver.disabled(), frozen=frozen, experiment_id=experiment.get("experimentId") if experiment else None)
         if verdict.kind == "disabled":

@@ -245,6 +245,9 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ steps.channel.outputs.prerelease }}
 
+  # For 0.4.8 this job will not run cleanly: prompt-haven vendors protocol 0.4.8 by hand (`protocol-sync.mjs --force`)
+  # in its own pull request, since its stored 4.x releases cannot be read by a 0.4 reader. Expect it to fail or open a
+  # duplicate draft for this release only; from 0.4.9 on it runs as designed.
   prompt-haven-sync:
     name: Open the prompt-haven draft pull request that pins this SDK release
     needs: [npm]
@@ -409,6 +412,8 @@ jobs:
         working-directory: integrations/n8n
       - run: npm test
         working-directory: integrations/n8n
+      - name: The SDK pin is not held (conformance/frameworks/heldPins.mjs)
+        run: node conformance/frameworks/heldPins.mjs --refuse n8n
       - name: Tag matches package.json
         run: test "$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME#n8n/v}"
         working-directory: integrations/n8n

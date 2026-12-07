@@ -1,4 +1,4 @@
-/** Deterministic review-owned sealed-segment vectors (4.8.0, audiences.md › Segments). Every expected answer is written
+/** Deterministic review-owned sealed-segment vectors (0.4.8, audiences.md › Segments). Every expected answer is written
  * here by hand, never computed by an implementation under test. Nothing here is signed, so the file regenerates byte
  * for byte (CI diffs it); the signed manifests with a block live in manifest-verify.json (gen_trust_vectors.mjs).
  *
@@ -92,7 +92,7 @@ const cases = [
   c("the cap: eight segment ids leave no room for an observation id", eight, eightTags, { segments: Object.fromEntries(Array.from({ length: 8 }, (_, n) => [`k${n}`, m(id(`K${n}`))])), audienceIds: [id("K0"), id("K1"), id("K2"), id("K3"), id("K4"), id("K5"), id("K6"), id("K7")] }, [OBS.a, OBS.b]),
   c("the cap: six segment ids and the two lowest of four observation ids", six, eightTags, { segments: Object.fromEntries(Array.from({ length: 6 }, (_, n) => [`k${n}`, m(id(`K${n}`))])), audienceIds: [id("K0"), id("K1"), id("K2"), id("K3"), id("K4"), id("K5"), OBS.a, OBS.b] }, [OBS.d, OBS.c, OBS.b, OBS.a]),
   c("the cap keeps Unknown ids too: they are segment ids", six, {}, { segments: Object.fromEntries(Array.from({ length: 6 }, (_, n) => [`k${n}`, m(id(`U${n}`), true)])), audienceIds: [id("U0"), id("U1"), id("U2"), id("U3"), id("U4"), id("U5"), OBS.a, OBS.b] }, [OBS.c, OBS.b, OBS.a]),
-  // What a 4.8.0 reader cannot read is measured as nothing (readable: false, logged); the rest of the block still is.
+  // What a 0.4.8 reader cannot read is measured as nothing (readable: false, logged); the rest of the block still is.
   c("an unknown match: that attribute is measured as nothing", { attributes: [{ key: "plan", match: "later_match", unknownId: PLAN.unknown, buckets: [{ id: PLAN.pro, later_match: "pr" }] }, size] }, { plan: "pro", company_size: "5" }, { readable: false, segments: { company_size: m(SIZE.small) }, audienceIds: [SIZE.small] }),
   c("an unknown bucket member: that attribute is measured as nothing", { attributes: [{ ...plan, buckets: [{ ...plan.buckets[0], laterBucketMember: 2 }, plan.buckets[1]] }, size] }, { plan: "pro", company_size: "5" }, { readable: false, segments: { company_size: m(SIZE.small) }, audienceIds: [SIZE.small] }),
   c("an unknown attribute member: that attribute is measured as nothing", { attributes: [{ ...plan, laterAttributeMember: true }, size] }, { plan: "pro", company_size: "5" }, { readable: false, segments: { company_size: m(SIZE.small) }, audienceIds: [SIZE.small] }),

@@ -9,7 +9,7 @@
  * pins.
  *
  * Stability: this subpath is public so third-party adapters can read it, but
- * it is outside the 1.0 promise. A minor release may change it while the
+ * it is outside the stability promise. Any release may change it while the
  * LangChain and OpenAI Agents adapters prove its shapes.
  *
  * Rules for every adapter:

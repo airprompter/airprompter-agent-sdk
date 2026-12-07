@@ -12,10 +12,10 @@ appliesTo:
 rationale: An Agent key in source ends up in git history, bundles and logs. The key is a secret; only the local `apa_dev_local` placeholder is safe to write down.
 fix: Read the key from your secret store or environment (`process.env.AIRPROMPTER_AGENT_KEY`) in the composition root, and pass it as `apiKey` / `api_key`.
 source: cli/README.md#the-contract-scripts-can-rely-on
-limits: "Recognises apa_ keys, and string literals given to apiKey / api_key: the name quoted or bare, Python r/b/u/f prefixes, escaped quotes."
+limits: "Recognises apa_ keys, and string literals given to apiKey / api_key: the name quoted or bare, Python r/b/u/f prefixes, triple quotes, escaped quotes."
 check:
   kind: forbid
-  pattern: '["'']apa_(?!dev_local["''])[A-Za-z0-9_-]{6,}["'']|(["'']?)\b(apiKey|api_key)\1\s*[:=]\s*[rRbBuUfF]{0,2}(["''`])(?!apa_dev_local\3)(?:\\.|(?!\3).){8,}\3'
+  pattern: '["'']apa_(?!dev_local["''])[A-Za-z0-9_-]{6,}["'']|(["'']?)\b(apiKey|api_key)\1\s*[:=]\s*[rRbBuUfF]{0,2}("""|''''''|["''`])(?!apa_dev_local\3)(?:\\[\s\S]|(?!\3)[\s\S]){8,}?\3'
 fixtures:
   failing:
     language: python

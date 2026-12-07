@@ -434,8 +434,9 @@ jobs:
 
   mcp-snippets:
     # Every snippet the server serves, against the real thing: TypeScript type-checks against the SDK built from this
-    # commit and the framework versions it installs; Python imports, and its snippet tests run, in a venv with the SDK
-    # and the framework pins. It builds the SDK itself: the sdk-typescript job's dist alone is not enough (the snippets
+    # commit and the framework versions it installs; Python imports, and its snippet tests run, in a venv installed
+    # from conformance/frameworks/py-requirements.lock with --require-hashes (regenerate: node
+    # conformance/frameworks/py-lock.mjs) and the SDK itself. It builds the SDK itself: the sdk-typescript job's dist alone is not enough (the snippets
     # also need its node_modules, the pinned frameworks, which are too large to pass as an artifact); pip's cache keeps
     # the venv cheap.
     name: SDK MCP server snippets
@@ -450,19 +451,18 @@ jobs:
           node-version: 22
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.13.12"
           cache: pip
-          cache-dependency-path: |
-            sdk-python/packages/*/pyproject.toml
-            conformance/frameworks/pins.mjs
+          cache-dependency-path: conformance/frameworks/py-requirements.lock
       - name: The SDK, built (the snippets type-check against its dist)
         run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
         working-directory: sdk-typescript
-      - name: A Python venv with the SDK and the pinned framework extras (the snippets import from it)
+      - name: A hash-checked Python venv (the lock covers the framework pins), then the SDK itself with no dependencies
         run: |
-          python -m venv .venv
-          .venv/bin/python tools/install_dev.py $(node ../conformance/frameworks/pins.mjs py)
-        working-directory: sdk-python
+          node conformance/frameworks/py-lock.mjs --check
+          python -m venv sdk-python/.venv
+          sdk-python/.venv/bin/python -m pip install --require-hashes -r conformance/frameworks/py-requirements.lock
+          sdk-python/.venv/bin/python -m pip install --no-deps -e sdk-python/packages/agent
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: mcp
       - run: npm run test:snippets

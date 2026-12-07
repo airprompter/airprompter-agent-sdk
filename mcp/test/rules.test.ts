@@ -77,7 +77,7 @@ test("excerpts come from the comment-blanked text and never repeat a key", () =>
   assert.equal(report.findings.length, 1);
   const excerpt = report.findings[0]!.excerpt;
   assert.doesNotMatch(excerpt, /SECRET|INCOMMENT/);
-  assert.match(excerpt, /apa_…redacted/);
+  assert.match(excerpt, /…redacted/);
   const py = reviewCode([rule], { code: 'start(api_key="not-an-apa-but-secret-123")', language: "python", frameworks: [] });
   assert.doesNotMatch(JSON.stringify(py), /not-an-apa-but-secret/);
 });
@@ -96,4 +96,31 @@ test("redaction: quoted key names, Python string prefixes and escaped quotes, th
     assert.ok(report.findings.some((f) => f.ruleId === "sdk.no-key-literal"), `${code}: the key literal is found`);
     assert.doesNotMatch(JSON.stringify(report), /LEAKED/, code);
   }
+});
+
+test("redaction by line: every literal on a line that names an API key, however the key reaches it", () => {
+  const rule = knowledge.rules.find((r) => r.id === "sdk.root-pinned")!;
+  const cases: Array<[string, "typescript" | "python"]> = [
+    ['ap = AirPrompterAgent.start(api_key="""LEAKED-triple-1234""", root=cfg())', "python"],
+    ['const ap = await AirPrompterAgent.start({ apiKey: cfg.k ?? "LEAKED-fallback-1234", root: cfg() });', "typescript"],
+    ['ap = AirPrompterAgent.start(api_key=os.getenv("K", "LEAKED-default-1234"), root=cfg())', "python"],
+    ['const ap = await AirPrompterAgent.start({ headers: { "api-key": "LEAKED-header-1234" }, root: cfg() });', "typescript"],
+    ['const ap = await AirPrompterAgent.start({ apiKey: String("LEAKED-wrapped-1234"), root: cfg() });', "typescript"],
+  ];
+  for (const [code, language] of cases) {
+    const report = reviewCode([rule], { code, language, frameworks: [] });
+    assert.equal(report.findings.length, 1, code);
+    assert.doesNotMatch(JSON.stringify(report), /LEAKED/, code);
+  }
+  const keyRule = knowledge.rules.find((r) => r.id === "sdk.no-key-literal")!;
+  assert.equal(reviewCode([keyRule], { code: 'start(api_key="""a-triple-quoted-secret""")', language: "python", frameworks: [] }).findings.length, 1, "the rule reads triple quotes");
+});
+
+test("adapter argument order: a first argument with commas inside is read whole", () => {
+  const rule = knowledge.rules.find((r) => r.id === "sdk.adapter-argument-order")!;
+  const run = (code: string, language: "typescript" | "python") => reviewCode([rule], { code, language, frameworks: ["openai"] }).findings.length;
+  assert.equal(run("const c = instrument(new OpenAI({ apiKey: k, baseURL: u }), ap, { slot: \"s\" });", "typescript"), 1);
+  assert.equal(run("const c = instrument(ap, new OpenAI({ apiKey: k, baseURL: u }), { slot: \"s\" });", "typescript"), 0);
+  assert.equal(run("c = instrument(OpenAI(api_key=k, base_url=u), ap, slot=\"s\")", "python"), 1);
+  assert.equal(run("c = instrument(ap, OpenAI(api_key=k, base_url=u), slot=\"s\")", "python"), 0);
 });

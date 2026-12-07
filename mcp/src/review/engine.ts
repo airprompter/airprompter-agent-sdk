@@ -86,14 +86,20 @@ export class Lines {
 
 const re = (source: string, flags = "gm") => new RegExp(source, flags);
 
+/** A string literal: triple quotes first, then ' " `, escaped characters kept inside. */
+export const STRING_LITERAL = /("""|'''|["'`])(?:\\[\s\S]|(?!\1)[\s\S])*\1/g;
+
 /**
- * An excerpt never repeats a key: Agent keys, and string literals given to apiKey / api_key (the name quoted or bare,
- * a Python r/b/u/f prefix, escaped quotes inside), are replaced.
+ * An excerpt never repeats a key. Agent keys (`apa_…`) are replaced anywhere; on a line that names an API key at all
+ * (`api_key`, `apiKey`, `"api-key"`, …) every string literal is replaced, however the key reaches it (a default, a
+ * wrapper call, a fallback, a prefix, escaped quotes).
  */
 export function redact(text: string): string {
   return text
-    .replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted")
-    .replace(/(["']?)\b(apiKey|api_key)\1(\s*[:=]\s*)[rRbBuUfF]{0,2}(["'`])(?:\\.|(?!\4).)*\4/g, "$1$2$1$3$4apa_…redacted$4");
+    .split("\n")
+    .map((line) => (/api[_-]?key/i.test(line) ? line.replace(STRING_LITERAL, "$1…redacted$1") : line))
+    .join("\n")
+    .replace(/apa_[A-Za-z0-9_-]{6,}/g, "apa_…redacted");
 }
 const blank = (s: string) => s.replace(/[^\n]/g, " ");
 

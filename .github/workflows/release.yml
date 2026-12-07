@@ -254,21 +254,20 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ steps.channel.outputs.prerelease }}
 
-  npm-mcp:
-    # @airprompter/agent-sdk-mcp (mcp/), after the SDK, on the same version and dist-tag. In place, but it publishes
-    # nothing while mcp/package.json says "private": true; a release pull request flips it. Its knowledge is the SDK's,
-    # so it runs its own gates first. The first publish of a new name needs its npm trusted publisher configured
-    # (release.yml, no environment) by hand once, as the header says.
-    name: Publish @airprompter/agent-sdk-mcp (once it is public)
+  npm-mcp-gates:
+    # @airprompter/agent-sdk-mcp (mcp/) is published after the SDK, on the same version and dist-tag, in two jobs: this
+    # one checks everything (builds, a hash-checked Python venv, every test) and holds no OIDC token; the publish job
+    # below only builds and publishes. Nothing is published while mcp/package.json says "private": true (a release
+    # pull request flips it). The first publish of a new name needs its npm trusted publisher configured by hand once.
+    name: Gate @airprompter/agent-sdk-mcp (versions, PyPI, every test)
     needs: [npm]
     if: startsWith(github.ref, 'refs/tags/sdk-typescript/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read
-      id-token: write
     outputs:
-      published: ${{ steps.publish.outputs.published }}
+      go: ${{ steps.gate.outputs.go }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -276,9 +275,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
       - run: npm install -g npm@11.21.2
-      - name: Private, or the versions agree (package, knowledgeFor, the SDK, FIRST_PUBLISHED_MCP_VERSION)
+      - name: Private, or the versions agree (package, knowledgeFor, the SDK, FIRST_PUBLISHED_MCP_VERSION), and PyPI has the SDK
         id: gate
         working-directory: mcp
         run: |
@@ -296,21 +294,28 @@ jobs:
             const { FIRST, V, EARLIER } = process.env; const versions = [].concat(JSON.parse(EARLIER || "[]"));
             if (order(FIRST, V) > 0) { console.error(`FIRST_PUBLISHED_MCP_VERSION ${FIRST} is after ${V}`); process.exit(1); }
             if (order(FIRST, V) < 0 && !versions.some((x) => order(x, V) < 0)) { console.error(`FIRST_PUBLISHED_MCP_VERSION ${FIRST} is before ${V}, but npm has no earlier version: set it to ${V}`); process.exit(1); }'
-          # The server's content is for Python too: airprompter-agent at this version must be on PyPI first.
+          # The content is for Python too: airprompter-agent at this version must be on PyPI first. The PyPI release
+          # runs beside this one, so wait for it (20 tries, a minute apart) before giving up.
           pep=$(node -p "process.argv[1].replace(/-(alpha|beta|rc)\\.(\\d+)$/, (_m, k, n) => ({ alpha: 'a', beta: 'b', rc: 'rc' })[k] + n)" "$v")
-          if ! curl -fsS -o /dev/null "https://pypi.org/pypi/airprompter-agent/$pep/json"; then
-            echo "airprompter-agent $pep is not on PyPI yet: re-run this job after the sdk-python/v$pep release publishes"; exit 1
-          fi
-          echo "go=true" >> "$GITHUB_OUTPUT"
+          for attempt in $(seq 1 20); do
+            if curl -fsS -o /dev/null "https://pypi.org/pypi/airprompter-agent/$pep/json"; then
+              echo "go=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "airprompter-agent $pep is not on PyPI yet (try $attempt of 20)"; sleep 60
+          done
+          echo "airprompter-agent $pep is still not on PyPI: re-run this job after the sdk-python/v$pep release publishes"; exit 1
       - uses: actions/setup-python@v7
         if: steps.gate.outputs.go == 'true'
         with:
-          python-version: "3.13"
-      - name: The SDK built here, and a venv with the framework pins (the snippet suites run against both)
+          python-version: "3.13.12"
+      - name: The SDK built here, and a hash-checked venv (the snippet suites run against both)
         if: steps.gate.outputs.go == 'true'
         run: |
           (cd sdk-typescript && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
-          (cd sdk-python && python -m venv .venv && .venv/bin/python tools/install_dev.py $(node ../conformance/frameworks/pins.mjs py))
+          node conformance/frameworks/py-lock.mjs --check
+          python -m venv sdk-python/.venv
+          sdk-python/.venv/bin/python -m pip install --require-hashes -r conformance/frameworks/py-requirements.lock
+          sdk-python/.venv/bin/python -m pip install --no-deps -e sdk-python/packages/agent
       - name: The server's own gates, the snippet suites included
         if: steps.gate.outputs.go == 'true'
         env:
@@ -321,29 +326,49 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
           npm test
-          npm run test:snippets
           npm run build
         working-directory: mcp
-      - name: Publish with provenance, the SDK's dist-tag
+
+  npm-mcp-publish:
+    # Only builds and publishes, with the OIDC token: every check ran in npm-mcp-gates, which holds none.
+    name: Publish @airprompter/agent-sdk-mcp
+    needs: [npm, npm-mcp-gates]
+    if: needs.npm-mcp-gates.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@11.21.2
+      - name: Build and publish with provenance, the SDK's dist-tag
         id: publish
         env:
           DIST_TAG: ${{ needs.npm.outputs.dist-tag }}
         working-directory: mcp
         run: |
           echo "published=false" >> "$GITHUB_OUTPUT"
-          [ "${{ steps.gate.outputs.go }}" = "true" ] || exit 0
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
           v=$(node -p "require('./package.json').version")
           if npm view "@airprompter/agent-sdk-mcp@$v" version >/dev/null 2>&1; then
             echo "@airprompter/agent-sdk-mcp@$v is already on the registry; skipped"
           else
-            npm publish --provenance --access public --tag "$DIST_TAG"
+            npm publish --provenance --access public --tag "$DIST_TAG" --ignore-scripts
           fi
           echo "published=true" >> "$GITHUB_OUTPUT"
 
   prompt-haven-sync:
     name: Open the prompt-haven draft pull request that pins this SDK release
-    # It depends on npm alone; npm-mcp is listed only to read whether it published (always(), whatever it did).
-    needs: [npm, npm-mcp]
+    # It depends on npm alone; npm-mcp-publish is listed only to read whether it published (always(), whatever it did).
+    needs: [npm, npm-mcp-publish]
     if: ${{ always() && needs.npm.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -420,10 +445,11 @@ jobs:
         run: node packages/contracts/scripts/protocol-sync.mjs --sdk-release "$VERSION"
       - name: Pin the SDK MCP server too, when this release published it
         # The hosted SDK MCP endpoint runs @airprompter/agent-sdk-mcp at an exact version. The pin moves in the same
-        # pull request through protocol-sync's --sdk-mcp-release (prompt-haven branch claude/sdk-mcp-hosted): found
-        # from `--help` (exit 0 and the flag named), else from the script's source; until it is there this warns.
+        # pull request through protocol-sync's --sdk-mcp-release (prompt-haven branch claude/sdk-mcp-hosted), found from
+        # --help or the script's source. The lockfile follows once npm serves the version; if anything here fails the pin
+        # is undone with a warning, so the SDK's own pin pull request is never lost.
         id: mcp-pin
-        if: steps.gate.outputs.enabled == 'true' && needs.npm-mcp.outputs.published == 'true'
+        if: steps.gate.outputs.enabled == 'true' && needs.npm-mcp-publish.outputs.published == 'true'
         working-directory: prompt-haven
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -431,24 +457,25 @@ jobs:
         run: |
           echo "pinned=false" >> "$GITHUB_OUTPUT"
           script=packages/contracts/scripts/protocol-sync.mjs
-          if help=$(node "$script" --help 2>&1); then
-            case "$help" in *--sdk-mcp-release*) has=yes ;; *) has=no ;; esac
-          elif grep -q -- '"--sdk-mcp-release"' "$script"; then
-            has=yes
-          else
-            has=no
-          fi
-          if [ "$has" != yes ]; then
+          if ! { node "$script" --help 2>&1 | grep -q -- --sdk-mcp-release || grep -qE -- "['\"\`]--sdk-mcp-release['\"\`]" "$script"; }; then
             echo "::warning::prompt-haven's protocol-sync.mjs has no --sdk-mcp-release yet: pin @airprompter/agent-sdk-mcp@$VERSION by hand in the same pull request"
             exit 0
           fi
-          before=$(git status --porcelain)
-          node "$script" --sdk-mcp-release "$VERSION"
-          if [ "$(git status --porcelain)" != "$before" ]; then
-            # The pin moved a package.json: bring the root lockfile along, without installing anything.
-            npm install --legacy-peer-deps --package-lock-only --ignore-scripts --no-audit --no-fund
-            echo "pinned=true" >> "$GITHUB_OUTPUT"
-          fi
+          paths=""
+          for p in packages/platform/package.json package-lock.json packages/platform/src/sdkMcp; do [ -e "$p" ] && paths="$paths $p"; done
+          undo() { echo "::warning::$1; the SDK MCP pin is left out of this pull request: pin @airprompter/agent-sdk-mcp@$VERSION by hand"; git checkout -- $paths 2>/dev/null || true; exit 0; }
+          before=$(git diff | git hash-object --stdin)
+          node "$script" --sdk-mcp-release "$VERSION" || undo "protocol-sync --sdk-mcp-release failed"
+          [ "$(git diff | git hash-object --stdin)" != "$before" ] || exit 0
+          # The registry can lag the publish: wait until it serves the version, then bring the root lockfile along.
+          served=false
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if npm view "@airprompter/agent-sdk-mcp@$VERSION" version --prefer-online >/dev/null 2>&1; then served=true; break; fi
+            echo "npm does not serve @airprompter/agent-sdk-mcp@$VERSION yet (try $attempt of 10)"; sleep 30
+          done
+          [ "$served" = true ] || undo "npm does not serve @airprompter/agent-sdk-mcp@$VERSION yet"
+          npm install --legacy-peer-deps --package-lock-only --ignore-scripts --no-audit --no-fund || undo "the lockfile refresh failed"
+          echo "pinned=true" >> "$GITHUB_OUTPUT"
       - name: Push sdk-sync/<version> and open the draft pull request
         if: steps.gate.outputs.enabled == 'true'
         working-directory: prompt-haven
@@ -478,9 +505,27 @@ jobs:
 
           Release run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           }
-          # An existing branch is never pushed again (no force-push). A run whose push landed but whose PR did not
-          # (a flaky gh) opens the PR from it on a re-run.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # An existing branch is never force-pushed. A run whose push landed but whose PR did not (a flaky gh) opens the
+          # PR from it on a re-run; a re-run that now also pins the SDK MCP server commits that on top, fast-forward.
           if authed ls-remote --exit-code --heads "$remote" "refs/heads/$branch" >/dev/null; then
+            if [ "$MCP_PINNED" = true ]; then
+              git stash push --include-untracked -q -m pins
+              authed fetch -q "$remote" "refs/heads/$branch"
+              git checkout -q -B "$branch" FETCH_HEAD
+              if git stash pop -q; then
+                mcp_paths=""
+                for p in packages/platform/package.json package-lock.json packages/platform/src/sdkMcp; do [ -e "$p" ] && mcp_paths="$mcp_paths $p"; done
+                git add -A -- $mcp_paths
+                if ! git diff --cached --quiet; then
+                  git commit -q -m "Pin @airprompter/agent-sdk-mcp $VERSION" -m "Added by the SDK's release workflow ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) on top of the existing $branch."
+                  authed push "$remote" "HEAD:refs/heads/$branch"
+                fi
+              else
+                echo "::warning::the SDK MCP pin did not apply cleanly on the existing $branch: pin @airprompter/agent-sdk-mcp@$VERSION by hand"
+              fi
+            fi
             open=$(gh pr list --repo "$PROMPT_HAVEN_REPOSITORY" --head "$branch" --state open --json url --jq '.[0].url // empty')
             if [ -n "$open" ]; then
               echo "::notice::$branch already exists with an open pull request ($open); nothing to do"
@@ -500,8 +545,6 @@ jobs:
             echo "::notice::prompt-haven's $PROMPT_HAVEN_BASE already pins @airprompter/agent-sdk@$VERSION; no pull request"
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
           git commit -q -F - <<MSG
           Pin @airprompter/agent-sdk $VERSION

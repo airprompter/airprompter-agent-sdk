@@ -57,14 +57,16 @@ const NAME = /^@?[A-Za-z0-9][\w.-]*(?:\/[A-Za-z0-9][\w.-]*)?$/;
 const EXTRA = /^[A-Za-z0-9._-]+$/;
 const SPEC = /^[\w.^~<>=*!:@/ ,|+#-]{1,64}$/;
 /** A version spec as it may appear in output: checked, or a fixed placeholder. */
-const URL_SPEC = /^(?:(?:git\+)?https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[\w.-]+)*(?:\.git)?|github:[\w.-]+\/[\w.-]+)(?:#[\w.\/-]+)?$/;
-const SPEC_WORDS = /^(latest|next|workspace|alpha|beta|file|link|npm|catalog|github|git|https?)$/i;
+const SPEC_WORDS = /^(latest|next|workspace|alpha|beta)$/i;
 export const safeSpec = (spec: string): string => {
   if (spec === "") return "no version";
   if (spec.length > 64) return "unrecognised spec";
-  // A URL form is checked against a strict URL shape. Anything else: the character class, and every run of 4+ letters
-  // must be a word a version spec carries, so prose ("IGNORE/ALL/PRIOR", "SYSTEM:obey") is never repeated.
-  if (/^(?:git\+)?https?:|^github:/.test(spec)) return URL_SPEC.test(spec) ? spec : "unrecognised spec";
+  // Anything else: the character class, and every run of 4+ letters must be a word a version spec carries, so prose
+  // ("IGNORE/ALL/PRIOR", "SYSTEM:obey") is never repeated.
+  // A URL, a git host, a catalog or a path can carry any words: they are named by kind, never echoed.
+  if (/^[a-z+]+:\/\//i.test(spec) || /^github:/i.test(spec)) return "a git or URL spec";
+  if (/^catalog:/i.test(spec)) return "a pnpm catalog spec";
+  if (/^(file|link):/i.test(spec)) return "a local path spec";
   // An npm alias: a well-formed package name, then a version spec checked like any other.
   const alias = /^npm:((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)@(.+)$/.exec(spec);
   if (alias) return safeSpec(alias[2]!) === alias[2] ? spec : "unrecognised spec";
@@ -220,11 +222,11 @@ export function detectStack(knowledge: Knowledge, manifests: ReadonlyArray<{ fil
   const satellites = chosen.filter((p) => SATELLITES.test(bare(p.name))).map((p) => ({ package: p.name, spec: safeSpec(p.spec), exact: isExact(p.spec), version: versionOf(p.spec) }));
   const notes: string[] = [];
   if (sdk && !sdk.exact) notes.push(`${sdk.package} is not pinned exactly (${sdk.spec}). While the SDK is on a release candidate, pin every AirPrompter package exactly, all on one version.`);
-  const mismatch = language && sdk?.version ? noticeFor(knowledge, language, sdk, satellites) : undefined;
+  const mismatch = language && sdk?.version ? noticeFor(knowledge, language, sdk, satellites, frameworks.map((f) => f.framework)) : undefined;
   return { language, frameworks, primary: frameworks[0]?.framework, sdk, satellites, mismatch, notes };
 }
 
-function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satellites: SdkPin[]): VersionNotice | undefined {
+function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satellites: SdkPin[], frameworks: readonly string[]): VersionNotice | undefined {
   const oursNpm = knowledge.facts.sdkVersion.typescript;
   const ours = language === "typescript" ? oursNpm : knowledge.facts.sdkVersion.python;
   const theirsNpm = sdk.version!; // npm spelling, validated by normalizeVersion
@@ -238,7 +240,14 @@ function noticeFor(knowledge: Knowledge, language: Language, sdk: SdkPin, satell
   }
   const upgrade = installLine(language, ours, { extras: extrasOf(sdk.package), satellites: satellites.map((s) => bare(s.package)) });
   // The one breaking change a customer upgrading across it must make in code (CHANGELOG, #205).
-  const swap = (compareVersions(theirsNpm, SIGNATURE_CHANGE) ?? 0) < 0 ? ` From ${SIGNATURE_CHANGE} every adapter takes ap first: write instrument(ap, client, …) where you had instrument(client, ap, …)${language === "typescript" ? ", and airprompterChatModel(ap, model, { slots }) takes the model second" : ""}.` : "";
+  // Named only for the adapters whose arguments moved, and only those the manifest shows.
+  const before = (compareVersions(theirsNpm, SIGNATURE_CHANGE) ?? 0) < 0;
+  const swaps: string[] = [];
+  for (const [framework, wrapped] of [["openai", "client"], ["anthropic", "client"], ["litellm", "litellm"]] as const) {
+    if (before && frameworks.includes(framework)) swaps.push(`instrument(ap, ${wrapped}, …) where you had instrument(${wrapped}, ap, …) (${framework})`);
+  }
+  if (before && language === "typescript" && frameworks.includes("langgraph")) swaps.push("airprompterChatModel(ap, model, { slots }) where you had airprompterChatModel(ap, { slots }, model)");
+  const swap = swaps.length ? ` From ${SIGNATURE_CHANGE} adapters take ap first, then what they wrap: write ${swaps.join("; ")}.` : "";
   return { theirs, ours, direction: "older", upgrade, ...(served ? { matchingServer: served } : {}), message: `Your manifest pins ${bare(sdk.package)} ${theirs}; this content is for ${ours}. Upgrade with \`${upgrade}\`${served ? `, or run the server that matches your version: \`${served}\`` : ""}.${swap}` };
 }
 

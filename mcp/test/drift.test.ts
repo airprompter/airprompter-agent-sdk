@@ -141,6 +141,13 @@ test("every snippet that pins AirPrompter's production root writes the key both 
   assert.ok(pinned >= 2, "both composition roots pin it");
 });
 
+/** Whether a file imports `entry` from `module` (TypeScript `import { … } from`, Python `from … import …`). */
+function importsEntry(text: string, module: string, entry: string, language: "typescript" | "python"): boolean {
+  const escaped = module.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const pattern = language === "typescript" ? new RegExp(`import\\s*\\{[^}]*\\b${entry}\\b[^}]*\\}\\s*from\\s*["']${escaped}["']`) : new RegExp(`^from\\s+${escaped}\\s+import\\s+[^\\n]*\\b${entry}\\b`, "m");
+  return pattern.test(text);
+}
+
 /** The argument texts of each `entry(` call in `text`, split at top-level commas (calls, objects and strings kept whole). */
 function callsOf(text: string, entry: string): string[][] {
   const out: string[][] = [];
@@ -166,7 +173,7 @@ test("every adapter call a snippet or guide makes matches the signatures table: 
     for (const [key, row] of Object.entries(knowledge.facts.adapterSignatures[language])) {
       perRow.set(`${language}:${key}`, perRow.get(`${language}:${key}`) ?? 0);
       for (const [where, text] of texts) {
-        if (where.startsWith("guide") ? !knowledge.guides.some((g) => `guide ${g.id}` === where && g.adapter && knowledge.facts.adapterSignatures[language][[...knowledge.facts.typescript.adapters, ...knowledge.facts.python.adapters].find((a) => a.id === g.adapter)!.adapter] === row) : !text.includes(row.module)) continue;
+        if (where.startsWith("guide") ? !knowledge.guides.some((g) => `guide ${g.id}` === where && g.adapter && knowledge.facts.adapterSignatures[language][[...knowledge.facts.typescript.adapters, ...knowledge.facts.python.adapters].find((a) => a.id === g.adapter)!.adapter] === row) : !importsEntry(text, row.module, row.entry, language)) continue;
         for (const args of callsOf(text, row.entry)) {
           if (args.length === 0 || args.every((a) => a === "..." || a === "…")) continue; // a bare mention, as in `instrument(...)`
           assert.equal(args[0], "ap", `${where}: ${row.entry} takes ap first (${args.join(", ")})`);

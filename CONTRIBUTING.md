@@ -39,7 +39,9 @@ cd conformance && npm ci && npm test && npm run lint:openapi && cd ..
 cd cli && npm ci && npm test && cd ..
 
 # The SDK MCP server; its snippet checks need the TypeScript build and a Python venv with the framework pins
-# (sdk-python/.venv/bin/python tools/install_dev.py $(node conformance/frameworks/pins.mjs py))
+# (sdk-python/.venv/bin/python tools/install_dev.py $(node conformance/frameworks/pins.mjs py)). CI and the release
+# install that venv from conformance/frameworks/py-requirements.lock with --require-hashes: after changing a pin or the
+# SDK's Python dependencies, regenerate it with `node conformance/frameworks/py-lock.mjs` (needs uv).
 node scripts/build-knowledge.mjs --check && cd mcp && npm ci && npm run typecheck && npm test && MCP_SNIPPETS=1 npm run test:snippets && cd ..
 ```
 

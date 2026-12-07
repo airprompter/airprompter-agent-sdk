@@ -1,0 +1,34 @@
+{
+  "id": "sdk.start-once",
+  "title": "One composition root starts `ap` once",
+  "severity": "error",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "*"
+    ]
+  },
+  "rationale": "Each start opens a store, a sync loop and a spool. Two starts in one process race on the same state directory and double every count.",
+  "fix": "Start the agent in one module (the composition root), once at boot, and pass `ap` to the code that needs it.",
+  "source": "sdk-typescript/README.md#what-happens-at-start",
+  "limits": "Counts starts in the pasted text only.",
+  "check": {
+    "kind": "count-max",
+    "pattern": "AirPrompterAgent\\.start\\(",
+    "max": 1
+  },
+  "fixtures": {
+    "failing": {
+      "language": "python",
+      "code": "ap = AirPrompterAgent.start(**options)\nworker_ap = AirPrompterAgent.start(**options)\n"
+    },
+    "passing": {
+      "language": "python",
+      "code": "ap = AirPrompterAgent.start(**options)\nagent = create_support_agent(ap)\n"
+    }
+  }
+}

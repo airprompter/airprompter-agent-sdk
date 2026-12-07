@@ -1,0 +1,34 @@
+{
+  "id": "openai-agents.govern-before-as-tool",
+  "title": "Govern an agent before making it a tool",
+  "severity": "error",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "openai-agents"
+    ]
+  },
+  "rationale": "`asTool()` on the original agent runs it ungoverned and uncounted; only the governed copy places its slot.",
+  "fix": "Call `governAgent(ap, sub, opts).asTool(…)` (Python `govern_agent(ap, sub, ...).as_tool(...)`).",
+  "source": "sdk-typescript/README.md#openai-agents-sdk",
+  "limits": "Line-level: an `asTool` / `as_tool` call on a line that does not govern first.",
+  "check": {
+    "kind": "forbid",
+    "pattern": "\\.(asTool|as_tool)\\(",
+    "unlessLine": "govern(Agent|_agent)\\(|governed"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "python",
+      "code": "lookup = research_agent.as_tool(tool_name=\"research\", tool_description=\"Research a question\")"
+    },
+    "passing": {
+      "language": "python",
+      "code": "lookup = govern_agent(ap, research_agent, slots=\"support.research\").as_tool(tool_name=\"research\", tool_description=\"Research a question\")"
+    }
+  }
+}

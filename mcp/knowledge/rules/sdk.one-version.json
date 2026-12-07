@@ -1,0 +1,34 @@
+{
+  "id": "sdk.one-version",
+  "title": "Every AirPrompter package on one version",
+  "severity": "error",
+  "target": "manifest",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "*"
+    ]
+  },
+  "rationale": "The SDK and its satellites release in lockstep; on a candidate a satellite takes the SDK at exactly its own version, so mixed versions do not install as a set.",
+  "fix": "Move every @airprompter/* (airprompter-*) package to the same exact version.",
+  "source": "docs/stability.md#release-candidates",
+  "limits": "Compares the versions written in the pasted manifest.",
+  "check": {
+    "kind": "distinct-max",
+    "pattern": "(?:\\\"@airprompter/[\\w-]+\\\"\\s*:\\s*\\\"[\\^~]?|airprompter-[\\w-]+(?:\\[[^\\]]*\\])?\\s*==\\s*)(\\d[\\w.-]*)",
+    "max": 1
+  },
+  "fixtures": {
+    "failing": {
+      "language": "typescript",
+      "code": "{\n  \"dependencies\": {\n    \"@airprompter/agent-sdk\": \"1.0.0-rc.8\",\n    \"@airprompter/datastore-s3\": \"1.0.0-rc.6\"\n  }\n}"
+    },
+    "passing": {
+      "language": "typescript",
+      "code": "{\n  \"dependencies\": {\n    \"@airprompter/agent-sdk\": \"1.0.0-rc.8\",\n    \"@airprompter/datastore-s3\": \"1.0.0-rc.8\"\n  }\n}"
+    }
+  }
+}

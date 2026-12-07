@@ -1,0 +1,4 @@
+node_modules/
+dist/
+knowledge/snippets/ts/node_modules
+__pycache__/

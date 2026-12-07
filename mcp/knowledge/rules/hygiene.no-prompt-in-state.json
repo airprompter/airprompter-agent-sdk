@@ -1,0 +1,35 @@
+{
+  "id": "hygiene.no-prompt-in-state",
+  "title": "No prompt text or client in checkpointed state",
+  "severity": "warning",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "langgraph",
+      "langchain"
+    ]
+  },
+  "onlyIf": "TypedDict|MessagesState|Annotation\\.Root|AgentState|StateGraph",
+  "rationale": "Graph state is checkpointed: prompt text there is persisted with every step, and a client there does not serialize. Keep ids (a slot, a version, a run reference) in state, clients in context.",
+  "fix": "Move clients to the context schema and drop prompt text from state; AirPrompter writes only the run reference.",
+  "source": "sdk-python/README.md#langgraph",
+  "limits": "Line-level match on state fields named like a prompt or a client.",
+  "check": {
+    "kind": "forbid",
+    "pattern": "^\\s*(system_prompt|systemPrompt|prompt_text|promptText|instructions|client|llm)\\s*[:=]\\s*(str|Any|Annotation<string>|Annotated\\[str|ChatOpenAI|BaseChatModel|OpenAI|Anthropic)"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "python",
+      "code": "class State(MessagesState):\n    system_prompt: str\n    llm: ChatOpenAI\n"
+    },
+    "passing": {
+      "language": "python",
+      "code": "class State(MessagesState):\n    order_id: str\n"
+    }
+  }
+}

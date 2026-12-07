@@ -1,0 +1,34 @@
+{
+  "id": "openai-agents.trace-sensitive-off",
+  "title": "Tracing keeps no sensitive data",
+  "severity": "warning",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "openai-agents"
+    ]
+  },
+  "rationale": "The Agents SDK includes model inputs and outputs in its trace spans by default (traceIncludeSensitiveData / trace_include_sensitive_data default true), which records the approved text and your users' messages in the tracing backend.",
+  "fix": "TypeScript: `new Runner({ traceIncludeSensitiveData: false })`. Python: `RunConfig(trace_include_sensitive_data=False)` or OPENAI_AGENTS_TRACE_INCLUDE_SENSITIVE_DATA=false. Or turn tracing off.",
+  "source": "sdk-typescript/README.md#openai-agents-sdk",
+  "limits": "Looks for the setting, the environment variable or tracing turned off anywhere in the pasted text.",
+  "check": {
+    "kind": "require",
+    "when": "govern(Agent|_agent)\\(",
+    "require": "traceIncludeSensitiveData:\\s*false|trace_include_sensitive_data\\s*=\\s*False|OPENAI_AGENTS_TRACE_INCLUDE_SENSITIVE_DATA|setTracingDisabled\\(\\s*true|tracingDisabled:\\s*true|tracing_disabled\\s*=\\s*True|set_tracing_disabled\\(\\s*True"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "typescript",
+      "code": "const governed = governAgent(ap, triage, { slots: \"support.triage\" });\nconst result = await run(governed, message);"
+    },
+    "passing": {
+      "language": "typescript",
+      "code": "const governed = governAgent(ap, triage, { slots: \"support.triage\" });\nconst result = await new Runner({ traceIncludeSensitiveData: false }).run(governed, message);"
+    }
+  }
+}

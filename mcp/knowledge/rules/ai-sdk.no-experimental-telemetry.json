@@ -1,0 +1,32 @@
+{
+  "id": "ai-sdk.no-experimental-telemetry",
+  "title": "Use `telemetry`, not `experimental_telemetry`",
+  "severity": "info",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript"
+    ],
+    "frameworks": [
+      "ai-sdk"
+    ]
+  },
+  "rationale": "AI SDK 7 renamed the option; `experimental_telemetry` is a deprecated alias that a later major removes.",
+  "fix": "Rename `experimental_telemetry` to `telemetry`.",
+  "source": "sdk-typescript/README.md#use-with-your-framework",
+  "limits": "A plain name match.",
+  "check": {
+    "kind": "forbid",
+    "pattern": "\\bexperimental_telemetry\\b"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "typescript",
+      "code": "await generateText({ model, prompt, experimental_telemetry: { isEnabled: false } });"
+    },
+    "passing": {
+      "language": "typescript",
+      "code": "await generateText({ model, prompt, telemetry: { isEnabled: false } });"
+    }
+  }
+}

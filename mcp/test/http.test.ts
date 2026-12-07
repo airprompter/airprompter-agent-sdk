@@ -1,0 +1,113 @@
+/**
+ * The HTTP handler as the hosted endpoint uses it: stateless initialize and tools/list in JSON-response mode with no
+ * session id, a tool call, the 405 / 404 / 413 routes, `/healthz`, open CORS, and an `onRequest` event that carries
+ * counts, names and closed ids but never a body, code, query or header value.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { DEFAULT_MAX_BODY_BYTES, SDK_MCP_VERSION, createHttpHandler, type HttpRequestEvent } from "../src/index.js";
+import { parseArgs, serveHttp } from "../src/main.js";
+
+const URL_MCP = "http://localhost/mcp";
+const post = (body: unknown, headers: Record<string, string> = {}) => new Request(URL_MCP, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
+const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "claude-code", version: "2.0.0" } } };
+
+test("stateless: initialize, then tools/list on a new request with no session id, JSON responses", async () => {
+  const handle = createHttpHandler();
+  const init = await handle(post(INIT));
+  assert.equal(init.status, 200);
+  assert.match(init.headers.get("content-type") ?? "", /application\/json/);
+  assert.equal(init.headers.get("mcp-session-id"), null);
+  assert.equal(init.headers.get("access-control-allow-origin"), "*");
+  const body = (await init.json()) as { result: { serverInfo: { name: string; version: string }; protocolVersion: string; instructions: string } };
+  assert.equal(body.result.serverInfo.name, "airprompter-agent-sdk");
+  assert.equal(body.result.serverInfo.version, SDK_MCP_VERSION);
+  assert.equal(body.result.protocolVersion, "2025-11-25");
+  for (const version of ["2025-06-18", "2025-11-25"]) {
+    const list = await handle(post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-protocol-version": version }));
+    assert.equal(list.status, 200, version);
+    const tools = ((await list.json()) as { result: { tools: Array<{ name: string }> } }).result.tools;
+    assert.equal(tools[0]?.name, "plan_integration");
+    assert.equal(tools.length, 8);
+  }
+  const asked = await handle(post({ ...INIT, params: { ...INIT.params, protocolVersion: "2026-07-28" } }));
+  assert.equal(((await asked.json()) as { result: { protocolVersion: string } }).result.protocolVersion, "2025-11-25", "the 1.x SDK line answers 2026-07-28 with its latest");
+});
+
+test("a client that accepts JSON alone is served (JSON-response mode only answers JSON)", async () => {
+  const response = await createHttpHandler()(post({ jsonrpc: "2.0", id: 3, method: "tools/list" }, { accept: "application/json" }));
+  assert.equal(response.status, 200);
+});
+
+test("routes: GET and DELETE /mcp 405, anything else 404 (well-known OAuth paths included), healthz, CORS preflight", async () => {
+  const handle = createHttpHandler();
+  for (const method of ["GET", "DELETE"]) {
+    const r = await handle(new Request(URL_MCP, { method }));
+    assert.equal(r.status, 405, method);
+    assert.match(r.headers.get("allow") ?? "", /POST/);
+  }
+  for (const path of ["/", "/mcp/extra", "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp", "/sse"]) assert.equal((await handle(new Request(`http://localhost${path}`))).status, 404, path);
+  const health = await handle(new Request("http://localhost/healthz"));
+  assert.equal(health.status, 200);
+  assert.equal(await health.text(), JSON.stringify({ status: "ok", version: SDK_MCP_VERSION }));
+  const preflight = await handle(new Request(URL_MCP, { method: "OPTIONS" }));
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /mcp-protocol-version/);
+});
+
+test("a body over the cap is refused with 413 before it is parsed; the default cap is 128 KiB", async () => {
+  assert.equal(DEFAULT_MAX_BODY_BYTES, 128 * 1024);
+  const small = createHttpHandler({ maxBodyBytes: 1024 });
+  const big = { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "review_integration", arguments: { code: "x".repeat(2048) } } };
+  assert.equal((await small(post(big))).status, 413);
+  const streamed = new Request(URL_MCP, { method: "POST", headers: { "content-type": "application/json" }, body: new Blob([JSON.stringify(big)]).stream(), duplex: "half" } as RequestInit);
+  assert.equal((await small(streamed)).status, 413, "no content-length: counted while reading");
+  assert.equal((await createHttpHandler()(new Request(URL_MCP, { method: "POST", body: "{not json" }))).status, 400);
+});
+
+test("onRequest: method, tool, client, protocol, framework, status, latency and bytes; never a body, code, query or header value", async () => {
+  const events: HttpRequestEvent[] = [];
+  const handle = createHttpHandler({ onRequest: (e) => events.push(e) });
+  const SECRET = "const ap = AirPrompterAgent.start({ apiKey: 'apa_live_SECRETSECRET' }); // user@example.com";
+  await handle(post(INIT));
+  await handle(post({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "review_integration", arguments: { code: SECRET, framework: "langchain" } } }, { "mcp-protocol-version": "2025-11-25", authorization: "Bearer SECRETTOKEN" }));
+  await handle(post({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "plan_integration", arguments: { goal: "Add AirPrompter to my LangGraph agent in Python" } } }));
+  await handle(post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "SECRET_TOOL_NAME", arguments: {} } }));
+  await handle(post({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "get_framework_guide", arguments: { framework: "SECRET_FRAMEWORK" } } }));
+  await handle(new Request("http://localhost/healthz?q=SECRETQUERY"));
+  assert.deepEqual(events[0] && { method: events[0].method, clientName: events[0].clientName, protocolVersion: events[0].protocolVersion, status: events[0].status }, { method: "initialize", clientName: "claude-code", protocolVersion: "2025-11-25", status: 200 });
+  assert.deepEqual(events[1] && { tool: events[1].tool, framework: events[1].framework, protocolVersion: events[1].protocolVersion }, { tool: "review_integration", framework: "langchain", protocolVersion: "2025-11-25" });
+  assert.equal(events[2]?.framework, "langgraph", "resolved by the tool's answer");
+  assert.equal(events[3]?.tool, "unknown");
+  assert.equal(events[4]?.framework, undefined);
+  for (const e of events) {
+    assert.deepEqual(Object.keys(e).filter((k) => !["method", "tool", "clientName", "protocolVersion", "framework", "status", "ms", "bytesIn", "bytesOut"].includes(k)), []);
+    assert.equal(typeof e.ms, "number");
+    assert.ok(e.bytesOut >= 0 && e.bytesIn >= 0);
+  }
+  assert.doesNotMatch(JSON.stringify(events), /SECRET|apa_live|example\.com|Bearer/);
+  assert.ok(events[1]!.bytesIn > SECRET.length && events[1]!.bytesOut > 0);
+});
+
+test("onRequest throwing never changes the answer", async () => {
+  const handle = createHttpHandler({ onRequest: () => { throw new Error("log sink down"); } });
+  assert.equal((await handle(new Request("http://localhost/healthz"))).status, 200);
+});
+
+test("--http serves the handler over node:http; argv is parsed strictly", async () => {
+  assert.deepEqual(parseArgs([]), { mode: "stdio", port: 8787, host: "127.0.0.1" });
+  assert.deepEqual(parseArgs(["--http", "--port", "0", "--host", "0.0.0.0"]), { mode: "http", port: 0, host: "0.0.0.0" });
+  assert.throws(() => parseArgs(["--port", "99999"]));
+  assert.throws(() => parseArgs(["--nope"]));
+  const server = await serveHttp(0, "127.0.0.1");
+  try {
+    const address = server.address() as { port: number };
+    const response = await fetch(`http://127.0.0.1:${address.port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    assert.equal(response.status, 200);
+    assert.equal(((await response.json()) as { result: { tools: unknown[] } }).result.tools.length, 8);
+  } finally {
+    server.close();
+  }
+});

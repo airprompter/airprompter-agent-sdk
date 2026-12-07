@@ -1,0 +1,35 @@
+{
+  "id": "sdk.serverless-on-invoke",
+  "title": "Serverless runs with `on_invoke` and `ap.invoke`",
+  "severity": "warning",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "*"
+    ]
+  },
+  "onlyIf": "airprompter|AirPrompter",
+  "rationale": "A frozen function uploads nothing between invocations. `sync.mode: \"on_invoke\"` syncs at the invocation and `ap.invoke(fn)` writes that invocation's rows before it returns.",
+  "fix": "Start at module scope with `sync: { mode: \"on_invoke\" }` and return `ap.invoke(() => …)` from the handler.",
+  "source": "sdk-typescript/README.md#what-happens-at-start",
+  "limits": "Recognises Lambda-style handlers only (exports.handler, export const handler, def handler(event, context)).",
+  "check": {
+    "kind": "require",
+    "when": "export\\s+(const|async\\s+function|function)\\s+handler\\b|exports\\.handler\\s*=|def\\s+(lambda_)?handler\\s*\\(\\s*event",
+    "require": "on_invoke"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "typescript",
+      "code": "const ap = AirPrompterAgent.start(airprompterOptions());\nexport async function handler(event: Event) {\n  return (await ap).run({ subject: event.userId }, work);\n}"
+    },
+    "passing": {
+      "language": "typescript",
+      "code": "const ap = AirPrompterAgent.start({ ...airprompterOptions(), sync: { mode: \"on_invoke\" } });\nexport async function handler(event: Event) {\n  return (await ap).invoke(() => work(event));\n}"
+    }
+  }
+}

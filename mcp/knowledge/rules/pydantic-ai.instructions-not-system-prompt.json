@@ -1,0 +1,32 @@
+{
+  "id": "pydantic-ai.instructions-not-system-prompt",
+  "title": "Pydantic AI uses `instructions`, not `system_prompt`",
+  "severity": "info",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "python"
+    ],
+    "frameworks": [
+      "pydantic-ai"
+    ]
+  },
+  "rationale": "`instructions` (and @agent.instructions) are rendered per request; a `system_prompt` stays in the message history and is sent again on later runs.",
+  "fix": "Move your fallback text to `instructions=` or an @agent.instructions function.",
+  "source": "sdk-python/README.md#pydantic-ai",
+  "limits": "Matches the keyword or the decorator.",
+  "check": {
+    "kind": "forbid",
+    "pattern": "\\bsystem_prompt\\s*=|@\\w+\\.system_prompt\\b"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "python",
+      "code": "agent = Agent(\"openai:gpt-5-mini\", name=\"support\", system_prompt=\"You are a support agent.\", capabilities=[AirPrompter(ap, slots=\"support.reply\")])"
+    },
+    "passing": {
+      "language": "python",
+      "code": "agent = Agent(\"openai:gpt-5-mini\", name=\"support\", instructions=\"You are a support agent.\", capabilities=[AirPrompter(ap, slots=\"support.reply\")])"
+    }
+  }
+}

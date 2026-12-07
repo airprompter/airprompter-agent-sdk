@@ -107,6 +107,7 @@ jobs:
       typescript: ${{ steps.detect.outputs.typescript }}
       python: ${{ steps.detect.outputs.python }}
       cli: ${{ steps.detect.outputs.cli }}
+      mcp: ${{ steps.detect.outputs.mcp }}
     steps:
       - uses: actions/checkout@v7
       - id: detect
@@ -114,6 +115,7 @@ jobs:
           echo "typescript=$([ -f sdk-typescript/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "python=$([ -f sdk-python/pyproject.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "cli=$([ -f cli/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "mcp=$([ -f mcp/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   sdk-typescript:
     name: SDK (TypeScript, ${{ matrix.os }})
@@ -388,6 +390,44 @@ jobs:
           name: ${{ matrix.artifact }}
           path: cli/dist/${{ matrix.artifact }}
           retention-days: 7
+
+  mcp:
+    # The SDK MCP server (mcp/): its knowledge is generated from this commit and checked byte for byte, every
+    # TypeScript snippet it serves type-checks against the SDK built here, and every Python snippet imports (and its
+    # tests run) in a venv with the SDK and the framework versions CI pins.
+    name: SDK MCP server
+    needs: packages
+    if: needs.packages.outputs.mcp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: The SDK, built (the snippets type-check against its dist)
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+        working-directory: sdk-typescript
+      - name: A Python venv with the SDK and the pinned framework extras (the snippets import from it)
+        run: |
+          python -m venv .venv
+          .venv/bin/python tools/install_dev.py $(node ../conformance/frameworks/pins.mjs py)
+        working-directory: sdk-python
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: mcp
+      - name: The generated facts, docs and knowledge bundle are current
+        run: node scripts/build-knowledge.mjs --check
+      - run: npm run typecheck
+        working-directory: mcp
+      - run: npm run build
+        working-directory: mcp
+      - run: npm test
+        working-directory: mcp
+        env:
+          MCP_PYTHON: ${{ github.workspace }}/sdk-python/.venv/bin/python
 
   examples:
     # Every framework example in examples/, run unchanged on the SDK and the CLI built from this commit: a local

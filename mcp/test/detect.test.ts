@@ -1,0 +1,60 @@
+/**
+ * Stack detection from pasted manifests and code: package.json, a package-lock excerpt, pyproject, requirements and a
+ * poetry/uv lock excerpt; the SDK pin, its exactness and the version notice; imports in code.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { detectFromCode, detectStack, installLine, pepToSemver, readPackages, semverToPep } from "../src/knowledge/detect.js";
+import { loadKnowledge } from "../src/knowledge/load.js";
+
+const knowledge = loadKnowledge();
+const ours = knowledge.facts.sdkVersion;
+
+test("package.json: language, framework precedence (an agent framework over its client) and an exact current pin", () => {
+  const stack = detectStack(knowledge, [{ filename: "package.json", content: JSON.stringify({ dependencies: { "@airprompter/agent-sdk": ours.typescript, "@openai/agents": "0.22.0", openai: "^7" } }) }]);
+  assert.equal(stack.language, "typescript");
+  assert.equal(stack.primary, "openai-agents");
+  assert.deepEqual(stack.frameworks.map((f) => f.framework), ["openai-agents", "openai"]);
+  assert.equal(stack.sdk?.exact, true);
+  assert.equal(stack.mismatch, undefined);
+});
+
+test("a package-lock excerpt and a range pin", () => {
+  const lock = JSON.stringify({ packages: { "node_modules/@airprompter/agent-sdk": { version: "1.0.0-rc.6" }, "node_modules/@mastra/core": { version: "1.86.0" } } });
+  const stack = detectStack(knowledge, [{ content: lock }]);
+  assert.equal(stack.primary, "mastra");
+  assert.equal(stack.mismatch?.theirs, "1.0.0-rc.6");
+  const ranged = detectStack(knowledge, [{ content: '{ "dependencies": { "@airprompter/agent-sdk": "^1.0.0-rc.5", "ai": "7.0.0" } }' }]);
+  assert.equal(ranged.sdk?.exact, false);
+  assert.ok(ranged.notes.some((n) => /pinned exactly/.test(n)));
+});
+
+test("pyproject and requirements: extras, exact pins, PEP 440 to npm spelling for the matching server", () => {
+  const stack = detectStack(knowledge, [{ filename: "pyproject.toml", content: '[project]\ndependencies = [\n  "airprompter-agent[pydantic-ai]==1.0.0rc7",\n  "pydantic-ai-slim[openai]==2.65.0",\n]\n' }]);
+  assert.equal(stack.language, "python");
+  assert.equal(stack.primary, "pydantic-ai");
+  assert.equal(stack.mismatch?.matchingServer, "npx -y @airprompter/agent-sdk-mcp@1.0.0-rc.7");
+  assert.equal(stack.mismatch?.upgrade, `pip install "airprompter-agent[pydantic-ai]==${ours.python}"`);
+  const req = detectStack(knowledge, [{ filename: "requirements.txt", content: "langgraph==1.2.19\nlangchain-openai==1.7.3\nairprompter-agent[langgraph]\n" }]);
+  assert.equal(req.primary, "langgraph");
+  assert.equal(req.sdk?.exact, false);
+  const lock = readPackages('[[package]]\nname = "openai-agents"\nversion = "0.24.0"\n');
+  assert.deepEqual(lock, [{ name: "openai-agents", spec: "==0.24.0", language: "python" }]);
+});
+
+test("version spellings and install lines", () => {
+  assert.equal(pepToSemver("1.0.0rc8"), "1.0.0-rc.8");
+  assert.equal(semverToPep("1.0.0-rc.8"), "1.0.0rc8");
+  assert.equal(installLine("typescript", "1.0.0-rc.8", { satellites: ["@airprompter/datastore-s3"] }), "npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8 @airprompter/datastore-s3@1.0.0-rc.8");
+  assert.equal(installLine("python", "1.0.0rc8", { extras: ["langchain"] }), 'pip install "airprompter-agent[langchain]==1.0.0rc8"');
+});
+
+test("code: our adapter imports first, then the frameworks' own; Python's import names (agents, pydantic_ai)", () => {
+  assert.deepEqual(detectFromCode(knowledge, 'import { airprompterChatModel } from "@airprompter/agent-sdk/frameworks/langgraph";\nimport { StateGraph } from "@langchain/langgraph";').frameworks, ["langgraph"]);
+  const py = detectFromCode(knowledge, "from agents import Agent, Runner\nfrom airprompter_agent.frameworks.openai_agents import govern_agent\n");
+  assert.equal(py.language, "python");
+  assert.deepEqual(py.frameworks, ["openai-agents"]);
+  assert.deepEqual(detectFromCode(knowledge, "from pydantic_ai import Agent\n").frameworks, ["pydantic-ai"]);
+});

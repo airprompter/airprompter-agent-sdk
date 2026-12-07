@@ -1,0 +1,34 @@
+{
+  "id": "sdk.root-pinned",
+  "title": "The root of trust is pinned in source",
+  "severity": "error",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "*"
+    ]
+  },
+  "rationale": "A release is served only if it verifies under the pinned root key. A root read from configuration or the network can be swapped by whoever controls that source; a key in source is a visible, reviewed commit.",
+  "fix": "Pass `root: { pinned: { kty: \"EC\", crv: \"P-256\", x: …, y: … } }` (Python `root={\"pinned\": {...}}`) with AirPrompter's production key written in the composition root; the local `airprompter dev` root may be read from prompts/.airprompter-dev/root.pub.json in development only.",
+  "source": "sdk-typescript/README.md#quick-start",
+  "limits": "Reads only the file pasted: a start whose options are built in another file is not seen.",
+  "check": {
+    "kind": "require",
+    "when": "AirPrompterAgent\\.start\\(",
+    "require": "pinned"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "typescript",
+      "code": "const ap = await AirPrompterAgent.start({ organizationId, agentId, target: \"prod\", apiKey, root: await fetchRootFromConfig() });"
+    },
+    "passing": {
+      "language": "typescript",
+      "code": "const ap = await AirPrompterAgent.start({ organizationId, agentId, target: \"prod\", apiKey, root: { pinned: PRODUCTION_ROOT } });"
+    }
+  }
+}

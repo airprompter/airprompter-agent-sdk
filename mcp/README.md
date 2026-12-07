@@ -1,0 +1,156 @@
+# @airprompter/agent-sdk-mcp
+
+An open, read-only [MCP](https://modelcontextprotocol.io) server for the coding
+agent that adds the AirPrompter Agent SDK to **your** app or agent: Claude
+Code, Codex, Cursor, Gemini CLI or any other MCP host, working in your
+codebase. Ask it to "add AirPrompter to my LangGraph agent" and it answers
+with a plan for the SDK version it ships with: the install line, the one
+module that starts `ap`, the framework wiring before and after, a test, the
+local dev loop and what changes for production.
+
+It is **not** for saving, finding, sharing or running prompts in an
+AirPrompter account. That is the AirPrompter MCP server. It does nothing for
+work you want kept local or done in another product.
+
+> Status: in this repository, versioned with the SDK (`1.0.0-rc.8`), not yet
+> published to npm. Run it from a clone (below) until it is.
+
+## Tools
+
+| Tool | Ask it | It returns |
+| --- | --- | --- |
+| `plan_integration` (first) | "Add AirPrompter to my LangChain agent" | The detected stack from the manifests you paste, the exact-pinned install line, the composition-root module, the framework wiring as before and after, a test, the `airprompter dev` loop, the production swaps, the next calls. Flags a manifest that pins another SDK version, with the upgrade line. |
+| `list_frameworks` | "Which frameworks does the SDK support?" | Every framework with a guide: import, entry, hook point, where the run reference comes back, streaming, inside or outside the 1.0 promise. |
+| `get_framework_guide` | "How does AirPrompter fit into LangGraph in Python?" | The framework's seam, the steps, the traps, the adapter's options (read from its source), the rules that apply, before/after code and a test. |
+| `get_project_structure` | "How should I structure an app that uses the SDK?" | The file tree for a new app, an existing codebase, serverless or a worker, each line SDK-required or recommended. |
+| `review_integration` | "Check my AirPrompter integration" | Findings by rule (id, severity, line, why, fix), the rules it could not check, and a note that it is heuristic. |
+| `search_sdk_docs` | "How does rollback work?" | Ranked sections of this repository's docs and READMEs. |
+| `read_sdk_doc` | "Show me that section" | One section in full, with related ids. |
+| `get_adapter_contract` | "My framework has no adapter" | The adapter contract, the contribution checklist and the fallback that works today. |
+
+Every tool is annotated read-only, non-destructive, idempotent and
+closed-world; every answer has a text block and structured content, and
+names the SDK version it is for. [`tool-inventory.json`](tool-inventory.json)
+lists them by what a customer asks for; a test holds it equal to the
+registry.
+
+Guides exist for every adapter the SDK ships (TypeScript: OpenAI, Anthropic,
+AI SDK, OpenAI Agents, LangChain, LangGraph, Mastra, the no-code steps core;
+Python: OpenAI, Anthropic, LiteLLM, LangChain, LangGraph, OpenAI Agents,
+Pydantic AI). The Claude Agent SDK, CrewAI, Google ADK, LlamaIndex and
+Microsoft Agent Framework have no adapter yet: their guides give the
+client-level fallback and point at the adapter contract, and never invent an
+adapter API.
+
+## Use it from a clone
+
+```sh
+git clone https://github.com/airprompter/airprompter-agent-sdk
+cd airprompter-agent-sdk/mcp && npm ci && npm run build
+node dist/main.js --version
+```
+
+Then point your host at `node /path/to/airprompter-agent-sdk/mcp/dist/main.js`.
+Once the package is on npm the command is `npx -y @airprompter/agent-sdk-mcp@<SDK version>`;
+pin the version your app pins, so the answers match your SDK.
+
+**Claude Code**
+
+```sh
+claude mcp add airprompter-sdk -- node /path/to/airprompter-agent-sdk/mcp/dist/main.js
+```
+
+**Codex** (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.airprompter_sdk]
+command = "node"
+args = ["/path/to/airprompter-agent-sdk/mcp/dist/main.js"]
+```
+
+**Cursor** (`.cursor/mcp.json`) and **Gemini CLI** (`~/.gemini/settings.json`)
+
+```json
+{ "mcpServers": { "airprompter-sdk": { "command": "node", "args": ["/path/to/airprompter-agent-sdk/mcp/dist/main.js"] } } }
+```
+
+## Hosting it (`--http`)
+
+```sh
+node dist/main.js --http --port 8787 --host 0.0.0.0
+```
+
+Stateless Streamable HTTP in JSON-response mode, no sessions, no auth:
+
+- `POST /mcp`: MCP. Each request builds a fresh server and answers.
+- `GET /healthz`: `200 {"status":"ok","version":"<version>"}`.
+- `GET` or `DELETE /mcp`: `405` (no SSE stream, no session to end).
+- Everything else, `/.well-known/*` included: `404`, so no client starts a
+  sign-in.
+- CORS is open. A body over 128 KiB (`DEFAULT_MAX_BODY_BYTES`: 64 KiB of code
+  or manifests per call, JSON-escaped, plus a 16 KiB manifest beside reviewed
+  code) is refused with `413`.
+
+To embed it, the package root exports `createHttpHandler({ maxBodyBytes,
+onRequest })`, a web-standard `(Request) => Promise<Response>`, and
+`createSdkMcpServer()` for any other MCP transport, with `SDK_MCP_VERSION`,
+`KNOWLEDGE_SDK_VERSION`, `TOOL_NAMES` and `FRAMEWORK_IDS`. `onRequest` receives
+the JSON-RPC method, the tool name (only one of ours), the client's name and
+protocol version, a framework id (only one of ours), the status, the latency
+and the byte counts; never a body, code, a query, a header's other values or
+an address. The knowledge is imported as JSON modules, so the package works
+bundled into one file (a test bundles it with esbuild).
+
+### Protocol versions
+
+The server runs on `@modelcontextprotocol/sdk` 1.x, which negotiates
+2025-06-18 and 2025-11-25. MCP 2026-07-28 (and its `server/discover`) is in the
+SDK's 2.x server packages; this package does not hand-roll it. A client that
+asks for 2026-07-28 at `initialize` is answered with 2025-11-25; a request
+that skips `initialize` and sends `MCP-Protocol-Version: 2026-07-28` is
+refused by the SDK. Moving to 2.x is a follow-up.
+
+## Privacy
+
+- **stdio:** nothing leaves your machine. The server makes no network call
+  of its own, keeps nothing between calls and writes nothing to disk.
+- **It never reads a path.** Your coding agent pastes the code and manifests
+  into the call; the server answers from the knowledge bundled with it.
+- **Hosted:** request and response bodies are never logged or stored; the
+  log line is what `onRequest` receives, above.
+
+## What it does not do
+
+- Save, find, share or run prompts, workflows or skills in an AirPrompter
+  account (that is the AirPrompter MCP server).
+- Write files, run commands, or call AirPrompter, your model provider or any
+  other service.
+- Prove an integration correct: `review_integration` is a set of text
+  heuristics, and says which rules it could not check.
+
+## How the content stays true
+
+- `node ../scripts/build-knowledge.mjs` generates `src/generated/` from this
+  repository: the exports of every TypeScript subpath, every Python module's
+  `__all__`, every adapter's options, peers, extras and floors, the 1.0
+  promise, the CLI's commands, the adapter contract and the docs split into
+  sections, plus the curated `knowledge/` (guides, structures, rules,
+  snippets). CI runs it with `--check` and fails on any difference.
+- The tests fail when a cited path or anchor is missing, an adapter has no
+  guide (or a guide no adapter), a snippet imports a name its subpath or
+  module does not export, a TypeScript snippet does not type-check against
+  the SDK built from this commit, a Python snippet does not import (or its
+  test fails) with the framework versions CI pins, or a rule's failing
+  fixture passes or its passing fixture fails.
+- Upstream framework facts in the guides (hook names, defaults) were checked
+  against the framework versions CI tests, or, for frameworks with no
+  adapter, against the published packages read without running them; each
+  guide lists what it was checked against. Anything not checked is not served.
+
+## Develop
+
+```sh
+cd ../sdk-typescript && npm ci && npm run build && cd ../mcp   # the snippets type-check against this build
+npm ci && npm run typecheck && npm test
+npm start -- --version       # the sources through tsx
+```

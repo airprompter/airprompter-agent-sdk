@@ -1,0 +1,34 @@
+{
+  "id": "langgraph.inject-through-context",
+  "title": "Clients reach nodes through LangGraph's context",
+  "severity": "info",
+  "target": "code",
+  "appliesTo": {
+    "languages": [
+      "typescript",
+      "python"
+    ],
+    "frameworks": [
+      "langgraph"
+    ]
+  },
+  "rationale": "A module-global client or `ap` read inside nodes ties the graph to one process and makes it hard to test; LangGraph's context schema carries per-request clients without checkpointing them.",
+  "fix": "Declare a context schema (`context_schema=` / the StateGraph's second argument) and pass `context=` to invoke; build the graph from a factory that takes `ap`.",
+  "source": "sdk-python/README.md#langgraph",
+  "limits": "Only notices a graph with no context schema in the pasted text.",
+  "check": {
+    "kind": "require",
+    "when": "StateGraph\\(",
+    "require": "context_schema|contextSchema|StateGraph\\(\\s*\\w+\\s*,\\s*\\w+"
+  },
+  "fixtures": {
+    "failing": {
+      "language": "python",
+      "code": "builder = StateGraph(MessagesState)\nbuilder.add_node(\"agent\", call_model)\n"
+    },
+    "passing": {
+      "language": "python",
+      "code": "builder = StateGraph(MessagesState, context_schema=SupportContext)\nbuilder.add_node(\"agent\", call_model)\n"
+    }
+  }
+}

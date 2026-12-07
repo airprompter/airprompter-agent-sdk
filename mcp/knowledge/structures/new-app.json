@@ -1,0 +1,152 @@
+{
+  "id": "new-app",
+  "title": "A new app or agent",
+  "summary": "A long-running service built around one agent: the composition root, an agent factory per framework, the server entry that starts ap once and injects it, and tests on the fake control plane.",
+  "principles": [
+    "One composition-root module owns `ap`: it is the only file that imports AirPrompterAgent and the only place start() is called, once per process.",
+    "Code that needs AirPrompter is given it: agent, graph and client factories take `ap` (or the AgentRuntime it implements) as a parameter, or read it from the framework's context / dependency injection. Nothing imports a module-global `ap`.",
+    "Prompts are never built inline: the adapter places the approved text at the framework's instructions seam, and request data travels as variables.",
+    "Tests start the same composition root against @airprompter/agent-sdk/testing (FakeControlPlane, testing(ap).run) in TypeScript, or offline in Python, and build the agent through the same factory."
+  ],
+  "layouts": {
+    "typescript": [
+      {
+        "path": "prompts/",
+        "role": "your prompt files (front matter: model, variables, version) for the local `airprompter dev` registry",
+        "required": false,
+        "why": "the local loop: every save is a new generation, no account needed"
+      },
+      {
+        "path": "prompts/.gitignore",
+        "role": "keeps prompts/.airprompter-dev/ (the registry's private dev signing key) out of git",
+        "required": true,
+        "why": "keys.json there is a private signing key"
+      },
+      {
+        "path": "src/airprompter.ts",
+        "role": "the composition root: options from the environment, the pinned production root, startAirPrompter()",
+        "required": true,
+        "why": "one place starts ap; the root is pinned in source"
+      },
+      {
+        "path": "src/agent.ts",
+        "role": "createSupportAgent(ap): builds the framework agent with the adapter wired (LangChain: last in middleware)",
+        "required": true,
+        "why": "the adapter is where the approved text, model and settings go on"
+      },
+      {
+        "path": "src/server.ts",
+        "role": "the entry: startAirPrompter() once, createSupportAgent(ap), handlers, `await ap.stop()` on SIGTERM",
+        "required": true,
+        "why": "one process, one ap; stop() flushes the last runs"
+      },
+      {
+        "path": "test/agent.test.ts",
+        "role": "FakeControlPlane + startAirPrompter(overrides) + testing(ap).run({ force }) on the version under test",
+        "required": false,
+        "why": "proves the agent runs on an approved version before it serves anyone"
+      },
+      {
+        "path": "package.json",
+        "role": "@airprompter/agent-sdk pinned exactly; the framework peers",
+        "required": true,
+        "why": "release candidates install as a set only when pinned exactly"
+      }
+    ],
+    "python": [
+      {
+        "path": "prompts/",
+        "role": "your prompt files for the local `airprompter dev` registry",
+        "required": false,
+        "why": "the local loop with no account"
+      },
+      {
+        "path": "prompts/.gitignore",
+        "role": "keeps prompts/.airprompter-dev/ out of git",
+        "required": true,
+        "why": "keys.json there is a private signing key"
+      },
+      {
+        "path": "app/airprompter_root.py",
+        "role": "the composition root: options from the environment, the pinned production root, start_airprompter()",
+        "required": true,
+        "why": "one place starts ap; the root is pinned in source"
+      },
+      {
+        "path": "app/agent.py",
+        "role": "create_support_agent(ap): the framework agent with the adapter wired",
+        "required": true,
+        "why": "where the approved text, model and settings go on"
+      },
+      {
+        "path": "app/main.py",
+        "role": "the entry: start_airprompter() once, create the agent, atexit / shutdown hook calls ap.stop()",
+        "required": true,
+        "why": "one process, one ap; stop() writes the last runs"
+      },
+      {
+        "path": "tests/test_agent.py",
+        "role": "the agent with AirPrompter offline (nothing served: your own prompt runs), plus testing(ap).run on a version",
+        "required": false,
+        "why": "proves the integration never breaks a request"
+      },
+      {
+        "path": "pyproject.toml",
+        "role": "airprompter-agent[<extra>]==<version>, one line per framework package",
+        "required": true,
+        "why": "exact pins on a release candidate"
+      }
+    ]
+  },
+  "files": {
+    "typescript": [
+      {
+        "role": "root",
+        "path": "ts/root/airprompter.ts",
+        "title": "src/airprompter.ts"
+      },
+      {
+        "role": "after",
+        "path": "ts/langchain-ts/agent.ts",
+        "title": "src/agent.ts (LangChain shown)"
+      },
+      {
+        "role": "main",
+        "path": "ts/langchain-ts/server.ts",
+        "title": "src/server.ts"
+      },
+      {
+        "role": "test",
+        "path": "ts/langchain-ts/agent.test.ts",
+        "title": "test/agent.test.ts"
+      }
+    ],
+    "python": [
+      {
+        "role": "root",
+        "path": "py/root/airprompter_root.py",
+        "title": "app/airprompter_root.py"
+      },
+      {
+        "role": "after",
+        "path": "py/langchain-py/agent.py",
+        "title": "app/agent.py (LangChain shown)"
+      },
+      {
+        "role": "main",
+        "path": "py/langchain-py/main.py",
+        "title": "app/main.py"
+      },
+      {
+        "role": "test",
+        "path": "py/langchain-py/test_agent.py",
+        "title": "tests/test_agent.py"
+      }
+    ]
+  },
+  "citations": [
+    "examples/README.md#adding-an-example",
+    "docs/change-control.md#8-live-sync-while-you-edit-airprompter-dev-s12",
+    "sdk-typescript/README.md#runs"
+  ]
+}

@@ -359,7 +359,10 @@ const SEGMENT_ID = /^aud_[A-Za-z0-9_-]{22}$/;
 const segmentObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const segmentString = (v, n) => typeof v === "string" && [...v].length <= n && !/[\u0000-\u001f\u007f]/u.test(v) && !/[\uD800-\uDFFF]/u.test(v);
 
-/** The attributes a 4.8.0 reader measures, or null when it can read none of the block. Absent, null and an empty list are no block. */
+/**
+ * The attributes a 4.8.0 reader measures, and how many it skipped. Null when the block is unreadable as a whole; a block
+ * whose attributes are all unreadable is `{ attributes: [], skipped: n }`. Absent, null and an empty list are no block.
+ */
 function segmentAttributes(segments) {
   if (segments === undefined || segments === null) return { attributes: [], skipped: 0 };
   if (!segmentObject(segments) || !Array.isArray(segments.attributes)) return null;
@@ -457,10 +460,12 @@ export function bySegment(segments, block, branches, fallback) {
     if (sets.has(set)) refuse();
     sets.add(set);
   }
-  if (block === undefined || block === null || (segmentObject(block) && Array.isArray(block.attributes) && block.attributes.length === 0)) return { value: fallback, reasons: [] };
+  // No block (absent, null or an empty list): nothing is set aside.
+  const read = segmentAttributes(block);
+  if (read !== null && read.attributes.length === 0 && read.skipped === 0) return { value: fallback, reasons: [] };
   // Only the attributes this reader can read hold ids: one it cannot read, or a block it cannot read at all, holds none.
   const attributeOf = new Map();
-  for (const attribute of segmentAttributes(block)?.attributes ?? []) for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
+  for (const attribute of read?.attributes ?? []) for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
   const reasons = new Set();
   let kept = branches.filter((branch) => {
     if (!branch.ids.every((id) => attributeOf.has(id))) return reasons.add("id_not_in_block") && false;

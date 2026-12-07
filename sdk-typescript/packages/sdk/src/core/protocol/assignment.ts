@@ -332,8 +332,7 @@ export function servablePins(payload: Pick<ManifestPayload, "slots" | "experimen
 /**
  * A slot's rules as this SDK reads them: 1–16, unique ids that are not `default`, `segments` (4.8.0) when present 1–8
  * sorted unique `aud_` ids, pins of the slot's own tag and kind with no rules of their own. A `when` it cannot read is
- * not malformed: it matches nothing. Which ids `segments` name is the writer's to keep (normally the block's; a carried
- * rule may keep a retired bucket's id): never checked against the block.
+ * not malformed: it matches nothing. Whether `segments` name the release's block is the writer's to keep, not checked.
  */
 function validVariants(slot: ManifestSlot): boolean {
   if (slot.variants === undefined) return true;

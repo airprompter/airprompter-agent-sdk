@@ -105,10 +105,9 @@ export interface SlotVariant {
   variantId: string;
   /**
    * 4.8.0: the segment combination this rule serves, 1 to 8 `aud_` ids sorted in UTF-16 code-unit order, at most one
-   * per attribute and never an Unknown id; `when` is the AND of those buckets. The ids are ones the writer minted:
-   * normally the release's block's, but a carried rule may keep a retired bucket's id (its `when` that bucket's last
-   * leaf), so a reader never checks them against the block. A writer seals it on every rule of a release with a block,
-   * and on none without one. In the digest input when present.
+   * per attribute of the release's `segments` block, never a retired bucket's id or an Unknown id; `when` is the AND
+   * of those buckets. A writer seals it on every rule of a release with a block, and on none without one. In the
+   * digest input when present.
    */
   segments?: string[];
   when: import("./assignment.js").AudienceCondition;

@@ -52,7 +52,7 @@ vector without a paragraph is a rule nobody can read.
 | `spool.json` | [telemetry.md](telemetry.md) › Segments, Latency; `spool-format.md` › Segment files, Row types |
 | `feedback.json` | [telemetry.md](telemetry.md) › Feedback; `spool-format.md`; `golden-sets.md` › What leaves the host |
 | `checks.json` | `checks.md` › Kinds, The regex safety rule |
-| `examples/` and `examples/refused/` | one valid document per schema, and what each schema must reject (or, marked `schemaAccepts`, what only a reader can refuse) — `spool-format.md` › What must never be in the spool is the `heartbeat.request.with-prompt-text` refusal |
+| `examples/` and `examples/refused/` | one valid document per schema, and what each schema must reject — `spool-format.md` › What must never be in the spool is the `heartbeat.request.with-prompt-text` refusal |
 
 `conformance/run.mjs` runs all of them against the reference
 implementations; `node docs/check-links.mjs` verifies every relative link

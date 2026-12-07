@@ -114,15 +114,8 @@ for (const file of readdirSync(refusedDir).filter((f) => f.endsWith(".json")).so
   const entry = readJson(join(refusedDir, file));
   const name = { manifest: "manifest", "key-set": "key-set", bundle: "bundle", "heartbeat-request": "heartbeat#/$defs/request", "heartbeat-response": "heartbeat#/$defs/response", "edge-pointer": "edge-pointer", store: "store", daemon: "daemon", "spool-manifest": "spool-manifest" }[entry.schema];
   const validate = validatorFor(name);
-  // Refused for the reason it names: the schema's error sits at the path the fixture says, not just anywhere. One the
-  // schema cannot tell (`schemaAccepts`, a rule only a reader checks) passes the schema; the SDKs' suites refuse it for
-  // its code, and its digest, written by gen_examples' own encoder, reproduces here.
-  if (entry.schemaAccepts === true) {
-    if (!validate(entry.document)) fail(file, `the schema refuses what it says it cannot tell: ${ajv.errorsText(validate.errors)}`);
-    else if (typeof entry.code !== "string" || entry.code === "schema_invalid" || typeof entry.at !== "string") fail(file, "names no reader's code and path");
-    else if (releaseDigest(entry.document.payload.slots, entry.document.payload.segments) !== entry.document.payload.releaseDigest) fail(file, "its releaseDigest does not reproduce from slots and segments");
-    else ok(`${file} — the schema takes it, a reader refuses it (${entry.code}), and its digest reproduces — ${entry.reason}`);
-  } else if (validate(entry.document)) fail(file, `accepted, but: ${entry.reason}`);
+  // Refused for the reason it names: the schema's error sits at the path the fixture says, not just anywhere.
+  if (validate(entry.document)) fail(file, `accepted, but: ${entry.reason}`);
   else if (typeof entry.code !== "string" || typeof entry.at !== "string") fail(file, "names no code and path");
   else if (!validate.errors.some((error) => error.instancePath.startsWith(entry.at))) fail(file, `refused elsewhere than ${entry.at}: ${ajv.errorsText(validate.errors)}`);
   else ok(`${file} — ${entry.reason}`);

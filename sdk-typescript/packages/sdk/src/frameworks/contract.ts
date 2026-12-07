@@ -3,7 +3,10 @@
  * framework adapter follows. An adapter asks the run for the approved prompt,
  * model and settings, puts them into the framework's call, and reports what
  * the call cost. It imports this file and its framework, nothing else
- * (`scripts/lint-imports.mjs` enforces it).
+ * (`scripts/lint-imports.mjs` enforces it). Its entry point takes `ap`, the
+ * object it wraps, then options with `slot` or `slots`, as CONTRIBUTING.md ›
+ * Adding a framework adapter says and `conformance/frameworks/adapter-signatures.json`
+ * pins.
  *
  * Stability: this subpath is public so third-party adapters can read it, but
  * it is outside the 1.0 promise. A minor release may change it while the

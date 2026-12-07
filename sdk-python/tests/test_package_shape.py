@@ -576,6 +576,59 @@ def test_the_stability_page_promises_each_pinned_module_and_puts_the_contract_ou
         assert f"`{name}`" in outside and name not in inside, f"docs/stability.md puts {name} outside the promise"
 
 
+
+def test_every_adapter_entry_point_takes_its_positional_arguments_then_slot_or_slots_keyword_only():
+    """``conformance/frameworks/adapter-signatures.json`` (CONTRIBUTING.md › Adding a framework adapter), the table the
+    TypeScript suite checks too: ``ap`` and the object wrapped, in order, then ``slot`` or ``slots``, keyword-only."""
+    import inspect
+
+    with open(os.path.join(SDK_PY, "..", "conformance", "frameworks", "adapter-signatures.json"), encoding="utf-8") as f:
+        table = json.load(f)["python"]
+    frameworks = os.path.join(SRC, "frameworks")
+    adapters = sorted(path[:-3] if path.endswith(".py") else path for path in os.listdir(frameworks) if (path.endswith(".py") and path not in ("__init__.py", "contract.py")) or os.path.isfile(os.path.join(frameworks, path, "__init__.py")))
+    assert adapters == sorted({key.split("#")[0] for key in table}), "a new adapter adds its row to adapter-signatures.json"
+    missing = []
+    for key, row in table.items():
+        adapter = key.split("#")[0]  # a second entry point in one adapter has its own row, keyed <file>#<entry>
+        assert "#" not in key or key.split("#")[1] == row["entry"], f"{key}: the key names its entry"
+        assert row["module"] == f"airprompter_agent.frameworks.{adapter}", f"{adapter}: the row names its module"
+        module = imported(row["module"])
+        if module is None:
+            missing.append(adapter)
+            continue
+        entry = getattr(module, row["entry"])
+        parameters = list(inspect.signature(entry.__init__ if inspect.isclass(entry) else entry).parameters.values())
+        parameters = parameters[1:] if inspect.isclass(entry) else parameters  # self
+        positional = [p.name for p in parameters if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD]
+        assert positional == row["positional"], f"{adapter}: {row['entry']}({', '.join(row['positional'])}, *, ...)"
+        named = {p.name: p for p in parameters}
+        other = "slots" if row["option"] == "slot" else "slot"
+        assert row["option"] in named and other not in named, f"{adapter}: `{row['option']}`, never `{other}`"
+        option = named[row["option"]]
+        assert option.kind is inspect.Parameter.KEYWORD_ONLY, f"{adapter}: `{row['option']}` is keyword-only"
+        assert (option.default is inspect.Parameter.empty) == row["required"], f"{adapter}: `{row['option']}` required is {row['required']}"
+        annotation = str(option.annotation).replace("typing.", "")
+        assert annotation in (("str", "Optional[str]", "str | None") if row["option"] == "slot" else ("Union[str, Mapping[str, str]]",)), f"{adapter}: `{row['option']}` is written as CONTRIBUTING gives it (Optional[str] / Union[str, Mapping[str, str]]), not {annotation}"
+    if missing:  # the extras are installed in the CI lane that runs with WRAP_LIVE=1, so there every row is checked
+        (pytest.fail if os.environ.get("WRAP_LIVE") == "1" else pytest.skip)(f"framework not installed: {', '.join(missing)}")
+
+
+def test_instrument_in_the_rc8_order_raises_a_type_error_naming_the_new_order():
+    from types import SimpleNamespace
+
+    from unittest.mock import MagicMock
+
+    from airprompter_agent.frameworks.anthropic import instrument as instrument_anthropic
+    from airprompter_agent.frameworks.litellm import instrument as instrument_litellm
+    from airprompter_agent.frameworks.openai import instrument
+
+    ap = SimpleNamespace(log=print, open_run=lambda *a, **k: None, current_run=lambda: None)
+    for wire in (instrument, instrument_anthropic, instrument_litellm):
+        with pytest.raises(TypeError, match=r"instrument\(ap, client"):
+            wire(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: None))), ap, slot="s")
+    instrument(ap, MagicMock(), slot="s")  # the right order stays quiet, even for a client that answers every attribute
+
+
 def test_a_layer_names_every_other_import_as_internal_and_never_as_both():
     # A layer's barrel imports more than it promises: the layers above use those names. Each one is named once in
     # `_FOR_THE_LAYERS_ABOVE`, so a reader (and pyflakes) sees it is on purpose, and none of them is in `__all__`.

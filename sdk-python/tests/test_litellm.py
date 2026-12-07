@@ -458,8 +458,8 @@ def _fake_litellm():
 
 def test_instrument_places_and_measures_each_call_shape_and_positional_calls_inside_one_run(agent):
     module, sent = _fake_litellm()
-    llm = instrument(module, agent, slot="support.reply")
-    assert instrument(llm, agent, slot="support.triage") is llm, "instrumenting twice is once"
+    llm = instrument(agent, module, slot="support.reply")
+    assert instrument(agent, llm, slot="support.triage") is llm, "instrumenting twice is once"
     assert llm.callbacks is module.callbacks, "everything else is the module's own"
 
     async def run():
@@ -478,14 +478,14 @@ def test_instrument_places_and_measures_each_call_shape_and_positional_calls_ins
 
 def test_instrument_declines_another_model_and_drops_the_callbacks_metadata(agent):
     module, sent = _fake_litellm()
-    llm = instrument(module, agent, slot="support.reply")
+    llm = instrument(agent, module, slot="support.reply")
     with agent.run(subject="u1") as run:
         llm.completion(model="gpt-4o", messages=[{"role": "user", "content": "mine"}])
     with agent.run(subject="u2") as run:
         llm.completion(model="claude-sonnet-5", messages=[{"role": "user", "content": "x"}], metadata={**litellm_metadata((run, "support.reply")), "trace": "t1"})
     assert sent[0] == {"model": "gpt-4o", "messages": [{"role": "user", "content": "mine"}], "temperature": None, "top_p": None, "stream": None}, "declined: as written"
     assert sent[1]["metadata"] == {"trace": "t1"}, "measured here, so the callback never counts it too; the caller's own keys stay"
-    mapped = instrument(_fake_litellm()[0], agent, slot="support.reply", model_for=lambda release, caller: "bedrock/" + release)
+    mapped = instrument(agent, _fake_litellm()[0], slot="support.reply", model_for=lambda release, caller: "bedrock/" + release)
     with agent.run(subject="u3"):
         mapped.completion(model="gpt-4o", messages=[])
     rows = sorted(_windows(agent), key=lambda w: w["status"])
@@ -504,13 +504,13 @@ def test_one_sampling_drops_top_p_beside_a_temperature_on_the_chat_shape():
 
 def test_instrument_declines_a_call_with_fallbacks_and_scope_mode_measures_once_beside_the_callback(agent):
     module, sent = _fake_litellm()
-    llm = instrument(module, agent, slot="support.reply")
+    llm = instrument(agent, module, slot="support.reply")
     with agent.run(subject="u1"):
         llm.completion(model="claude-sonnet-5", messages=[{"role": "user", "content": "x"}], fallbacks=["gpt-4o-mini"])
     assert sent[0]["messages"] == [{"role": "user", "content": "x"}], "another model could answer: declined, sent as written"
     # Scope mode: the caller placed the text and marked the call for the callback too; measured here, the marker goes.
     rendered = agent.prompt("support.reply").render({})
-    scoped = instrument(module, agent)
+    scoped = instrument(agent, module)
     with agent.attribute(rendered):
         scoped.completion(model=rendered.model, messages=[{"role": "system", "content": rendered.text}], metadata=litellm_metadata(rendered))
         scoped.completion(model=rendered.model, messages=[], fallbacks=["gpt-4o-mini"], metadata=litellm_metadata(rendered))

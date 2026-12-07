@@ -1,7 +1,9 @@
 """``airprompter_agent.frameworks.contract``: the one contract every framework adapter follows. An adapter asks the run
 for the approved prompt, model and settings, puts them into the framework's call, and reports what the call cost. It
 imports this module and its framework, nothing else (``tools/lint_imports.py`` enforces it). The TypeScript twin is
-``@airprompter/agent-sdk/frameworks/contract``.
+``@airprompter/agent-sdk/frameworks/contract``. Its entry point takes ``ap``, the object it wraps, then ``slot=`` or
+``slots=`` keyword-only, as CONTRIBUTING.md › Adding a framework adapter says and
+``conformance/frameworks/adapter-signatures.json`` pins.
 
 Stability: this module is public so third-party adapters can read it, but it is outside the 1.0 promise. A minor
 release may change it while the LangChain and OpenAI Agents adapters prove its shapes.

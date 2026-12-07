@@ -71,6 +71,11 @@ What the promise covers, for every name on those lists:
   signature reaches is one a promised specifier exports, so you can name it
   (the TypeScript pins check this); a member marked `@internal` is not in the
   declarations and not in the promise.
+- **A promised framework adapter's argument order and slot option** (those
+  on the lists above). Its entry point keeps the positional order and the
+  `slot` or `slots` option its row in
+  `conformance/frameworks/adapter-signatures.json` pins. The table also lists
+  adapters outside the promise; their rows may change in a minor release.
 - **Open unions.** A string-literal union that names a kind, a reason or a
   code, or whose values come from the wire (`Placement["kind"]`,
   `UnavailableReason`, `RequestKind`, `InferenceUnsupportedReason`,

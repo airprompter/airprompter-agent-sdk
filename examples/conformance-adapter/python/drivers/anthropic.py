@@ -1,5 +1,5 @@
 """The Anthropic driver (Python): the real ``anthropic`` client over a recorded ``httpx.MockTransport``, instrumented
-with ``instrument(client, ap, slot=, model_for=, now=)``, running the fixture's program (``program.py``): Messages
+with ``instrument(ap, client, slot=, model_for=, now=)``, running the fixture's program (``program.py``): Messages
 calls, plain or streamed, with the application's own tool loop, and a bare-client baseline when asked. A client spec's
 ``headers`` are the client's ``default_headers`` (an ``anthropic-version`` the customer set).
 
@@ -47,7 +47,7 @@ def messages_turn(client: Any, step: dict, history: list) -> list:
 
 def drive_run(*, ap: Any, fixture: dict, clock: Any, **_: Any) -> dict:
     provider = anthropic_messages(fixture["recorded"]["turns"], clock=clock)
-    clients = [instrument(anthropic.Anthropic(api_key="test-only", http_client=provider.http_client(), max_retries=0, default_headers=spec.get("headers")), ap, slot=spec.get("slot"), model_for=model_for_of(spec.get("modelFor")), now=clock) for spec in fixture["agent"]["clients"]]
+    clients = [instrument(ap, anthropic.Anthropic(api_key="test-only", http_client=provider.http_client(), max_retries=0, default_headers=spec.get("headers")), slot=spec.get("slot"), model_for=model_for_of(spec.get("modelFor")), now=clock) for spec in fixture["agent"]["clients"]]
     refs = run_program(ap, fixture, lambda step, history, run: messages_turn(clients[step.get("client", 0)], step, history))
     results = feedback_of(ap, fixture, refs)
     baseline = None

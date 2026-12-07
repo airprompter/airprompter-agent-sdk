@@ -100,7 +100,7 @@ for (const mode of ["invoke", "messages stream"] as const) {
   test(`a two-node graph inside ap.run, five model calls: one run, both steps, approved text on all five (${mode})`, async () => {
     const { ap, rows } = await host();
     const wire = provider(FIVE);
-    const graph = twoNodeGraph(airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch)) as never);
+    const graph = twoNodeGraph(airprompterChatModel(ap, chat(wire.fetch), { slots: TAG }) as never);
     const input = { messages: [new HumanMessage("hi")] };
     await ap.run({ subject: "user-1" }, async () => {
       if (mode === "invoke") return graph.invoke(input);
@@ -133,7 +133,7 @@ test("streaming yields the same tokens as the bare model", async () => {
     return out;
   };
   const bare = await tokens(chat(provider(turns).fetch));
-  const wrapped = await tokens(airprompterChatModel(ap, { slots: TAG }, chat(provider(turns).fetch)));
+  const wrapped = await tokens(airprompterChatModel(ap, chat(provider(turns).fetch), { slots: TAG }));
   assert.ok(bare.length >= 7);
   assert.deepEqual(wrapped, bare);
   await ap.stop();
@@ -141,7 +141,7 @@ test("streaming yields the same tokens as the bare model", async () => {
 
 test("no ap.run: each model call is a one-call run, logged once", async () => {
   const { ap, events, rows } = await host();
-  const graph = twoNodeGraph(airprompterChatModel(ap, { slots: { research: TAG, draft: TAG } }, chat(provider([{ content: "a" }, { content: "b" }]).fetch)) as never);
+  const graph = twoNodeGraph(airprompterChatModel(ap, chat(provider([{ content: "a" }, { content: "b" }]).fetch), { slots: { research: TAG, draft: TAG } }) as never);
   await graph.invoke({ messages: [new HumanMessage("hi")] });
   const [row] = windows(await rows());
   assert.equal(row!.count, 2);
@@ -151,7 +151,7 @@ test("no ap.run: each model call is a one-call run, logged once", async () => {
 
 test("tools: a failed tool counts as an error, and a retried call does not count the same tool twice", async () => {
   const { ap, rows } = await host();
-  const model = airprompterChatModel(ap, { slots: TAG }, chat(provider([{ content: "one" }, { content: "two" }]).fetch));
+  const model = airprompterChatModel(ap, chat(provider([{ content: "one" }, { content: "two" }]).fetch), { slots: TAG });
   const messages = [new HumanMessage("hi"), new AIMessage({ content: "", tool_calls: [{ id: "t1", name: "lookup", args: {} }, { id: "t2", name: "lookup", args: {} }] }), new ToolMessage({ content: "ok", tool_call_id: "t1" }), new ToolMessage({ content: "down", tool_call_id: "t2", status: "error" })];
   await ap.run({ subject: "user-1" }, async () => {
     await model.invoke(messages);
@@ -164,7 +164,7 @@ test("tools: a failed tool counts as an error, and a retried call does not count
 
 test("a ToolNode error reaches the count through the graph", async () => {
   const { ap, rows } = await host();
-  const graph = twoNodeGraph(airprompterChatModel(ap, { slots: TAG }, chat(provider([{ toolCalls: ["lookup"] }, { content: "ok" }, { content: "draft" }]).fetch)) as never, [failing]);
+  const graph = twoNodeGraph(airprompterChatModel(ap, chat(provider([{ toolCalls: ["lookup"] }, { content: "ok" }, { content: "draft" }]).fetch), { slots: TAG }) as never, [failing]);
   await ap.run({ subject: "user-1" }, () => graph.invoke({ messages: [new HumanMessage("hi")] }));
   const [row] = windows(await rows());
   assert.deepEqual(row!.tools, { calls: 1, errors: 1 });
@@ -172,7 +172,7 @@ test("a ToolNode error reaches the count through the graph", async () => {
 
 test("a thrown model error is recorded and rethrown", async () => {
   const { ap, rows } = await host();
-  const model = airprompterChatModel(ap, { slots: TAG }, chat(provider([{ fail: 500 }]).fetch));
+  const model = airprompterChatModel(ap, chat(provider([{ fail: 500 }]).fetch), { slots: TAG });
   await assert.rejects(ap.run({ subject: "user-1" }, () => model.invoke([new HumanMessage("hi")])));
   const [row] = windows(await rows());
   assert.equal(row!.modelCalls, 1);
@@ -182,7 +182,7 @@ test("a thrown model error is recorded and rethrown", async () => {
 test("sealed settings reach the wire on ChatOpenAI, over the caller's constructor values", async () => {
   const { ap } = await host({ inference: { temperatureMilli: 200, topPBps: 9000, maxOutputTokens: 300, stopSequences: ["END"] } });
   const wire = provider([{ content: "ok" }]);
-  await ap.run({ subject: "user-1" }, () => airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch, "gpt-5", { temperature: 0.9 })).invoke([new HumanMessage("hi")]));
+  await ap.run({ subject: "user-1" }, () => airprompterChatModel(ap, chat(wire.fetch, "gpt-5", { temperature: 0.9 }), { slots: TAG }).invoke([new HumanMessage("hi")]));
   const [call] = wire.seen;
   assert.equal(call!.temperature, 0.2);
   assert.equal(call!.top_p, 0.9);
@@ -194,7 +194,7 @@ test("sealed settings reach the wire on ChatOpenAI, over the caller's constructo
 test("bindTools and withStructuredOutput run on the release's model when it differs from the caller's", async () => {
   const { ap, rows } = await host({ model: "gpt-5-mini" });
   const wire = provider([{ toolCalls: ["lookup"] }, { content: JSON.stringify({ answer: "yes" }) }]);
-  const model = airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch, "gpt-5"));
+  const model = airprompterChatModel(ap, chat(wire.fetch, "gpt-5"), { slots: TAG });
   const structured = model.withStructuredOutput(z.object({ answer: z.string() }), { method: "jsonSchema" });
   const parsed = await ap.run({ subject: "user-1" }, async () => {
     await model.bindTools([lookup]).invoke([new HumanMessage("hi")]);
@@ -213,7 +213,7 @@ test("bindTools and withStructuredOutput run on the release's model when it diff
 test("AIR-2576: a run whose structured-output call left a stop sequence off counts in settingsLeftOffRuns; a plain call's run does not", async () => {
   const { ap, rows, events } = await host({ inference: { temperatureMilli: 200, stopSequences: ["END"] } });
   const wire = provider([{ content: "plain" }, { content: JSON.stringify({ answer: "yes" }) }]);
-  const model = airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch, "gpt-5"));
+  const model = airprompterChatModel(ap, chat(wire.fetch, "gpt-5"), { slots: TAG });
   await ap.run({ subject: "user-1" }, () => model.invoke([new HumanMessage("hi")]));
   await ap.run({ subject: "user-2" }, () => model.withStructuredOutput(z.object({ answer: z.string() }), { method: "jsonSchema" }).invoke([new HumanMessage("hi")]));
   assert.deepEqual(wire.seen.map((call) => call.stop), [["END"], undefined], "the structured call went out without it");
@@ -224,7 +224,7 @@ test("AIR-2576: a run whose structured-output call left a stop sequence off coun
 test("includeRaw is honoured, and the system text replaces the caller's own system message", async () => {
   const { ap } = await host();
   const wire = provider([{ content: JSON.stringify({ answer: "yes" }) }]);
-  const model = airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch));
+  const model = airprompterChatModel(ap, chat(wire.fetch), { slots: TAG });
   const out = (await ap.run({ subject: "user-1" }, () => model.withStructuredOutput(z.object({ answer: z.string() }), { method: "jsonSchema", includeRaw: true }).invoke([new SystemMessage("The caller's own prompt."), new HumanMessage("hi")]))) as { raw: unknown; parsed: unknown };
   assert.deepEqual(out.parsed, { answer: "yes" });
   assert.ok(out.raw);
@@ -235,7 +235,7 @@ test("includeRaw is honoured, and the system text replaces the caller's own syst
 test("a release on another provider with no modelFor declines once and the caller's request goes out unchanged", async () => {
   const { ap, events, rows } = await host({ model: "claude-sonnet-4-5" });
   const wire = provider([{ content: "a" }, { content: "b" }]);
-  const model = airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch, "gpt-5", { baseURL: undefined }));
+  const model = airprompterChatModel(ap, chat(wire.fetch, "gpt-5", { baseURL: undefined }), { slots: TAG });
   await ap.run({ subject: "user-1" }, async () => {
     await model.invoke([new HumanMessage("hi")]);
     await model.invoke([new HumanMessage("hi")]);
@@ -250,7 +250,7 @@ test("a release on another provider with no modelFor declines once and the calle
 test("modelFor maps the release's id onto the developer's own model", async () => {
   const { ap } = await host({ model: "gpt-5-mini" });
   const wire = provider([{ content: "ok" }]);
-  const model = airprompterChatModel(ap, { slots: TAG, modelFor: (id) => chat(wire.fetch, `${id}-routed`) }, chat(provider([]).fetch));
+  const model = airprompterChatModel(ap, chat(provider([]).fetch), { slots: TAG, modelFor: (id) => chat(wire.fetch, `${id}-routed`) });
   await ap.run({ subject: "user-1" }, () => model.invoke([new HumanMessage("hi")]));
   assert.deepEqual(wire.seen.map((call) => call.model), ["gpt-5-mini-routed"]);
   await ap.stop();
@@ -259,7 +259,7 @@ test("modelFor maps the release's id onto the developer's own model", async () =
 test("a modelFor that answers nothing declines: the caller's own request goes out", async () => {
   const { ap, events, rows } = await host({ model: "gpt-5-mini" });
   const wire = provider([{ content: "ok" }]);
-  const model = airprompterChatModel(ap, { slots: TAG, modelFor: () => undefined as never }, chat(wire.fetch));
+  const model = airprompterChatModel(ap, chat(wire.fetch), { slots: TAG, modelFor: () => undefined as never });
   await ap.run({ subject: "user-1" }, () => model.invoke([new HumanMessage("hi")]));
   assert.deepEqual(wire.seen.map((call) => [call.model, call.system]), [["gpt-5", []]]);
   assert.equal(events.filter((event) => event.event === "model_unresolved").length, 1);
@@ -270,7 +270,7 @@ test("a modelFor that answers nothing declines: the caller's own request goes ou
 test("an unmapped node passes through unmeasured, with the caller's prompt", async () => {
   const { ap, rows } = await host();
   const wire = provider([{ content: "a" }, { content: "b" }]);
-  const graph = twoNodeGraph(airprompterChatModel(ap, { slots: { draft: TAG } }, chat(wire.fetch)) as never);
+  const graph = twoNodeGraph(airprompterChatModel(ap, chat(wire.fetch), { slots: { draft: TAG } }) as never);
   await ap.run({ subject: "user-1" }, () => graph.invoke({ messages: [new HumanMessage("hi")] }));
   assert.deepEqual(wire.seen.map((call) => call.system), [[], [APPROVED]]);
   const [row] = windows(await rows());
@@ -281,7 +281,7 @@ test("a callable variable source fills the approved text", async () => {
   const sources = { name: { trust: "operator", resolve: async ({ subject }: { subject?: string }) => (subject === "user-1" ? "Ada" : undefined) } };
   const { ap } = await host({ text: "Hello {{name}}.", variables: [{ name: "name", required: true, trust: "operator" }], sources });
   const wire = provider([{ content: "ok" }]);
-  const model = airprompterChatModel(ap, { slots: TAG }, chat(wire.fetch));
+  const model = airprompterChatModel(ap, chat(wire.fetch), { slots: TAG });
   await ap.run({ subject: "user-1" }, () => model.invoke([new HumanMessage("hi")]));
   assert.deepEqual(wire.seen[0]!.system, ["Hello Ada."]);
   await ap.stop();
@@ -289,7 +289,7 @@ test("a callable variable source fills the approved text", async () => {
 
 test("AirPrompter writes no prompt text into graph state", async () => {
   const { ap } = await host({ text: "CANARY-approved-text" });
-  const graph = twoNodeGraph(airprompterChatModel(ap, { slots: TAG }, chat(provider([{ toolCalls: ["lookup"] }, { content: "a" }, { content: "b" }]).fetch)) as never);
+  const graph = twoNodeGraph(airprompterChatModel(ap, chat(provider([{ toolCalls: ["lookup"] }, { content: "a" }, { content: "b" }]).fetch), { slots: TAG }) as never);
   const out = await ap.run({ subject: "user-1" }, () => graph.invoke({ messages: [new HumanMessage("hi")] }));
   assert.equal(JSON.stringify(out).includes("CANARY"), false);
   await ap.stop();

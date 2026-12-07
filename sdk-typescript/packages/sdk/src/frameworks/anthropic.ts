@@ -1,5 +1,5 @@
 /**
- * The Anthropic client as an adapter. `instrument(client, ap, { slot })` puts
+ * The Anthropic client as an adapter. `instrument(ap, client, { slot })` puts
  * the approved instructions in `system`, the release's model and its sealed
  * settings on every Messages call, and measures the call into the run.
  * Without a slot the client only measures, inside `ap.attribute(rendered, fn)`
@@ -22,7 +22,7 @@
  * import Anthropic from "@anthropic-ai/sdk";
  * import { instrument } from "@airprompter/agent-sdk/frameworks/anthropic";
  *
- * const anthropic = instrument(new Anthropic(), ap, { slot: "support.reply" });
+ * const anthropic = instrument(ap, new Anthropic(), { slot: "support.reply" });
  * const reply = await ap.run({ subject: userId }, () =>
  *   anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 1024, messages: [{ role: "user", content: question }] }),
  * ); // `system` is the approved text; one run row
@@ -135,6 +135,6 @@ export interface InstrumentOptions {
 }
 
 /** `client` with its model calls placed and measured. Instrumenting twice is once: the first slot stays. */
-export function instrument<T extends object>(client: T, ap: InstrumentRuntime, options: InstrumentOptions = {}): T {
+export function instrument<T extends object>(ap: InstrumentRuntime, client: T, options: InstrumentOptions = {}): T {
   return instrumentClient(client, ap, { adapter: "anthropic", methods: ANTHROPIC_METHODS, apply: (params, placement) => applyPlacement(params, placement), refuses: apiVersionRule(), ...(options.slot !== undefined ? { slot: options.slot } : {}), ...(options.modelFor ? { modelFor: options.modelFor } : {}), ...(options.now ? { now: options.now } : {}) });
 }

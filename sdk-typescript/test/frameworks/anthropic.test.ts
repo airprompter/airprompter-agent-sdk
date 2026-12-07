@@ -16,7 +16,7 @@ test("a slot: `system` is the approved text, the sealed settings go on (one samp
   const events: Record<string, unknown>[] = [];
   const { ap, rows } = await startAgent(slots, events);
   const client = new FakeAnthropic();
-  const anthropic = instrument(client, ap, { slot: "support.reply" });
+  const anthropic = instrument(ap, client, { slot: "support.reply" });
   const params = { model: "claude-haiku-4-5", max_tokens: 100, temperature: 1, system: "mine", messages: [{ role: "user", content: "hi" }] };
   const reply = (await ap.run({}, () => anthropic.messages.create(params))) as ReturnType<typeof anthropicMessage>;
   assert.equal(reply.content[0]!.text, "plain reply");
@@ -34,7 +34,7 @@ test("a stream from create({ stream: true }) is measured from message_start and 
   const events: Record<string, unknown>[] = [];
   const { ap, rows } = await startAgent(slots, events);
   const client = new FakeAnthropic();
-  const anthropic = instrument(client, ap, { slot: "support.reply" });
+  const anthropic = instrument(ap, client, { slot: "support.reply" });
   await ap.run({}, async () => {
     const s = (await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 100, stream: true, messages: [] })) as AsyncIterable<{ type: string }>;
     const types: string[] = [];
@@ -53,9 +53,9 @@ test("a different model with no modelFor declines and sends the caller's request
   const { ap, rows } = await startAgent(slots);
   const client = new FakeAnthropic();
   const params = { model: "claude-opus-4-5", max_tokens: 100, messages: [] };
-  await ap.run({}, () => instrument(client, ap, { slot: "support.reply" }).messages.create(params));
+  await ap.run({}, () => instrument(ap, client, { slot: "support.reply" }).messages.create(params));
   assert.equal(client.calls[0], params);
-  await ap.run({}, () => instrument(client, ap, { slot: "support.reply", modelFor: (id) => `anthropic.${id}-v1:0` }).messages.create(params));
+  await ap.run({}, () => instrument(ap, client, { slot: "support.reply", modelFor: (id) => `anthropic.${id}-v1:0` }).messages.create(params));
   assert.equal((client.calls[1] as Params).model, "anthropic.claude-haiku-4-5-v1:0");
   const out = byKey(await rows());
   assert.deepEqual(out.map((r) => [r.status, r.errorClass]), [["error", "model_unresolved"], ["ok", null]]);
@@ -72,7 +72,7 @@ const unsupported = (events: Record<string, unknown>[]) => events.filter((e) => 
 test("a slot: every sealed setting left off is logged once per slot, method, model and settings (AIR-2567)", async () => {
   const events: Record<string, unknown>[] = [];
   const { ap } = await startAgent(slots, events);
-  const anthropic = instrument(new FakeAnthropic(), ap, { slot: "support.reply" });
+  const anthropic = instrument(ap, new FakeAnthropic(), { slot: "support.reply" });
   await ap.run({}, async () => {
     for (let i = 0; i < 2; i += 1) await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 100, messages: [] });
     await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 100, thinking: { type: "enabled", budget_tokens: 1024 }, messages: [] });
@@ -107,7 +107,7 @@ test("API version 2026-10-21 or later (a call's headers, defaultHeaders, else th
   const fresh = new VersionedAnthropic({ "anthropic-version": "2026-10-21" });
   const asHeaders = new VersionedAnthropic(new Headers({ "Anthropic-Version": "2026-12-01" }));
   const old = new VersionedAnthropic();
-  const clients = [fresh, asHeaders, old].map((client) => instrument(client, ap, { slot: "support.reply" }));
+  const clients = [fresh, asHeaders, old].map((client) => instrument(ap, client, { slot: "support.reply" }));
   await ap.run({}, async () => {
     for (let i = 0; i < 2; i += 1) await clients[0]!.messages.create({ model: "claude-haiku-4-5", max_tokens: 100, temperature: 1, messages: [] });
     await clients[1]!.messages.create({ model: "claude-haiku-4-5", max_tokens: 100, messages: [] });
@@ -136,7 +136,7 @@ test("the installed default is read from buildHeaders' source; a source with no 
     withBuilder({ get() { throw new Error("no source for you"); } }),
   ];
   await ap.run({}, async () => {
-    for (const client of [newDefault, ...unknown]) await instrument(client, ap, { slot: "support.reply" }).messages.create({ model: "claude-haiku-4-5", max_tokens: 100, messages: [] });
+    for (const client of [newDefault, ...unknown]) await instrument(ap, client, { slot: "support.reply" }).messages.create({ model: "claude-haiku-4-5", max_tokens: 100, messages: [] });
   });
   assert.deepEqual(newDefault.calls.map((c) => "temperature" in (c as Params)), [false], "a default of 2026-10-21 in the source refuses sampling");
   assert.deepEqual(unknown.map((client) => (client.calls[0] as Params).temperature), [0.2, 0.2, 0.2, 0.2], "an unknown version sends the sealed temperature");
@@ -149,7 +149,7 @@ test("in ap.attribute, an API version that refuses sampling: left off, the clien
   const events: Record<string, unknown>[] = [];
   const { ap, rows } = await startAgent(slots, events);
   const client = new VersionedAnthropic({ "anthropic-version": "2026-10-21" });
-  const anthropic = instrument(client, ap);
+  const anthropic = instrument(ap, client);
   for (let i = 0; i < 2; i += 1) {
     const rendered = ap.prompt("support.reply").render({});
     await ap.attribute(rendered, () => anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 100, system: rendered.text, messages: [] }));

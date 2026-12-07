@@ -1,5 +1,5 @@
 // The Anthropic driver (TypeScript): the real `@anthropic-ai/sdk` client over a
-// recorded fetch, instrumented with `instrument(client, ap, { slot, modelFor,
+// recorded fetch, instrumented with `instrument(ap, client, { slot, modelFor,
 // now })`, running the fixture's program (program.mjs): Messages calls, plain
 // or streamed, with the application's own tool loop, and a bare-client
 // baseline when the fixture asks for one. A client spec's `headers` are the
@@ -37,7 +37,7 @@ export async function driveRun({ ap, fixture, clock, load }) {
   const { default: Anthropic } = await load("@anthropic-ai/sdk");
   const { instrument } = await load("@airprompter/agent-sdk/frameworks/anthropic");
   const provider = anthropicMessages(fixture.recorded.turns, { clock });
-  const clients = fixture.agent.clients.map((spec) => instrument(new Anthropic({ apiKey: "test-only", fetch: provider.fetch, maxRetries: 0, ...(spec.headers ? { defaultHeaders: spec.headers } : {}) }), ap, { ...(spec.slot ? { slot: spec.slot } : {}), ...(spec.modelFor ? { modelFor: modelForOf(spec.modelFor) } : {}), now: () => clock.ms }));
+  const clients = fixture.agent.clients.map((spec) => instrument(ap, new Anthropic({ apiKey: "test-only", fetch: provider.fetch, maxRetries: 0, ...(spec.headers ? { defaultHeaders: spec.headers } : {}) }), { ...(spec.slot ? { slot: spec.slot } : {}), ...(spec.modelFor ? { modelFor: modelForOf(spec.modelFor) } : {}), now: () => clock.ms }));
   const runRefs = await runProgram({ ap, fixture, call: (step, history) => messagesTurn(clients[step.client ?? 0], step, history) });
   const results = feedbackOf(ap, fixture, runRefs);
   let baseline;

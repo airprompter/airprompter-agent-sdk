@@ -131,7 +131,7 @@ def test_openai_sync_client(state_dir):
     openai = load("openai")
     handler, seen = recorded(openai_routes())
     ap, windows = start_agent(state_dir)
-    client = instrument_openai(openai.OpenAI(api_key="sk-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), ap, slot="support.triage")
+    client = instrument_openai(ap, openai.OpenAI(api_key="sk-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), slot="support.triage")
     assert isinstance(client, openai.OpenAI)
     messages = [{"role": "system", "content": "the caller's own prompt"}, {"role": "user", "content": "hello"}]
     plain = client.chat.completions.create(model="gpt-5", messages=messages)
@@ -165,7 +165,7 @@ def test_openai_async_client(state_dir):
     openai = load("openai")
     handler, seen = recorded(openai_routes())
     ap, windows = start_agent(state_dir)
-    client = instrument_openai(openai.AsyncOpenAI(api_key="sk-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), ap, slot="support.triage")
+    client = instrument_openai(ap, openai.AsyncOpenAI(api_key="sk-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), slot="support.triage")
     messages = [{"role": "user", "content": "hello"}]
 
     async def run():
@@ -208,7 +208,7 @@ def test_anthropic_sync_and_async_clients(state_dir):
     anthropic = load("anthropic")
     handler, seen = recorded(anthropic_routes())
     ap, windows = start_agent(state_dir)
-    client = instrument_anthropic(anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), ap, slot="support.reply")
+    client = instrument_anthropic(ap, anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), slot="support.reply")
     plain = client.messages.create(model="claude-haiku-4-5", max_tokens=64, system="mine", messages=[{"role": "user", "content": "hi"}])
     assert plain.content[0].text == "Hello there"
     streamed = ""
@@ -220,7 +220,7 @@ def test_anthropic_sync_and_async_clients(state_dir):
         text = "".join(helper.text_stream)
     assert text == "Hello there"
 
-    aclient = instrument_anthropic(anthropic.AsyncAnthropic(api_key="sk-ant-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), ap, slot="support.reply")
+    aclient = instrument_anthropic(ap, anthropic.AsyncAnthropic(api_key="sk-ant-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), slot="support.reply")
 
     async def run():
         message = await aclient.messages.create(model="claude-haiku-4-5", max_tokens=64, messages=[{"role": "user", "content": "hi"}])
@@ -251,7 +251,7 @@ def test_a_sealed_temperature_never_fails_the_call_on_any_anthropic_release(stat
     plane.promote([{**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": {"temperatureMilli": 200, "maxOutputTokens": 50}}])
     events: list = []
     ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=events.append)
-    client = instrument_anthropic(anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), ap, slot="support.reply")
+    client = instrument_anthropic(ap, anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), slot="support.reply")
     with ap.run():
         for _ in range(2):
             assert client.messages.create(model="claude-haiku-4-5", max_tokens=64, messages=[{"role": "user", "content": "hi"}]).content[0].text == "Hello there"
@@ -393,7 +393,7 @@ def litellm_openai(litellm, handler):
 
 
 def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_nothing_waits_for_the_logger(state_dir):
-    # AIR-2545: instrument(litellm, ap, slot=...) places and measures at call time. No metadata, no measure_call: the four
+    # AIR-2545: instrument(ap, litellm, slot=...) places and measures at call time. No metadata, no measure_call: the four
     # shapes (sync, sync stream, async, async stream) inside one run are that run's four calls, each with its tokens.
     litellm = load("litellm")
     from airprompter_agent.frameworks.litellm import instrument as instrument_litellm
@@ -401,7 +401,7 @@ def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_no
     handler, seen = recorded(openai_routes())
     sync_client, async_client = litellm_openai(litellm, handler)
     ap, windows = start_agent(state_dir)
-    llm = instrument_litellm(litellm, ap, slot="support.triage")
+    llm = instrument_litellm(ap, litellm, slot="support.triage")
     assert llm.completion is not litellm.completion and llm.ModelResponse is litellm.ModelResponse, "only the call functions are wrapped"
     messages = [{"role": "system", "content": "the caller's own prompt"}, {"role": "user", "content": "hello"}]
     usage = {"stream_options": {"include_usage": True}}
@@ -444,7 +444,7 @@ def test_litellm_instrumented_a_run_left_straight_after_the_call_is_measured(sta
     handler, seen = recorded(openai_routes())
     sync_client, _ = litellm_openai(litellm, handler)
     ap, windows = start_agent(state_dir)
-    llm = instrument_litellm(litellm, ap, slot="support.triage")
+    llm = instrument_litellm(ap, litellm, slot="support.triage")
     with ap.run(subject="quick"):
         llm.completion(model="gpt-5", messages=[{"role": "user", "content": "hi"}], client=sync_client)
     rows = windows()
@@ -465,8 +465,8 @@ def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model
     ])
     events: list = []
     ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=events.append)
-    claude = instrument_litellm(litellm, ap, slot="support.reply")
-    gpt = instrument_litellm(litellm, ap, slot="support.triage")
+    claude = instrument_litellm(ap, litellm, slot="support.reply")
+    gpt = instrument_litellm(ap, litellm, slot="support.triage")
     with ap.run():
         # A Claude model behind an OpenAI-compatible gateway: one sampling parameter, logged once.
         for _ in range(2):

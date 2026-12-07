@@ -17,7 +17,8 @@
 // refusal. `capabilities` lists what the adapter implements; a section
 // whose operation is missing is reported as skipped, never as passed. Exit
 // 0 only when every section that ran passed and none was skipped without
-// `--allow-skips`.
+// `--allow-skips`. A section in PENDING_SECTIONS whose operation an SDK is
+// still building is noted as pending instead, and does not fail the run.
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -32,7 +33,7 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "segmentIds", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "segmentIds", "bySegment", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
 /** Which operations each protocol section needs; a section runs only when its adapter has them all. */
 export const PROTOCOL_SECTIONS = {
@@ -49,6 +50,8 @@ export const PROTOCOL_SECTIONS = {
   variants: ["resolveVariant"],
   // 4.8.0: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8); the block in a manifest.
   segments: ["segmentIds", "verifyManifest"],
+  // 4.8.0: by_segment, a value chosen by an AND combination of segment ids, refused segment_key_invalid when malformed.
+  "by-segment": ["bySegment"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
   "trust-carry": ["carriedPayloads"],
@@ -62,6 +65,14 @@ export const PROTOCOL_SECTIONS = {
   feedback: ["normalizeFeedback"],
   checks: ["evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks"],
   otel: ["spoolRowsToOtlp"],
+};
+
+/**
+ * Sections whose SDK operation is still being built: an adapter without the operation has the section noted as pending,
+ * not skipped, so the run does not fail for it. An adapter that has the operation runs the section in full.
+ */
+export const PENDING_SECTIONS = {
+  "by-segment": "run.segment / by_segment ship with AIR-2683 (SDK PR #203)",
 };
 
 // AIR-2233: the framework sections (`frameworks`, `run-session`) and their operations, from frameworks/run.mjs's
@@ -176,7 +187,7 @@ const short = (value) => {
 
 export async function runHarness({ adapter, vectors, only = null, allowSkips = false, compare = null, writeGolden = false, framework = null, log = console.log }) {
   const readJson = (name) => JSON.parse(readFileSync(join(vectors, "vectors", name), "utf8"));
-  const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [] };
+  const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [], pending: [] };
   let current = null;
   const ok = (label) => {
     current.checks.push({ ok: true, label });
@@ -312,6 +323,13 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       }
       for (const c of file.manifests) await expectOk(`segments: ${c.name}`, "verifyManifest", c, (r) => (r.ok === c.expected.ok && (r.ok || r.reason === c.expected.reason)) || `got ${short(r)}`);
     },
+    "by-segment": async () => {
+      for (const c of readJson("segments.json").bySegment) {
+        const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), ...(c.block === undefined ? {} : { block: c.block }), branches: c.branches, default: c.default };
+        if (c.expected.refused) await expectRefusal(`by_segment: ${c.name}`, "bySegment", args, c.expected.refused);
+        else await expectOk(`by_segment: ${c.name}`, "bySegment", args, (r) => (sameJson(r.value, c.expected.value) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      }
+    },
     "trust-root": async () => {
       const tv = readJson("manifest-verify.json");
       const matches = (result, expected) => result.ok === expected.ok && (expected.ok ? (expected.signingKeyId === undefined || result.signingKeyId === expected.signingKeyId) && (expected.generation === undefined || result.generation === expected.generation) : result.reason === expected.reason);
@@ -411,6 +429,13 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     const missing = SECTIONS[name].filter((op) => !adapter.capabilities.includes(op));
     current = { name, checks: [], skipped: missing.length > 0 ? missing : null };
     report.sections.push(current);
+    if (missing.length && PENDING_SECTIONS[name]) {
+      current.skipped = null;
+      current.pending = PENDING_SECTIONS[name];
+      report.pending.push({ section: name, missing, note: PENDING_SECTIONS[name] });
+      log(`\nvectors: ${name} — pending, not run (the adapter has no ${missing.join(", ")}: ${PENDING_SECTIONS[name]})`);
+      continue;
+    }
     if (missing.length) {
       report.skipped.push({ section: name, missing });
       log(`\nvectors: ${name} — skipped (the adapter has no ${missing.join(", ")})`);
@@ -420,7 +445,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     await sections[name]();
   }
   report.ok = report.failed === 0 && (allowSkips || report.skipped.length === 0);
-  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
+  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped${report.pending.length ? `, ${report.pending.length} pending` : ""}${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
   return report;
 }
 

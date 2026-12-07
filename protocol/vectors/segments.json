@@ -5434,6 +5434,2467 @@
       }
     }
   ],
+  "bySegment": [
+    {
+      "name": "one attribute: the run's segment is a branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise"
+      }
+    },
+    {
+      "name": "one attribute: the run's segment is no branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pu00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "one attribute: Unknown is a branch id like any other",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pu00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pu00000000000000000000"
+          ],
+          "value": "ask for the plan"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "ask for the plan"
+      }
+    },
+    {
+      "name": "one attribute: the other attribute does not matter",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sc00000000000000000000",
+        "plan": "aud_Pp00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "pro"
+      }
+    },
+    {
+      "name": "two attributes: the run is in both ids of a branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sc00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "enterprise and large"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sa00000000000000000000"
+          ],
+          "value": "enterprise and small"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "pro and large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise and large"
+      }
+    },
+    {
+      "name": "two attributes: a partial match falls to default",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sb00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "enterprise and large"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sa00000000000000000000"
+          ],
+          "value": "enterprise and small"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "pro and large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "two attributes: Unknown in a combination",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Su00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Su00000000000000000000"
+          ],
+          "value": "enterprise, size unknown"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "enterprise and large"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sa00000000000000000000"
+          ],
+          "value": "enterprise and small"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "pro and large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise, size unknown"
+      }
+    },
+    {
+      "name": "three attributes: the run is in all three ids of a branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "region",
+            "match": "values",
+            "unknownId": "aud_Ru00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Re00000000000000000000",
+                "values": [
+                  "eu"
+                ]
+              },
+              {
+                "id": "aud_Rs00000000000000000000",
+                "values": [
+                  "us"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sc00000000000000000000",
+        "plan": "aud_Pe00000000000000000000",
+        "region": "aud_Re00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sc00000000000000000000",
+            "aud_Rs00000000000000000000"
+          ],
+          "value": "us"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sc00000000000000000000",
+            "aud_Re00000000000000000000"
+          ],
+          "value": "eu"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000",
+            "aud_Sa00000000000000000000",
+            "aud_Re00000000000000000000"
+          ],
+          "value": "small eu"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "eu"
+      }
+    },
+    {
+      "name": "three attributes: two of three is no match",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "region",
+            "match": "values",
+            "unknownId": "aud_Ru00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Re00000000000000000000",
+                "values": [
+                  "eu"
+                ]
+              },
+              {
+                "id": "aud_Rs00000000000000000000",
+                "values": [
+                  "us"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sb00000000000000000000",
+        "plan": "aud_Pe00000000000000000000",
+        "region": "aud_Re00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sc00000000000000000000",
+            "aud_Re00000000000000000000"
+          ],
+          "value": "eu"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000",
+            "aud_Sb00000000000000000000",
+            "aud_Re00000000000000000000"
+          ],
+          "value": "pro eu"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "a subset of the block's attributes: the third does not matter",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "region",
+            "match": "values",
+            "unknownId": "aud_Ru00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Re00000000000000000000",
+                "values": [
+                  "eu"
+                ]
+              },
+              {
+                "id": "aud_Rs00000000000000000000",
+                "values": [
+                  "us"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pp00000000000000000000",
+        "region": "aud_Rs00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Rs00000000000000000000",
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro us"
+        },
+        {
+          "ids": [
+            "aud_Re00000000000000000000",
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro eu"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "pro us"
+      }
+    },
+    {
+      "name": "branch order is immaterial",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sc00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pp00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "pro and large"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sa00000000000000000000"
+          ],
+          "value": "enterprise and small"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "enterprise and large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise and large"
+      }
+    },
+    {
+      "name": "id order inside a branch is immaterial",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sc00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Sc00000000000000000000",
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise and large"
+        },
+        {
+          "ids": [
+            "aud_Sa00000000000000000000",
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise and small"
+        },
+        {
+          "ids": [
+            "aud_Sc00000000000000000000",
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro and large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise and large"
+      }
+    },
+    {
+      "name": "mixed attribute sets: one branch names plan, another plan and size",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Sa00000000000000000000"
+          ],
+          "value": "enterprise and small"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "mixed attribute sets: one branch names plan, another size",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Sa00000000000000000000"
+          ],
+          "value": "small"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "mixed attribute sets are refused even when no branch would match",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sb00000000000000000000",
+        "plan": "aud_Pu00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "mixed attribute sets are refused even when the run has no segments",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Sc00000000000000000000"
+          ],
+          "value": "large"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "two ids of one attribute in a branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "enterprise or pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "a bucket id and its attribute's Unknown in one branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Pu00000000000000000000"
+          ],
+          "value": "enterprise or unknown"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "one id twice in a branch",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000",
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "a key that is not an aud_ id: a label",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "enterprise"
+          ],
+          "value": "enterprise"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "a key that is not an aud_ id: too short",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe"
+          ],
+          "value": "enterprise"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "a key that is not an aud_ id is refused with no block too",
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "plan:enterprise"
+          ],
+          "value": "enterprise"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "a branch with no ids",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [],
+          "value": "everyone"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "refused": "segment_key_invalid"
+      }
+    },
+    {
+      "name": "an id not in the served block never matches, even when the run's segments carry it",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Px00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Px00000000000000000000"
+          ],
+          "value": "stale"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "a branch with an id not in the block is set aside; the others still match",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Px00000000000000000000"
+          ],
+          "value": "stale"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise"
+      }
+    },
+    {
+      "name": "a branch with an id not in the block takes no part in the attribute-set check",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Px00000000000000000000",
+            "aud_Sa00000000000000000000",
+            "aud_Re00000000000000000000"
+          ],
+          "value": "stale"
+        },
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "enterprise"
+      }
+    },
+    {
+      "name": "an id of an attribute the reader cannot read is not in the block",
+      "block": {
+        "attributes": [
+          {
+            "key": "plan",
+            "match": "later_match",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "an unreadable block: default",
+      "block": "plan",
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "a block unreadable as a whole (an id repeated): default",
+      "block": {
+        "attributes": [
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "tier",
+            "match": "values",
+            "unknownId": "aud_Tu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "gold"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "no block: default",
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "a null block: default",
+      "block": null,
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "absent segments: default",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "empty segments: default",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {},
+      "branches": [
+        {
+          "ids": [
+            "aud_Pe00000000000000000000"
+          ],
+          "value": "enterprise"
+        },
+        {
+          "ids": [
+            "aud_Pp00000000000000000000"
+          ],
+          "value": "pro"
+        }
+      ],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    },
+    {
+      "name": "no branches: default",
+      "block": {
+        "attributes": [
+          {
+            "key": "company_size",
+            "match": "range",
+            "unknownId": "aud_Su00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Sa00000000000000000000",
+                "range": {
+                  "gte": 1,
+                  "lt": 11
+                }
+              },
+              {
+                "id": "aud_Sb00000000000000000000",
+                "range": {
+                  "gte": 11,
+                  "lt": 1001
+                }
+              },
+              {
+                "id": "aud_Sc00000000000000000000",
+                "range": {
+                  "gte": 1001
+                }
+              }
+            ]
+          },
+          {
+            "key": "plan",
+            "match": "values",
+            "unknownId": "aud_Pu00000000000000000000",
+            "buckets": [
+              {
+                "id": "aud_Pe00000000000000000000",
+                "values": [
+                  "enterprise"
+                ]
+              },
+              {
+                "id": "aud_Pp00000000000000000000",
+                "values": [
+                  "pro",
+                  "team"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "segments": {
+        "company_size": "aud_Sa00000000000000000000",
+        "plan": "aud_Pe00000000000000000000"
+      },
+      "branches": [],
+      "default": "default",
+      "expected": {
+        "value": "default"
+      }
+    }
+  ],
   "manifests": [
     {
       "name": "a manifest with a segments block loads",

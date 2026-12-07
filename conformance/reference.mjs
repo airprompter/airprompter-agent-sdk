@@ -428,6 +428,41 @@ export function segmentIds({ segments, tags, observationIds = [] }) {
   return { readable: read !== null && read.skipped === 0, segments: memberships, audienceIds: [...sealed.slice(0, 8), ...observed].sort() };
 }
 
+/**
+ * `by_segment` (audiences.md › Segments › Choosing a value by segment): each branch is a set of `aud_` ids, matched
+ * with AND when the slot's `segments` (attribute key → id) hold every one. In order: a branch that is not a non-empty
+ * list of `aud_` ids is refused; with no readable block the answer is `fallback`; a branch naming an id the block does
+ * not hold is set aside (it never matches and is not checked); the rest must each name one id per attribute and all
+ * name the same attribute set, else refused; then the one branch the run is in, else `fallback`. A refusal throws an
+ * error whose `reason` is `segment_key_invalid`.
+ */
+export function bySegment(segments, block, branches, fallback) {
+  const refuse = () => {
+    const error = new Error("segment_key_invalid");
+    error.reason = "segment_key_invalid";
+    throw error;
+  };
+  if (!Array.isArray(branches)) refuse();
+  for (const branch of branches) if (!segmentObject(branch) || !Array.isArray(branch.ids) || branch.ids.length === 0 || !branch.ids.every((id) => typeof id === "string" && SEGMENT_ID.test(id))) refuse();
+  const read = segmentAttributes(block);
+  if (read === null || read.attributes.length === 0) return fallback;
+  const attributeOf = new Map();
+  for (const attribute of read.attributes) for (const id of [attribute.unknownId, ...attribute.buckets.map((bucket) => bucket.id)]) attributeOf.set(id, attribute.key);
+  const known = branches.filter((branch) => branch.ids.every((id) => attributeOf.has(id)));
+  let attributeSet = null;
+  for (const branch of known) {
+    const keys = branch.ids.map((id) => attributeOf.get(id));
+    if (new Set(keys).size !== keys.length) refuse();
+    const set = JSON.stringify([...keys].sort());
+    if (attributeSet !== null && set !== attributeSet) refuse();
+    attributeSet = set;
+  }
+  if (!segmentObject(segments)) return fallback;
+  const held = new Set(Object.keys(segments).map((key) => segments[key]));
+  const hit = known.find((branch) => branch.ids.every((id) => held.has(id)));
+  return hit ? hit.value : fallback;
+}
+
 // ---------------------------------------------------------------------------
 // Run references (spool-format.md › Run reference): an independent reference, written from the prose.
 // ---------------------------------------------------------------------------

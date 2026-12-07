@@ -154,6 +154,64 @@ for (const entry of cases) {
   if (list.length > 8 || list.some((value, i) => i > 0 && !(list[i - 1] < value))) throw new Error(`segment_vector_order: ${entry.name}`);
 }
 
+// ------------------------------------------------------------------------------------------- by_segment
+// A branch is a set of ids, at most one per attribute, matched with AND against the slot's segments (attribute key →
+// id). Every branch of one call names the same attribute set, read from the served block, so at most one matches.
+// Expected answers by hand: `{ value }`, or `{ refused: "segment_key_invalid" }` when the call is malformed.
+const REGION = { eu: id("Re"), us: id("Rs"), unknown: id("Ru") };
+const region = values("region", REGION.unknown, [[REGION.eu, ["eu"]], [REGION.us, ["us"]]]);
+const three = { attributes: [size, plan, region] };
+const STALE = id("Px"); // an aud_ id the served block does not hold (from another release, say)
+const b = (ids, value) => ({ ids, value });
+const value = (v) => ({ value: v });
+const refused = { refused: "segment_key_invalid" };
+const by = (name, block_, segments, branches, expected) => ({ name, ...(block_ === undefined ? {} : { block: block_ }), ...(segments === undefined ? {} : { segments }), branches, default: "default", expected });
+const runEntSmall = { company_size: SIZE.small, plan: PLAN.ent };
+const planBranches = [b([PLAN.ent], "enterprise"), b([PLAN.pro], "pro")];
+const comboBranches = [b([PLAN.ent, SIZE.large], "enterprise and large"), b([PLAN.ent, SIZE.small], "enterprise and small"), b([PLAN.pro, SIZE.large], "pro and large")];
+
+const bySegment = [
+  // One attribute.
+  by("one attribute: the run's segment is a branch", block, runEntSmall, planBranches, value("enterprise")),
+  by("one attribute: the run's segment is no branch", block, { company_size: SIZE.small, plan: PLAN.unknown }, planBranches, value("default")),
+  by("one attribute: Unknown is a branch id like any other", block, { company_size: SIZE.small, plan: PLAN.unknown }, [b([PLAN.unknown], "ask for the plan"), ...planBranches], value("ask for the plan")),
+  by("one attribute: the other attribute does not matter", block, { company_size: SIZE.large, plan: PLAN.pro }, planBranches, value("pro")),
+  // AND combinations.
+  by("two attributes: the run is in both ids of a branch", block, { company_size: SIZE.large, plan: PLAN.ent }, comboBranches, value("enterprise and large")),
+  by("two attributes: a partial match falls to default", block, { company_size: SIZE.mid, plan: PLAN.ent }, comboBranches, value("default")),
+  by("two attributes: Unknown in a combination", block, { company_size: SIZE.unknown, plan: PLAN.ent }, [b([PLAN.ent, SIZE.unknown], "enterprise, size unknown"), ...comboBranches], value("enterprise, size unknown")),
+  by("three attributes: the run is in all three ids of a branch", three, { company_size: SIZE.large, plan: PLAN.ent, region: REGION.eu }, [b([PLAN.ent, SIZE.large, REGION.us], "us"), b([PLAN.ent, SIZE.large, REGION.eu], "eu"), b([PLAN.pro, SIZE.small, REGION.eu], "small eu")], value("eu")),
+  by("three attributes: two of three is no match", three, { company_size: SIZE.mid, plan: PLAN.ent, region: REGION.eu }, [b([PLAN.ent, SIZE.large, REGION.eu], "eu"), b([PLAN.pro, SIZE.mid, REGION.eu], "pro eu")], value("default")),
+  by("a subset of the block's attributes: the third does not matter", three, { company_size: SIZE.small, plan: PLAN.pro, region: REGION.us }, [b([REGION.us, PLAN.pro], "pro us"), b([REGION.eu, PLAN.pro], "pro eu")], value("pro us")),
+  // Order is immaterial: of the branches, and of the ids in a branch.
+  by("branch order is immaterial", block, { company_size: SIZE.large, plan: PLAN.ent }, [...comboBranches].reverse(), value("enterprise and large")),
+  by("id order inside a branch is immaterial", block, { company_size: SIZE.large, plan: PLAN.ent }, comboBranches.map((branch) => b([...branch.ids].reverse(), branch.value)), value("enterprise and large")),
+  // Refused when the call is made: segment_key_invalid.
+  by("mixed attribute sets: one branch names plan, another plan and size", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([PLAN.ent, SIZE.small], "enterprise and small")], refused),
+  by("mixed attribute sets: one branch names plan, another size", block, runEntSmall, [b([PLAN.ent], "enterprise"), b([SIZE.small], "small")], refused),
+  by("mixed attribute sets are refused even when no branch would match", block, { company_size: SIZE.mid, plan: PLAN.unknown }, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], refused),
+  by("mixed attribute sets are refused even when the run has no segments", block, undefined, [b([PLAN.ent], "enterprise"), b([SIZE.large], "large")], refused),
+  by("two ids of one attribute in a branch", block, runEntSmall, [b([PLAN.ent, PLAN.pro], "enterprise or pro")], refused),
+  by("a bucket id and its attribute's Unknown in one branch", block, runEntSmall, [b([PLAN.ent, PLAN.unknown], "enterprise or unknown")], refused),
+  by("one id twice in a branch", block, runEntSmall, [b([PLAN.ent, PLAN.ent], "enterprise")], refused),
+  by("a key that is not an aud_ id: a label", block, runEntSmall, [b(["enterprise"], "enterprise")], refused),
+  by("a key that is not an aud_ id: too short", block, runEntSmall, [b(["aud_Pe"], "enterprise")], refused),
+  by("a key that is not an aud_ id is refused with no block too", undefined, runEntSmall, [b(["plan:enterprise"], "enterprise")], refused),
+  by("a branch with no ids", block, runEntSmall, [b([], "everyone")], refused),
+  // Ids the served block does not hold, and no block: default, never a refusal.
+  by("an id not in the served block never matches, even when the run's segments carry it", block, { company_size: SIZE.small, plan: STALE }, [b([STALE], "stale"), ...planBranches], value("default")),
+  by("a branch with an id not in the block is set aside; the others still match", block, runEntSmall, [b([STALE], "stale"), ...planBranches], value("enterprise")),
+  by("a branch with an id not in the block takes no part in the attribute-set check", block, runEntSmall, [b([STALE, SIZE.small, REGION.eu], "stale"), ...planBranches], value("enterprise")),
+  by("an id of an attribute the reader cannot read is not in the block", { attributes: [{ ...plan, match: "later_match" }, size] }, { company_size: SIZE.small }, planBranches, value("default")),
+  by("an unreadable block: default", "plan", runEntSmall, planBranches, value("default")),
+  by("a block unreadable as a whole (an id repeated): default", { attributes: [plan, values("tier", id("Tu"), [[PLAN.pro, ["gold"]]])] }, runEntSmall, planBranches, value("default")),
+  by("no block: default", undefined, runEntSmall, planBranches, value("default")),
+  by("a null block: default", null, runEntSmall, planBranches, value("default")),
+  by("absent segments: default", block, undefined, planBranches, value("default")),
+  by("empty segments: default", block, {}, planBranches, value("default")),
+  by("no branches: default", block, runEntSmall, [], value("default")),
+];
+
 // ------------------------------------------------------------------------------------------- manifests
 const slotOf = (versionId, text) => ({ tag: "support.reply", kind: "prompt", artifactId: "art_support.reply", versionId, versionOrdinal: 1, contentHash: sha256Prefixed(Buffer.from(text, "utf8")), byteLength: Buffer.byteLength(text), model: "claude-sonnet-5", variables: [] });
 const base = slotOf("ver_base", "base text");
@@ -201,6 +259,6 @@ const manifests = [
   })(),
 ];
 
-const vectors = { $comment: "Generated by protocol/tools/gen_segment_vectors.mjs. Expected answers are written there by hand. See audiences.md › Segments.", protocol: PROTOCOL, cases, manifests };
+const vectors = { $comment: "Generated by protocol/tools/gen_segment_vectors.mjs. Expected answers are written there by hand. See audiences.md › Segments.", protocol: PROTOCOL, cases, bySegment, manifests };
 writeFileSync(new URL("../vectors/segments.json", import.meta.url), `${JSON.stringify(vectors, null, 2)}\n`);
-console.log(`${cases.length} cases, ${manifests.length} manifests`);
+console.log(`${cases.length} cases, ${bySegment.length} by_segment cases, ${manifests.length} manifests`);

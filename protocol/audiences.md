@@ -66,6 +66,8 @@ Protocol 4.4.0, capability `variant_rules` (`capabilities.md`). A slot may carry
 
 ## Segments
 
+**Variables first.** Slots and variables are the default, and they need no segments. A variable holds a value that changes while the prompt stays the same, and the SDK fills it from the customer's own data. Segments are only for a group that needs a fundamentally different prompt: if a difference can be a variable, make it a variable. `by_segment` (› Choosing a value by segment) is the optional step for choosing a value by segment in the customer's code.
+
 Protocol 4.8.0 (AIR-2694), capability `segments` (advisory, `capabilities.md`). A manifest may carry `payload.segments`: the environment's segment definitions, sealed into the release so every instance measures the same buckets. An **attribute** is a thing runs are split by, read from one tag (age, say); each **segment** is one bucket of it (35 to 54), and every attribute has one more, its Unknown, for a run the buckets do not place. Attributes can be demographics, system settings (a region, a plan, a client version), or anything that affects the business logic of how a prompt should be handled. A run is counted in one bucket per attribute, and its ids ride `audienceIds` beside the observation ids (› Observation and feedback). Tag values never leave the process, and no label is ever sealed.
 
 ```json
@@ -101,7 +103,13 @@ Protocol 4.8.0 (AIR-2694), capability `segments` (advisory, `capabilities.md`). 
 
 **For the SDK.** The resolver's outcome carries `segments`, the slot's bucket per attribute key as `{ id, unknown }` (ids only, never labels or tag values), only when the served release has a block. It is what a run reads its segment from (AIR-2683): `run.segment` is per slot (in a session with several slots it names the slot) and is read through the slot's resolved pin, never by calling `segmentIdsFor` again, which would read other tags or another release's block.
 
-`vectors/segments.json` holds the cross-language cases (values: a listed and an unlisted value, a missing tag, case and trimming; range: `gte` inclusive and `lt` exclusive, fractional values, `-0`, an exponent and a word giving Unknown; several attributes; the union with observation ids and the cap of 8; what a later minor may add; every shape a reader cannot read, the whole block or one attribute) and signed manifests, each of which loads; `tools/gen_segment_vectors.mjs` writes the expected answers by hand.
+**Choosing a value by segment (`by_segment`).** Optional, in the customer's code. A call gives branches and a default. Each branch is a set of `aud_` ids, at most one per attribute, and matches with AND: when the slot's `segments` contain every id (Enterprise AND EU). All the branches of one call name the same attribute set, read from the served block (an Unknown id belongs to its attribute). A run is in exactly one segment per attribute, so at most one branch matches, and the order of branches, and of ids in a branch, is immaterial. There is no first-match rule and no tiebreak.
+
+- Refused `segment_key_invalid` when the call is made: a key that is not an `aud_` id, a branch with no ids, two ids of one attribute in a branch (an id twice included), or branches naming different attribute sets. The last two are read against the served block, so they are checked whenever it is readable, whether or not the run has segments.
+- The default: no branch matches, the block is absent or unreadable, the slot has no segments, or there are no branches. An id that is not in the served block (another release's id, or one of an attribute the reader cannot read) never matches: its branch is set aside, takes no part in the attribute-set check, and is never refused for it, so a deploy that drops a segment never breaks a call.
+- The served variant's `segment` is reported, and takes no part in matching: only `segments` is read.
+
+`vectors/segments.json` holds the cross-language cases (values: a listed and an unlisted value, a missing tag, case and trimming; range: `gte` inclusive and `lt` exclusive, fractional values, `-0`, an exponent and a word giving Unknown; several attributes; the union with observation ids and the cap of 8; what a later minor may add; every shape a reader cannot read, the whole block or one attribute), the `bySegment` cases (one, two and three attributes, Unknown as a branch id, a partial match, order, each refusal, an id not in the block, and no block or no segments), and signed manifests, each of which loads; `tools/gen_segment_vectors.mjs` writes the expected answers by hand.
 
 ## In a manifest
 

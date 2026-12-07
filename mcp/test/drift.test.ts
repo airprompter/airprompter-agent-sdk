@@ -31,18 +31,33 @@ test("the generated SDK facts are current (build-knowledge --check)", () => {
   execFileSync(process.execPath, [join(repo, "scripts", "build-knowledge.mjs"), "--check"], { stdio: "pipe" });
 });
 
-test("knowledgeFor on a released SDK this tree differs from: a warning on a pull request, a failure in the release gates", (t) => {
-  const tags = execFileSync("git", ["-C", repo, "tag", "-l", "sdk-typescript/v*"], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
-  // The oldest tag: this tree has moved past it. CI's mcp-unit checks out with fetch-depth 0, so tags are there.
-  const released = tags.map((tag) => tag.slice("sdk-typescript/v".length)).sort()[0];
-  if (!released) return t.skip("no sdk-typescript/v* tags in this checkout");
+test("knowledgeFor honesty: a warning on a pull request, a failure in the release gates, a pass on the release's own tag", (t) => {
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+  const differs = (a: string, b: string) => spawnSync("git", ["-C", repo, "diff", "--quiet", a, b, "--", "sdk-typescript", "sdk-python", "protocol"]).status !== 0;
+  // Newest first, by version (git's own order, not text): CI's mcp-unit checks out with fetch-depth 0, so tags are there.
+  const tags = git("tag", "-l", "--sort=-v:refname", "sdk-typescript/v*").split("\n").filter(Boolean);
+  const moved = tags.find((tag) => differs(tag, "HEAD"));
+  if (!moved) return t.skip("no sdk-typescript/v* tag whose tree differs from HEAD in this checkout");
+  const released = moved.slice("sdk-typescript/v".length);
   const run = (...args: string[]) => spawnSync(process.execPath, [join(repo, "scripts", "build-knowledge.mjs"), "--check", ...args], { encoding: "utf8" });
+  // A pull request after that release: a warning, not a failure.
   const warned = run("--tag-tree-only", released);
   assert.equal(warned.status, 0, warned.stderr);
   assert.match(warned.stderr, new RegExp(`WARNING airprompter\\.knowledgeFor .* names ${released.replace(/\./g, "\\.")}, a released SDK`));
-  const strict = run("--release", "--tag-tree-only", released);
-  assert.equal(strict.status, 1);
-  assert.match(strict.stderr, /DISHONEST airprompter\.knowledgeFor/);
+  // The release's own tagged commit (--head at that tag): knowledgeFor names it, so both modes pass.
+  for (const mode of [[], ["--release"]]) {
+    const tagged = run(...mode, "--tag-tree-only", released, "--head", moved);
+    assert.equal(tagged.status, 0, tagged.stderr);
+    assert.doesNotMatch(tagged.stderr, /WARNING|DISHONEST/);
+  }
+  // The release gates on that release's tag, with knowledgeFor left on an earlier release: a failure.
+  const earlier = tags.find((tag, i) => i > tags.indexOf(moved) && differs(tag, moved));
+  assert.ok(earlier, "an earlier sdk-typescript tag");
+  const stale = run("--release", "--tag-tree-only", earlier.slice("sdk-typescript/v".length), "--head", moved);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /DISHONEST .* an earlier published release than the one being released/);
+  // Without a release tag at HEAD, --release falls back to the tree comparison: this tree has moved past it.
+  if (!git("tag", "--points-at", "HEAD", "-l", "sdk-typescript/v*").trim()) assert.equal(run("--release", "--tag-tree-only", released).status, 1);
   // A version with no tag (the release being prepared) passes in both modes.
   for (const mode of [[], ["--release"]]) assert.equal(run(...mode, "--tag-tree-only", "99.0.0").status, 0);
 });

@@ -18,10 +18,10 @@
  *                                                # tree differs from (main after a release: its content goes out only
  *                                                # when release prep's version-lockstep --set moves knowledgeFor)
  *   $ node scripts/build-knowledge.mjs --check --release
- *                                                # the release gates: that tag-tree difference fails too (the tag is
- *                                                # the release itself, so the tree must be it)
- *   $ node scripts/build-knowledge.mjs --check [--release] --tag-tree-only <version>
- *                                                # only the tag-tree comparison, for <version> (the tests use it)
+ *                                                # the release gates, on the release's tag: fail when knowledgeFor
+ *                                                # names an earlier published release than the one at HEAD
+ *   $ node scripts/build-knowledge.mjs --check [--release] --tag-tree-only <version> [--head <ref>]
+ *                                                # only that check, for <version>, at <ref> (the tests use it)
  */
 
 import { execFileSync } from "node:child_process";
@@ -330,18 +330,27 @@ function productionRoot() {
 }
 
 /**
- * When `knowledgeFor` names a release that is tagged (`sdk-typescript/v<version>`), this tree must be that release's
- * under sdk-typescript/, sdk-python/ and protocol/; otherwise the content describes code the release does not have.
- * Needs the tags (CI checks out with fetch-depth 0); without git or the tags it says so and passes.
+ * Whether `knowledgeFor` is honest about the tree at `head` (HEAD unless `--head <ref>` names another, as the tests do).
+ * Unreleased (no `sdk-typescript/v<version>` tag): nothing to check.
+ *
+ * In the release gates (`strict`, `--release`) the commit is the release's own tag: `knowledgeFor` must name that
+ * release, so it fails when it names a published release whose tag is not at `head` (an older one). Diffing the
+ * release's own tag against `head` would prove nothing there, as they are one commit. Without a release tag at `head`
+ * (a manual run), it falls back to the tree comparison below.
+ *
+ * Elsewhere (a pull request on main after a release) it reports when sdk-typescript/, sdk-python/ or protocol/ at
+ * `head` differ from that release's tree: a warning, as main's content goes out only when release prep's
+ * `version-lockstep --set` moves knowledgeFor.
  */
-function releaseHonesty(version) {
+function releaseHonesty(version, { strict = false, head = "HEAD" } = {}) {
   const tag = `sdk-typescript/v${version}`;
+  const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   try {
-    execFileSync("git", ["-C", root, "rev-parse", "-q", "--verify", `refs/tags/${tag}`], { stdio: "pipe" });
+    git("rev-parse", "-q", "--verify", `refs/tags/${tag}`);
   } catch {
     const tags = (() => {
       try {
-        return execFileSync("git", ["-C", root, "tag", "-l", "sdk-typescript/v*"], { encoding: "utf8" }).trim();
+        return git("tag", "-l", "sdk-typescript/v*").trim();
       } catch {
         return "";
       }
@@ -349,8 +358,14 @@ function releaseHonesty(version) {
     if (!tags) console.log(`build-knowledge --check: no sdk-typescript/v* tags here, so whether ${version} is released was not checked`);
     return [];
   }
+  if (strict) {
+    const atHead = git("tag", "--points-at", head, "-l", "sdk-typescript/v*").split("\n").filter(Boolean);
+    if (atHead.length) {
+      return atHead.includes(tag) ? [] : [`airprompter.knowledgeFor (mcp/package.json) names ${version} (${tag}), an earlier published release than the one being released (${atHead.join(", ")}): version-lockstep --set moves it with the packages`];
+    }
+  }
   try {
-    execFileSync("git", ["-C", root, "diff", "--quiet", tag, "HEAD", "--", "sdk-typescript", "sdk-python", "protocol"], { stdio: "pipe" });
+    execFileSync("git", ["-C", root, "diff", "--quiet", tag, head, "--", "sdk-typescript", "sdk-python", "protocol"], { stdio: "pipe" });
     return [];
   } catch {
     return [`airprompter.knowledgeFor (mcp/package.json) names ${version}, a released SDK (${tag}), but sdk-typescript/, sdk-python/ or protocol/ here differ from it: set it to the release this content will ship with`];
@@ -388,9 +403,10 @@ function build() {
 
 const strict = process.argv.includes("--release");
 /** The tag-tree comparison: a failure in the release gates (`--release`), a warning anywhere else. Returns the failures. */
+const head = process.argv.includes("--head") ? process.argv[process.argv.indexOf("--head") + 1] : "HEAD";
 function honesty(version) {
   let failures = 0;
-  for (const problem of releaseHonesty(version)) {
+  for (const problem of releaseHonesty(version, { strict, head })) {
     if (strict) {
       failures += 1;
       console.error(`DISHONEST ${problem}`);

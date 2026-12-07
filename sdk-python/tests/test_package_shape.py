@@ -797,6 +797,12 @@ def test_version_lockstep_moves_and_checks_the_mcp_server(tmp_path):
     assert "knowledgeFor is 1.0.0-rc.100; the tag says 1.0.0rc99" in run("--expect", "1.0.0rc99").stderr
     (tmp_path / "mcp" / "package.json").write_text(text.replace('"version": "1.0.0-rc.99"', '"version": "1.0.0-rc.98"', 1))
     assert "mcp/package.json is 1.0.0-rc.98; the distributions are 1.0.0rc99" in run().stderr
+    (tmp_path / "mcp" / "package.json").write_text(text)
+    # A .devN has no npm form: refused before anything is written.
+    before = (sdk / "packages" / "agent" / "pyproject.toml").read_text()
+    refused = run("--set", "1.0.1.dev1")
+    assert refused.returncode == 1 and "1.0.1.dev1 has no npm form" in refused.stderr
+    assert (sdk / "packages" / "agent" / "pyproject.toml").read_text() == before, "nothing written"
 
 
 def test_no_removed_name_is_left_under_sdk_python():

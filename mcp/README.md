@@ -16,8 +16,9 @@ work you want kept local or done in another product.
 > published to npm. Its content is for the SDK release named by
 > `airprompter.knowledgeFor` in package.json, which release prep's
 > `version-lockstep --set` moves with the packages. `build-knowledge.mjs --check
-> --release`, in the release gates, fails if that field names a tagged release
-> this tree differs from; elsewhere it is a warning. Every SDK version the server
+> --release`, in the release gates, fails if that field names an earlier
+> published release than the one being released; elsewhere `--check` warns when
+> it names a release this tree has moved past. Every SDK version the server
 > names comes from that block (`knowledgeFor`, `signatureChange`); rule texts
 > use `{{sdkVersion}}` and `{{signatureChange}}`, so a renumber edits only it.
 

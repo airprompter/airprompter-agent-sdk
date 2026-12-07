@@ -144,3 +144,41 @@ test("FRAMEWORK_IDS is every framework the guides cover, sorted, adapters and fa
   assert.deepEqual([...FRAMEWORK_IDS], [...new Set(knowledge.guides.map((g) => g.framework))].sort());
   for (const id of ["langchain", "langgraph", "openai", "anthropic", "ai-sdk", "openai-agents", "mastra", "steps", "litellm", "pydantic-ai", "claude-agent-sdk", "crewai", "google-adk", "llamaindex", "microsoft-agent-framework"]) assert.ok(FRAMEWORK_IDS.includes(id), id);
 });
+
+const knowledge = loadKnowledge();
+
+/**
+ * The rebase onto the renumber (AIR-2694). That branch has no mcp/; in the rebase that brings it here, in the same
+ * commit: (1) node sdk-typescript/scripts/version-lockstep.mjs --set 0.4.8 (mcp version, shrinkwrap, knowledgeFor);
+ * (2) mcp/package.json airprompter.signatureChange and airprompter.renumberedFrom to 0.4.8; (3) node
+ * scripts/build-knowledge.mjs, and commit mcp/src/generated/sdk-facts.json. What is left undone, for these facts.
+ */
+function rebaseProblems(f: typeof knowledge.facts, mcpVersion: string): string[] {
+  if (f.rcLine.typescript.includes(f.sdkPackageVersion.typescript)) return []; // still on a candidate: not rebased yet
+  const out: string[] = [];
+  if (f.rcLine.typescript.includes(f.renumberedFrom.typescript)) out.push(`renumberedFrom is still a candidate (${f.renumberedFrom.typescript})`);
+  if (f.rcLine.typescript.includes(f.signatureChange.typescript)) out.push(`signatureChange is still a candidate (${f.signatureChange.typescript})`);
+  if (f.sdkVersion.typescript !== f.sdkPackageVersion.typescript) out.push(`knowledgeFor (${f.sdkVersion.typescript}) is not the packages' version (${f.sdkPackageVersion.typescript})`);
+  if (mcpVersion !== f.sdkPackageVersion.typescript) out.push(`mcp/package.json (${mcpVersion}) is not the packages' version`);
+  if (f.sdkPackageVersion.typescript === "0.4.8") {
+    for (const [name, value] of [["knowledgeFor", f.sdkVersion.typescript], ["signatureChange", f.signatureChange.typescript], ["renumberedFrom", f.renumberedFrom.typescript]] as const) if (value !== "0.4.8") out.push(`${name} is ${value}, not 0.4.8`);
+  }
+  return out;
+}
+
+test("rebase onto the renumber (AIR-2694): once the SDK packages are on the new line, every version field moved with them", () => {
+  assert.deepEqual(rebaseProblems(knowledge.facts, SDK_MCP_VERSION), [], "rebase checklist: version-lockstep --set 0.4.8; signatureChange and renumberedFrom to 0.4.8; node scripts/build-knowledge.mjs");
+  // A rebase that stopped after the packages moved fails.
+  const half = { ...knowledge.facts, sdkPackageVersion: { typescript: "0.4.8", python: "0.4.8" } };
+  assert.deepEqual(rebaseProblems(half, SDK_MCP_VERSION), [
+    `renumberedFrom is still a candidate (${half.renumberedFrom.typescript})`,
+    `signatureChange is still a candidate (${half.signatureChange.typescript})`,
+    `knowledgeFor (${half.sdkVersion.typescript}) is not the packages' version (0.4.8)`,
+    `mcp/package.json (${SDK_MCP_VERSION}) is not the packages' version`,
+    `knowledgeFor is ${half.sdkVersion.typescript}, not 0.4.8`,
+    `signatureChange is ${half.signatureChange.typescript}, not 0.4.8`,
+    `renumberedFrom is ${half.renumberedFrom.typescript}, not 0.4.8`,
+  ]);
+  const v = { typescript: "0.4.8", python: "0.4.8" };
+  assert.deepEqual(rebaseProblems({ ...half, sdkVersion: v, signatureChange: v, renumberedFrom: v }, "0.4.8"), [], "a complete rebase passes");
+});

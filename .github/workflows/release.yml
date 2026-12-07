@@ -177,7 +177,8 @@ jobs:
 
   npm:
     name: Publish @airprompter/* (five packages, one tag)
-    # The MCP server's gates first: a failure there stops the SDK publish too, never a partial release. While
+    # The MCP server's gates first: a failing gate stops the SDK publish too. Its publish still runs after this job, so
+    # a failure there (the registry, OIDC) can leave the SDK out without the server: re-run npm-mcp-publish. While
     # mcp/package.json is private the gate passes at once with a notice.
     needs: [npm-mcp-gates]
     if: startsWith(github.ref, 'refs/tags/sdk-typescript/v')
@@ -294,6 +295,11 @@ jobs:
           test "$(node -p "require('./package.json').airprompter.knowledgeFor")" = "$v" || { echo "airprompter.knowledgeFor must name the release being published ($v)"; exit 1; }
           # FIRST_PUBLISHED_MCP_VERSION is the signatureChange fact (src/knowledge/detect.ts).
           first=$(node -p "require('./src/generated/sdk-facts.json').signatureChange.typescript")
+          # npm's trusted publishing (OIDC, npm-mcp-publish) works only on a package that already exists: the first
+          # version is published by hand and its trusted publisher added before the tag is pushed (this file's header).
+          if ! npm view @airprompter/agent-sdk-mcp name >/dev/null 2>&1; then
+            echo "@airprompter/agent-sdk-mcp is not on npm: publish its first version by hand and add its trusted publisher (release.yml header), then re-run. Nothing was published."; exit 1
+          fi
           earlier=$(npm view @airprompter/agent-sdk-mcp versions --json 2>/dev/null || echo "[]")
           FIRST="$first" V="$v" EARLIER="$earlier" node -e '
             const order = (a, b) => { const p = (s) => { const m = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$/.exec(s); return [+m[1], +m[2], +m[3], m[4] ? ["alpha", "beta", "rc"].indexOf(m[4]) : 3, m[5] ? +m[5] : 0]; }; const x = p(a), y = p(b); for (let i = 0; i < 5; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
@@ -328,7 +334,7 @@ jobs:
           MCP_SNIPPETS: "1"
           MCP_PYTHON: ${{ github.workspace }}/sdk-python/.venv/bin/python
         run: |
-          # --release: knowledgeFor names this release, whose tag is this tree; any difference fails here.
+          # --release: this commit carries the release's tag; fails when knowledgeFor names an earlier published release.
           node ../scripts/build-knowledge.mjs --check --release
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck

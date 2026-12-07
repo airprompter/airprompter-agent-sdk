@@ -94,10 +94,17 @@ PEP440_PRERELEASE = re.compile(r"^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$")
 NPM_LABEL = {"a": "alpha", "b": "beta", "rc": "rc"}
 
 
+NPM_VERSION = re.compile(r"^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$")
+
+
 def npm_form(version: str) -> str:
-    """``1.0.0rc0`` as npm writes it, ``1.0.0-rc.0``; anything else unchanged."""
+    """``1.0.0rc0`` as npm writes it, ``1.0.0-rc.0``. A version npm cannot carry the same way (``1.0.0.dev1``, a post or
+    local release) is refused: the MCP server is published to npm on this version."""
     match = PEP440_PRERELEASE.match(version)
-    return f"{match.group(1)}-{NPM_LABEL[match.group(2)]}.{match.group(3)}" if match else version
+    npm = f"{match.group(1)}-{NPM_LABEL[match.group(2)]}.{match.group(3)}" if match else version
+    if not NPM_VERSION.match(npm):
+        raise ValueError(f"{version} has no npm form for mcp/package.json (a .devN, post or local release); use X.Y.Z or X.Y.ZrcN")
+    return npm
 
 
 def _write_json(path: Path, value: dict) -> None:
@@ -129,6 +136,12 @@ def mcp_problems(version: str | None, expected: str | None) -> list[str]:
         return []
     manifest = json.loads(path.read_text(encoding="utf-8"))
     problems = []
+    try:
+        npm_form(version)
+        if expected:
+            npm_form(expected)
+    except ValueError as error:
+        return [str(error)]
     if manifest.get("version") != npm_form(version):
         problems.append(f"mcp/package.json is {manifest.get('version')}; the distributions are {version} (--set moves it)")
     knowledge_for = manifest.get("airprompter", {}).get("knowledgeFor")
@@ -141,9 +154,12 @@ def main() -> int:
     args = sys.argv[1:]
     set_to = pep440(args[args.index("--set") + 1]) if "--set" in args else None
     expect = pep440(args[args.index("--expect") + 1]) if "--expect" in args else None
-    if set_to and burned(set_to):
-        print(f"version_lockstep: {set_to} is a burned number: 0.5 and 0.6 are spent and 0.4.1 and older predate the 0.4 line (CONTRIBUTING.md › Releasing). The next free line is 0.7.", file=sys.stderr)
-        return 1
+    if set_to and (MCP / "package.json").exists():
+        try:
+            npm_form(set_to)
+        except ValueError as error:
+            print(f"version_lockstep: {error}", file=sys.stderr)
+            return 1
     if set_to:
         previous = VERSION_LINE.search((ROOT / "agent" / "pyproject.toml").read_text()).group(1)  # type: ignore[union-attr]
         for name in PACKAGES:

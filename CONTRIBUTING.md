@@ -245,7 +245,8 @@ examples, the tools and the scripts — and CI runs it.
    version and `airprompter.knowledgeFor`) to X, and the MCP server's gates run
    before the SDK publishes. Between releases `knowledgeFor` stays on the last
    one: `node scripts/build-knowledge.mjs --check` only warns that the tree has
-   moved past it, and fails on it only in the release gates (`--release`). You
+   moved past it; in the release gates (`--release`) it fails if `knowledgeFor`
+   names an earlier release than the one being released. You
    do not need to bump versions in a PR unless asked.
 
 ## Releasing

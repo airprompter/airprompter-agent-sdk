@@ -18,17 +18,20 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const lock = join(here, "py-requirements.lock");
 const pins = execFileSync(process.execPath, [join(here, "pins.mjs"), "py"], { encoding: "utf8" }).trim().split(/\s+/);
-// airprompter-agent's dependencies and the test tools install_dev.py adds (sdk-python/packages/agent/pyproject.toml),
-// and hatchling, its build backend, with editables, what hatchling needs for an editable build: the SDK is installed
-// with --no-build-isolation, so the backend is hash-checked too.
-const inputs = [...pins, "cryptography>=42", "httpx>=0.27,<1", "pytest>=8", "jsonschema", "hatchling>=1.25", "editables"].sort();
-// The lock's stamp also carries a hash of the SDK's own dependency blocks, so --check notices a change there.
+// The SDK's own blocks (sdk-python/packages/agent/pyproject.toml): its build backend ([build-system] requires, read
+// here, not copied), its dependencies and its test extra. The SDK is installed with --no-build-isolation, so the
+// backend is hash-checked too, with editables, which hatchling needs for an editable build. Their text is hashed into
+// the stamp, so --check notices any change there.
 const pyproject = readFileSync(join(here, "..", "..", "sdk-python", "packages", "agent", "pyproject.toml"), "utf8").replace(/\r\n/g, "\n");
-const blocks = [/^dependencies = \[[\s\S]*?^\]/m, /^test = \[[^\]]*\]/m].map((re) => {
+const blocks = [/^\[build-system\]\nrequires = \[[^\]]*\]/m, /^dependencies = \[[\s\S]*?^\]/m, /^test = \[[^\]]*\]/m].map((re) => {
   const found = re.exec(pyproject);
   if (!found) throw new Error(`sdk-python/packages/agent/pyproject.toml: no ${re}`);
   return found[0];
 });
+const backend = [...blocks[0].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+if (!backend.some((spec) => spec.startsWith("hatchling"))) throw new Error("sdk-python/packages/agent/pyproject.toml: the build backend is no longer hatchling; update py-lock.mjs");
+// airprompter-agent's dependencies and the test tools install_dev.py adds.
+const inputs = [...pins, "cryptography>=42", "httpx>=0.27,<1", "pytest>=8", "jsonschema", ...backend, "editables"].sort();
 const sdkDeps = createHash("sha256").update(blocks.join("\n")).digest("hex");
 const stamp = `# inputs: ${inputs.join(" ")} sdk-deps-sha256=${sdkDeps}`;
 

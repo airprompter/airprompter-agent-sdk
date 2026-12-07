@@ -105,51 +105,125 @@ function literalEnd(line: string, at: number): number {
   return line.length;
 }
 
-/** A literal that names rather than holds a key: an index (`environ["K"]`), a short one, or an upper-case env name. */
-function keepLiteral(content: string, next: string | undefined): boolean {
-  return next === "]" || content.length <= 7 || /^[A-Z][A-Z0-9_]*$/.test(content);
+/** One string literal on a line, and what encloses it: a call's arguments, an index, or anything else. */
+interface Literal {
+  from: number;
+  to: number;
+  quote: string;
+  closed: boolean;
+  content: string;
+  within: "call" | "index" | "other";
 }
 
-/** The value expression after `apiKey:` / `api_key=` / `"api-key":`, up to the next top-level `,`, `)` or `}`, its literals redacted. */
-function redactLine(line: string): string {
-  let out = line;
-  const values = [...line.matchAll(/(["']?)\b(apiKey|api_key|api-key)\1\s*[:=]\s*/g)].map((m) => m.index! + m[0].length).reverse();
-  for (const start of values) {
-    let depth = 0;
-    let i = start;
-    const literals: Array<[number, number]> = [];
-    while (i < out.length) {
-      const c = out[i]!;
-      if (c === '"' || c === "'" || c === "`") {
-        const end = literalEnd(out, i);
-        literals.push([i, end]);
-        i = end;
-        continue;
-      }
-      if ("([{".includes(c)) depth += 1;
-      else if (")]}".includes(c)) {
-        if (depth === 0) break;
-        depth -= 1;
-      } else if (c === "," && depth === 0) break;
-      i += 1;
-    }
-    for (const [from, to] of literals.reverse()) {
-      const text = out.slice(from, to);
-      const quote = text.startsWith('"""') || text.startsWith("'''") ? text.slice(0, 3) : text[0]!;
+/** Every literal on the line, with its enclosing bracket read outside literals (a call or an index follows a name). */
+function literalsOf(line: string): Literal[] {
+  const out: Literal[] = [];
+  const stack: Array<Literal["within"]> = [];
+  for (let i = 0; i < line.length; ) {
+    const c = line[i]!;
+    if (c === '"' || c === "'" || c === "`") {
+      const to = literalEnd(line, i);
+      const text = line.slice(i, to);
+      const quote = text.startsWith('"""') || text.startsWith("'''") ? text.slice(0, 3) : c;
       const closed = text.length >= quote.length * 2 && text.endsWith(quote);
-      const content = text.slice(quote.length, closed ? -quote.length : undefined);
-      if (keepLiteral(content, out.slice(to).trimStart()[0])) continue;
-      out = `${out.slice(0, from)}${quote}…redacted${closed ? quote : ""}${out.slice(to)}`;
+      out.push({ from: i, to, quote, closed, content: text.slice(quote.length, closed ? -quote.length : undefined), within: stack.at(-1) ?? "other" });
+      i = to;
+      continue;
     }
+    if (c === "(" || c === "[") {
+      const before = line.slice(0, i).trimEnd().at(-1) ?? "";
+      stack.push(/[\w$)\]]/.test(before) ? (c === "(" ? "call" : "index") : "other");
+    } else if (c === "{") stack.push("other");
+    else if (")]}".includes(c)) stack.pop();
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * A literal that names rather than holds a key: an argument or an index (`environ["NAME"]`, `getenv("K", …)`) that is
+ * short or an upper-case env name. A value given to a key is never kept, upper-case or not.
+ */
+const keepLiteral = (literal: Literal) => literal.within !== "other" && (literal.content.length <= 7 || /^[A-Z][A-Z0-9_]*$/.test(literal.content));
+
+/** Where a key's value starts: after `apiKey:`, `api_key =`, `api_key: str =`, `AIRPROMPTER_API_KEY =`, `agentKey:` … */
+const KEY_VALUE = /(?:api|agent)[_-]?key\w*\s*(?::\s*[\w.[\]]+\s*)?(?<![=!<>])[:=](?!=)\s*/gi;
+
+/** Where the value expression starting at `start` ends: the next top-level `,`, `;`, `)` or `}`, literals skipped. */
+function valueEnd(line: string, start: number, byStart: ReadonlyMap<number, Literal>): number {
+  let depth = 0;
+  for (let i = start; i < line.length; i += 1) {
+    const literal = byStart.get(i);
+    if (literal) {
+      i = literal.to - 1;
+      continue;
+    }
+    const c = line[i]!;
+    if ("([{".includes(c)) depth += 1;
+    else if (")]}".includes(c)) {
+      if (depth === 0) return i;
+      depth -= 1;
+    } else if ((c === "," || c === ";") && depth === 0) return i;
+  }
+  return line.length;
+}
+
+function redactLine(line: string): string {
+  const literals = literalsOf(line);
+  const byStart = new Map(literals.map((l) => [l.from, l]));
+  // Literals are in order and disjoint: whether an offset falls inside one is a binary search.
+  const inside = (at: number) => {
+    let lo = 0;
+    let hi = literals.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const l = literals[mid]!;
+      if (at <= l.from) hi = mid - 1;
+      else if (at >= l.to) lo = mid + 1;
+      else return true;
+    }
+    return false;
+  };
+  const starts = (pattern: RegExp) => [...line.matchAll(pattern)].filter((m) => !inside(m.index!)).map((m) => m.index! + m[0].length);
+  const ranges: Array<[number, number]> = [];
+  const names = new Set<string>();
+  for (const start of starts(KEY_VALUE)) {
+    const end = valueEnd(line, start, byStart);
+    ranges.push([start, end]);
+    // A value that is a bare name (`apiKey: key`): that name's own value on the line is the key too (once per name).
+    const name = line.slice(start, end).trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(name) && !names.has(name) && names.size < 8) {
+      names.add(name);
+      for (const at of starts(new RegExp(`(?<![\\w$.])${name}\\s*(?::\\s*[\\w.[\\]]+\\s*)?(?<![=!<>])[:=](?!=)\\s*`, "g"))) ranges.push([at, valueEnd(line, at, byStart)]);
+    }
+  }
+  // No value position (the key is a call argument, a log line, a quoted name): every literal on the line is suspect.
+  let chosen = literals;
+  if (ranges.length > 0) {
+    // One sweep over the sorted ranges and the ordered literals.
+    ranges.sort((x, y) => x[0] - y[0]);
+    chosen = [];
+    let r = 0;
+    let reach = -1;
+    for (const literal of literals) {
+      while (r < ranges.length && ranges[r]![0] <= literal.from) reach = Math.max(reach, ranges[r++]![1]);
+      if (literal.from < reach) chosen.push(literal);
+    }
+  }
+  let out = line;
+  for (const literal of [...chosen].reverse()) {
+    if (keepLiteral(literal)) continue;
+    out = `${out.slice(0, literal.from)}${literal.quote}…redacted${literal.closed ? literal.quote : ""}${out.slice(literal.to)}`;
   }
   return out;
 }
 
 /**
  * An excerpt never repeats a key. Agent keys (`apa_…`) are replaced anywhere. On a line that names an API or Agent
- * key, the literals in the value given to apiKey / api_key / "api-key" (a default, a fallback, a wrapper call, a
- * prefix, escaped or triple quotes) are replaced, up to the next top-level `,`, `)` or `}`; a literal that names
- * rather than holds a key (an index, 7 characters or fewer, an upper-case env name) stays, as does the rest of the line.
+ * key (`apiKey`, `ApiKey`, `api_key`, `API_KEY`, `agentKey`, `"x-api-key"`, …), the literals in each value given to
+ * such a name are replaced (up to the next top-level `,`, `;`, `)` or `}`), and those given to a bare name that value
+ * refers to; with no value position on the line, every literal on it is. Kept: short or upper-case-name arguments and
+ * indexes (`environ["AIRPROMPTER_AGENT_KEY"]`, `getenv("K", …)`'s first argument), and the rest of the line.
  */
 export function redact(text: string): string {
   return text
@@ -230,8 +304,18 @@ function* matches(pattern: string, text: string): Generator<RegExpMatchArray> {
   }
 }
 
-/** The offsets a check flags in `text` (empty: the rule passes), at most 1000. */
-export function runCheck(check: RuleCheck, text: string, lines = new Lines(text)): number[] {
+/** A flagged place: its offset, and for a list finding the offset of the misplaced item (the excerpt runs to its line). */
+export interface Hit {
+  at: number;
+  to?: number;
+}
+
+/** The places a check flags in `text` (empty: the rule passes), at most 1000. */
+export function runCheck(check: RuleCheck, text: string, lines = new Lines(text)): Hit[] {
+  return runCheckOffsets(check, text, lines).map((h) => (typeof h === "number" ? { at: h } : h));
+}
+
+function runCheckOffsets(check: RuleCheck, text: string, lines: Lines): Array<number | Hit> {
   switch (check.kind) {
     case "forbid": {
       if (check.unless && re(check.unless, "m").test(text)) return [];
@@ -268,15 +352,17 @@ export function runCheck(check: RuleCheck, text: string, lines = new Lines(text)
     }
     case "position-in-list": {
       const aliases = new Set(check.itemAlias ? [...matches(check.itemAlias, text)].map((m) => m[1]).filter((a): a is string => a !== undefined) : []);
-      const isItem = (item: string) => re(check.item, "m").test(item) || aliases.has(item.trim());
-      const hits: number[] = [];
+      // `self.ap` / `this.ap` and an alias under the same prefix are the item too.
+      const isItem = (item: string) => re(check.item, "m").test(item) || aliases.has(item.trim().replace(/^(?:self|this)\./, ""));
+      const hits: Hit[] = [];
       for (const match of matches(check.list, text)) {
         const body = match[1] ?? "";
         const items = splitList(body);
         const at = items.findIndex(isItem);
         if (at === -1) continue;
         const ok = check.position === "first" ? at === 0 : at === items.length - 1;
-        if (!ok) hits.push(match.index!); // the call or list's own line: the excerpt shows what is wrong
+        // The call or list's own line, through the misplaced item's line: the excerpt shows what is wrong.
+        if (!ok) hits.push({ at: match.index!, to: match.index! + match[0].indexOf(body) + Math.max(0, body.indexOf(items[at]!)) });
       }
       return hits;
     }
@@ -360,13 +446,14 @@ export function reviewCode(rules: readonly Rule[], input: ReviewInput): ReviewRe
     }
     report.checked.push(rule.id);
     const lines = onManifest ? manifestLines! : codeLines;
-    const offsets = runCheck(rule.check, lines.text, lines);
-    if (offsets.length === 0) continue;
-    report.counts[rule.id] = offsets.length;
-    if (offsets.length > MAX_PER_RULE) report.truncated = true;
-    for (const offset of offsets.slice(0, MAX_PER_RULE)) {
-      const line = lines.lineOf(offset);
-      all.push({ ruleId: rule.id, severity: rule.severity, label: rule.label, title: rule.title, line, excerpt: redact(lines.slice(line, line).trim()).slice(0, 160), why: rule.rationale, fix: rule.fix, source: rule.source });
+    const hits = runCheck(rule.check, lines.text, lines);
+    if (hits.length === 0) continue;
+    report.counts[rule.id] = hits.length;
+    if (hits.length > MAX_PER_RULE) report.truncated = true;
+    for (const hit of hits.slice(0, MAX_PER_RULE)) {
+      const line = lines.lineOf(hit.at);
+      const last = hit.to === undefined ? line : Math.min(lines.lineOf(hit.to), line + 5);
+      all.push({ ruleId: rule.id, severity: rule.severity, label: rule.label, title: rule.title, line, excerpt: redact(lines.slice(line, last).split("\n").map((l) => l.trim()).join(" ").slice(0, 400)).slice(0, 160), why: rule.rationale, fix: rule.fix, source: rule.source });
     }
   }
   all.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.line - b.line || (a.ruleId < b.ruleId ? -1 : 1));

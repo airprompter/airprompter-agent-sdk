@@ -98,7 +98,7 @@ test("redaction: quoted key names, Python string prefixes and escaped quotes, th
   }
 });
 
-test("redaction by line: every literal on a line that names an API key, however the key reaches it", () => {
+test("redaction on key lines: the key's value is replaced, however it reaches the line", () => {
   const rule = knowledge.rules.find((r) => r.id === "sdk.root-pinned")!;
   const cases: Array<[string, "typescript" | "python"]> = [
     ['ap = AirPrompterAgent.start(api_key="""LEAKED-triple-1234""", root=cfg())', "python"],
@@ -145,5 +145,56 @@ test("argument order: three levels of nesting, the agent under another name, the
   assert.equal(run("runtime = start_airprompter()\nc = instrument(runtime, OpenAI(), slot=\"s\")", "python").findings.length, 0);
   const multi = run("const c = instrument(\n  new OpenAI(),\n  ap,\n  { slot: \"s\" },\n);");
   assert.equal(multi.findings[0]!.line, 1, "the call's own line");
-  assert.match(multi.findings[0]!.excerpt, /instrument\(/);
+  assert.match(multi.findings[0]!.excerpt, /instrument\( new OpenAI\(\),/, "the excerpt runs from the call to the misplaced item");
+  assert.equal(run("agent: AirPrompterAgent = AirPrompterAgent.start(**options)\nc = instrument(agent, OpenAI(), slot=\"s\")", "python").findings.length, 0, "a typed alias");
+  assert.equal(run("self.ap = start_airprompter()\nc = instrument(self.ap, OpenAI(), slot=\"s\")", "python").findings.length, 0, "self.ap");
+  assert.equal(run("this.runtime = await startAirPrompter();\nconst c = instrument(this.runtime, new OpenAI(), { slot: \"s\" });").findings.length, 0, "this.<alias>");
+  assert.equal(run("c = instrument(OpenAI(), self.ap, slot=\"s\")", "python").findings.length, 1);
+});
+
+/** The round-4 and round-6 leak corpora (redaction probes): no key value may come back, from any rule. */
+const LEAK_CORPUS: Array<[string, "typescript" | "python"]> = [
+  ['ap = AirPrompterAgent.start(api_key="""LEAKED-triple-1234""", root=cfg())', "python"],
+  ["ap = AirPrompterAgent.start(api_key='''LEAKED-triple-1234''', root=cfg())", "python"],
+  ["const ap = await AirPrompterAgent.start({ apiKey: `LEAKED-tmpl-${x}-1234`, root: cfg() });", "typescript"],
+  ['const ap = await AirPrompterAgent.start({ apiKey: cfg.k ?? "LEAKED-fallback-1234", root: cfg() });', "typescript"],
+  ['ap = AirPrompterAgent.start(api_key=os.getenv("K", "LEAKED-default-1234"), root=cfg())', "python"],
+  ['const ap = await AirPrompterAgent.start({ "api-key": "LEAKED-dash-1234", root: cfg() });', "typescript"],
+  ['const ap = await AirPrompterAgent.start({ apiKey: String("LEAKED-wrapped-1234"), root: cfg() });', "typescript"],
+  ['const ap = await AirPrompterAgent.start({ apiKey:\n  "LEAKED-nextline-1234", root: cfg() });', "typescript"],
+  ['headers = {"x-api-key": "LEAKED-hdr-123456"}\nap = AirPrompterAgent.start(api_key=headers["x-api-key"])', "python"],
+  ["API_KEY = 'LEAKED-upper-123456'\nap = AirPrompterAgent.start(api_key=API_KEY)", "python"],
+  ["AIRPROMPTER_API_KEY = 'LEAKED-upper-123456'", "python"],
+  ["const AIRPROMPTER_API_KEY = 'LEAKED-upper-123456';", "typescript"],
+  ["apikey = b'LEAKED-bytes-123456'", "python"],
+  ["ap = AirPrompterAgent.start(apikey='LEAKED-lower-123456')", "python"],
+  ["const ap = await AirPrompterAgent.start({ ApiKey: 'LEAKED-pascal-123456' });", "typescript"],
+  ["ap = AirPrompterAgent.start(agent_key='LEAKED-agentkey-123456')", "python"],
+  ["const ap = await AirPrompterAgent.start({ agentKey: 'LEAKED-agentkey-123456' });", "typescript"],
+  ['const key = "LEAKED-sameline-123"; const ap = await AirPrompterAgent.start({ apiKey: key });', "typescript"],
+  ['logger.info("key=%s", "LEAKED-log-123456", api_key)', "python"],
+  ['console.log(`apiKey=${"LEAKED-log-123456"}`)', "typescript"],
+  ['print(f"api_key={api_key}", "LEAKED-print-123456")', "python"],
+  ['ap = AirPrompterAgent.start(api_key = "LEAKED-sp-123456")', "python"],
+  ['ap = AirPrompterAgent.start(api_key: str = "LEAKED-ann-123456")', "python"],
+  ['os.environ["AIRPROMPTER_API_KEY"] = "LEAKED-env-123456"', "python"],
+  ['process.env.AIRPROMPTER_API_KEY = "LEAKED-env-123456";', "typescript"],
+  ['const ap = await AirPrompterAgent.start({ apiKey: "LEAKEDSHORT" });', "typescript"],
+  ['const ap = await AirPrompterAgent.start({ apiKey: "LEAKED_UPPER_KEY_VALUE" });', "typescript"],
+  ['const ap = await AirPrompterAgent.start({ apiKey: ["LEAKED-arr-123456"][0] });', "typescript"],
+  ['const ap = await AirPrompterAgent.start({ apiKey: m["LEAKED-idx-123456"] });', "typescript"],
+];
+
+test("the leak corpora: no key value comes back, from any rule's excerpt or from redact on each line", () => {
+  for (const [code, language] of LEAK_CORPUS) {
+    assert.doesNotMatch(JSON.stringify(reviewCode(knowledge.rules, { code, language, frameworks: [] })), /LEAKED/, code);
+    for (const line of code.split("\n")) if (/(api|agent)[_-]?key/i.test(line)) assert.doesNotMatch(redact(line), /LEAKED/, line);
+  }
+});
+
+test("kept visible: env names, short arguments, and literals elsewhere on the line", () => {
+  assert.equal(redact('api_key = os.environ["AIRPROMPTER_AGENT_KEY"]'), 'api_key = os.environ["AIRPROMPTER_AGENT_KEY"]');
+  assert.equal(redact('const ap = await AirPrompterAgent.start({ apiKey: key, baseUrl: "https://api.example.com" });'), 'const ap = await AirPrompterAgent.start({ apiKey: key, baseUrl: "https://api.example.com" });');
+  assert.equal(redact('api_key = os.environ.get("AIRPROMPTER_AGENT_KEY", "sk-live-123456")'), 'api_key = os.environ.get("AIRPROMPTER_AGENT_KEY", "…redacted")');
+  assert.equal(redact('api_key = os.getenv("K", "sk-live-123456")'), 'api_key = os.getenv("K", "…redacted")');
 });

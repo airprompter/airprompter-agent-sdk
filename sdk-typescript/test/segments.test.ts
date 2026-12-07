@@ -280,7 +280,7 @@ function handleFixture(options: { segments?: ManifestSegments | null } = {}) {
   // The small-enterprise prompt: a segment rule naming its full combination (sorted), `when` the AND of its buckets' leaves.
   const variants: SlotVariant[] = [{ variantId: "small-enterprise", segments: [PE, SA], when: { all: [{ key: "plan", in: ["enterprise"] }, { key: "company_size", range: { gte: 1, lt: 11 } }] }, pin: ent }];
   // Beside a block every rule names its combination; without one, no rule does (the schema's if/then/else).
-  const promote = (segments: ManifestSegments | null | undefined = options.segments === undefined ? sealedBlock : options.segments) => plane.promote([{ ...base, variants: segments ? variants : variants.map(({ segments: _segments, ...rule }) => rule) }], { requiredCapabilities: ["variant_rules"], ...(segments ? { segments } : {}) });
+  const promote = (segments: ManifestSegments | null | undefined = options.segments === undefined ? sealedBlock : options.segments) => plane.promote([{ ...base, variants: segments ? variants : variants.map(({ segments: _segments, ...rule }) => rule) }], { requiredCapabilities: segments ? ["segment_rules", "variant_rules"] : ["variant_rules"], ...(segments ? { segments } : {}) });
   const start = () => AirPrompterAgent.start({
     ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-segments-")),
     root: { pinned: publicJwkOf(plane.rootKey) }, sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" },
@@ -472,7 +472,7 @@ test("served segments through `place` match the facade's; overlapping rules serv
       { variantId: "enterprise", segments: [PE], when: { key: "plan", in: ["enterprise"] }, pin: ent },
       { variantId: "small-enterprise", segments: [PE, SA], when: { all: [{ key: "plan", in: ["enterprise"] }, { key: "company_size", range: { gte: 1, lt: 11 } }] }, pin: ent },
     ];
-    plane.promote([{ ...base, variants: overlapping }], { requiredCapabilities: ["variant_rules"], segments: sealedBlock });
+    plane.promote([{ ...base, variants: overlapping }], { requiredCapabilities: ["segment_rules", "variant_rules"], segments: sealedBlock });
     await ap.syncNow();
     const prompt = ap.prompt("support.reply", { tags });
     assert.deepEqual(prompt.servedSegments, []);

@@ -336,7 +336,7 @@ class Fixture:
         written = rules if rules is not None else [{"variantId": "enterprise", "segments": [ENT], "when": {"key": "plan", "in": ["enterprise"]}}]
         variants = [{**rule, "pin": enterprise} if segments is not None else {**{k: v for k, v in rule.items() if k != "segments"}, "pin": enterprise} for rule in written]
         slot = {**base, "variants": variants} if variant else base
-        self.plane.promote([slot], required_capabilities=["variant_rules"] if variant else None, segments=segments)
+        self.plane.promote([slot], required_capabilities=(["segment_rules", "variant_rules"] if segments is not None else ["variant_rules"]) if variant else None, segments=segments)
 
     def ignored(self) -> list[dict[str, Any]]:
         host = {"sdk", "agentId", "target"}

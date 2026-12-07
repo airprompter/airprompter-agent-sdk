@@ -13,10 +13,9 @@
  * `unknown`), the client's name and protocol version, a framework id (only one this server knows), the status, the
  * latency and the byte counts. It never sees a body, code, a query, a header's other values or an address.
  *
- * Protocol versions: whatever `@modelcontextprotocol/sdk` negotiates (2025-06-18 and 2025-11-25 on the 1.x line this
- * package pins). 2026-07-28 and `server/discover` arrive with the SDK's 2.x server packages; a client asking for
- * 2026-07-28 at initialize is answered with 2025-11-25, and a request carrying `MCP-Protocol-Version: 2026-07-28`
- * without initializing is refused by the SDK (400). See README.md › Protocol versions.
+ * Protocol versions: `@modelcontextprotocol/server` 2.x's `createMcpHandler` serves MCP 2026-07-28 (stateless, with
+ * `server/discover`), and a stateless JSON leg of our own serves the 2025 `initialize` handshake (2025-06-18 and
+ * 2025-11-25); each request gets a fresh server from the same factory.
  *
  * @example
  * ```ts
@@ -27,7 +26,7 @@
  * ```
  */
 
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport, createMcpHandler, isLegacyRequest, type McpHttpHandler } from "@modelcontextprotocol/server";
 
 import { frameworkIds } from "../knowledge/load.js";
 import { createSdkMcpServer } from "../server.js";
@@ -164,28 +163,41 @@ function resolvedBy(bytes: Uint8Array): Pick<Described, "framework" | "language"
   }
 }
 
-async function serveMcp(request: Request, body: unknown): Promise<{ response: Response; bytes: Uint8Array }> {
+/** A 2025-era request (the `initialize` handshake and what follows it): a fresh server over a stateless JSON transport. */
+async function serveLegacy(request: Request, body: unknown): Promise<Response> {
   const server = createSdkMcpServer();
-  const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true }) // no sessionIdGenerator: stateless;
+  const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true }); // no sessionIdGenerator: stateless
   try {
     await server.connect(transport);
-    // JSON-response mode only ever answers JSON, so a client that accepts JSON alone is served too.
-    const headers = new Headers(request.headers);
-    headers.set("accept", "application/json, text/event-stream");
-    const response = await transport.handleRequest(new Request(request.url, { method: "POST", headers }), { parsedBody: body });
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const out = new Headers(response.headers);
-    for (const [key, value] of Object.entries(CORS)) out.set(key, value);
-    return { response: new Response(response.status === 204 || response.status === 202 ? null : bytes, { status: response.status, headers: out }), bytes };
+    return await transport.handleRequest(request, { parsedBody: body });
   } finally {
     await transport.close().catch(() => undefined);
     await server.close().catch(() => undefined);
   }
 }
 
+/**
+ * One request through the right era: 2026-07-28 (an envelope claim, `server/discover`) to the SDK's modern handler,
+ * anything else to the stateless 2025 leg, as the SDK's `isLegacyRequest` classifies it. The 2025 leg is ours, not the
+ * SDK's fallback, because its fallback answers over SSE and this server answers JSON only.
+ */
+async function serveMcp(modern: McpHttpHandler, request: Request, body: unknown): Promise<{ response: Response; bytes: Uint8Array }> {
+  // JSON-response mode only ever answers JSON, so a client that accepts JSON alone is served too.
+  const headers = new Headers(request.headers);
+  headers.set("accept", "application/json, text/event-stream");
+  const forwarded = new Request(request.url, { method: "POST", headers });
+  const response = (await isLegacyRequest(forwarded, body)) ? await serveLegacy(forwarded, body) : await modern.fetch(forwarded, { parsedBody: body });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const out = new Headers(response.headers);
+  for (const [key, value] of Object.entries(CORS)) out.set(key, value);
+  return { response: new Response(response.status === 204 || response.status === 202 ? null : bytes, { status: response.status, headers: out }), bytes };
+}
+
 /** A web-standard handler for the hosted endpoint or `--http`. */
 export function createHttpHandler(options: HttpHandlerOptions = {}): (request: Request) => Promise<Response> {
   const max = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  // One handler, a fresh server per request from the same factory (2026-07-28 and the 2025 fallback alike).
+  const mcp = createMcpHandler(() => createSdkMcpServer(), { legacy: "reject", responseMode: "json", maxRequestBodySize: max });
   return async (request: Request): Promise<Response> => {
     const started = performance.now();
     let event: Omit<HttpRequestEvent, "status" | "ms" | "bytesOut"> = { method: closed(request.method, METHODS) ?? "other", bytesIn: 0 };
@@ -230,7 +242,7 @@ export function createHttpHandler(options: HttpHandlerOptions = {}): (request: R
         return rpcError(400, -32600, "Invalid request: send one JSON-RPC message per request (no batches).");
       }
       event = { ...describe(body as Record<string, unknown>, req.headers), bytesIn: bytes.byteLength };
-      const served = await serveMcp(req, body);
+      const served = await serveMcp(mcp, req, body);
       if (event.method === "tools/call") event = { ...resolvedBy(served.bytes), ...event };
       return served.response;
     }

@@ -19,7 +19,7 @@
           ]
         },
         "framework": {
-          "description": "A framework id from the framework list (langchain, langgraph, openai, …); overrides detection",
+          "description": "A framework id from the framework list (langchain, langgraph, openai, \u2026); overrides detection",
           "type": "string",
           "maxLength": 64
         },
@@ -41,7 +41,7 @@
             "type": "object",
             "properties": {
               "filename": {
-                "description": "package.json, pyproject.toml, requirements.txt, a lockfile name…",
+                "description": "package.json, pyproject.toml, requirements.txt, a lockfile name\u2026",
                 "type": "string",
                 "maxLength": 256
               },
@@ -57,8 +57,7 @@
             ]
           }
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "outputSchema": {
       "type": "object",
@@ -307,7 +306,6 @@
         "notes",
         "next"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {
@@ -341,8 +339,7 @@
             "fallback"
           ]
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "outputSchema": {
       "type": "object",
@@ -439,7 +436,6 @@
         "sdkVersion",
         "frameworks"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {
@@ -462,7 +458,7 @@
           "maxLength": 300
         },
         "framework": {
-          "description": "A framework id (langchain, langgraph, openai, …) when no guide id is given",
+          "description": "A framework id (langchain, langgraph, openai, \u2026) when no guide id is given",
           "type": "string",
           "maxLength": 64
         },
@@ -478,8 +474,7 @@
           "description": "Include the files' code (default true)",
           "type": "boolean"
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "outputSchema": {
       "type": "object",
@@ -710,7 +705,6 @@
         "related",
         "verifiedAgainst"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {
@@ -752,8 +746,7 @@
       "required": [
         "kind",
         "language"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -916,7 +909,6 @@
         "examples",
         "citations"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {
@@ -965,8 +957,7 @@
       },
       "required": [
         "code"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1165,7 +1156,6 @@
         "couldNotCheck",
         "note"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {
@@ -1202,8 +1192,7 @@
       },
       "required": [
         "query"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1265,7 +1254,6 @@
         "sdkVersion",
         "results"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {
@@ -1297,8 +1285,7 @@
       },
       "required": [
         "id"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1355,7 +1342,6 @@
         "truncated",
         "related"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {
@@ -1380,8 +1366,7 @@
             "python"
           ]
         }
-      },
-      "$schema": "http://json-schema.org/draft-07/schema#"
+      }
     },
     "outputSchema": {
       "type": "object",
@@ -1470,7 +1455,6 @@
         "fallback",
         "fallbackFrameworks"
       ],
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false
     },
     "annotations": {

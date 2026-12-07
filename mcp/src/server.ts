@@ -8,15 +8,15 @@
  *
  * @example
  * ```ts
- * import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+ * import { serveStdio } from "@modelcontextprotocol/server/stdio";
  * import { createSdkMcpServer } from "./server.js";
  *
- * await createSdkMcpServer().connect(new StdioServerTransport());
+ * serveStdio(() => createSdkMcpServer()); // a fresh server per connection, and per `server/discover` probe
  * ```
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
+import { z } from "zod";
 
 import { loadKnowledge } from "./knowledge/load.js";
 import { buildIndex, type SearchIndex } from "./knowledge/search.js";
@@ -57,7 +57,7 @@ export function createSdkMcpServer(): McpServer {
   for (const tool of TOOLS) {
     server.registerTool(
       tool.name,
-      { title: tool.title, description: tool.description, inputSchema: tool.inputSchema, outputSchema: tool.outputSchema, annotations: { title: tool.title, ...TOOL_ANNOTATIONS } },
+      { title: tool.title, description: tool.description, inputSchema: z.object(tool.inputSchema), outputSchema: z.object(tool.outputSchema), annotations: { title: tool.title, ...TOOL_ANNOTATIONS } },
       async (input: unknown) => callTool(tool, input, ctx),
     );
   }

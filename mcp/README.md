@@ -96,7 +96,7 @@ Stateless Streamable HTTP in JSON-response mode, no sessions, no auth:
 
 To embed it, the package root exports `createHttpHandler({ maxBodyBytes,
 onRequest })`, a web-standard `(Request) => Promise<Response>`, and
-`createSdkMcpServer()` for any other MCP transport, with `SDK_MCP_VERSION`,
+`createSdkMcpServer()` (an `McpServer` from `@modelcontextprotocol/server`) for any other MCP transport, with `SDK_MCP_VERSION`,
 `KNOWLEDGE_SDK_VERSION`, `TOOL_NAMES` and `FRAMEWORK_IDS`. `onRequest` receives
 closed sets and numbers only: the MCP method (else `other`), the tool name
 (only one of ours), the client's name (lower-cased, of a plain shape, else
@@ -107,12 +107,11 @@ bundled into one file (a test bundles it with esbuild).
 
 ### Protocol versions
 
-The server runs on `@modelcontextprotocol/sdk` 1.x, which negotiates
-2025-06-18 and 2025-11-25. MCP 2026-07-28 (and its `server/discover`) is in the
-SDK's 2.x server packages; this package does not hand-roll it. A client that
-asks for 2026-07-28 at `initialize` is answered with 2025-11-25; a request
-that skips `initialize` and sends `MCP-Protocol-Version: 2026-07-28` is
-refused by the SDK. Moving to 2.x is a follow-up.
+The server runs on `@modelcontextprotocol/server` 2.x. It speaks MCP
+2026-07-28 (stateless, `server/discover`) and the 2025 `initialize` handshake
+(2025-11-25 and 2025-06-18), over stdio and HTTP alike; every request (and
+every `server/discover` probe) gets a fresh server from one factory. Tests run
+the SDK's own 2.x client in both eras against the binary and the handler.
 
 ## Privacy
 

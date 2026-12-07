@@ -62,7 +62,7 @@ test("tools/list over MCP: the order, the four annotations, an input and an outp
       assert.deepEqual({ readOnlyHint: tool.annotations?.readOnlyHint, destructiveHint: tool.annotations?.destructiveHint, idempotentHint: tool.annotations?.idempotentHint, openWorldHint: tool.annotations?.openWorldHint }, TOOL_ANNOTATIONS, tool.name);
       assert.equal(tool.inputSchema.type, "object", tool.name);
       assert.equal(tool.outputSchema?.type, "object", tool.name);
-      assert.ok(tool.outputSchema?.properties?.sdkVersion, `${tool.name} states the SDK version`);
+      assert.ok((tool.outputSchema?.properties as Record<string, unknown> | undefined)?.sdkVersion, `${tool.name} states the SDK version`);
       assert.match(tool.name, /^[A-Za-z0-9_.-]{1,128}$/);
     }
     assert.equal(client.getServerCapabilities()?.tools?.listChanged, false, "the tool list is fixed for a version");
@@ -79,7 +79,13 @@ test("tools/list is the golden snapshot: names, input and output JSON Schemas, a
   const { client, close } = await connectInMemory();
   try {
     const { tools } = await client.listTools();
-    const shape = tools.map((t) => ({ name: t.name, title: t.title, inputSchema: t.inputSchema, outputSchema: t.outputSchema, annotations: t.annotations }));
+    // The JSON Schema dialect is the MCP SDK's (2020-12 on the 2.x line), recorded on its own: the tool layer is the rest.
+    const strip = (schema: unknown) => {
+      const { $schema, ...rest } = (schema ?? {}) as Record<string, unknown>;
+      assert.equal($schema, "https://json-schema.org/draft/2020-12/schema");
+      return rest;
+    };
+    const shape = tools.map((t) => ({ name: t.name, title: t.title, inputSchema: strip(t.inputSchema), outputSchema: strip(t.outputSchema), annotations: t.annotations }));
     const file = new URL("./fixtures/tools-list.json", import.meta.url);
     if (process.env.UPDATE_SNAPSHOT === "1" || !existsSync(file)) {
       mkdirSync(new URL("./fixtures/", import.meta.url), { recursive: true });
@@ -97,7 +103,7 @@ test("versions: the package, its knowledge and the SDK are one lockstep version"
   assert.equal(SDK_MCP_VERSION, pkg.version);
   assert.equal(KNOWLEDGE_SDK_VERSION, sdk.version);
   assert.equal(pkg.version, sdk.version);
-  assert.equal(Object.keys(pkg.dependencies).length, 2, "runtime dependencies are the MCP SDK and zod only");
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ["@modelcontextprotocol/server", "zod"], "runtime dependencies are the MCP server SDK and zod only");
   assert.ok("zod" in pkg.dependencies);
   assert.equal((pkg as { mcpName?: string }).mcpName, "com.airprompter/agent-sdk", "the MCP Registry name");
   assert.ok((pkg as { files?: string[] }).files?.includes("npm-shrinkwrap.json"));

@@ -1,14 +1,14 @@
 # Customer documentation
 
 What a customer's security or platform team needs to evaluate and run
-Team Agents (progressive delivery for agents), written against the design's stated threat model (revision
-7, 2026-09-12) — never beyond it. The protocol documents under
-`../protocol/` are the contract; the pages here are the narrative over
-them. Both cite the design revision they follow.
+Team Agents (progressive delivery for agents), written against the design's stated threat model — never
+beyond it. The protocol documents under `../protocol/` are the contract; the pages here are the narrative
+over them. Each row below names the design sections it follows, or the ticket or SDK release that added
+the page.
 
 ## Page map
 
-| Page | Answers | Design sections |
+| Page | Answers | Design sections, ticket or release |
 |---|---|---|
 | [threat-model.md](threat-model.md) | What we defend against, what we do not, and which vector proves each claim | §1 |
 | [key-handling.md](key-handling.md) | The six keys, who holds them, what a compromise means, how each rotates | §5, §6.1, §6.3, §10 |
@@ -61,6 +61,6 @@ and anchor in these pages resolves. Both run in CI.
 ## What these pages will not say
 
 - Anything the [threat model](threat-model.md) does not defend.
-- A revision the design has not reached. When §1, §5, §6, §9 or §10 of the
-  design change, this folder and the one-pager are regenerated together
-  and the revision stamp above moves.
+
+When §1, §5, §6, §9 or §10 of the design change, this folder and the
+one-pager are regenerated together.

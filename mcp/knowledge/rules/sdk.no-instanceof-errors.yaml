@@ -1,0 +1,24 @@
+id: sdk.no-instanceof-errors
+title: Errors are checked by name or code, never `instanceof`
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+  frameworks:
+    - "*"
+rationale: Two copies of the SDK in one lockfile throw errors that are not `instanceof` each other's classes. Every SDK error carries `name` and `code`, and the guards read those.
+fix: Use the guards (`isAgentStartError(e)`, `isStoreError(e)`, `errorNamed(e, "…")`) or compare `e.code`.
+source: sdk-typescript/README.md#error-identity-is-data-never-the-class
+limits: Flags `instanceof` against SDK error class names only.
+check:
+  kind: forbid
+  pattern: 'instanceof\s+(AgentStartError|RenderRefusedError|StoreError|PayloadDecryptError|AutomationError|ForceVersionUnknownError|\w*Refused\w*Error)\b'
+fixtures:
+  failing:
+    language: typescript
+    code: try { await startAirPrompter(); } catch (e) { if (e instanceof AgentStartError) retry(); }
+  passing:
+    language: typescript
+    code: try { await startAirPrompter(); } catch (e) { if (isAgentStartError(e) && e.code === "invalid_options") retry(); }

@@ -1,0 +1,36 @@
+id: sdk.stop-before-exit
+title: "`stop()` before a short-lived process exits"
+severity: warning
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - "*"
+onlyIf: AirPrompterAgent|airprompter_agent|start_airprompter|startAirPrompter|start_dev_airprompter|startDevAirPrompter
+rationale: Telemetry is written to the spool when runs end and uploaded on a schedule; a script or job that exits without `stop()` loses its last runs' rows.
+fix: "Call `await ap.stop()` (Python `ap.stop()`) before exit: in a finally block, a SIGTERM handler or atexit. Serverless uses `ap.invoke`, which flushes per invocation."
+source: sdk-typescript/README.md#runs
+limits: Only sees an explicit exit or a script entry (`if __name__ == "__main__"`) in the pasted text; atexit.register(ap.stop) counts.
+check:
+  kind: require
+  when: 'process\.exit\(|sys\.exit\(|if __name__ == .__main__.:'
+  require: '\.stop\b|\.invoke\('
+fixtures:
+  failing:
+    language: python
+    code: |
+      ap = start_airprompter()
+      if __name__ == "__main__":
+          print(answer(ap, "u-1", "hi"))
+  passing:
+    language: python
+    code: |
+      ap = start_airprompter()
+      if __name__ == "__main__":
+          try:
+              print(answer(ap, "u-1", "hi"))
+          finally:
+              ap.stop()

@@ -1,0 +1,34 @@
+id: sdk.adapter-argument-order
+title: instrument takes ap first (the {{signatureChange}} signature)
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - openai
+    - anthropic
+    - litellm
+rationale: From {{signatureChange}} every adapter takes `ap`, then the object it wraps, then its options. The earlier order (`instrument(client, ap, …)`, `airprompterChatModel(ap, { slots }, model)`) does not type-check, and in Python it fails at the call.
+fix: "Swap the first two arguments: `instrument(ap, client, { slot })` (Python `instrument(ap, client, slot=…)`, LiteLLM `instrument(ap, litellm, slot=…)`)."
+source: CHANGELOG.md
+limits: Reads each instrument(…) call's arguments whole (three levels of nested calls); the first must be ap (self.ap, this.ap), or a variable assigned from AirPrompterAgent.start( (or the composition root's start function) in the same file, typed or not. An adapter imported under another name is not seen.
+check:
+  kind: position-in-list
+  list: '\binstrument\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*)\)'
+  item: '^\s*(?:(?:self|this)\.)?ap\s*$'
+  position: first
+  itemAlias: '(?:\b(?:const|let|var)\s+)?(?:\b(?:self|this)\.)?\b(\w+)(?:\s*:\s*[\w.\[\]]+(?:\s*\|\s*[\w.\[\]]+)*)?\s*=\s*(?:await\s+)?(?:AirPrompterAgent\.start|startAirPrompter|start_airprompter|startDevAirPrompter|start_dev_airprompter)\('
+fixtures:
+  failing:
+    language: typescript
+    code: |-
+      import { instrument } from "@airprompter/agent-sdk/frameworks/openai";
+      const openai = instrument(new OpenAI({ apiKey: k, baseURL: u }), ap, { slot: "support.reply" });
+  passing:
+    language: typescript
+    code: |-
+      import { instrument } from "@airprompter/agent-sdk/frameworks/openai";
+      const openai = instrument(ap, new OpenAI({ apiKey: k, baseURL: u }), { slot: "support.reply" });

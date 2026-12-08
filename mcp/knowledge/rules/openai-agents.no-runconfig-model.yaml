@@ -1,0 +1,24 @@
+id: openai-agents.no-runconfig-model
+title: No `RunConfig(model=...)` with governed agents
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - python
+  frameworks:
+    - openai-agents
+rationale: "In the Python Agents SDK RunConfig.model wins over every agent's own model, so the governed wrapper never runs: your own prompt goes to that model, unmeasured."
+fix: Give each agent its own `model=` and drop it from RunConfig.
+source: sdk-python/README.md#openai-agents-sdk
+limits: Line-level match on RunConfig(...) with a model argument.
+check:
+  kind: forbid
+  pattern: 'RunConfig\([^)\n]*\bmodel\s*='
+fixtures:
+  failing:
+    language: python
+    code: result = await Runner.run(governed, message, run_config=RunConfig(model="gpt-5-mini"))
+  passing:
+    language: python
+    code: result = await Runner.run(governed, message, run_config=RunConfig(trace_include_sensitive_data=False))

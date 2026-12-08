@@ -1,0 +1,24 @@
+id: sdk.langgraph-model-second
+title: airprompterChatModel takes the model second (the {{signatureChange}} signature)
+severity: error
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+  frameworks:
+    - langgraph
+rationale: From {{signatureChange}} every adapter takes `ap`, then the object it wraps, then its options. The earlier order (`instrument(client, ap, …)`, `airprompterChatModel(ap, { slots }, model)`) does not type-check, and in Python it fails at the call.
+fix: "Move the chat model to the second argument: `airprompterChatModel(ap, model, { slots })`."
+source: CHANGELOG.md
+limits: Matches the call text.
+check:
+  kind: forbid
+  pattern: '\bairprompterChatModel\(\s*[^,;\n]{1,80},\s*\{'
+fixtures:
+  failing:
+    language: typescript
+    code: 'const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5" }));'
+  passing:
+    language: typescript
+    code: 'const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5" }), { slots: "support.reply" });'

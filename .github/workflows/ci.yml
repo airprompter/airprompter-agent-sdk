@@ -107,6 +107,7 @@ jobs:
       typescript: ${{ steps.detect.outputs.typescript }}
       python: ${{ steps.detect.outputs.python }}
       cli: ${{ steps.detect.outputs.cli }}
+      mcp: ${{ steps.detect.outputs.mcp }}
     steps:
       - uses: actions/checkout@v7
       - id: detect
@@ -114,6 +115,7 @@ jobs:
           echo "typescript=$([ -f sdk-typescript/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "python=$([ -f sdk-python/pyproject.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "cli=$([ -f cli/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "mcp=$([ -f mcp/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   sdk-typescript:
     name: SDK (TypeScript, ${{ matrix.os }})
@@ -388,6 +390,86 @@ jobs:
           name: ${{ matrix.artifact }}
           path: cli/dist/${{ matrix.artifact }}
           retention-days: 7
+
+  mcp-unit:
+    # The SDK MCP server (mcp/) on its own: the generated facts match this commit byte for byte, the sources
+    # type-check, and the unit tests run (registry, rules, detection, tools, HTTP, an esbuild bundle) on Linux and
+    # Windows. No SDK build: the snippet checks are the mcp-snippets job.
+    name: SDK MCP server (${{ matrix.os }})
+    needs: packages
+    if: needs.packages.outputs.mcp == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the tags: --check warns when knowledgeFor names a release this tree has moved past (the drift test reads them too)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: The generated SDK facts are current (and a warning if knowledgeFor names a release this tree moved past)
+        run: node scripts/build-knowledge.mjs --check
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: mcp
+      - run: npm run typecheck
+        working-directory: mcp
+      - run: npm test
+        working-directory: mcp
+      - name: The packed tarball holds the entry, the inventory and the shrinkwrap
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          npm run build
+          npm pack --dry-run --json --ignore-scripts > /tmp/mcp-pack.json
+          node -e '
+            const files = new Set(require("/tmp/mcp-pack.json")[0].files.map((f) => f.path));
+            const missing = ["dist/main.js", "dist/index.js", "tool-inventory.json", "npm-shrinkwrap.json", "package.json"].filter((f) => !files.has(f));
+            if (missing.length) { console.error("missing from the tarball:", missing.join(", ")); process.exit(1); }
+            console.log(files.size, "files packed");'
+        working-directory: mcp
+
+  mcp-snippets:
+    # Every snippet the server serves, against the real thing: TypeScript type-checks against the SDK built from this
+    # commit and the framework versions it installs; Python imports, and its snippet tests run, in a venv installed
+    # from conformance/frameworks/py-requirements.lock with --require-hashes (regenerate: node
+    # conformance/frameworks/py-lock.mjs) and the SDK itself. It builds the SDK itself: the sdk-typescript job's dist alone is not enough (the snippets
+    # also need its node_modules, the pinned frameworks, which are too large to pass as an artifact); pip's cache keeps
+    # the venv cheap.
+    name: SDK MCP server snippets
+    needs: packages
+    if: needs.packages.outputs.mcp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13.18" # the newest 3.13 actions/python-versions lists for Ubuntu 22.04-26.04; the hashed lock is compiled for 3.13 (any patch)
+          cache: pip
+          cache-dependency-path: conformance/frameworks/py-requirements.lock
+      - name: The SDK, built (the snippets type-check against its dist)
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+        working-directory: sdk-typescript
+      - name: A hash-checked Python venv (the lock covers the framework pins), then the SDK itself with no dependencies
+        run: |
+          node conformance/frameworks/py-lock.mjs --check
+          python -m venv sdk-python/.venv
+          sdk-python/.venv/bin/python -m pip install --require-hashes -r conformance/frameworks/py-requirements.lock
+          sdk-python/.venv/bin/python -m pip install --no-deps --no-build-isolation -e sdk-python/packages/agent
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: mcp
+      - run: npm run test:snippets
+        working-directory: mcp
+        env:
+          MCP_SNIPPETS: "1"
+          MCP_PYTHON: ${{ github.workspace }}/sdk-python/.venv/bin/python
 
   examples:
     # Every framework example in examples/, run unchanged on the SDK and the CLI built from this commit: a local

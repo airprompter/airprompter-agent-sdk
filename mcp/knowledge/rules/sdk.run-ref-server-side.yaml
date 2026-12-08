@@ -1,0 +1,27 @@
+id: sdk.run-ref-server-side
+title: The run reference stays on your server
+severity: warning
+label: sdk-required
+target: code
+appliesTo:
+  languages:
+    - typescript
+    - python
+  frameworks:
+    - "*"
+rationale: A run reference names the version and arm a run used. It is signed and holds no text, but a browser would show it in developer tools.
+fix: Keep the reference beside the answer in your own store, return your own message id to the client, and call `ap.feedback` from your server when the user rates it.
+source: docs/telemetry.md#rate-a-run
+limits: Flags a response body that names a run reference on the same line.
+check:
+  kind: forbid
+  pattern: '(res\.(json|send)|Response\.json|NextResponse\.json|jsonify|JSONResponse)\([^\n]*run_?[Rr]ef'
+fixtures:
+  failing:
+    language: typescript
+    code: "return Response.json({ text, runRef: run.runRef });"
+  passing:
+    language: typescript
+    code: |-
+      await saveAnswer(messageId, text, run.runRef);
+      return Response.json({ messageId, text });

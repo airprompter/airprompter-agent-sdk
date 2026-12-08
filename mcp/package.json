@@ -4,7 +4,6 @@
   "description": "An open, read-only MCP server for coding agents adding the AirPrompter Agent SDK to an app or agent: integration plans, framework guides, project structure, a heuristic integration review and the SDK docs, all for the SDK version it ships with.",
   "mcpName": "com.airprompter/agent-sdk",
   "license": "BSD-3-Clause",
-  "private": true,
   "repository": {
     "type": "git",
     "url": "https://github.com/airprompter/airprompter-agent-sdk",

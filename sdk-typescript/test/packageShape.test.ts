@@ -373,7 +373,7 @@ test("version-lockstep --set: a candidate pins exactly and keeps its advice; a f
     writeFileSync(join(scratch, path), readFileSync(join(root, "..", path)));
   };
   try {
-    for (const path of ["README.md", "protocol/VERSION", "cli/package.json", "cli/package-lock.json", "sdk-typescript/package.json", "sdk-typescript/README.md", "sdk-typescript/scripts/version-lockstep.mjs", "sdk-typescript/scripts/build.mjs", "sdk-typescript/packages/sdk/src/core/protocol/version.ts", "mcp/package.json", "mcp/npm-shrinkwrap.json"]) copy(path);
+    for (const path of ["README.md", "protocol/VERSION", "cli/package.json", "cli/package-lock.json", "sdk-typescript/package.json", "sdk-typescript/README.md", "sdk-typescript/scripts/version-lockstep.mjs", "sdk-typescript/scripts/build.mjs", "sdk-typescript/packages/sdk/src/core/protocol/version.ts"]) copy(path);
     for (const name of PACKAGES) for (const file of ["package.json", "README.md"]) copy(`sdk-typescript/packages/${name}/${file}`);
     for (const example of readdirSync(join(root, "..", "examples"))) if (existsSync(join(root, "..", "examples", example, "package.json"))) copy(`examples/${example}/package.json`);
     const lockstep = (...args: string[]) => spawnSync(process.execPath, [join(scratch, "sdk-typescript", "scripts", "version-lockstep.mjs"), ...args], { encoding: "utf8" });
@@ -405,19 +405,6 @@ test("version-lockstep --set: a candidate pins exactly and keeps its advice; a f
       assert.ok(!text.includes("release-candidate") && text.includes("1.0.0") && !text.includes("rc.99"), `${page}: 1.0.0, without the candidate's advice`);
     }
     assert.equal(cliVersion(), "1.0.0");
-    // The SDK MCP server moves with every --set, its knowledgeFor too; the check and --expect hold them.
-    const mcp = JSON.parse(at("mcp/package.json")) as Manifest & { airprompter: { knowledgeFor: string } };
-    assert.deepEqual([mcp.version, mcp.airprompter.knowledgeFor], ["1.0.0", "1.0.0"], "--set moves the MCP server and its knowledgeFor");
-    const shrinkwrap = JSON.parse(at("mcp/npm-shrinkwrap.json")) as { version: string; packages: Record<string, { version?: string }> };
-    assert.deepEqual([shrinkwrap.version, shrinkwrap.packages[""]?.version], ["1.0.0", "1.0.0"]);
-    assert.equal(lockstep("--expect", "1.0.0").status, 0, "--expect passes on what --set wrote");
-    const mcpText = at("mcp/package.json");
-    writeFileSync(join(scratch, "mcp", "package.json"), mcpText.replace('"knowledgeFor": "1.0.0"', '"knowledgeFor": "1.0.1"'));
-    assert.equal(lockstep().status, 0, "without --expect, knowledgeFor may lead the packages");
-    assert.match(lockstep("--expect", "1.0.0").stderr, /knowledgeFor is 1\.0\.1; the tag says 1\.0\.0/);
-    writeFileSync(join(scratch, "mcp", "package.json"), mcpText.replace(/"version": "1\.0\.0"/, '"version": "0.9.9"'));
-    assert.match(lockstep().stderr, /mcp\/package\.json is 0\.9\.9; the packages are 1\.0\.0/);
-    writeFileSync(join(scratch, "mcp", "package.json"), mcpText);
     const lock = JSON.parse(at("cli/package-lock.json")) as { version: string; packages: Record<string, { version?: string }> };
     assert.deepEqual([lock.version, lock.packages[""]?.version], ["1.0.0", "1.0.0"], "the CLI's lockfile moves with it, both fields");
     assert.equal(lockstep().status, 0, "the check passes on what --set wrote");

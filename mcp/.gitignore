@@ -1,6 +1,0 @@
-node_modules/
-dist/
-knowledge/snippets/ts/node_modules
-__pycache__/
-src/generated/knowledge.json
-src/generated/sdk-docs.json

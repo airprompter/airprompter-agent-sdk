@@ -29,7 +29,7 @@ import threading
 import weakref
 from typing import Any, AsyncIterator, Callable, Iterator, Mapping, Optional, Union
 
-from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunSession, acquire_run, begin_measure, choose_model, settings_for
+from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunSession, _id_field, acquire_run, begin_measure, choose_model, settings_for
 
 try:
     from langchain_core.language_models.chat_models import BaseChatModel
@@ -71,10 +71,6 @@ class _Shared:
 def _node() -> Optional[str]:  # the LangGraph node this call runs in, from the run config in context; None outside one
     name = ((var_child_runnable_config.get() or {}).get("metadata") or {}).get("langgraph_node")
     return name if isinstance(name, str) else None
-
-
-def _id_field(model: Any) -> Optional[str]:
-    return next((name for name in ("model_name", "model") if name in getattr(type(model), "model_fields", {})), None)
 
 
 def _build(base: Any, release_id: str) -> Any:

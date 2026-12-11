@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 import threading
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
@@ -28,9 +28,9 @@ except ImportError:  # pragma: no cover
     import httpx
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware, ModelFallbackMiddleware, ModelRetryMiddleware
+from langchain.agents.middleware import AgentMiddleware, HumanInTheLoopMiddleware, ModelFallbackMiddleware, ModelRetryMiddleware, wrap_model_call
 from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import StructuredTool, ToolException, tool
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
@@ -293,6 +293,126 @@ def test_an_unresolved_release_model_leaves_the_request_untouched_and_says_so_on
     assert [(r["model"], r["system"]) for r in provider.requests] == [("gpt-4.1", ["own"])] * 2
     assert len(fx.named("model_unresolved")) == 1
     assert [(row["count"], row["status"], row["errorClass"]) for row in rows(fx, ap)] == [(2, "error", "model_unresolved")], "one error row per run"
+
+
+OWN = "The caller's own prompt."
+
+
+def _text(content: Any) -> str:
+    return content if isinstance(content, str) else "".join(block["text"] if isinstance(block, dict) else block for block in content)
+
+
+def _blocks(content: Any) -> list:
+    return ([{"type": "text", "text": content}] if content else []) if isinstance(content, str) else list(content)
+
+
+def adding(after: str, before: Optional[str] = None) -> Any:
+    """An outer middleware that adds to the system message as LangSmith Managed Agents' Slack middleware does: the blocks
+    it received, then its own. Sync and async, so ``ainvoke`` runs through it too."""
+
+    def added(request: Any) -> Any:
+        received = request.system_message.content if request.system_message is not None else ""
+        blocks = [*([{"type": "text", "text": before}] if before else []), *_blocks(received), {"type": "text", "text": after}]
+        return request.override(system_message=SystemMessage(content=blocks))
+
+    class Adds(AgentMiddleware):
+        name = f"Adds{after}"  # type: ignore[assignment]
+
+        def wrap_model_call(self, request: Any, handler: Any) -> Any:
+            return handler(added(request))
+
+        async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+            return await handler(added(request))
+
+    return Adds()
+
+
+def spy(seen: list) -> Any:
+    """Listed after airprompter only to read what it handed on; never how an agent should list it."""
+
+    @wrap_model_call(name="Spy")
+    def look(request: Any, handler: Any) -> Any:
+        seen.append(request.system_message.content if request.system_message is not None else None)
+        return handler(request)
+
+    return look
+
+
+def ask(agent: Any) -> None:
+    agent.invoke({"messages": [HumanMessage("hi")]}, context=CONTEXT)
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+def test_an_outer_middlewares_system_text_reaches_the_provider_when_own_prompt_names_the_callers_prompt(fx, mode):
+    ap = promoted(fx)
+    provider = Provider([{"content": "ok"}])
+    build = lambda **options: create_agent(provider.model(), system_prompt=OWN, middleware=[adding("OUTER-NOTE"), airprompter(ap, slots=TAG, **options)])  # noqa: E731
+    for options in ({"own_prompt": OWN}, {}):
+        request = {"messages": [HumanMessage("hi")]}
+        agent = build(**options)
+        agent.invoke(request, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(request, context=CONTEXT))
+    assert [_text(r["system"][0]) for r in provider.requests] == [TEXT + "OUTER-NOTE", TEXT], "kept with own_prompt; unset, the whole message goes as before"
+    assert not fx.named("adapter_own_prompt_not_found")
+    assert [(row["count"], row["status"]) for row in rows(fx, ap)] == [(2, "ok")]
+
+
+def test_own_prompt_text_added_before_and_after_stays_in_order_and_the_block_keeps_its_own_fields(fx):
+    ap = promoted(fx, text="Approved \\g<0> text.")
+    seen: list = []
+    own = SystemMessage(content=[{"type": "text", "text": OWN, "cache_control": {"type": "ephemeral"}}])
+    ask(create_agent(Provider([{"content": "ok"}]).model(), system_prompt=own, middleware=[adding("AFTER", "BEFORE"), airprompter(ap, slots=TAG, own_prompt=OWN), spy(seen)]))
+    assert seen[0] == [{"type": "text", "text": "BEFORE"}, {"type": "text", "text": "Approved \\g<0> text.", "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": "AFTER"}]
+    rows(fx, ap)
+
+
+def test_own_prompt_inside_a_longer_string_an_outer_middleware_joined_onto_only_that_text_is_swapped(fx):
+    ap = promoted(fx)
+    provider = Provider([{"content": "ok"}])
+
+    @wrap_model_call(name="Joins")
+    def joining(request: Any, handler: Any) -> Any:  # deepagents joins strings: the caller's prompt, its own, an addendum
+        return handler(request.override(system_message=SystemMessage(content=request.system_message.content + "\n\nOUTER-NOTE")))
+
+    ask(create_agent(provider.model(), system_prompt="Mine.\n\nHarness guidance.", middleware=[joining, airprompter(ap, slots=TAG, own_prompt="Mine.")]))
+    assert provider.requests[0]["system"] == [TEXT + "\n\nHarness guidance.\n\nOUTER-NOTE"]
+    rows(fx, ap)
+
+
+def test_own_prompt_empty_for_an_agent_with_no_prompt_puts_the_approved_text_first_and_keeps_what_follows(fx):
+    ap = promoted(fx)
+    seen: list = []
+    ask(create_agent(Provider([{"content": "ok"}]).model(), middleware=[adding("OUTER-NOTE"), airprompter(ap, slots=TAG, own_prompt=""), spy(seen)]))
+    assert seen[0] == [{"type": "text", "text": TEXT}, {"type": "text", "text": "OUTER-NOTE"}]
+    bare: list = []
+    ask(create_agent(Provider([{"content": "ok"}]).model(), middleware=[airprompter(ap, slots=TAG, own_prompt=""), spy(bare)]))
+    assert _text(bare[0]) == TEXT, "nothing added: the approved text alone"
+    rows(fx, ap)
+
+
+def test_own_prompt_not_found_replaces_the_whole_message_never_beside_the_callers_and_says_so_once_per_slot(fx):
+    ap = promoted(fx)
+    provider = Provider([{"content": "ok"}])
+
+    @wrap_model_call(name="Rewrites")
+    def rewriting(request: Any, handler: Any) -> Any:  # rewrites the caller's prompt rather than adding to it
+        return handler(request.override(system_message=SystemMessage(content=request.system_message.text.upper() + " OUTER-NOTE")))
+
+    agent = create_agent(provider.model(), system_prompt=OWN, middleware=[rewriting, airprompter(ap, slots=TAG, own_prompt=OWN)])
+    ask(agent)
+    ask(agent)
+    assert [r["system"] for r in provider.requests] == [[TEXT]] * 2
+    said = fx.named("adapter_own_prompt_not_found")
+    assert [(e["adapter"], e["slot"], e["method"]) for e in said] == [("langchain", TAG, "wrap_model_call")]
+    assert "caller" not in json.dumps(said), "the event carries no prompt text"
+    rows(fx, ap)
+
+
+def test_own_prompt_with_nothing_approved_sends_the_request_as_received(fx):
+    ap = fx.start()
+    provider = Provider([{"content": "ok"}])
+    ask(create_agent(provider.model(), system_prompt=OWN, middleware=[adding("OUTER-NOTE"), airprompter(ap, slots=TAG, own_prompt=OWN)]))
+    assert _text(provider.requests[0]["system"][0]) == OWN + "OUTER-NOTE"
+    rows(fx, ap)
 
 
 def test_without_langchain_the_import_names_the_extra_to_install():

@@ -12,7 +12,7 @@ import test from "node:test";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { AzureChatOpenAI, ChatOpenAI } from "@langchain/openai";
 import { Command, MemorySaver, interrupt } from "@langchain/langgraph";
-import { HumanMessage, ToolMessage, createAgent, createMiddleware, humanInTheLoopMiddleware, initChatModel, modelFallbackMiddleware, modelRetryMiddleware, tool } from "langchain";
+import { HumanMessage, SystemMessage, ToolMessage, createAgent, createMiddleware, humanInTheLoopMiddleware, initChatModel, modelFallbackMiddleware, modelRetryMiddleware, tool } from "langchain";
 import { z } from "zod";
 
 import { AirPrompterAgent } from "../../packages/sdk/src/agent.js";
@@ -64,11 +64,11 @@ function provider(turns: Turn[]) {
 
 const chatModel = (fetch: typeof globalThis.fetch, id = "gpt-5", extra: Record<string, unknown> = {}) => new ChatOpenAI({ model: id, apiKey: "test-only", maxRetries: 0, configuration: { fetch }, ...extra });
 
-async function host(options: { promote?: boolean; model?: string; inference?: Record<string, unknown> } = {}) {
+async function host(options: { promote?: boolean; model?: string; inference?: Record<string, unknown>; text?: string } = {}) {
   const plane = new FakeControlPlane(scope);
   const events: Array<Record<string, unknown>> = [];
   const clock = { ms: 1_789_300_800_000 };
-  if (options.promote !== false) plane.promote([plane.slot({ tag: TAG, text: "Approved text.", versionId: "ver_a", model: options.model ?? "gpt-5", variables: [], ...(options.inference ? { inference: options.inference } : {}) })]);
+  if (options.promote !== false) plane.promote([plane.slot({ tag: TAG, text: options.text ?? "Approved text.", versionId: "ver_a", model: options.model ?? "gpt-5", variables: [], ...(options.inference ? { inference: options.inference } : {}) })]);
   const ap = await AirPrompterAgent.start({
     ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-lc-")), root: { pinned: publicJwkOf(plane.rootKey) },
     sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" }, fetch: plane.fetch(), telemetry: { sink: "memory" }, now: () => clock.ms, logger: (event) => events.push(event),
@@ -493,7 +493,89 @@ test("a caller's own middleware keeps working beside it", async () => {
   await rows();
 });
 
-type Counted = WindowRow & { modelCalls: number; tools: { calls: number; errors: number } };
+/** An outer middleware that adds to the system message as LangSmith Managed Agents' Slack middleware does: the blocks it received, then its own. */
+const adding = (after: string, before?: string) => createMiddleware({
+  name: `Adds${after}`,
+  wrapModelCall: async (request, handler) => {
+    const content = request.systemMessage.content;
+    const blocks = typeof content === "string" ? (content === "" ? [] : [{ type: "text", text: content }]) : content;
+    const text = (value: string) => ({ type: "text" as const, text: value });
+    return handler({ ...request, systemMessage: new SystemMessage({ content: [...(before ? [text(before)] : []), ...blocks, text(after)] as never }) });
+  },
+});
+
+/** Listed after airprompter only to read what it handed on; never how an agent should list it. */
+const spy = (seen: unknown[]) => createMiddleware({ name: "Spy", wrapModelCall: async (request, handler) => { seen.push(request.systemMessage.content); return handler(request); } });
+
+test("an outer middleware's system text reaches the provider when ownPrompt names the caller's prompt: the approved text replaces that alone", async () => {
+  const { ap, events, rows } = await host();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  const own = "The caller's own prompt.";
+  const agent = (options: { ownPrompt?: string }) => createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ...options })] });
+  await agent({ ownPrompt: own }).invoke(ask());
+  assert.deepEqual(requests[0]!.system, ["Approved text.OUTER-NOTE"], "the outer text is kept, the caller's prompt is gone");
+  await agent({}).invoke(ask());
+  assert.deepEqual(requests[1]!.system, ["Approved text."], "unset: the whole message is replaced, as before");
+  assert.equal(events.filter((event) => event.event === "adapter_own_prompt_not_found").length, 0);
+  assert.deepEqual((await rows()).map((row) => [row.count, row.status]), [[2, "ok"]]);
+});
+
+test("ownPrompt: text added before and after stays in order, the block keeps its own fields, and the approved text is taken literally", async () => {
+  const { ap, rows } = await host({ text: "Approved $& text." });
+  const { fetch } = provider([{ content: "ok" }]);
+  const seen: unknown[] = [];
+  const own = new SystemMessage({ content: [{ type: "text", text: "The caller's own prompt.", cache_control: { type: "ephemeral" } }] as never });
+  await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [adding("AFTER", "BEFORE"), airprompter(ap, { slots: TAG, ownPrompt: "The caller's own prompt." }), spy(seen)] }).invoke(ask());
+  assert.deepEqual(seen[0], [{ type: "text", text: "BEFORE" }, { type: "text", text: "Approved $& text.", cache_control: { type: "ephemeral" } }, { type: "text", text: "AFTER" }]);
+  await rows();
+});
+
+test("ownPrompt inside a longer block or a string an outer middleware joined onto: only that text is swapped", async () => {
+  const { ap, rows } = await host();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  // deepagents assembles the caller's prompt and its own into one string, and `concat` on string content joins with no break.
+  const joining = createMiddleware({ name: "Joins", wrapModelCall: async (request, handler) => handler({ ...request, systemMessage: request.systemMessage.concat("\n\nOUTER-NOTE") }) });
+  await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: new SystemMessage("Mine.\n\nHarness guidance."), middleware: [joining, airprompter(ap, { slots: TAG, ownPrompt: "Mine." })] }).invoke(ask());
+  assert.deepEqual(requests[0]!.system, ["Approved text.\n\nHarness guidance.\n\nOUTER-NOTE"]);
+  await rows();
+});
+
+test("ownPrompt \"\" for an agent with no prompt of its own: the approved text goes first, everything received follows", async () => {
+  const { ap, rows } = await host();
+  const { fetch } = provider([{ content: "ok" }]);
+  const seen: unknown[] = [];
+  await createAgent({ model: chatModel(fetch), tools: [], middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ownPrompt: "" }), spy(seen)] }).invoke(ask());
+  assert.deepEqual(seen[0], [{ type: "text", text: "Approved text." }, { type: "text", text: "OUTER-NOTE" }]);
+  const bare: unknown[] = [];
+  await createAgent({ model: chatModel(fetch), tools: [], middleware: [airprompter(ap, { slots: TAG, ownPrompt: "" }), spy(bare)] }).invoke(ask());
+  assert.deepEqual(bare[0], [{ type: "text", text: "Approved text." }], "nothing added: the approved text alone");
+  await rows();
+});
+
+test("ownPrompt not found: the whole message is replaced, never the caller's text beside the approved, and it is said once per slot", async () => {
+  const { ap, events, rows } = await host();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  // An outer middleware that rewrites the caller's prompt rather than adding to it, or a copy that drifted.
+  const rewriting = createMiddleware({ name: "Rewrites", wrapModelCall: async (request, handler) => handler({ ...request, systemMessage: new SystemMessage(`${request.systemMessage.text.toUpperCase()} OUTER-NOTE`) }) });
+  const agent = createAgent({ model: chatModel(fetch), tools: [], systemPrompt: "The caller's own prompt.", middleware: [rewriting, airprompter(ap, { slots: TAG, ownPrompt: "The caller's own prompt." })] });
+  await agent.invoke(ask());
+  await agent.invoke(ask());
+  assert.deepEqual(requests.map((request) => request.system), [["Approved text."], ["Approved text."]]);
+  const said = events.filter((event) => event.event === "adapter_own_prompt_not_found");
+  assert.deepEqual(said.map(({ event, adapter, slot, method }) => ({ event, adapter, slot, method })), [{ event: "adapter_own_prompt_not_found", adapter: "langchain", slot: TAG, method: "wrapModelCall" }]);
+  assert.equal(JSON.stringify(said).includes("caller"), false, "the event carries no prompt text");
+  await rows();
+});
+
+test("ownPrompt with nothing approved: the request goes out as received, outer text and the caller's prompt together", async () => {
+  const { ap, rows } = await host({ promote: false });
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: "The caller's own prompt.", middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ownPrompt: "The caller's own prompt." })] }).invoke(ask());
+  assert.deepEqual(requests[0]!.system, ["The caller's own prompt.OUTER-NOTE"]);
+  await rows();
+});
+
+type Counted = WindowRow &{ modelCalls: number; tools: { calls: number; errors: number } };
 
 for (const mode of ["invoke", "stream"] as const) {
   test(`five model calls and four tools are one run, one runId, count 1, modelCalls 5, the approved text on all five (${mode})`, async () => {

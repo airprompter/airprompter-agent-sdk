@@ -10,9 +10,8 @@ run's scope, so a nested agent joins it; ``after_model`` saves the grown referen
 
 Put ``airprompter(...)`` last in ``middleware``: the list runs outermost first, so one listed after it would see the
 approved text and could send it to a model the release did not pin (a fallback model). Use ``ainvoke`` when a variable
-source is a coroutine: sync ``invoke`` runs sync sources only, and an async one passes through as
-``variables_unfilled``. A resume after the idle sweep, or on another host, is a new run on the same subject: it keeps
-its arm and counts again.
+source is a coroutine: sync ``invoke`` runs sync sources only, and an async one passes through as ``variables_unfilled``.
+A resume after the idle sweep, or on another host, is a new run on the same subject: it keeps its arm and counts again.
 
 Example::
 
@@ -31,7 +30,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Mapping, Optional, Union
 
-from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
+from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, _swap_own_prompt, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
 
 try:
     from langchain.agents.middleware import AgentMiddleware, AgentState
@@ -82,10 +81,6 @@ def _parse_id(model_id: str) -> tuple[Optional[str], str]:  # a release id may n
     return (prefix, rest) if rest and prefix in _BUILTIN_PROVIDERS else (_attempt_infer_model_provider(model_id), model_id)
 
 
-def _id_field(model: Any) -> Optional[str]:  # ChatOpenAI's ``model_name``, ChatAnthropic's ``model``
-    return next((name for name in ("model_name", "model") if name in getattr(type(model), "model_fields", {})), None)
-
-
 def _build(model: Any, release_id: str) -> Any:
     """The release's model, from the caller's where it keeps the caller's key and endpoint. Raises when it cannot."""
     provider, bare = _parse_id(release_id)
@@ -105,24 +100,25 @@ def _build(model: Any, release_id: str) -> Any:
     return init_chat_model(bare, model_provider=provider)
 
 
-def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None) -> "AirPrompterMiddleware":
+def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Optional[str] = None) -> "AirPrompterMiddleware":
     """``slots``: one slot, or a map from an agent's ``name`` to its slot (``"default"`` for the rest; an unmapped name
     passes through unmeasured). ``input(context, state)`` builds the run's input (default ``context["airprompter"]``),
     read again before each model call so a tag written to state reaches a later slot. ``model_for(release_model_id,
-    caller_model)`` answers a chat model or an id for ``init_chat_model``; None declines. ``now``: the agent's clock."""
-    return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now)
+    caller_model)`` answers a chat model or an id for ``init_chat_model``; None declines. ``now``: the agent's clock.
+    ``own_prompt``: the ``system_prompt`` given to ``create_agent`` (``""`` for none), the only text the approved replaces."""
+    return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now, own_prompt=own_prompt)
 
 
 class AirPrompterMiddleware(AgentMiddleware):
     state_schema = AirPrompterState
 
-    def __init__(self, ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None):
+    def __init__(self, ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Optional[str] = None):
         super().__init__()
         # Shared across requests, so it holds no session: each hook finds its run.
-        self._ap, self._slots, self._input, self._model_for = ap, slots, input, model_for
+        self._ap, self._slots, self._input, self._model_for, self._own = ap, slots, input, model_for, own_prompt
         self._now = now or (lambda: time.time() * 1000)
         self._built: dict[tuple[int, str], tuple[Any, Any]] = {}  # (caller model, release id) → (caller model, built)
-        self._said: set[tuple[str, str]] = set()
+        self._said: set[Any] = set()  # (slot, model) once per model_unresolved; slot once per own prompt not found
 
     name = "AirPrompter"  # type: ignore[assignment]  # the base's property: one name, so it may appear once per agent
 
@@ -187,7 +183,11 @@ class AirPrompterMiddleware(AgentMiddleware):
             return None  # a passthrough: the request goes out untouched
         mapped = settings_for(placed.settings, SETTINGS_KEYS)
         say_unsupported_once(self._ap.log, adapter="langchain", slot=slot, model=placed.model, method="wrap_model_call", settings=[{"setting": key, "reason": "framework"} for key in mapped.unsupported])
-        return request.override(model=model, system_message=SystemMessage(content=placed.instructions), model_settings={**(request.model_settings or {}), **mapped.values})
+        content = placed.instructions if self._own is None else _swap_own_prompt(getattr(request.system_message, "content", ""), self._own, placed.instructions)
+        if content is None and slot not in self._said:  # not found: the whole message, never the caller's text beside it
+            self._said.add(slot)
+            self._ap.log({"event": ADAPTER_EVENTS["own_prompt_not_found"], "adapter": "langchain", "slot": slot, "method": "wrap_model_call"})
+        return request.override(model=model, system_message=SystemMessage(content=placed.instructions if content is None else content), model_settings={**(request.model_settings or {}), **mapped.values})
 
     @contextmanager
     def _measure(self, run: RunSession, slot: str, placed: Approved, step: Optional[str]) -> Iterator[list]:

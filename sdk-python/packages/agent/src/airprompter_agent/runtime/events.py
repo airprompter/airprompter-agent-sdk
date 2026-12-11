@@ -32,6 +32,8 @@ ADAPTER_EVENTS = MappingProxyType(
         "attribution_failed": "adapter_attribution_failed",
         #: A call's record arrived after its run ended (a logger that runs late, as LiteLLM's does): dropped, never counted twice.
         "late_record": "adapter_late_record",
+        #: LangChain: ``own_prompt`` was not found, so the approved text replaced the whole system message. Once per slot.
+        "own_prompt_not_found": "adapter_own_prompt_not_found",
     }
 )
 

@@ -50,7 +50,7 @@ Example::
         return measure_call(run, "support.reply", lambda: request.next(system=placed.instructions, model=model, **mapped.values), model=placed.model, settings_left_off=bool(mapped.unsupported))
 """
 
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from airprompter_agent.core import output_text_of
 from airprompter_agent.runtime import AgentRuntime, AppliedInference, Approved, Attribution, ModelResolver, Passthrough, Placement, RunInput, RunSession, UsageNormalized, classify_error, classify_result, normalize_usage
@@ -120,6 +120,33 @@ def _open_call(run: RunSession, slot: str) -> Callable[..., bool]:
     keywords and answers False when the run had already ended (the record is dropped as late). A run that ends first
     writes ``callsReported`` false for the slot. A session without the hook just records. Never raises."""
     return _begin_call(run, slot)
+
+
+def _id_field(model: Any) -> Optional[str]:
+    """The id field of a LangChain chat model, for the LangChain and LangGraph adapters: ChatOpenAI's ``model_name``,
+    ChatAnthropic's ``model``."""
+    return next((name for name in ("model_name", "model") if name in getattr(type(model), "model_fields", {})), None)
+
+
+def _swap_own_prompt(content: Any, own: str, instructions: str) -> Any:
+    """A system message's content (a string or a list of blocks) with the first ``own`` in one text block swapped for the
+    approved text, all else as received (sliced: ``re.sub`` would read ``\\g<0>`` in it); ``""`` puts the approved text
+    first, as its own block. None when ``own`` is not found, so the adapter replaces the whole message. LangChain uses it:
+    middleware before its own may add to the message, and LangChain never says which part is the agent's own prompt."""
+    if own == "":
+        return [{"type": "text", "text": instructions}, *(([{"type": "text", "text": content}] if content else []) if isinstance(content, str) else content)]
+
+    def swap(text: Any) -> Optional[str]:
+        at = text.find(own) if isinstance(text, str) else -1
+        return None if at < 0 else text[:at] + instructions + text[at + len(own):]
+
+    if isinstance(content, str):
+        return swap(content)
+    for index, block in enumerate(content):
+        text = swap(block) if isinstance(block, str) else swap(block.get("text")) if isinstance(block, Mapping) and block.get("type") == "text" else None
+        if text is not None:
+            return [*content[:index], text if isinstance(block, str) else {**block, "text": text}, *content[index + 1:]]
+    return None
 
 
 __all__ = [

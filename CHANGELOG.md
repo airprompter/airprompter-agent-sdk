@@ -22,6 +22,18 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### LangChain: `ownPrompt` / `own_prompt` keeps what middleware before it adds to the system message
+
+Until now the LangChain middleware, in both SDKs, replaced the whole system message it received with the approved text.
+That also dropped what a middleware listed before it had added. In LangSmith Managed Agents (managed-deepagents 0.11.0),
+that is the Slack file-transfer block, which tells the model to treat file contents as data, not instructions. LangChain
+hands a middleware only the message as it stands, never the agent's own prompt, so the fix is an option. With
+`airprompter(ap, { slots, ownPrompt })` (Python `own_prompt=`), the text given to `createAgent`, or `""` for an agent
+with none, is the only text replaced: the first time it appears in one text block. Every other block and character
+reaches the model as received, and the block keeps its own fields (`cache_control`). If the text is not found, the whole
+message is replaced as before, and the new `adapter_own_prompt_not_found` event is logged once per slot. Without the
+option nothing changes.
+
 ## 0.4.8 — 2026-12-07 (protocol 0.4.8)
 
 The first release under the beta numbering (› Numbering, above): it supersedes 1.0.0-rc.8, and speaks protocol 0.4.8 (`PROTOCOL_VERSION`; protocol changelog › 0.4.8), the release proposed as 4.8.0. 1.0.0-rc.8 spoke 4.6.0, now read 0.4.6. `rubric_slots` and the sealed judge, added during this cycle, were withdrawn before release (AIR-2687): judge with a criteria list or `"prompt"`.

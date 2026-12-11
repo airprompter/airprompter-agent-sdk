@@ -30,6 +30,8 @@ export const ADAPTER_EVENTS = {
   attributionFailed: "adapter_attribution_failed",
   /** A call's record arrived after its run ended (a logger that runs late, as LiteLLM's does): dropped, never counted twice. */
   lateRecord: "adapter_late_record",
+  /** LangChain: `ownPrompt` was not found, so the approved text replaced the whole system message. Once per slot. */
+  ownPromptNotFound: "adapter_own_prompt_not_found",
 } as const;
 
 export type AdapterEvent = (typeof ADAPTER_EVENTS)[keyof typeof ADAPTER_EVENTS];

@@ -38,20 +38,23 @@ from .judge import (
     judge_prompt,
     judge_signals_of,
     parse_judge_reply,
+    rubric_from_list,
     rubric_from_prompt,
 )
-from .judge.rubric import RUBRIC_ID, JudgeError, RubricCheck, RubricRelease, SealedRubric, parse_rubric, rubric_for, sealed_judge_rubric, validate_rubric
 from .ports import OS_FS, SYSTEM_CLOCK, ClockPort, FsPort, OsFs, SystemClock, fs_failure_code, fs_or_default
 from .protocol import (
     HOSTED_ROOTS,
     hosted_environment_of_root,
     AGENT_ID,
     ASSIGNMENT_MODULUS,
+    EXPIRY_WARNING_DAYS,
+    HELD_ROOT_GRACE_DAYS,
     PROTOCOL_VERSION,
     SUPPORTED_CAPABILITIES,
     TARGET_SLUG,
     AssignmentError,
     CanonicalJsonError,
+    RootExpiry,
     Verdict,
     arm_for_bucket,
     assign_arm,
@@ -75,6 +78,10 @@ from .protocol import (
     ramp_weights_at,
     referenced_payloads,
     release_digest,
+    root_days_left,
+    held_grace_days_left,
+    is_expiry_refusal,
+    root_expiry_for,
     optional_payloads,
     slot_hashes,
     servable_experiments,
@@ -85,8 +92,11 @@ from .protocol import (
     trusted_root_from_pinned_key,
     validate_arms,
     validate_ramp,
+    verify_held_root,
+    verify_disables_manifest,
     verify_manifest,
     verify_root_metadata,
+    protocol_line_refusal,
 )
 from .release.bundle_release import BundleRelease, BundleReleaseRefused
 from .release.reader import LoadedRelease, ReleaseReader, ReleaseSlot
@@ -114,11 +124,13 @@ except Exception:
 
 
 from .protocol.assignment import matches_audience, captured_audience_ids, valid_audience_selector, copy_audience_tags
+from .protocol.assignment import SealedSegments, SegmentMembership, measure_segments, read_segments, run_audience_ids
+from .protocol.segments import SEGMENT_KEY_INVALID, SegmentIndexEntry, by_segment, segment_attribute_index, segment_key_ids, segment_key_invalid
 from .protocol.assignment import DEFAULT_VARIANT, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
 from ._util import instant
 from .protocol.assignment import valid_audience_ids, valid_audience_label, valid_audience_minute
 
-# The names 1.0 promises (docs/stability.md), one per line: tests/test_package_shape.py pins them. Every other name
+# The names the SDK promises (docs/stability.md), one per line: tests/test_package_shape.py pins them. Every other name
 # imported above is the layer's own, for the layers above it, and not public.
 __all__ = [
     "ASSIGNMENT_MODULUS",
@@ -145,7 +157,6 @@ __all__ = [
     "HoldObservation",
     "HttpRequest",
     "HttpResponse",
-    "JudgeError",
     "JudgeResult",
     "JudgeRubric",
     "LATENCY_BUCKET_EDGES_MS",
@@ -156,13 +167,11 @@ __all__ = [
     "Observation",
     "OsFs",
     "PROTOCOL_VERSION",
-    "RUBRIC_ID",
     "ReleaseReader",
     "ReleaseSlot",
     "ResolvedVariant",
     "RolloutHold",
-    "RubricCheck",
-    "RubricRelease",
+    "RootExpiry",
     "RunDimensions",
     "RunRating",
     "RunTotals",
@@ -170,7 +179,6 @@ __all__ = [
     "STEP_BOUNDS",
     "SUPPORTED_CAPABILITIES",
     "SYSTEM_CLOCK",
-    "SealedRubric",
     "SpoolRow",
     "StepTotals",
     "SyncClient",
@@ -208,21 +216,18 @@ __all__ = [
     "outcome_totals_fit",
     "parse_golden_set",
     "parse_rollout_holds",
-    "parse_rubric",
     "placeholders_of",
     "public_jwk_of",
     "ramp_weights_at",
     "release_digest",
     "render_template",
     "resolve_variant",
-    "rubric_for",
     "run_golden_set",
     "sha256_prefixed",
     "subject_hash",
     "trusted_root_from_pinned_key",
     "validate_arms",
     "validate_ramp",
-    "validate_rubric",
     "verify_manifest",
     "verify_root_metadata",
     "x25519_private_key_from_raw",
@@ -233,14 +238,29 @@ __all__ = [
 # Imported for the layers above and never public: named here so each import is used on purpose, and so no one
 # reads one as a promise. tests/test_package_shape.py checks this and ``__all__`` cover every import, apart.
 _FOR_THE_LAYERS_ABOVE = (
+    SealedSegments,
+    SegmentMembership,
+    measure_segments,
+    read_segments,
+    run_audience_ids,
+    SEGMENT_KEY_INVALID,
+    SegmentIndexEntry,
+    by_segment,
+    segment_attribute_index,
+    segment_key_ids,
+    segment_key_invalid,
+    rubric_from_list,
     DEFAULT_VARIANT,
     servable_pins,
     servable_variant_pins,
+    protocol_line_refusal,
     datastore_hold_observation,
     newer_hold_observation,
     require_transport,
     send_once,
     AGENT_ID,
+    EXPIRY_WARNING_DAYS,
+    HELD_ROOT_GRACE_DAYS,
     JUDGE_RUBRICS,
     RUN_REF_MAX_ENTRIES,
     FORCED_RUN_MARK,
@@ -272,9 +292,12 @@ _FOR_THE_LAYERS_ABOVE = (
     parse_run_ref,
     pass_bps_of,
     referenced_payloads,
+    root_days_left,
+    held_grace_days_left,
+    is_expiry_refusal,
+    root_expiry_for,
     rubric_from_prompt,
     run_ref_key_from,
-    sealed_judge_rubric,
     servable_experiments,
     servable_slots,
     sink_status,
@@ -286,4 +309,6 @@ _FOR_THE_LAYERS_ABOVE = (
     valid_audience_minute,
     valid_audience_selector,
     valid_step_name,
+    verify_held_root,
+    verify_disables_manifest,
 )

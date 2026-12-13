@@ -157,7 +157,7 @@ class ObserveTarget:
     run_minute: Optional[str] = None
     #: A workflow step's id, or a framework node or agent name.
     step: Optional[str] = None
-    #: 4.4.0: the variant rule the render served, so the variant's own checks run. Local only: never in a row.
+    #: 0.4.4: the variant rule the render served, so the variant's own checks run. Local only: never in a row.
     variant_id: Optional[str] = None
 
 

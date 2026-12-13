@@ -10,6 +10,7 @@
 // `driveRun({ fixture, bundle, bundles?, agent, package?, packages, home? })` → `{ placements, calls, runRefs, rows, steps, runCounters, log, state }`.
 
 import { parseRunRef, runRefKeyFrom } from "../../reference.mjs";
+import { heldPin } from "../heldPins.mjs";
 import { newSealer } from "../release.mjs";
 
 /** The agent every fixture runs on: one scope (a `dev` target: plaintext bundles are its opt-in), one run-reference secret, one clock start. */
@@ -19,7 +20,7 @@ export default {
   section: "frameworks",
   operations: ["driveRun"],
   slow: ["driveRun"],
-  async run({ adapter, ok, fail, helpers, options }) {
+  async run({ adapter, ok, fail, held, helpers, options }) {
     const { schemaErrors, loadFixtures, coverageGaps, subsetMatches, matchRowSet, sameJson, short } = helpers;
     const language = adapter.language;
     if (!language) return fail("frameworks", "the adapter names no language (capabilities `language`: ts or py), so its fixtures cannot be chosen");
@@ -48,6 +49,21 @@ export default {
     if (only && !valid.some((e) => e.folder === only && e.fixture.language === language)) fail(`frameworks: ${only}`, `no ${language} fixture of that framework`);
     for (const { file, fixture } of valid.filter((e) => e.fixture.language === language && (!only || e.folder === only))) {
       const label = `${fixture.framework} ${fixture.kind}: ${file}`;
+      // An integration whose SDK pin is held (heldPins.mjs) refuses every release sealed here until the pin is bumped
+      // after the current release is published: held, never failed or passed; past HELD_UNTIL_SDK, a failure.
+      if (helpers.FRAMEWORK_HOMES?.[fixture.framework] && !options?.fixturesDir) {
+        let hold;
+        try {
+          hold = heldPin(fixture.framework);
+        } catch (error) {
+          fail(label, error.message);
+          continue;
+        }
+        if (hold && held) {
+          held(label, hold);
+          continue;
+        }
+      }
       const sealer = newSealer({ organizationId: FIXTURE_AGENT.organizationId, agentId: FIXTURE_AGENT.agentId, target: FIXTURE_AGENT.target });
       const bundle = fixture.release ? sealer.seal(fixture.release, { nowMs: FIXTURE_AGENT.t0 }) : null;
       // AIR-2406: the releases a step program publishes later, sealed here as the generations after `release`, in the

@@ -1,7 +1,7 @@
 # LangGraph fixtures
 
 A hand-built `StateGraph` over `MessagesAnnotation`, each node calling
-`airprompterChatModel(ap, { slots, modelFor, now }, new ChatOpenAI(...))`,
+`airprompterChatModel(ap, new ChatOpenAI(...), { slots, modelFor, now })`,
 with a `ToolNode` loop for a node that has tools, over the real `ChatOpenAI`
 and a recorded fetch (`../../drivers/langgraph.mjs`). `ap.run` around the
 invocation is the run; a checkpointed graph that interrupts owns its run

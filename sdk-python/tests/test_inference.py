@@ -107,7 +107,7 @@ def test_workflow_step_settings_and_golden_invocation(state_dir):
         return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(role="assistant", content="ok"))], usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1))
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    openai = instrument(client, ap)
+    openai = instrument(ap, client)
     with ap.attribute(flow.steps[0]):
         openai.chat.completions.create(model="gpt-5", temperature=1, messages=[{"role": "system", "content": flow.steps[0].text}])
     assert calls[0]["temperature"] == 0 and calls[0]["max_completion_tokens"] == 1200, "attribute() on a workflow step carries the step's own settings"

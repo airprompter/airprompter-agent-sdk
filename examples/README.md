@@ -15,7 +15,7 @@ agent.
 | -- | -- | -- |
 | [`langchain-typescript/`](langchain-typescript/) | LangChain (`langchain`, TypeScript) | `airprompter(ap, { slots })` in `createAgent`'s `middleware` |
 | [`langchain-python/`](langchain-python/) | LangChain (`langchain`, Python) | `airprompter(ap, slots=…)` in `create_agent`'s `middleware` |
-| [`langgraph-typescript/`](langgraph-typescript/) | LangGraph (`@langchain/langgraph`), a hand-built graph | `airprompterChatModel(ap, { slots }, model)` as the model node's chat model |
+| [`langgraph-typescript/`](langgraph-typescript/) | LangGraph (`@langchain/langgraph`), a hand-built graph | `airprompterChatModel(ap, model, { slots })` as the model node's chat model |
 | [`langgraph-python/`](langgraph-python/) | LangGraph (`langgraph`), a hand-built graph | `airprompter_chat_model(ap, model, slots=…)` as the model node's chat model |
 | [`ai-sdk/`](ai-sdk/) | Vercel AI SDK (`ai`) | `airprompterMiddleware(ap, { slot })` in `wrapLanguageModel` |
 | [`mastra/`](mastra/) | Mastra (`@mastra/core`) | `airprompterProcessor(ap, { slots })` in an `Agent`'s processor lists |
@@ -71,7 +71,7 @@ signing key.
 ## Pins
 
 Each example pins every AirPrompter package exactly, as the
-[changelog](../CHANGELOG.md) tells release-candidate users to. The pin is
+[changelog](../CHANGELOG.md) tells beta (0.x) users to. The pin is
 this repository's version: `version-lockstep` fails while an example names
 another, and `--set` moves it with the packages. Between a version bump and
 its release, the pin names a version npm does not have yet, and `npm
@@ -167,7 +167,7 @@ release that ships the adapter), with:
 ## Other examples
 
 - [`python-worker/`](python-worker/): a queue worker that calls Anthropic
-  directly, with `instrument(client, ap, slot=…)` from
+  directly, with `instrument(ap, client, slot=…)` from
   `airprompter_agent.frameworks.anthropic`.
 - [`spool-writer/`](spool-writer/): writing telemetry windows to the spool
   **without** the SDK, in TypeScript and Python, for teams that instrument

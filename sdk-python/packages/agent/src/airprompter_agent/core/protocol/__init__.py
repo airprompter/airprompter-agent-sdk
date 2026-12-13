@@ -18,8 +18,12 @@ from .hosted_roots import HOSTED_ROOTS, hosted_environment_of_root
 from .canonical_json import UNDEFINED, CanonicalJsonError, canonical_bytes, canonical_json, sha256_prefixed
 from .trust import (
     AGENT_ID,
-    SUPPORTED_PROTOCOL_MAJORS,
+    EXPIRY_WARNING_DAYS,
+    HELD_ROOT_GRACE_DAYS,
+    SUPPORTED_PROTOCOL_LINES,
+    protocol_line_refusal,
     TARGET_SLUG,
+    RootExpiry,
     Verdict,
     carried_payloads,
     generate_p256_jwk,
@@ -27,12 +31,18 @@ from .trust import (
     public_jwk_of,
     referenced_payloads,
     release_digest,
+    root_days_left,
+    held_grace_days_left,
+    is_expiry_refusal,
+    root_expiry_for,
     release_digest_input,
     optional_payloads,
     slot_hashes,
     sign_bytes,
     trusted_root_from_pinned_key,
     verify_bytes,
+    verify_held_root,
+    verify_disables_manifest,
     verify_manifest,
     verify_root_metadata,
 )
@@ -82,7 +92,17 @@ __all__ = [
     "canonical_bytes",
     "canonical_json",
     "sha256_prefixed",
-    "SUPPORTED_PROTOCOL_MAJORS",
+    "SUPPORTED_PROTOCOL_LINES",
+    "protocol_line_refusal",
+    "EXPIRY_WARNING_DAYS",
+    "HELD_ROOT_GRACE_DAYS",
+    "RootExpiry",
+    "root_days_left",
+    "held_grace_days_left",
+    "is_expiry_refusal",
+    "root_expiry_for",
+    "verify_held_root",
+    "verify_disables_manifest",
     "Verdict",
     "generate_p256_jwk",
     "key_thumbprint",
@@ -95,11 +115,23 @@ __all__ = [
     "verify_bytes",
     "verify_manifest",
     "verify_root_metadata",
+    # Root expiry and held-root checks (AIR-2673), re-exported through core.
+    "EXPIRY_WARNING_DAYS",
+    "HELD_ROOT_GRACE_DAYS",
+    "root_days_left",
+    "held_grace_days_left",
+    "is_expiry_refusal",
+    "root_expiry_for",
+    "verify_held_root",
+    "verify_disables_manifest",
 ]
 
 from .assignment import matches_audience, captured_audience_ids, valid_audience_selector, valid_audience_manifest, copy_audience_tags
 __all__ += ["matches_audience", "captured_audience_ids", "valid_audience_selector", "valid_audience_manifest", "copy_audience_tags"]
-# 4.4.0: variant rules (audiences.md › Variant rules).
-from .assignment import DEFAULT_VARIANT, READ_ONLY_KINDS, RUBRIC_CAPABILITY, RUBRIC_KIND, VARIANT_ID, VARIANT_LIMITS, ResolvedVariant, resolve_variant, rubric_tag_of, servable_pins, servable_rubric_overrides, servable_rubrics, servable_variant_pins
+# 0.4.8: sealed segments (audiences.md › Segments).
+from .assignment import SegmentMembership
+__all__ += ["SegmentMembership"]
+# 0.4.4: variant rules (audiences.md › Variant rules).
+from .assignment import DEFAULT_VARIANT, VARIANT_ID, VARIANT_LIMITS, ResolvedVariant, resolve_variant, servable_pins, servable_variant_pins
 from .trust import slot_digest_input
-__all__ += ["DEFAULT_VARIANT", "READ_ONLY_KINDS", "RUBRIC_CAPABILITY", "RUBRIC_KIND", "VARIANT_ID", "VARIANT_LIMITS", "ResolvedVariant", "resolve_variant", "rubric_tag_of", "servable_pins", "servable_rubric_overrides", "servable_rubrics", "servable_variant_pins", "slot_digest_input"]
+__all__ += ["DEFAULT_VARIANT", "VARIANT_ID", "VARIANT_LIMITS", "ResolvedVariant", "resolve_variant", "servable_pins", "servable_variant_pins", "slot_digest_input"]

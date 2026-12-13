@@ -34,26 +34,27 @@ import { join, resolve as resolvePath } from "node:path";
 
 import { bundlePayloadBytes, openBundle, type DistributionKey } from "./core/index.js";
 import { datastoreHoldObservation, newerHoldObservation, type AutoAdvance, type HoldObservation, type RolloutHold } from "./core/index.js";
-import { hostedEnvironmentOfRoot, instant, keyThumbprint, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./core/index.js";
+import { EXPIRY_WARNING_DAYS, heldGraceDaysLeft, hostedEnvironmentOfRoot, instant, isExpiryRefusal, keyThumbprint, protocolLineRefusal, rootDaysLeft, rootExpiryFor, trustedRootFromPinnedKey, verifyDisablesManifest, verifyHeldRoot, verifyManifest, verifyRootMetadata } from "./core/index.js";
 import type { ApplyPolicy, Bundle, Directive, HostedEnvironment, Manifest, ManifestPayload, ManifestSlot, P256PublicJwk, RefusalCode, RootMetadata, RootRefusalCode, SlotVariable, Target, UploadSink } from "./core/index.js";
-import { copyAudienceTags, validAudienceKey, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
+import { copyAudienceTags, validAudienceKey, type SegmentMembership, validAudienceLabel, FORCED_RUN_MARK, isForcedRunRef, mintRunRef, parseRunRef, type RunRefEntry } from "./core/index.js";
 import type { Delimiters } from "./core/index.js";
+import { bySegment as chooseBySegment, segmentBranches, segmentLogKeys, type SegmentIndex } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
 import { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SpoolWriter, epochMinute, segmentName, type Observation, type RefusalRow, type SpoolRow, type SpoolSink } from "./telemetry/index.js";
 import { readDaemonDiscovery, type DiscoveryResult } from "./telemetry/index.js";
 import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.js";
 import { requiredModelsMissing } from "./sync/index.js";
-import { SlotStore, StoreError, isStoreError, type LoadedSlot } from "./sync/index.js";
+import { SlotStore, StoreError, isStoreError, type LoadedSlot, type SlotName } from "./sync/index.js";
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
-import { ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
+import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
 import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
 import { currentAttribution, withAttribution, type Attribution } from "./runtime/index.js";
 import { evaluateChecks, outputTextOf, type CheckOutcome } from "./core/index.js";
 import { goldenReportsMeet, minuteOf, parseGoldenSet, runGoldenSet, type GoldenInvoke, type GoldenReport, type LoadedRelease } from "./core/index.js";
-import { JUDGE_RUBRICS, JudgeError, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFor, rubricFromPrompt, sealedJudgeRubric, type JudgeResult, type JudgeRubric, type SealedRubric } from "./core/index.js";
+import { JUDGE_RUBRICS, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFromList, rubricFromPrompt, type JudgeResult, type JudgeRubric } from "./core/index.js";
 import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "./telemetry/index.js";
 import { parseWindow, windowState, type UpdateWindow } from "./sync/index.js";
 import { SyncClient, type FetchLike } from "./core/index.js";
@@ -62,12 +63,20 @@ import { resolveHydration, type HydrationPlan, type ReleaseDatastore, type Relea
 
 import { PROTOCOL_VERSION, SDK_VERSION } from "./core/index.js";
 
+/** D39: a store slot refused only because it is past its 60-day grace (intact; a renewed root serves it again). */
+function pastGrace(error: unknown): error is StoreError {
+  return isStoreError(error) && isExpiryRefusal(error.code);
+}
+
+/** What every verify of a release under this host's trust takes (`AirPrompterAgent.verifyOptions`). */
+type VerifyOptions = { now: string; root: RootMetadata; countersignRoot: RootMetadata | null; requireCountersign?: boolean };
+
 export const SDK_NAME = "agent-sdk-ts";
 /** This package's version and the protocol it speaks (`protocol/version.ts`); the heartbeat names both, store.json records the first (S8). */
 export { PROTOCOL_VERSION, SDK_VERSION };
 /** A vendored bundle this close to its notAfter logs `vendored_bundle_expiring_soon` at start (the platform warns at the same distance). */
-export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = 30;
-/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (4.3.0). */
+export const VENDORED_BUNDLE_EXPIRY_WARNING_DAYS = EXPIRY_WARNING_DAYS;
+/** R1–R5's refusals, the only codes a heartbeat's `rootRefusal` carries (0.4.3). */
 const ROOT_REFUSALS: readonly RootRefusalCode[] = ["root_scope_mismatch", "key_id_mismatch", "root_rollback", "root_signature_invalid", "root_expired"];
 
 export type SyncMode = "resident" | "on_invoke" | "offline";
@@ -240,7 +249,7 @@ export interface StartOptions {
    */
   golden?: { invoke: GoldenInvoke; concurrency?: number };
   /**
-   * 4.2.0, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
+   * 0.4.2, automatic dial-up: whether this process walks a signed ramp plan inside one generation. `"on"` (the
    * default) walks a hold-gated plan only as far as the rollout hold AirPrompter clears (by a person's click or its
    * evidence check), and any other plan on the clock. `"off"` never walks further: each experiment stays on the step
    * this process last served for it, or serves the arm weights its signed manifest states (the step AirPrompter sealed)
@@ -306,7 +315,7 @@ export interface AgentRampStatus {
   /** The next step's earliest start. A hold-gated plan (`holdGated`) moves then only once a hold read after it allows. */
   nextStepAt: string | null;
   plan: Array<{ notBefore: string; weightBps: number[] }>;
-  /** 4.2.0: the plan walks only as far as the newest rollout hold allows. */
+  /** 0.4.2: the plan walks only as far as the newest rollout hold allows. */
   holdGated: boolean;
 }
 
@@ -318,10 +327,21 @@ export interface AgentStatus {
   /** The last release this host refused (a manifest or bundle that failed the chain, or `model_unavailable`); null once one activates. Never a root document. */
   lastRefusal: string | null;
   /**
-   * 4.3.0: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
+   * 0.4.3: a root document this host turned down since it last accepted one or started (`reason` the latest, `at` when
    * that reason was first refused). The release in hand keeps serving: it never makes `applyState` "refused".
    */
   rootRefusal: { reason: RootRefusalCode; at: string } | null;
+  /**
+   * Whole days until the root document this host trusts expires, negative once past (the release in hand keeps
+   * serving; healthz says `root_expired`); null while it trusts only its pinned key. Only a newer root renews it.
+   */
+  rootDaysLeft: number | null;
+  /**
+   * D39: days left (counted up, negative once past) in the 60-day grace of the release this host holds: the least over
+   * its root's `expires` and its signing key's `notAfter`, each + 60 days. Past it the release is no longer served
+   * (healthz `grace_expired`); while nothing is served, never positive (-1 at most). Null when this host holds no release.
+   */
+  graceDaysLeft: number | null;
   storageProtection: StorageProtection;
   signingKeyId: string | null;
   /** When the lease runs out: last successful contact + leaseSeconds (a vendored bundle's notAfter when nothing ever synced). */
@@ -441,6 +461,9 @@ export function healthzOf(status: AgentStatus, input: { spoolBudgetBytes?: numbe
   // Generation 0 serves the agent's own prompt.
   if (status.generation <= 0) degraded("no_verified_release");
   if (status.leaseExpired) degraded("lease_expired");
+  // D39: within the grace `root_expired`; past it (the root's `expires` or the key's `notAfter` + 60 days) `grace_expired`.
+  if ((status.graceDaysLeft ?? 0) < 0) degraded("grace_expired");
+  else if ((status.rootDaysLeft ?? 0) < 0) degraded("root_expired");
   if (status.consecutiveSyncFailures >= 3) degraded("sync_failing");
   const backoffUntil = status.upload?.backoffUntil ?? null;
   if (backoffUntil && instant(backoffUntil) > input.nowMs) degraded("upload_backing_off");
@@ -573,7 +596,13 @@ export class AirPrompterAgent implements AgentRuntime {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private syncing: Promise<void> | null = null;
   private lastRefusal: string | null = null;
-  /** 4.3.0: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
+  /** D39: the release in hand that is past its grace and so no longer served (stopped on a tick, or refused at boot). */
+  private graceHeld: Manifest | null = null;
+  /** D39: the root version and slot the dark release was last tried under, and the refusal logged then (once each). */
+  private graceTried: { key: string; refusal: string } | null = null;
+  /** D39: the last expiry warning logged (`logExpiryPhase`), so each threshold is logged once. */
+  private expiryPhase: string | null = null;
+  /** 0.4.3: the root document refusal the heartbeat reports as `rootRefusal`; cleared when a root is accepted. */
   private rootRefusal: { reason: RootRefusalCode; at: string } | null = null;
   /** T15: the required models the last `model_unavailable` refusal named; empty once a release activates. */
   private unavailableModels: string[] = [];
@@ -604,16 +633,18 @@ export class AirPrompterAgent implements AgentRuntime {
   private refusedDisables: { generation: number; directives: Directive[] } | null = null;
   private strandedTried: number | null = null;
   /**
-   * 4.2.0: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
+   * 0.4.2: the newest rollout-hold read from any carrier — the edge pointer and the manifest answer's `x-agent-holds`
    * (read at the answer's time), the datastore edge record (read at its `holdsFetchedAt`). `observeHolds` is the one
    * place it changes; the resolver only reads it.
    */
   private holdObservation: HoldObservation | null = null;
   /** The holds of the edge pointer last fetched: a pointer 304 re-reads them. */
   private edgeHolds: RolloutHold[] | null = null;
-  /** 4.2.0: the step last computed per hold-gated experiment; outlives each resolver. */
+  /** 0.4.2: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
-  /** 4.2.0: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
+  /** 0.4.8: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
+  private readonly variantOverlapsLogged = new OnceLog();
+  /** 0.4.2: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
   private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
   /** S4: what the latest verified manifest asked for, and the generation whose advisory mismatch was already logged. */
@@ -653,6 +684,8 @@ export class AirPrompterAgent implements AgentRuntime {
   /** Bounded, names-only registration; active keys are kept ahead of recent stale names. */
   private readonly audienceTagKeys = new Set<string>();
   private readonly audiencePromptLabels = new Map<string,string>();
+  /** AIR-2683: `by_segment_ignored` is said once per distinct `{ generation, tag, keys }` (`OnceLog`, capped). */
+  private readonly bySegmentLogged = new OnceLog();
   /** The application's variable sources (`start({ variables })`, `ap.variables.provide()`). */
   readonly variables: VariableSourceRegistry;
   private readonly runs: RunRegistry;
@@ -701,7 +734,7 @@ export class AirPrompterAgent implements AgentRuntime {
     this.spool = new SpoolWriter(this.sink, { instanceId: ownInstanceId, instanceClass: options.telemetry?.instanceClass ?? (serverless ? "ephemeral" : "resident"), sdk: `${SDK_NAME}/${SDK_VERSION}` });
     this.variables = new VariableSourceRegistry(options.variables);
     this.runs = new RunRegistry({
-      release: () => (this.active ? { resolver: this.resolver() } : { unavailable: this.stagedManifest ? "awaiting_unlock" : "no_verified_release" }),
+      release: () => (this.active ? { resolver: this.resolver() } : { unavailable: this.stagedManifest ? "awaiting_unlock" : this.graceHeld ? "release_past_grace" : "no_verified_release" }),
       tagsFor: (overrides) => {
         const tags = overrides ? copyAudienceTags({ ...this.audienceTags, ...overrides }) : this.audienceTags;
         this.rememberAudienceTagKeys(Object.keys(tags));
@@ -765,8 +798,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const pinned = pinnedRoot;
     // The stored root is trusted if it still chains to the pinned key (R1–R4); expired, it still loads the release in hand (D39, AIR-2002).
     const stored = store.state.root;
-    const verdict = stored && verifyRootMetadata({ candidate: stored, trusted: pinned, now: new Date(options.now?.() ?? Date.now()).toISOString() });
-    const trusted = verdict && (verdict.ok || verdict.reason === "root_expired") ? stored! : pinned;
+    const trusted = stored && verifyHeldRoot({ candidate: stored, trusted: pinned, now: new Date(options.now?.() ?? Date.now()).toISOString() }).ok ? stored : pinned;
     // S6: the instance id is the PROCESS's, never the store's — N workers on one host are N instances in the fleet view, and
     // their same-minute windows keep distinct keys at ingest (the store's own id stays store.json's identity).
     const agent = new AirPrompterAgent(options, store, trusted, AirPrompterAgent.newInstanceId(), spoolPlacement(options, store.dir, options.now?.() ?? Date.now()), store.instanceId);
@@ -786,7 +818,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * rollback is `airprompter rollback`, never an older bundle. A bundle past its `notAfter` is refused as an update (the
    * store's release is fine) and applied only as the fallback, lease-expired. Never throws.
    */
-  private async takeVendoredBundle(now: string, verifyOptions: { now: string; root: RootMetadata; countersignRoot: RootMetadata | null; requireCountersign?: boolean }): Promise<void> {
+  private async takeVendoredBundle(now: string): Promise<void> {
     let contents: ReturnType<typeof openBundle>;
     try {
       // A path is read through the application's filesystem port, like everything else the runtime opens.
@@ -796,7 +828,7 @@ export class AirPrompterAgent implements AgentRuntime {
       this.log({ event: "vendored_bundle_unusable", reason: (error as Error).message });
       return;
     }
-    await this.takeBundle(contents, "vendored_bundle", now, verifyOptions);
+    await this.takeBundle(contents, "vendored_bundle", now);
   }
 
   /**
@@ -808,14 +840,18 @@ export class AirPrompterAgent implements AgentRuntime {
    * nothing; one BELOW it is refused — a rollback is `rollback()`, never an older bundle; past `notAfter` it is
    * refused as an update (the store's release is fine) and applied only as the fallback, lease-expired. Never throws.
    */
-  private async takeBundle(contents: ReturnType<typeof openBundle>, source: "vendored_bundle" | "applied_bundle" | "datastore", now: string, verifyOptions: { now: string; root: RootMetadata; countersignRoot: RootMetadata | null; requireCountersign?: boolean }): Promise<BundleOutcome> {
+  private async takeBundle(contents: ReturnType<typeof openBundle>, source: "vendored_bundle" | "applied_bundle" | "datastore", now: string): Promise<BundleOutcome> {
     const store = this.store!;
     const generation = contents.manifest.payload.generation;
     const daysLeft = Math.floor((instant(contents.notAfter) - instant(now)) / 86_400_000);
     // A first release staged under unlock_required (nothing active, something staged) is a HELD generation: a bundle
     // at or below it is not a fallback to activate around the unlock, it is the update path with its rules.
-    const updating = this.active !== null || this.stagedManifest !== null;
+    // A release kept past its grace is still the one in hand: what arrives is an update.
+    const rootExpiry = rootExpiryFor({ active: this.active ?? this.graceHeld, staged: this.stagedManifest });
+    const updating = rootExpiry === "enforce";
     if (updating) {
+      // A renewed root in the bundle is taken before the generation decides anything (key-handling.md › Rotation).
+      this.takeNewerRoot(contents.keySet, now);
       const held = Math.max(store.state.generation, this.stagedManifest?.payload.generation ?? 0);
       if (generation === held) return { outcome: "unchanged", generation };
       if (generation < held) {
@@ -841,24 +877,23 @@ export class AirPrompterAgent implements AgentRuntime {
       else if (daysLeft < VENDORED_BUNDLE_EXPIRY_WARNING_DAYS) this.log({ event: `${source}_expiring_soon`, notAfter: contents.notAfter, daysLeft });
     }
     try {
-      const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
-      if (rootVerdict.ok) {
-        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
-        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
-        this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet);
-      }
+      // D39: with nothing held, an expired root is kept for the release it carries, and only once that release verifies.
+      const rootVerdict = updating ? null : verifyHeldRoot({ candidate: contents.keySet, trusted: this.trustedRoot, now });
+      const held = rootVerdict !== null && rootVerdict.ok && "expired" in rootVerdict;
+      if (!updating && !held) this.takeNewerRoot(contents.keySet, now);
       const payloads = bundlePayloadBytes(contents);
       // The same chain as OTA — signatures, scope, anti-rollback, every payload's hash — BEFORE a byte is staged, in
       // both branches. Staging first and letting `load` refuse left store.json advanced to a forged generation, and a
       // fresh host then refused every legitimate release below it: a compromised store could brick a fleet's runtimes.
-      const verdict = verifyManifest({ manifest: contents.manifest, root: this.trustedRoot, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: updating ? store.state.generation : 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+      // An update is a new release: refused `root_expired`.
+      const verdict = verifyManifest({ ...this.verifyOptions(now), manifest: contents.manifest, root: held ? contents.keySet : this.trustedRoot, rootExpiry, scope: this.scope(), storedGeneration: updating ? store.state.generation : 0, payloads });
       if (!verdict.ok) {
         // AIR-2610: a refused release whose envelope verified contributes its disables, never a lift.
-        if (verdict.directivesStand || (updating && this.envelopeRefusal(contents.manifest, now, store.state.generation) === null)) this.takeDisables(contents.manifest.payload, contents.manifest);
-        this.log({ event: `${source}_refused`, reason: verdict.reason, bundleGeneration: generation });
+        if (verdict.directivesStand || (updating && this.envelopeRefusal(contents.manifest, now, store.state.generation, this.disablesRoot(contents.keySet, now)) === null)) this.takeDisables(contents.manifest.payload, contents.manifest);
+        const line = verdict.reason === "protocol_unsupported" ? protocolLineRefusal(contents.manifest.payload) : null;
+        this.log({ event: `${source}_refused`, reason: verdict.reason, bundleGeneration: generation, ...line });
         this.lastRefusal = verdict.reason;
-        return { outcome: "refused", generation, reason: verdict.reason };
+        return { outcome: "refused", generation, reason: verdict.reason, ...(line ? { detail: line.message } : {}) };
       }
       // T15: the models this application declared it can call gate a bundle exactly as they gate a release over the air.
       const missing = requiredModelsMissing(contents.manifest.payload, this.declaredModels());
@@ -870,6 +905,7 @@ export class AirPrompterAgent implements AgentRuntime {
         this.lastRefusal = "model_unavailable";
         return { outcome: "refused", generation, reason: "model_unavailable", detail: missing.join(", ") };
       }
+      if (held && store.acceptRoot(contents.keySet, now)) this.trustedRoot = contents.keySet;
       if (updating) {
         this.takeApplyPolicy(contents.manifest.payload);
         // AIR-2610 (owner ruling a1): its disables stand now; its lifts only once the release is staged.
@@ -883,8 +919,7 @@ export class AirPrompterAgent implements AgentRuntime {
           return { outcome: "staged", generation };
         }
         if (decision === "activated") {
-          const slot = store.activate();
-          this.active = store.load(slot, { ...verifyOptions, root: this.trustedRoot });
+          this.serveSlot(store.activate(), this.verifyOptions(now));
           this.stagedManifest = null;
         }
         this.source = "store";
@@ -896,15 +931,14 @@ export class AirPrompterAgent implements AgentRuntime {
       }
       // Stage through the store so the bundle's release becomes the encrypted A slot: verified above, like OTA.
       store.stage({ manifest: contents.manifest, payloads });
-      const slot = store.activate();
-      this.active = store.load(slot, { ...verifyOptions, root: this.trustedRoot });
+      const active = this.serveSlot(store.activate(), this.verifyOptions(now));
       this.stagedManifest = null;
       this.source = source === "vendored_bundle" ? "vendored_bundle" : "store";
       this.lastRefusal = null;
       this.unavailableModels = [];
-      this.log({ event: `${source}_applied`, generation: this.active.generation });
+      this.log({ event: `${source}_applied`, generation: active.generation });
       this.emitChange();
-      return { outcome: "activated", generation: this.active.generation };
+      return { outcome: "activated", generation: active.generation };
     } catch (error) {
       this.log({ event: `${source}_unusable`, reason: (error as Error).message });
       return { outcome: "refused", generation, reason: "unusable", detail: (error as Error).message };
@@ -929,12 +963,11 @@ export class AirPrompterAgent implements AgentRuntime {
       this.log({ event: "applied_bundle_unusable", reason: (error as Error).message });
       return { outcome: "refused", generation: null, reason: "unusable", detail: (error as Error).message };
     }
-    const verifyOptions = { now, root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) };
     // One pass over the store at a time: a sync in flight finishes first, and a sync (or another applyBundle) that
     // starts meanwhile waits for this one. `stop()` awaits the same promise.
     const previous = this.syncing ?? Promise.resolve();
     let outcome!: BundleOutcome;
-    const pass = previous.catch(() => undefined).then(async () => { outcome = await this.takeBundle(contents, "applied_bundle", now, verifyOptions); });
+    const pass = previous.catch(() => undefined).then(async () => { outcome = await this.takeBundle(contents, "applied_bundle", now); });
     const guarded: Promise<void> = pass.finally(() => { if (this.syncing === guarded) this.syncing = null; });
     this.syncing = guarded;
     await guarded;
@@ -945,7 +978,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private async boot(): Promise<void> {
     if (!this.store) throw new AgentStartError("no_verified_release", "boot without a store");
     const now = this.nowIso();
-    const verifyOptions = { now, root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) };
+    const verifyOptions = this.verifyOptions(now);
     const store = this.store;
     const state = store.state;
     // The other slot is a fallback only when it holds a previously activated release: a release staged under
@@ -955,11 +988,13 @@ export class AirPrompterAgent implements AgentRuntime {
       try {
         const loaded = store.load(slot, slot === state.active ? { ...verifyOptions, expectGeneration: state.generation } : verifyOptions);
         if (slot !== state.active) this.log({ event: "fallback_to_other_slot", slot });
-        this.active = loaded;
+        this.serve(loaded);
         this.source = "store";
         break;
       } catch (error) {
         this.log({ event: "slot_unusable", slot, reason: (error as Error).message });
+        // D39: the release in hand past its grace is still the one this host holds (status, healthz `grace_expired`).
+        if (slot === state.active && pastGrace(error)) this.keepDark(store.slotManifest(slot), error.code);
       }
     }
     // A staged slot left by an unanswered unlock (or a crash after staging) is still staged: report it, keep it verifiable.
@@ -971,7 +1006,8 @@ export class AirPrompterAgent implements AgentRuntime {
         // AIR-2610: a stage that failed part-way leaves the slot's signed manifest; its disables stand if it verifies.
         const manifest = store.slotManifest(state.staged);
         if (manifest) this.takeVerifiedDisables(manifest, now);
-        store.discardStaged();
+        // D39: a staged release past its grace is not corrupt; it stays staged for a renewed root to activate.
+        if (!pastGrace(error)) store.discardStaged();
       }
     }
     // AIR-2610 gap 2: a release left staged keeps its directives across a restart, before any sync and whatever
@@ -991,7 +1027,7 @@ export class AirPrompterAgent implements AgentRuntime {
     }
     this.restoreRefusedDisables(now);
     if (this.options.datastore) {
-      const hydrated = await this.takeDatastore(now, verifyOptions);
+      const hydrated = await this.takeDatastore(now);
       const unread = hydrated.outcome === "unavailable" ? (hydrated.detail ?? "no detail") : this.datastoreDisablesUnread;
       if (unread !== null && this.options.datastore.requireAtBoot === true) {
         // The host never starts: nothing of it may keep reading the datastore or writing its store.
@@ -1001,7 +1037,7 @@ export class AirPrompterAgent implements AgentRuntime {
         throw new AgentStartError("datastore_unavailable", `the datastore could not be read at start and datastore.requireAtBoot is set: ${unread}`);
       }
     }
-    if (this.options.vendoredBundle) await this.takeVendoredBundle(now, verifyOptions);
+    if (this.options.vendoredBundle) await this.takeVendoredBundle(now);
     if (!this.active && this.client) {
       // Nothing verified locally: one synchronous sync before serving is the only time the SDK waits on the network.
       await this.syncNow();
@@ -1014,6 +1050,8 @@ export class AirPrompterAgent implements AgentRuntime {
       if (this.stagedManifest) this.log({ event: "awaiting_first_unlock", generation: this.stagedManifest.payload.generation });
       else this.log({ event: "started_without_release", reason: `no verified release in the store, no usable vendored bundle, and ${this.describeFetchFailure()}` });
     }
+    // At start, after the first sync; then on every tick that crosses a threshold (`checkGrace`).
+    this.logExpiryPhase(this.nowIso());
     if (this.client && (this.options.sync?.mode ?? "resident") === "resident") {
       this.schedule();
       // The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
@@ -1043,10 +1081,12 @@ export class AirPrompterAgent implements AgentRuntime {
     if (!this.options.datastore) return { outcome: "refused", generation: null, reason: "no_datastore" };
     if (!this.store) return { outcome: "refused", generation: null, reason: "no_store" };
     const now = this.nowIso();
-    const verifyOptions = { now, root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) };
     const previous = this.syncing ?? Promise.resolve();
     let outcome!: HydrateOutcome;
-    const pass = previous.catch(() => undefined).then(async () => { outcome = await this.takeDatastore(now, verifyOptions); });
+    const pass = previous.catch(() => undefined).then(async () => {
+      outcome = await this.takeDatastore(now);
+      this.checkGrace();
+    });
     const guarded: Promise<void> = pass.finally(() => { if (this.syncing === guarded) this.syncing = null; });
     this.syncing = guarded;
     await guarded;
@@ -1065,7 +1105,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * holds it is a forced downgrade (verified through the whole chain, stamped on evidence, `forced_downgrade` in the
    * spool), and every generation up to the rollback's `heldBackBelow` is held back until the fleet moves past it.
    */
-  private async takeDatastore(now: string, verifyOptions: { now: string; root: RootMetadata; countersignRoot: RootMetadata | null; requireCountersign?: boolean }): Promise<HydrateOutcome> {
+  private async takeDatastore(now: string): Promise<HydrateOutcome> {
     const datastore = this.options.datastore!;
     const store = this.store!;
     const key = this.datastoreKey();
@@ -1103,7 +1143,9 @@ export class AirPrompterAgent implements AgentRuntime {
       this.log({ event: "datastore_row_unusable", region: key.region, generation: plan.row.generation, reason: (error as Error).message });
       return record(plan, { outcome: "refused", generation: plan.row.generation, reason: "unusable", detail: (error as Error).message });
     }
-    // 4.2.0: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
+    // A renewed root in the row is taken whatever its generation (key-handling.md › Rotation step 2).
+    this.takeNewerRoot(contents.keySet, now);
+    // 0.4.2: the holds the puller last read, counted at their holdsFetchedAt, past the signed lease not at all.
     this.observeHolds(datastoreHoldObservation(plan.edge, { nowMs: this.nowMs(), leaseSeconds: contents.manifest.payload.leaseSeconds }));
     const control = plan.control;
     if (!control) {
@@ -1112,18 +1154,18 @@ export class AirPrompterAgent implements AgentRuntime {
         store.releaseHold();
         this.log({ event: "datastore_hold_released", heldBackBelow, generation: contents.manifest.payload.generation });
       }
-      return record(plan, await this.takeBundle(contents, "datastore", now, verifyOptions));
+      return record(plan, await this.takeBundle(contents, "datastore", now));
     }
     const generation = contents.manifest.payload.generation;
     const held = Math.max(store.state.generation, this.stagedManifest?.payload.generation ?? 0);
     let outcome: HydrateOutcome;
     if (this.active?.generation === generation) outcome = { outcome: "unchanged", generation };
-    else if (this.active && generation < held) outcome = await this.takeRollback(contents, control.heldBackBelow, now, verifyOptions);
+    else if (this.active && generation < held) outcome = await this.takeRollback(contents, control.heldBackBelow, now);
     else {
       // Up to (or, with nothing active, onto) the rollback's generation: an update like any other, past a hold the
       // datastore's own rollback set — which is set again below either way.
       store.releaseHold();
-      outcome = await this.takeBundle(contents, "datastore", now, verifyOptions);
+      outcome = await this.takeBundle(contents, "datastore", now);
     }
     store.holdBack(control.heldBackBelow);
     return record(plan, outcome);
@@ -1186,7 +1228,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** T40: the datastore's rollback below what the host holds — the whole chain, then a forced step down and a hold. */
-  private async takeRollback(contents: ReturnType<typeof openBundle>, heldBackBelow: number, now: string, verifyOptions: { now: string; root: RootMetadata; countersignRoot: RootMetadata | null; requireCountersign?: boolean }): Promise<HydrateOutcome> {
+  private async takeRollback(contents: ReturnType<typeof openBundle>, heldBackBelow: number, now: string): Promise<HydrateOutcome> {
     const store = this.store!;
     const generation = contents.manifest.payload.generation;
     if (instant(contents.notAfter) < instant(now)) {
@@ -1194,20 +1236,14 @@ export class AirPrompterAgent implements AgentRuntime {
       return { outcome: "refused", generation, reason: "expired" };
     }
     try {
-      const rootVerdict = verifyRootMetadata({ candidate: contents.keySet, trusted: this.trustedRoot, now });
-      if (rootVerdict.ok) {
-        // A newer root carried in a bundle settles a root refusal; the same root again says nothing about the root URL.
-        if (contents.keySet.signed.version > this.trustedRoot.signed.version) this.rootRefusal = null;
-        this.trustedRoot = contents.keySet;
-        store.acceptRoot(contents.keySet);
-      }
       const payloads = bundlePayloadBytes(contents);
       // An older release is still a SIGNED release for this scope: everything but the counter is checked.
-      const verdict = verifyManifest({ manifest: contents.manifest, root: this.trustedRoot, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration: 0, payloads, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
+      const verdict = verifyManifest({ ...this.verifyOptions(now), manifest: contents.manifest, scope: this.scope(), storedGeneration: 0, payloads });
       if (!verdict.ok) {
-        this.log({ event: "datastore_rollback_refused", reason: verdict.reason, generation });
+        const line = verdict.reason === "protocol_unsupported" ? protocolLineRefusal(contents.manifest.payload) : null;
+        this.log({ event: "datastore_rollback_refused", reason: verdict.reason, generation, ...line });
         this.lastRefusal = verdict.reason;
-        return { outcome: "refused", generation, reason: verdict.reason };
+        return { outcome: "refused", generation, reason: verdict.reason, ...(line ? { detail: line.message } : {}) };
       }
       const missing = requiredModelsMissing(contents.manifest.payload, this.declaredModels());
       if (missing.length > 0) {
@@ -1220,12 +1256,12 @@ export class AirPrompterAgent implements AgentRuntime {
       store.stage({ manifest: contents.manifest, payloads, force: true });
       const slot = store.activate();
       store.holdBack(heldBackBelow);
-      this.active = store.load(slot, { ...verifyOptions, root: this.trustedRoot });
+      const active = this.serveSlot(slot, this.verifyOptions(now));
       // AIR-2610: the rollback is a signed operator act that unapproves the discarded release, so its directives go with
       // it (as they would after a restart); the target's own stand, with a newer refused generation's disables on top.
       this.heldDirectives = null;
-      if (this.standingDirectives && this.standingDirectives.generation > this.active.generation) {
-        this.standingDirectives = { generation: this.standingDirectives.generation, directives: unionDirectives(this.active.manifest.payload.directives, this.newerDisables(this.active.generation)) };
+      if (this.standingDirectives && this.standingDirectives.generation > active.generation) {
+        this.standingDirectives = { generation: this.standingDirectives.generation, directives: unionDirectives(active.manifest.payload.directives, this.newerDisables(active.generation)) };
         this.standingStaged = false;
       }
       this.source = "store";
@@ -1244,6 +1280,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private startSpoolTimer(): void {
     if (this.spoolTimer || (this.options.sync?.mode ?? "resident") === "on_invoke") return;
     this.spoolTimer = setInterval(() => {
+      this.checkGrace();
       this.runs.sweep();
       this.spool.closeStaleWindows(this.nowMs());
       void this.checkTelemetryDaemon();
@@ -1537,7 +1574,7 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /** One sync pass now (resident timers call this; on_invoke hosts call it from `invoke`). Never throws. */
   async syncNow(): Promise<void> {
-    if (!this.client || !this.store) return;
+    if (!this.client || !this.store) return this.checkGrace();
     // One pass over the store at a time. A pass already in flight — a sync, or an `applyBundle` — is the answer: this
     // call resolves when it ends and runs no sync of its own (the resident timer's next tick catches up).
     if (this.syncing) return this.syncing;
@@ -1546,7 +1583,7 @@ export class AirPrompterAgent implements AgentRuntime {
         store: this.store!,
         client: this.client!,
         now: () => this.nowIso(),
-        scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target },
+        scope: this.scope(),
         trustedRoot: this.trustedRoot,
         ...(this.rootUrl ? { fetchRoot: ((url: string) => () => this.fetchRoot(url))(this.rootUrl) } : {}),
         active: this.active,
@@ -1565,10 +1602,10 @@ export class AirPrompterAgent implements AgentRuntime {
           this.unavailableModels = [...models];
           this.spool.refusal({ at: this.nowIso(), reason: "model_unavailable", generation, tag: null }, this.nowMs());
         },
-        onRefusal: (reason, generation) => {
+        onRefusal: (reason, generation, detail) => {
           // Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
           if (generation !== null) this.lastRefusal = reason;
-          this.log({ event: "sync_refused", reason, generation, ...(reason === "unauthorized" || reason === "forbidden" ? { host: this.controlPlaneHost() } : {}) });
+          this.log({ event: "sync_refused", reason, generation, ...detail, ...(reason === "unauthorized" || reason === "forbidden" ? { host: this.controlPlaneHost() } : {}) });
         },
         onRootRefusal: (reason) => this.refuseRoot(reason),
         onRootAccepted: () => {
@@ -1602,7 +1639,7 @@ export class AirPrompterAgent implements AgentRuntime {
       if (result.outcome !== "pointer_unchanged" && result.outcome !== "unavailable") this.pointerBehind = false;
       this.consecutiveSyncFailures = contact || result.outcome === "pointer_unchanged" ? 0 : this.consecutiveSyncFailures + 1;
       if (result.outcome === "activated" && result.active) {
-        this.active = result.active;
+        this.serve(result.active);
         this.source = "store";
         this.stagedManifest = null;
         this.lastRefusal = null;
@@ -1613,6 +1650,7 @@ export class AirPrompterAgent implements AgentRuntime {
         this.log({ event: "release_staged", generation: result.generation });
         this.emitChange();
       }
+      this.checkGrace();
     })();
     // Cleared only by the pass that set it: an `applyBundle` chained behind this sync replaces the guard with its own
     // promise, and this sync's end must not drop it while the apply is still over the store.
@@ -1666,7 +1704,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * tighten). Logged, and host-wide through the store (every process sharing it reads the pin). Never called by sync.
    */
   /**
-   * 4.2.0: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
+   * 0.4.2: turn automatic dial-up on or off in this process. Off freezes each experiment at the step it serves now and
    * never walks further (the signed arm weights for one never served); on walks again from there.
    */
   setAutoAdvance(mode: AutoAdvance): void {
@@ -1722,8 +1760,10 @@ export class AirPrompterAgent implements AgentRuntime {
    * the active release's own; else the active release's own.
    */
   private heldBase(): Directive[] {
-    const active = this.active?.manifest.payload.directives ?? [];
-    const activeGeneration = this.active?.generation ?? 0;
+    // D39: a release kept dark past its grace is still the one in hand; its own directives are the base too.
+    const inHand = this.inHand();
+    const active = inHand?.payload.directives ?? [];
+    const activeGeneration = inHand?.payload.generation ?? 0;
     const held = this.heldDirectives;
     if (!held || held.generation <= activeGeneration) return [...active];
     if (this.stagedManifest && this.stagedManifest.payload.generation === held.generation) return [...held.directives];
@@ -1809,8 +1849,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private takeVerifiedDisables(manifest: Manifest, now: string, keySet?: RootMetadata): void {
     const generation = typeof manifest?.payload?.generation === "number" ? manifest.payload.generation : null;
     try {
-      const root = keySet && verifyRootMetadata({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
-      const refusal = this.envelopeRefusal(manifest, now, this.store?.state.generation ?? 0, root);
+      const refusal = this.envelopeRefusal(manifest, now, this.store?.state.generation ?? 0, this.disablesRoot(keySet, now));
       if (refusal === null) this.takeDisables(manifest.payload, manifest);
       else this.log({ event: "refused_disables_unverified", generation, reason: refusal });
     } catch (error) {
@@ -1818,14 +1857,125 @@ export class AirPrompterAgent implements AgentRuntime {
     }
   }
 
-  /** Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. A lapsed root never drops a disable. */
-  private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number, trusted: RootMetadata = this.trustedRoot): string | null {
-    for (const root of [trusted, { ...trusted, signed: { ...trusted.signed, expires: "9999-12-31T23:59:59Z" } }]) {
-      const verdict = verifyManifest({ manifest, root, now, scope: { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target }, storedGeneration, payloads: null, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) });
-      if (verdict.ok || verdict.directivesStand) return null;
-      if (verdict.reason !== "root_expired") return verdict.reason;
+  /** The options every verify of a release under this host's trust takes (Python `_verify_options`). */
+  private verifyOptions(now: string): VerifyOptions {
+    return { now, root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null, ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}) };
+  }
+
+  private scope(): { organizationId: string; agentId: string; target: Target } {
+    return { organizationId: this.options.organizationId, agentId: this.options.agentId, target: this.options.target };
+  }
+
+  /**
+   * A root carried in a bundle or a datastore row, taken when it is newer and chains (`acceptRoot`: never an expired
+   * root over a live one). It settles a root refusal; the same root again says nothing about the root URL.
+   */
+  private takeNewerRoot(keySet: RootMetadata, now: string): void {
+    if (keySet.signed.version <= this.trustedRoot.signed.version || !verifyRootMetadata({ candidate: keySet, trusted: this.trustedRoot, now }).ok) return;
+    this.rootRefusal = null;
+    if (this.store!.acceptRoot(keySet, now)) this.trustedRoot = keySet;
+  }
+
+  /** D39: the release this host holds: the one served, else the one kept dark past its grace. */
+  private inHand(): Manifest | null {
+    return this.active?.manifest ?? this.graceHeld;
+  }
+
+  /** Every activation: the release goes live and nothing is kept dark any more. */
+  private serve(release: LoadedSlot): LoadedSlot {
+    this.active = release;
+    this.graceHeld = null;
+    this.graceTried = null;
+    return release;
+  }
+
+  /** Serves the slot the store now points at; refused past its grace on a dark host, it is the release kept dark (D39). */
+  private serveSlot(slot: SlotName, options: Parameters<SlotStore["load"]>[1]): LoadedSlot {
+    try {
+      return this.serve(this.store!.load(slot, options));
+    } catch (error) {
+      if (pastGrace(error) && !this.active) this.keepDark(this.store!.slotManifest(slot), error.code);
+      throw error;
     }
-    return "root_expired";
+  }
+
+  /** D39: `manifest` is kept in hand, not served; it is reloaded once the trusted root or the store's slot changes. */
+  private keepDark(manifest: Manifest | null, refusal: string): void {
+    this.graceHeld = manifest;
+    this.lastRefusal = refusal;
+    this.graceTried = { key: this.graceKey(), refusal };
+  }
+
+  private graceKey(): string {
+    return `${this.trustedRoot.signed.version}:${this.store?.state.active ?? ""}`;
+  }
+
+  /** D39: the grace days of the release in hand (never positive while nothing is served); null with none. */
+  private graceDaysLeft(now: string): number | null {
+    const held = this.inHand();
+    const days = held ? heldGraceDaysLeft(this.trustedRoot, now, held) : null;
+    return this.active || days === null ? days : Math.min(-1, days);
+  }
+
+  /**
+   * D39, on every tick (a sync pass, a datastore read, the spool minute): the release in hand past its grace stops being
+   * served, and a dark one is reloaded once per trusted root and slot (trust-chain.md › Expiry degrades). Never throws.
+   */
+  private checkGrace(): void {
+    try {
+      const now = this.nowIso();
+      const slot = this.store?.state.active;
+      if (!this.active && this.graceHeld && slot && this.graceTried?.key !== this.graceKey()) {
+        try {
+          const active = this.serve(this.store!.load(slot, this.verifyOptions(now)));
+          this.lastRefusal = null;
+          this.log({ event: "release_served_again", generation: active.generation });
+          this.emitChange();
+        } catch (error) {
+          const refusal = isStoreError(error) ? (error.detail ?? error.code) : String((error as Error)?.message ?? error);
+          if (refusal !== this.graceTried?.refusal) this.log({ event: "release_reload_refused", slot, reason: refusal });
+          this.keepDark(this.store!.slotManifest(slot) ?? this.graceHeld, refusal);
+        }
+      }
+      const active = this.active;
+      const graceDaysLeft = active ? heldGraceDaysLeft(this.trustedRoot, now, active.manifest) : null;
+      if (active && graceDaysLeft !== null && graceDaysLeft < 0) {
+        const verdict = verifyManifest({ ...this.verifyOptions(now), manifest: active.manifest, rootExpiry: "held", scope: this.scope(), storedGeneration: 0, payloads: null });
+        if (!verdict.ok && isExpiryRefusal(verdict.reason)) {
+          this.active = null;
+          this.keepDark(active.manifest, verdict.reason);
+          this.log({ event: "release_past_grace", generation: active.generation, reason: verdict.reason, graceDaysLeft });
+          this.emitChange();
+        }
+      }
+      this.logExpiryPhase(now);
+    } catch (error) {
+      this.log({ event: "grace_check_failed", reason: (error as Error).message });
+    }
+  }
+
+  /** The expiry warnings (`EXPIRY_WARNING_DAYS`), logged once each time a threshold is crossed: at start or on a tick. */
+  private logExpiryPhase(now: string): void {
+    const daysLeft = rootDaysLeft(this.trustedRoot, now);
+    const graceDaysLeft = this.graceDaysLeft(now);
+    const phase = graceDaysLeft !== null && graceDaysLeft < EXPIRY_WARNING_DAYS ? (graceDaysLeft < 0 ? "grace_expired" : "grace_ending_soon") : daysLeft !== null && daysLeft < EXPIRY_WARNING_DAYS ? (daysLeft < 0 ? "root_past_expires" : "root_expiring_soon") : null;
+    if (phase === this.expiryPhase) return;
+    this.expiryPhase = phase;
+    if (phase) this.log({ event: phase, rootVersion: this.trustedRoot.signed.version, expires: this.trustedRoot.signed.expires, daysLeft, graceDaysLeft });
+  }
+
+  /** The root a refused manifest's disables verify under: a carried `keySet` that chains, expired too (D39); never persisted. */
+  private disablesRoot(keySet: RootMetadata | undefined, now: string): RootMetadata {
+    return keySet && verifyHeldRoot({ candidate: keySet, trusted: this.trustedRoot, now }).ok ? keySet : this.trustedRoot;
+  }
+
+  /**
+   * Null when the envelope verifies (signature, scope, generation), so its disables may stand; else why not. "held"
+   * (D39): the root's grace is waived for disables, the key's is not (trust-chain.md › Expiry degrades).
+   */
+  private envelopeRefusal(manifest: Manifest, now: string, storedGeneration: number, trusted: RootMetadata = this.trustedRoot): string | null {
+    const verdict = verifyDisablesManifest({ ...this.verifyOptions(now), manifest, root: trusted, rootExpiry: "held", scope: this.scope(), storedGeneration, payloads: null });
+    return verdict.ok || verdict.directivesStand ? null : verdict.reason;
   }
 
   /** What is disabled right now: the standing directives when they are as new as the active manifest, else the active manifest's own. */
@@ -1837,7 +1987,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * 4.2.0: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept and
+   * 0.4.2: the one merge of rollout-hold reads. Every carrier hands its read here; the newest by read time is kept and
    * an older one never replaces it (`newerHoldObservation`). The resolver reads the result at each slot's first place.
    */
   private observeHolds(observation: HoldObservation | null): void {
@@ -1849,6 +1999,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const release = this.active;
     if (!release) throw new AgentStartError("no_verified_release", this.stagedManifest ? `no active release: generation ${this.stagedManifest.payload.generation} is staged under unlock_required and waiting for an unlock` : "no active release");
     if (this.resolverFor?.release === release && this.resolverFor.standing === this.standingDirectives) return this.resolverFor.resolver;
+    const activation = this.resolverFor?.release !== release;
     const resolver = new ReleaseResolver({
       release,
       runRefKey: this.runRefKey,
@@ -1862,7 +2013,11 @@ export class AirPrompterAgent implements AgentRuntime {
       holdObservation: () => this.holdObservation,
       autoAdvance: () => this.autoAdvanceMode,
       rampSteps: this.rampSteps,
+      onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag),
     });
+    // 0.4.8: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
+    // activation from the block the resolver has read.
+    if (activation && !resolver.segmentsWhole) this.log({ event: "segments_unreadable", generation: release.generation });
     this.resolverFor = { release, standing: this.standingDirectives, resolver };
     return resolver;
   }
@@ -1939,7 +2094,7 @@ export class AirPrompterAgent implements AgentRuntime {
       applyState,
       ...(status.applyState === "refused" && status.lastRefusal && /^[a-z_]+$/.test(status.lastRefusal) ? { refusal: status.lastRefusal } : {}),
       ...(status.applyState === "refused" && status.lastRefusal === "model_unavailable" && this.unavailableModels.length > 0 ? { unavailableModels: this.unavailableModels.slice(0, 16) } : {}),
-      // 4.3.0: a root document turned down is its own member; applyState and refusal stay about the release.
+      // 0.4.3: a root document turned down is its own member; applyState and refusal stay about the release.
       ...(status.rootRefusal ? { rootRefusal: status.rootRefusal } : {}),
       ...(status.signingKeyId ? { signingKeyId: status.signingKeyId } : {}),
       storageProtection: status.storageProtection,
@@ -2156,12 +2311,11 @@ export class AirPrompterAgent implements AgentRuntime {
     if (!store.state.staged) return null;
     if (this.windowTimer) clearTimeout(this.windowTimer);
     this.windowTimer = null;
-    const slot = store.activate();
-    this.active = store.load(slot, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null });
+    const active = this.serveSlot(store.activate(), { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null });
     this.stagedManifest = null;
     this.source = "store";
     this.emitChange();
-    return { generation: this.active.generation };
+    return { generation: active.generation };
   }
 
   /**
@@ -2172,12 +2326,11 @@ export class AirPrompterAgent implements AgentRuntime {
   async rollback(): Promise<{ generation: number; forced: boolean }> {
     const store = this.store!;
     const before = store.state.generation;
-    const slot = store.rollbackLocal();
-    this.active = store.load(slot, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null });
-    const forced = this.active.generation < before;
-    if (forced) this.spool.refusal({ at: this.nowIso(), reason: "forced_downgrade", generation: this.active.generation, tag: null }, this.nowMs());
+    const active = this.serveSlot(store.rollbackLocal(), { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null });
+    const forced = active.generation < before;
+    if (forced) this.spool.refusal({ at: this.nowIso(), reason: "forced_downgrade", generation: active.generation, tag: null }, this.nowMs());
     this.emitChange();
-    return { generation: this.active.generation, forced };
+    return { generation: active.generation, forced };
   }
 
   private stampRefusal(reason: RefusalRow["reason"], generation: number, tag: string | null): void {
@@ -2204,7 +2357,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
     const resolver = this.resolver();
     const active = this.active!;
     const outcome = resolver.resolve(tag, subject, tags);
@@ -2214,7 +2367,7 @@ export class AirPrompterAgent implements AgentRuntime {
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
     this.guardLease();
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}) };
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}), ...(outcome.segmentIndex ? { segmentIndex: outcome.segmentIndex } : {}), ...(outcome.generation !== undefined ? { generation: outcome.generation } : {}) };
   }
 
   /** Replace process tags locally. Registration remembers key names, never their values. */
@@ -2287,7 +2440,29 @@ export class AirPrompterAgent implements AgentRuntime {
     // Inside a run, the version the run serves: the arm render() will use, not a fresh assignment.
     const served = () => this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags()), { entry: true }).resolved;
     const needs = (values: RenderValues = {}): string[] => unsourced({ variables: served().slot.variables, values, registry: this.variables });
-    return { render, renderAsync, needs, variables: () => served().slot.variables };
+    /** AIR-2683: the value of the one branch (`aud_` ids joined by `&`, AND) the slot's pin is in, else `default`. Local only. */
+    const bySegment = <T, D = T>(values: Readonly<Record<string, T>> | ReadonlyMap<string, T>, options: { default: D }): T | D => {
+      if (typeof options !== "object" || options === null || !Object.prototype.hasOwnProperty.call(options, "default")) throw new TypeError("bySegment needs { default }");
+      const branches = segmentBranches<T>(values);
+      // What the keys show alone is refused before the slot is placed, whatever it serves (as Python does).
+      chooseBySegment(undefined, null, branches, options.default);
+      const { segments, segmentIndex, generation = null } = served();
+      const chosen = chooseBySegment(segments && Object.fromEntries(Object.entries(segments).map(([key, membership]) => [key, membership.id])), segmentIndex ?? null, branches, options.default);
+      const keys = segmentLogKeys(branches);
+      if (chosen.reasons.length > 0 && this.bySegmentLogged.first([generation, tag, keys])) this.log({ event: "by_segment_ignored", tag, generation, keys, reasons: chosen.reasons });
+      return chosen.value;
+    };
+    const handle = { render, renderAsync, needs, variables: () => served().slot.variables, bySegment };
+    // Not enumerable: a logger, JSON.stringify or a spread must not place the slot.
+    return Object.defineProperties(handle, {
+      servedSegments: { get: () => Object.freeze([...(served().servedSegments ?? [])]), enumerable: false },
+      segments: { get: () => Object.freeze(Object.values(served().segments ?? {}).map((membership) => membership.id).sort()), enumerable: false },
+    }) as typeof handle & {
+      /** AIR-2683: the segment combination of the rule that served the slot, sorted and frozen (a copy); none when no segment rule served it (the slot's own pin, an overlap, a forced run, or a rule without `segments`). Diagnostic; branch with `bySegment`. */
+      readonly servedSegments: readonly string[];
+      /** AIR-2683: the slot's segment ids, one per attribute it can read (Unknown included), sorted and frozen; none without a block. */
+      readonly segments: readonly string[];
+    };
   }
 
   /** Count a render failure against its selected artifact and audience. */
@@ -2441,9 +2616,9 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /**
-   * A servable slot as an arm serves it: the arm's override when it carries one, or (4.4.0) the variant pin the run
+   * A servable slot as an arm serves it: the arm's override when it carries one, or (0.4.4) the variant pin the run
    * chose, by `variantId`: a variant serves under arm `none`, so the arm alone cannot tell it from the slot. A run
-   * reference carries no variant id, so a reader with only a reference (the judge's rubric) names the version served.
+   * reference carries no variant id, so a reader with only a reference (the `"prompt"` judge) names the version served.
    */
   private slotOn(payload: ManifestPayload, tag: string, arm: string, served: { variantId?: string | undefined; versionId?: string | undefined } = {}): ManifestSlot | undefined {
     const override = servableExperiments(payload).find((experiment) => experiment.tag === tag)?.arms.find((entry) => entry.arm === arm)?.overrides.find((entry) => entry.tag === tag);
@@ -2498,7 +2673,7 @@ export class AirPrompterAgent implements AgentRuntime {
 
   private async runGoldenFor(manifest: Manifest, payloads: ReadonlyMap<string, Uint8Array>, invoke: GoldenInvoke, concurrency: number | undefined, onlyTag?: string): Promise<GoldenReport[]> {
     const payload = manifest.payload;
-    // Every pin a run may serve: slots, their variant pins (4.4.0) and arm overrides.
+    // Every pin a run may serve: slots, their variant pins (0.4.4) and arm overrides.
     const targets = servablePins(payload).filter(({ pin }) => pin.goldenSet && (!onlyTag || pin.tag === onlyTag)).map(({ pin, arm }) => ({ slot: pin, arm }));
     const reports: GoldenReport[] = [];
     // AIR-2227: `invocation.run` forces this release's pin (staged or active), never re-read from the active release.
@@ -2551,85 +2726,58 @@ export class AirPrompterAgent implements AgentRuntime {
 
   /** A resolver over a release this host is not serving (one under test), with this agent's keys, clock and tags. */
   private resolverOver(release: LoadedRelease): ReleaseResolver {
-    return new ReleaseResolver({ release, runRefKey: this.runRefKey, agentId: this.options.agentId, target: this.options.target, instanceId: this.ownInstanceId, nowMs: () => this.nowMs(), tags: () => this.audienceTags, ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}) });
+    return new ReleaseResolver({ release, runRefKey: this.runRefKey, agentId: this.options.agentId, target: this.options.target, instanceId: this.ownInstanceId, nowMs: () => this.nowMs(), tags: () => this.audienceTags, ...(this.options.delimiters ? { delimiters: this.options.delimiters } : {}), onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag) });
   }
 
   /**
-   * T34: a rubric on the customer's own model, reporting only the score. `rubric` is a criteria list, one of the
-   * templates (`"protection"`, `"helpfulness"`), `"sealed"` (4.7.0, AIR-2177: the success criteria sealed into the
-   * release as the slot's rubric, `rubricFor`), or `"prompt"` (deprecated, removed at the next major: the `## Success
-   * criteria` section of the prompt the run rendered). `invoke` receives the judge prompt and returns the reply. Grade
-   * one finished run: its `runRef` and its final answer, once. The score (share of resolved task criteria that passed)
-   * lands as `judgeScore` on the run's arm window, a failed protection criterion as `flagged` (a forced or golden run's
-   * reference files nothing: the result is still returned); the output, the rubric
-   * text and the reply never reach the spool. `"sealed"` reads the release the run was served from; a run that used
-   * several rubric-bearing slots names one with `options.slot` (else `JudgeError` `judge_slot_required`); with no rubric
-   * it returns a null score without calling `invoke` and files nothing (`judge_no_rubric`).
+   * 0.4.8: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
+   * distinct `{ tag, generation }`, not once per run (`OnceLog`, capped).
    */
-  async judge(runRef: string, output: string, rubric: JudgeRubric | "protection" | "helpfulness" | "prompt" | "sealed", invoke: (prompt: string) => Promise<string>, options: { slot?: string } = {}): Promise<JudgeResult> {
-    let slot = options.slot;
-    let rubricHash: string | undefined;
-    let resolved: JudgeRubric;
-    if (rubric === "sealed") {
-      const sealed = this.sealedRubricFor(runRef, options.slot);
-      if (!sealed) {
-        this.log({ event: "judge_no_rubric", ...(options.slot !== undefined ? { slot: options.slot } : {}) });
-        return { score: null, taskPass: 0, taskFail: 0, taskUnclear: 0, protectionFail: 0, flagged: false };
-      }
-      slot = sealed.tag;
-      rubricHash = sealed.rubric.contentHash;
-      resolved = sealedJudgeRubric(sealed.rubric);
-    } else resolved = typeof rubric !== "string" ? rubric : rubric === "prompt" ? this.promptRubricFor(runRef) : JUDGE_RUBRICS[rubric];
+  private logVariantRulesOverlap(generation: number, tag: string): void {
+    if (this.variantOverlapsLogged.first([generation, tag])) this.log({ event: "variant_rules_overlap", tag, generation });
+  }
+
+  /**
+   * T34: a rubric on the customer's own model, reporting only the score. `rubric` is one of:
+   * - a criteria list: 1 to 7 strings of 1 to 300 UTF-16 code units, not blank, without control or format characters,
+   *   graded in order with the protection lens after them (`rubricFromList`; a list out of bounds rejects);
+   * - a `JudgeRubric` (`{ name, criteria, protection? }`), graded exactly as given: no protection lens unless it carries
+   *   `protection`;
+   * - a template, `"protection"` or `"helpfulness"`;
+   * - `"prompt"`: the list items under the `## Success criteria` heading of the prompt the run rendered (a forced or
+   *   golden run's: the version under test's), markers stripped, at most 7 of at most 300 UTF-16 code units each (more
+   *   is cut, not refused), with the protection lens after them. It grades each arm against its own prompt's criteria,
+   *   so to compare arms pass one fixed list.
+   * `invoke` receives the judge prompt and returns the reply. Grade one finished run: its `runRef` and its final answer,
+   * once. The score (share of resolved task criteria that passed) lands as `judgeScore` on the run's arm window, a failed
+   * protection criterion as `flagged` (a forced or golden run's reference files nothing: the result is still returned);
+   * the output, the rubric text and the reply never reach the spool. An unknown rubric name, or a list out of bounds,
+   * rejects with `TypeError` before the model is asked.
+   */
+  async judge(runRef: string, output: string, rubric: readonly string[] | JudgeRubric | "protection" | "helpfulness" | "prompt", invoke: (prompt: string) => Promise<string>): Promise<JudgeResult> {
+    const resolved = Array.isArray(rubric) ? rubricFromList(rubric) : typeof rubric === "object" && rubric !== null ? (rubric as JudgeRubric) : rubric === "prompt" ? this.promptRubricFor(runRef) : typeof rubric === "string" && Object.hasOwn(JUDGE_RUBRICS, rubric) ? JUDGE_RUBRICS[rubric as "protection" | "helpfulness"] : undefined;
+    if (!resolved) throw new TypeError(`judge: unknown rubric ${typeof rubric === "string" ? JSON.stringify(rubric) : "(not a string)"}: pass a criteria list, a JudgeRubric, or "protection", "helpfulness" or "prompt"`);
     const reply = await invoke(judgePrompt(resolved, output));
     const result = parseJudgeReply(reply, resolved);
     const forced = this.isForcedRun(runRef);
-    const filed = !forced && this.feedback(runRef, judgeSignalsOf(result), slot !== undefined ? { slot } : {});
-    this.log({ event: "judged", rubric: resolved.name, ...(rubricHash ? { contentHash: rubricHash } : {}), criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed, ...(forced ? { notFiled: "forced_run" } : {}) });
+    const filed = !forced && this.feedback(runRef, judgeSignalsOf(result));
+    this.log({ event: "judged", rubric: resolved.name, criteria: resolved.criteria.length, score: result.score, flagged: result.flagged, filed, ...(forced ? { notFiled: "forced_run" } : {}) });
     return result;
   }
 
   /**
-   * 4.7.0: the sealed rubric for a run, from the release it was served from: the active release, or the staged one when
-   * only it pins every version the run used; none when neither does. A forced or golden run (AIR-2227) reads its own
-   * release under test first. Which slots the run used are its reference's entries; a rubric-bearing one is a slot
-   * `rubricFor` finds a rubric for.
+   * The criteria of the `## Success criteria` section of the prompt the run rendered: a forced run's from its release
+   * under test, else the active release's. A forced run whose release under test is no longer held (evicted from the
+   * bounded registry) has no criteria, never the active release's, logged as `judge_prompt_unavailable`.
    */
-  private sealedRubricFor(runRef: string, onlySlot: string | undefined): { tag: string; rubric: SealedRubric } | null {
-    const entries = parseRunRef(runRef, this.runRefKeys)?.entries ?? [];
-    const release = this.forcedReleaseOf(runRef) ?? this.releaseServing(entries);
-    if (!release) return null;
-    const invalid = (tag: string, reason: string) => this.log({ event: "judge_rubric_invalid", tag, reason });
-    const tags = [...new Set(entries.map((entry) => entry.tag))].filter((tag) => onlySlot === undefined || tag === onlySlot);
-    const bearing = tags.flatMap((tag) => {
-      const rubric = rubricFor({ payload: release.manifest.payload, payloads: release.payloads }, tag, invalid);
-      return rubric ? [{ tag, rubric }] : [];
-    });
-    if (bearing.length > 1) throw new JudgeError("judge_slot_required", `the run used ${bearing.length} slots with a sealed rubric (${bearing.map((entry) => entry.tag).join(", ")}): name one with { slot }`);
-    return bearing[0] ?? null;
-  }
-
-  /** The release that served these entries: the active one, else the staged one, whichever pins EVERY version they name (one pinning only some is not the run's release); null when neither does. */
-  private releaseServing(entries: readonly RunRefEntry[]): { manifest: Manifest; payloads: ReadonlyMap<string, Uint8Array> } | null {
-    const pins = (payload: ManifestPayload) => entries.length > 0 && entries.every((entry) => servablePins(payload).some(({ pin }) => pin.tag === entry.tag && (pin.versionId === entry.versionId || (pin.steps ?? []).some((step) => step.promptVersionId === entry.versionId))));
-    if (this.active && pins(this.active.manifest.payload)) return this.active;
-    const store = this.store;
-    if (store?.state.staged && this.stagedManifest && pins(this.stagedManifest.payload)) {
-      try {
-        const loaded = store.load(store.state.staged, { now: this.nowIso(), root: this.trustedRoot, countersignRoot: this.options.countersignRoot ?? null });
-        return { manifest: loaded.manifest, payloads: loaded.payloads };
-      } catch {
-        return null;
-      }
-    }
-    // Neither release served the run (an older release's reference): no rubric, rather than another release's.
-    return null;
-  }
-
   private promptRubricFor(runRef: string): JudgeRubric {
     const entry = parseRunRef(runRef, this.runRefKeys)?.entries[0];
-    const payload = this.active?.manifest.payload;
+    const forcedRelease = this.forcedReleaseOf(runRef);
+    if (!forcedRelease && this.isForcedRun(runRef)) this.log({ event: "judge_prompt_unavailable", reason: "forced_release_gone" });
+    const release = forcedRelease ?? (this.isForcedRun(runRef) ? null : this.active);
+    const payload = release?.manifest.payload;
     const slot = entry && payload ? this.slotOn(payload, entry.tag, entry.arm, { versionId: entry.versionId }) : undefined;
-    const text = slot ? this.active?.payloads.get(slot.contentHash) : undefined;
+    const text = slot ? release?.payloads.get(slot.contentHash) : undefined;
     const criteria = text ? rubricFromPrompt(Buffer.from(text).toString("utf8")) : [];
     return { name: "prompt", criteria, protection: [...JUDGE_RUBRICS.protection.criteria] };
   }
@@ -2802,6 +2950,8 @@ export class AirPrompterAgent implements AgentRuntime {
       applyState: this.stagedManifest ? "awaiting_unlock" : this.lastRefusal ? "refused" : this.source === "vendored_bundle" ? "vendored_fallback" : "active",
       lastRefusal: this.lastRefusal,
       rootRefusal: this.rootRefusal ? { ...this.rootRefusal } : null,
+      rootDaysLeft: rootDaysLeft(this.trustedRoot, this.nowIso()),
+      graceDaysLeft: this.graceDaysLeft(this.nowIso()),
       storageProtection: this.store?.storageProtection ?? "custom",
       signingKeyId: this.active?.signingKeyId ?? null,
       leaseExpiresAt,
@@ -2878,13 +3028,14 @@ export class AirPrompterAgent implements AgentRuntime {
           })
         : null;
     const wait = (p: Promise<unknown> | null) => (p ? (atBound ? Promise.race([p, atBound]) : p) : undefined);
+    let uploader: SpoolUploader | null = null;
     try {
       await wait(this.heartbeating);
       await wait(this.syncing);
       await wait(this.placing);
-      // The uploader first: a pass in flight cannot see a segment closed after it began.
-      const uploader = this.uploader;
-      if (uploader) await wait(uploader.stop());
+      // The uploader first: a pass in flight cannot see a segment closed after it began. The bound aborts its POST.
+      uploader = this.uploader;
+      if (uploader) await wait(uploader.stop({ signal: this.closing.signal }));
       // an observation settled by an instrumented client's stream helper lands a few microtasks after the customer's own
       // await; one turn of the event loop lets everything in flight reach the spool before the windows close.
       await new Promise<void>((resolve) => setImmediate(resolve));
@@ -2894,14 +3045,22 @@ export class AirPrompterAgent implements AgentRuntime {
     } finally {
       if (boundTimer) clearTimeout(boundTimer);
     }
+    // AIR-2677: what stop() could not send stays spooled; say so. Never throws.
+    let left = 0;
+    try {
+      left = uploader?.depth().segments ?? 0;
+    } catch {
+      /* unlistable: counts none */
+    }
+    if (left > 0) this.log({ event: "stop_upload_left", segments: left });
   }
 
-  /** AIR-2261: one upload pass at `stop()`, until the bound. Never throws. */
+  /** AIR-2261/AIR-2677: the uploader's drain at `stop()`, until the bound. Never throws. */
   private async lastUpload(uploader: SpoolUploader | null, atBound: Promise<"bound">): Promise<void> {
     const signal = this.closing.signal;
     let pass: Promise<boolean> | null = null;
     // A directory sink with no uploader of its own (a daemon's folder, or an on_invoke host's) is not this process's to ship.
-    if (uploader) pass = uploader.runOnce({ signal }).then((r) => r.held);
+    if (uploader) pass = uploader.drain({ signal }).then((r) => r.held);
     else if (!this.directorySink && this.client && typeof this.sink.drain === "function") pass = (this.stopFlush = this.flushOnce({ signal })).then((r) => r.status === "held");
     if (!pass) return;
     if ((await Promise.race([pass.catch(() => true), atBound])) === true) this.log({ event: "stop_upload_held" });

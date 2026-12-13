@@ -1,5 +1,5 @@
 {
-  "description": "Run-session vectors for `settingsLeftOffRuns` (protocol 4.6.0, AIR-2576; spool-format.md), in the step format of `calls-reported.json`, which the same runners read. Hand-written. `beginModelCall` with `settingsLeftOff: true` opens a call the adapter sent without a sealed setting its release carries (`beginMeasure` / `begin_measure` with `settingsLeftOff` / `settings_left_off`). `expect.rows` are the window rows with a count, matched on the named fields; `settingsLeftOffRuns: null` means the row does not carry the field.",
+  "description": "Run-session vectors for `settingsLeftOffRuns` (protocol 0.4.6, AIR-2576; spool-format.md), in the step format of `calls-reported.json`, which the same runners read. Hand-written. `beginModelCall` with `settingsLeftOff: true` opens a call the adapter sent without a sealed setting its release carries (`beginMeasure` / `begin_measure` with `settingsLeftOff` / `settings_left_off`). `expect.rows` are the window rows with a count, matched on the named fields; `settingsLeftOffRuns: null` means the row does not carry the field.",
   "vectors": [
     {
       "name": "a run whose call carried every sealed setting writes no settingsLeftOffRuns",

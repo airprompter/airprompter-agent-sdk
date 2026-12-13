@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
-# The names 1.0 promises (docs/stability.md): tests/test_package_shape.py pins them. The ports (`FsPort`, `ClockPort`) are `core`'s.
+# The names the SDK promises (docs/stability.md): tests/test_package_shape.py pins them. The ports (`FsPort`, `ClockPort`) are `core`'s.
 __all__ = [
     "AgentTesting",
     "FakeClock",

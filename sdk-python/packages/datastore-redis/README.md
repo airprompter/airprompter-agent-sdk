@@ -9,16 +9,12 @@ so Python and TypeScript share one namespace.
 ## Install
 
 ```bash
-pip install "airprompter-agent==1.0.0rc8" "airprompter-datastore-redis==1.0.0rc8" redis
+pip install "airprompter-agent==0.4.8" "airprompter-datastore-redis==0.4.8" redis
 ```
 
-It depends on `airprompter-agent` (exactly this version on a release candidate, this version or later
-within the major from 1.0.0), so one copy resolves.
+It depends on `airprompter-agent` (exactly this version on a 0.x version or a
+release candidate, this version or later within the major from 1.0.0), so one copy resolves.
 
-<!-- release-candidate -->
-This is a release candidate for 1.0.0. Pin it exactly, as above: unpinned, pip
-takes the 0.x line, and `--pre` opens prereleases on every dependency.
-<!-- /release-candidate -->
 
 ## Use
 

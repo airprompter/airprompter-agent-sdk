@@ -322,7 +322,7 @@ def test_a_refused_root_document_keeps_no_etag(tmp_path, monkeypatch):
     plane = promoted()
     as_hosted(monkeypatch, "prod", public_jwk_of(plane.root_key))
     seen: list = []
-    clock = {"ms": datetime(2028, 6, 1, tzinfo=timezone.utc).timestamp() * 1000}  # past the fake root's expiry
+    clock = {"ms": datetime(2100, 6, 1, tzinfo=timezone.utc).timestamp() * 1000}  # past the fake root's expiry
     events: list = []
     ap = start(plane, str(tmp_path), events, transport=hijacked(plane, lambda: plane.root, seen), now=lambda: clock["ms"], sync=SyncOptions(mode="on_invoke"))
     try:

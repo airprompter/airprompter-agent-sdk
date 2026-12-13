@@ -22,9 +22,9 @@ import sys
 from typing import Any, Callable
 
 from airprompter_agent.core.checks import checks_refusals, evaluate_checks, pattern_refusal, project_checks
-from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
+from airprompter_agent.core.protocol.assignment import assign_arm, effective_arms, frozen_experiment, matches_audience, ordered_steps, resolve_variant, ramp_weights_at, measure_segments, read_segments, run_audience_ids, servable_experiments, servable_slots, valid_audience_instant, valid_audience_key, valid_audience_label, valid_audience_selector, validate_ramp
+from airprompter_agent.core.protocol.segments import SEGMENT_KEY_INVALID, by_segment, segment_attribute_index, segment_key_ids
 from airprompter_agent.core.protocol.canonical_json import canonical_json, sha256_prefixed
-from airprompter_agent.core.protocol.capabilities import SUPPORTED_CAPABILITIES
 from airprompter_agent.core.protocol.live_ramp_step import held_ramp_step, live_ramp_step, parse_rollout_holds
 from airprompter_agent.core.protocol.types import HoldObservation
 from airprompter_agent.core.protocol.trust import carried_payloads, experiment_conflict, optional_payloads, trusted_root_from_pinned_key, verify_manifest, verify_root_metadata
@@ -174,7 +174,32 @@ def op_held_ramp_step(a: dict) -> dict:
 
 def op_resolve_variant(a: dict) -> dict:
     chosen = resolve_variant(a["slot"], a["tags"], a.get("capabilities") or [])
-    return {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId")}
+    return {"variantId": chosen.variant_id, "versionId": chosen.pin.get("versionId"), "segments": list(chosen.served_segments) if chosen.served_segments is not None else None, "overlap": chosen.overlap}
+
+
+def op_segment_ids(a: dict) -> dict:
+    sealed = read_segments(a.get("segments"))
+    memberships = measure_segments(sealed, a["tags"])
+    return {
+        "readable": sealed is None or sealed.whole,
+        "segments": {key: {"id": m.id, "unknown": m.unknown} for key, m in memberships.items()},
+        "audienceIds": list(run_audience_ids([m.id for m in memberships.values()], a.get("observationIds") or [])),
+    }
+
+
+def op_by_segment(a: dict) -> dict:
+    # AIR-2683: the key form only, split as the prompt handle splits it; the block is read as a release reads it.
+    branches = a.get("branches")
+    if not isinstance(branches, list) or not all(isinstance(branch, dict) and isinstance(branch.get("key"), str) for branch in branches):
+        raise _Refused(SEGMENT_KEY_INVALID)
+    try:
+        value, reasons = by_segment(a.get("segments"), segment_attribute_index(read_segments(a.get("block"))), [{"ids": segment_key_ids(branch["key"]), "value": branch.get("value")} for branch in branches], a.get("default"))
+    except TypeError as error:
+        # Only the SDK's own refusal is one; any other TypeError is a bug in the adapter or the SDK, and is raised as is.
+        if getattr(error, "code", None) != SEGMENT_KEY_INVALID:
+            raise
+        raise _Refused(SEGMENT_KEY_INVALID) from None
+    return {"value": value, "reasons": reasons}
 
 
 def op_verify_root_metadata(a: dict) -> dict:
@@ -274,6 +299,8 @@ OPS: dict[str, Callable[[dict], dict]] = {
     "liveRampStep": op_live_ramp_step,
     "heldRampStep": op_held_ramp_step,
     "resolveVariant": op_resolve_variant,
+    "segmentIds": op_segment_ids,
+    "bySegment": op_by_segment,
     "verifyRootMetadata": op_verify_root_metadata,
     "verifyManifest": op_verify_manifest,
     "latencyBucketIndex": op_latency_bucket_index,
@@ -298,8 +325,7 @@ def answer(message: dict) -> dict:
     fn = message.get("fn")
     if fn == "capabilities":
         # ``language``: the framework sections run this adapter's Python fixtures.
-        # ``protocolCapabilities``: a vector case with ``reader`` runs only when it describes this SDK (4.7.0).
-        return {"id": message.get("id"), "result": {"ops": sorted(OPS), "language": "py", "protocolCapabilities": sorted(SUPPORTED_CAPABILITIES)}}
+        return {"id": message.get("id"), "result": {"ops": sorted(OPS), "language": "py"}}
     op = OPS.get(fn or "")
     if op is None:
         return {"id": message.get("id"), "error": {"reason": "unsupported", "message": f"{fn} is not implemented"}}

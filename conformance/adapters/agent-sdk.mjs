@@ -28,6 +28,8 @@ const exporter = await import(dist("agent-otel", "exporter"));
 // AIR-2002: the agent itself and the CI kit's fake control plane, for `serveAfter`.
 const agentRoot = await import(pathToFileURL(join(here, "..", "..", "sdk-typescript", "packages", "sdk", "dist", "esm", "index.js")).href);
 const kit = await import(dist("sdk", "core/testing"));
+// AIR-2673: the datastore a `serveAfter` restart from the fleet's copy reads.
+const sync = await import(dist("sdk", "sync"));
 
 /** A refusal the protocol names travels as `{ reason }`. */
 const refusing = (fn) => (args) => {
@@ -45,14 +47,12 @@ const refusing = (fn) => (args) => {
 
 /** The framework sections run this adapter's TypeScript fixtures. */
 export const language = "ts";
-/** The protocol capabilities this SDK implements: a vector case with `reader` runs only when it describes this SDK. */
-export const protocolCapabilities = [...core.SUPPORTED_CAPABILITIES];
 
 export const ops = {
   // AIR-2233: `sessionScenario`, `unavailableReasons`, `driveRun` (agent-sdk-run.mjs).
   ...runOps,
   // AIR-2002: `serveAfter`, the no-stranding section (no-stranding.mjs).
-  ...noStrandingOps({ agent: agentRoot, plane: kit, core }),
+  ...noStrandingOps({ agent: agentRoot, plane: kit, core, sync }),
   audiencePredicate: ({selector,tags}) => ({valid:core.validAudienceSelector(selector), matches:core.matchesAudience(selector,tags)}),
   audienceValidator: ({kind,value}) => ({valid:kind === "key" ? core.validAudienceKey(value) : kind === "label" ? core.validAudienceLabel(value) : core.validAudienceInstant(value)}),
   canonicalJson: refusing(({ json }) => {
@@ -77,7 +77,22 @@ export const ops = {
   },
   resolveVariant: ({ slot, tags, capabilities }) => {
     const chosen = core.resolveVariant(slot, tags, new Set(capabilities ?? []));
-    return { variantId: chosen.variantId, versionId: chosen.pin.versionId };
+    return { variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.servedSegments ? [...chosen.servedSegments] : null, overlap: chosen.overlap };
+  },
+  segmentIds: ({ segments, tags, observationIds }) => {
+    const sealed = core.readSegments(segments);
+    const memberships = core.measureSegments(sealed, tags);
+    return { readable: sealed === null || sealed.whole, segments: { ...memberships }, audienceIds: core.runAudienceIds(Object.values(memberships).map((m) => m.id), observationIds ?? []) };
+  },
+  // AIR-2683: the key form, as the prompt handle splits it; `segments` is the slot's attribute key → id.
+  bySegment: ({ segments, block, branches, default: fallback }) => {
+    try {
+      const plain = segments !== null && typeof segments === "object" && !Array.isArray(segments) ? segments : undefined;
+      return core.bySegment(plain, core.segmentAttributeIndex(core.readSegments(block)), branches.map(({ key, value }) => ({ ids: typeof key === "string" ? core.segmentKeyIds(key) : [key], value })), fallback);
+    } catch (error) {
+      if (error && error.code === core.SEGMENT_KEY_INVALID) throw Object.assign(new Error(error.message), { reason: core.SEGMENT_KEY_INVALID });
+      throw error;
+    }
   },
   verifyRootMetadata: ({ candidate, trusted, pinned, now }) => core.verifyRootMetadata({ candidate, trusted: trusted ?? core.trustedRootFromPinnedKey({ purpose: pinned.purpose, environment: pinned.environment, pinnedRoot: pinned.pinnedRoot }), now }),
   servableSlots: ({ payload, tags }) => ({ frozen: (Array.isArray(payload.experiments) ? payload.experiments : []).map((experiment) => experiment.tag).filter((tag) => core.frozenExperiment(payload, (id) => new Set(core.disabledFrom(payload.directives).armsByExperiment[id] ?? []), tag, tags ?? {})).sort(), tags: core.servableSlots(payload).map((slot) => slot.tag), overrides: Object.fromEntries(core.servableExperiments(payload).map((experiment) => [experiment.experimentId, Object.fromEntries(experiment.arms.map((arm) => [arm.arm, arm.overrides.map((override) => override.tag)]))])) }),

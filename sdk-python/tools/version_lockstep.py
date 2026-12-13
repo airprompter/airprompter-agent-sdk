@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One version across the distributions. A satellite pins ``airprompter-agent`` exactly while the version is a release
-candidate, and to the major from a final version on (``>=1.0.0,<2``), so a 1.1.0 SDK installs beside a 1.0.0
-datastore. The Development Status classifier follows: ``4 - Beta`` for a candidate, ``5 - Production/Stable`` after.
+candidate or a 0.x (beta) version, and to the major from 1.0.0 on (``>=1.0.0,<2``), so a 1.1.0 SDK installs beside a
+1.0.0 datastore. The Development Status classifier follows: ``4 - Beta`` for a candidate or a 0.x version,
+``5 - Production/Stable`` from 1.0.0 on.
 A version may be given in the npm form (``1.0.0-rc.0``); it equals the PEP 440 form the distributions carry
 (``1.0.0rc0``).
 
@@ -50,23 +51,46 @@ def version_token(version: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w.-]){re.escape(version)}(?![\w-]|\.\d)")
 
 
+def install_token(version: str) -> re.Pattern[str]:
+    """``version`` where a README names the release, never a protocol mention (``protocol 0.4.8``): an install pin
+    (``==V``, or ``@V`` for an npm line) or the status line (``**SDK V**``)."""
+    return re.compile(r"(?:(?<===)|(?<=@)|(?<=\*\*SDK ))" + version_token(version).pattern)
+
+
+def burned(version: str) -> bool:
+    """A number the SDK may not take again: 0.5.x and 0.6.x (spent), and 0.4.1 or older (published before the 0.4 line)."""
+    match = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    if not match:
+        return False
+    major, minor, patch = (int(part) for part in match.groups())
+    return major == 0 and (minor < 4 or minor in (5, 6) or (minor == 4 and patch <= 1))
+
+
 def is_prerelease(version: str) -> bool:
     return re.search(r"(a|b|rc|\.dev)\d+$", version) is not None
 
 
+def is_beta(version: str) -> bool:
+    """A 0.x version: a 0.x minor is a breaking line, so it is pinned exactly and classified Beta, like a candidate."""
+    return version.startswith("0.")
+
+
 def pin_for(version: str) -> str:
     """What a satellite's dependency on the agent says for ``version``."""
-    return f"=={version}" if is_prerelease(version) else f">={version},<{int(version.split('.')[0]) + 1}"
+    return f"=={version}" if is_prerelease(version) or is_beta(version) else f">={version},<{int(version.split('.')[0]) + 1}"
 
 
 def status_for(version: str) -> str:
-    return '"Development Status :: 4 - Beta"' if is_prerelease(version) else '"Development Status :: 5 - Production/Stable"'
+    return '"Development Status :: 4 - Beta"' if is_prerelease(version) or is_beta(version) else '"Development Status :: 5 - Production/Stable"'
 
 
 def main() -> int:
     args = sys.argv[1:]
     set_to = pep440(args[args.index("--set") + 1]) if "--set" in args else None
     expect = pep440(args[args.index("--expect") + 1]) if "--expect" in args else None
+    if set_to and burned(set_to):
+        print(f"version_lockstep: {set_to} is a burned number: 0.5 and 0.6 are spent and 0.4.1 and older predate the 0.4 line (CONTRIBUTING.md › Releasing). The next free line is 0.7.", file=sys.stderr)
+        return 1
     if set_to:
         previous = VERSION_LINE.search((ROOT / "agent" / "pyproject.toml").read_text()).group(1)  # type: ignore[union-attr]
         for name in PACKAGES:
@@ -78,7 +102,7 @@ def main() -> int:
         for path in EXAMPLES:
             path.write_text(PIN.sub(lambda m: f'"{m.group(1)}{m.group(2) or ""}=={set_to}"', path.read_text()))
         for path in DOCS:
-            text = version_token(previous).sub(set_to, path.read_text())
+            text = install_token(previous).sub(set_to, path.read_text())
             if not is_prerelease(set_to):
                 text = RC_BLOCK.sub("", text)
             path.write_text(text)
@@ -101,6 +125,17 @@ def main() -> int:
     if len(distinct) != 1:
         problems.append("versions differ: " + ", ".join(f"{k}={v}" for k, v in versions.items()))
     version = next(iter(distinct)) if distinct else None
+    # The repository README's status line names the protocol this tree is at, twice; protocol/VERSION is the one source
+    # (the npm side checks the same line).
+    readme, protocol_file = ROOT.parent.parent / "README.md", ROOT.parent.parent / "protocol" / "VERSION"
+    if readme.exists() and protocol_file.exists():
+        protocol = protocol_file.read_text().strip()
+        status = re.search(r"\*\*protocol (\S+)\*\* \(`protocol/v(\S+)`\)", readme.read_text())
+        if not status or status.group(1) != protocol or status.group(2) != protocol:
+            problems.append(f"{readme}: the status line must say **protocol {protocol}** (`protocol/v{protocol}`), as protocol/VERSION does")
+    # In every mode, so the release job's --expect refuses a burned number before anything is published.
+    if version and burned(version):
+        problems.append(f"{version} is a burned number: 0.5 and 0.6 are spent and 0.4.1 and older predate the 0.4 line (CONTRIBUTING.md › Releasing). The next free line is 0.7.")
     if expect and version != expect:
         problems.append(f"the tag says {expect}; the distributions say {version}")
     for path in EXAMPLES:

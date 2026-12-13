@@ -1,5 +1,5 @@
 /**
- * `@airprompter/agent-sdk/sync`, the names 1.0 promises: pulling and holding releases. The encrypted restart-safe
+ * `@airprompter/agent-sdk/sync`, the names the SDK promises: pulling and holding releases. The encrypted restart-safe
  * slot store and its key providers, the sync pass, the pointer-first pull, the apply windows, and the customer's
  * datastore (the `KvStore` a datastore package implements, and the release rows over it).
  *

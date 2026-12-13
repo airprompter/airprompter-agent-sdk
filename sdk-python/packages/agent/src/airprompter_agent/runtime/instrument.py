@@ -141,6 +141,8 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
     id sent. ``measured(kwargs)``: the keyword arguments of a call this client measures (placed, or observed in scope),
     as they go out (LiteLLM drops its callback's marker, so the call is not counted twice); one that raises declines
     the slot, or in scope mode sends the call as written, unobserved. Instrumenting twice is once: the first slot stays."""
+    if callable(getattr(client, "open_run", None)) and not callable(getattr(ap, "open_run", None)):  # rc.8 took the client first
+        raise TypeError("instrument(ap, client, slot=...): the AirPrompter agent is the first argument, the client the second")
     said: set[tuple[Any, ...]] = set()
     lock = threading.Lock()
     accepted: dict[str, Optional[frozenset[str]]] = {}
@@ -199,7 +201,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
 
     def placed_kwargs(run: RunSession, placement: Any, method: ClientMethod, original: Callable[..., Any], kwargs: dict, name: str) -> Optional[tuple[dict, str, bool]]:
         """The keyword arguments to send, the release's model id and whether a sealed setting was left off
-        (protocol 4.6.0), or None to send the caller's untouched."""
+        (protocol 0.4.6), or None to send the caller's untouched."""
         if placement.kind != "approved":
             return None
         try:

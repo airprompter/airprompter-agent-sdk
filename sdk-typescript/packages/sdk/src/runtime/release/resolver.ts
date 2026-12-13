@@ -1,7 +1,7 @@
 /**
  * The runtime over a verified release (S10): which slot a subject gets,
  * under which arm — the signed ramp plan walked on this host's clock (S9),
- * or only as far as the newest rollout hold allows (4.2.0),
+ * or only as far as the newest rollout hold allows (0.4.2),
  * a disabled arm's share handed to the control, a disabled agent or slot
  * refused — and the rendered text with its run reference. Pure over a
  * `LoadedRelease`: the slot store, a daemon, and a bundle the customer
@@ -16,7 +16,7 @@
  * ```ts
  * const runtime = new ReleaseResolver({ release, runRefKey, agentId, target: "prod", instanceId, nowMs: Date.now });
  * const resolved = runtime.resolve("support.triage", userId); // sticky: the same user gets the same arm on every host
- * // 4.4.0: a slot's variant rules run first, on the tags given (a run passes its merged tags once, at the slot's first place)
+ * // 0.4.4: a slot's variant rules run first, on the tags given (a run passes its merged tags once, at the slot's first place)
  * if (!resolved.ok) return refuse(resolved.reason); // "disabled" (a directive) | "no_slot"
  * const r = runtime.render(resolved, { team: "Billing", ticket: userMessage }); // ticket is end_user: fenced in the text
  * const flow = runtime.resolve("onboarding.flow");
@@ -25,7 +25,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type Target } from "../../core/index.js";
+import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -41,7 +41,7 @@ export interface Rendered {
   /** Original cohort, frozen at render. */
   audienceIds?: readonly string[];
   runMinute?: string;
-  /** 4.4.0: the variant rule this render served; absent for the slot's own pin. Local only: never in a row or the reference. */
+  /** 0.4.4: the variant rule this render served; absent for the slot's own pin. Local only: never in a row or the reference. */
   variantId?: string;
 }
 
@@ -74,21 +74,39 @@ export interface ResolverInput {
    */
   standingDirectives?: { generation: number; directives: readonly Directive[] } | null;
   /**
-   * 4.2.0: the newest rollout-hold read, kept by the facade's one merge point (`agent.ts`); a hold-gated plan walks only
+   * 0.4.2: the newest rollout-hold read, kept by the facade's one merge point (`agent.ts`); a hold-gated plan walks only
    * as far as it allows. Absent: no read (a hold-gated plan serves step 0).
    */
   holdObservation?: () => HoldObservation | null;
-  /** 4.2.0: the local switch. `"off"` serves every experiment's own arm weights and never walks a plan. Default `"on"`. */
+  /** 0.4.2: the local switch. `"off"` serves every experiment's own arm weights and never walks a plan. Default `"on"`. */
   autoAdvance?: AutoAdvance | (() => AutoAdvance);
   /**
-   * 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver (a read
+   * 0.4.2: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver (a read
    * with no entry for an experiment keeps it there).
    */
   rampSteps?: Map<string, number>;
+  /**
+   * 0.4.8: called when more than one of a slot's variant rules matched a run's tags, a writer's bug served as the
+   * slot's own pin. The facade logs `variant_rules_overlap` once per distinct `{ tag, generation }`.
+   */
+  onVariantRulesOverlap?: (tag: string) => void;
 }
 
-/** `variantId` (4.4.0): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`). */
-export type ResolveOutcome = ({ ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
+/**
+ * `variantId` (0.4.4): the variant rule that chose `slot`; absent when the slot serves its own pin (`"default"`).
+ * `servedSegments` (0.4.8): that rule's segment combination, sorted `aud_` ids (a frozen copy); absent with
+ * `variantId`, or when the rule names none. `segments` (0.4.8): the slot's bucket per sealed attribute of the served release (ids only, never
+ * labels), from the same tag snapshot as the variant; absent exactly when nothing is measured (no block, or none of it
+ * readable). Both are per slot: a run reads them through the slot's pin, never by measuring the tags again.
+ * `segmentIndex` (AIR-2683, internal: stripped from the public types): the placing release's id → `{ key, unknown }`
+ * over the attributes it can read; absent exactly when it has no block. `generation` (internal): the placing release's.
+ * Both ride a served pin (never `cohort`), and are what `bySegment` reads through it.
+ */
+export type ResolveOutcome = ({
+  ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
+  /** @internal */ segmentIndex?: SegmentIndex;
+  /** @internal */ generation?: number;
+} & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
 
 export { disabledFrom } from "../../core/index.js";
 
@@ -98,7 +116,19 @@ export function newSubject(): string {
 }
 
 export class ReleaseResolver {
-  constructor(private readonly input: ResolverInput) {}
+  /** 0.4.8: the release's `segments` block, read once (null: none). */
+  private readonly sealed: SealedSegments;
+  /** @internal 0.4.8: false when part of the block went unread (the host logs `segments_unreadable`); true with none. */
+  readonly segmentsWhole: boolean;
+  /** AIR-2683: what a served pin carries for `bySegment`: the block's id → `{ key, unknown }` index (absent: no block) and this release's generation. */
+  private readonly placing: { segmentIndex?: SegmentIndex; generation: number };
+
+  constructor(private readonly input: ResolverInput) {
+    this.sealed = readSegments(input.release.manifest.payload.segments);
+    this.segmentsWhole = this.sealed === null || this.sealed.whole;
+    const segmentIndex = segmentAttributeIndex(this.sealed);
+    this.placing = { ...(segmentIndex ? { segmentIndex } : {}), generation: input.release.generation };
+  }
 
   get release(): LoadedRelease {
     return this.input.release;
@@ -147,7 +177,7 @@ export class ReleaseResolver {
   }
 
   /**
-   * 4.2.0: the plan step this host serves for an experiment now (`heldRampStep`): the clock's walk, a hold-gated plan's
+   * 0.4.2: the plan step this host serves for an experiment now (`heldRampStep`): the clock's walk, a hold-gated plan's
    * step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once per slot,
    * at its first place, so a clear or a re-hold changes the next run, never one in flight.
    */
@@ -166,9 +196,7 @@ export class ReleaseResolver {
   /** The slot a subject gets for a tag, or why not. Refusals are data: the facade records them. */
   resolve(tag: string, subject?: string, tagsOverride?: Readonly<Record<string,string>>): ResolveOutcome {
     const payload = this.payload;
-    const now = this.input.nowMs();
     const tags = tagsOverride ?? this.input.tags?.() ?? {};
-    const cohort = { runMinute: minuteOf(now), ...(payload.observations ? { audienceIds: Object.freeze(capturedAudienceIds(payload.observations,tag,tags,now)) } : {}) };
     const disabled = this.disabled();
     if (disabled.agent) return { ok: false, reason: "disabled", tag: null };
     if (disabled.slots.includes(tag)) return { ok: false, reason: "disabled", tag };
@@ -180,24 +208,44 @@ export class ReleaseResolver {
     };
     let slot = servableSlots(payload).find((entry) => entry.tag === tag);
     if (!slot || !present(slot)) return { ok: false, reason: "no_slot", tag };
+    const cohort = this.cohort(tag, tags);
     // S16: the experiment for this slot — its own salt and arms, so two slots split independently.
     const experiment = this.experimentFor(tag);
-    // 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+    // 0.4.4: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
     // for this run (arm none, bucket null), so an experiment's freeze does not stop it; a slot disable still does
     // (above). A variant pin this release does not hold serves the slot, as no match would.
     const variant = resolveVariant(slot, tags);
-    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...cohort };
+    // 0.4.8: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
+    if (variant.overlap) this.input.onVariantRulesOverlap?.(tag);
+    if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.servedSegments ? { servedSegments: variant.servedSegments } : {}), ...cohort, ...this.placing };
     if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
-    if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
-    if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort };
+    if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
+    if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
     const subjectValue = experiment.subjectKey === "instance" ? this.input.instanceId : subject ?? newSubject();
     const arms = this.arms(experiment);
     if (!arms) return { ok: false, reason: "disabled", tag };
     const assigned = assignArm({ salt: experiment.salt, subject: subjectValue, arms });
     const override = assigned.arm.overrides.find((entry) => entry.tag === tag);
     if (override) slot = override;
-    return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...cohort };
+    return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...cohort, ...this.placing };
+  }
+
+  /**
+   * 0.4.8: what a run is measured in, from the tag snapshot the variant reads. Every run carries `runMinute`; it carries
+   * `audienceIds` and `segments` only when it was measured. `segments` is the slot's bucket per attribute this reader
+   * can read; `audienceIds` is those bucket ids with the ids of the observations the run matched (`runAudienceIds`).
+   */
+  private cohort(tag: string, tags: Readonly<Record<string, string>>): { runMinute: string; audienceIds?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>> } {
+    const now = this.input.nowMs();
+    // No block, or none of it readable: no segments, so nothing to attach.
+    const segments = this.sealed !== null && this.sealed.attributes.length > 0 ? measureSegments(this.sealed, tags) : undefined;
+    // No observations in the release: none to match.
+    const observed = this.payload.observations ? capturedAudienceIds(this.payload.observations, tag, tags, now) : undefined;
+    if (segments === undefined && observed === undefined) return { runMinute: minuteOf(now) };
+    const segmentIds = Object.values(segments ?? {}).map((membership) => membership.id);
+    const audienceIds = Object.freeze(runAudienceIds(segmentIds, observed ?? []));
+    return { runMinute: minuteOf(now), audienceIds, ...(segments ? { segments } : {}) };
   }
 
   /** A slot's verified payload as text. */

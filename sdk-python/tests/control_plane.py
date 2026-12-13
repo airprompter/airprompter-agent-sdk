@@ -43,7 +43,7 @@ def transport_of(handler: Any) -> Transport:
     return send
 
 
-def root_document(*, root_key: dict, signing_keys: list[dict], environment: str, version: int = 1, expires: str = "2027-12-11T00:00:00Z", purpose: str = "platform") -> dict[str, Any]:
+def root_document(*, root_key: dict, signing_keys: list[dict], environment: str, version: int = 1, expires: str = "2099-12-31T00:00:00Z", purpose: str = "platform") -> dict[str, Any]:
     keys: dict[str, Any] = {}
     root_id = key_thumbprint(root_key)
     keys[root_id] = {"keyType": "ecdsa-p256", "scheme": "ES256", "publicKey": public_jwk_of(root_key)}
@@ -85,9 +85,9 @@ class FakeControlPlane:
         self.heartbeats: list[dict[str, Any]] = []
         #: S3: the generation a pinned pointer keeps answering with (None: the pointer follows promotions).
         self.pinned_pointer: Optional[int] = None
-        #: 4.2.0: the rollout holds this registry serves (None: none, as a registry before 4.2.0); change them with ``set_holds``.
+        #: 0.4.2: the rollout holds this registry serves (None: none, as a registry before 0.4.2); change them with ``set_holds``.
         self.holds: Optional[list[dict[str, Any]]] = None
-        #: 4.2.0: which carriers say the holds: the edge pointer's ``holds``, the manifest answer's ``x-agent-holds``.
+        #: 0.4.2: which carriers say the holds: the edge pointer's ``holds``, the manifest answer's ``x-agent-holds``.
         self.holds_carriers: dict[str, bool] = {"pointer": True, "header": True}
         #: S3: whether the heartbeat answer names the origin's generation (an older service does not).
         self.heartbeat_latest_generation = True
@@ -180,7 +180,7 @@ class FakeControlPlane:
             "model": model,
             "variables": variables or [],
         }
-        # 4.5.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
+        # 0.4.5: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
         if any("type" in v or "choices" in v for v in variables or []):
             slot["requires"] = ["variable_details"]
         if steps:
@@ -192,7 +192,7 @@ class FakeControlPlane:
                 slot["steps"].append({"stepId": f"{tag}#{index + 1}", "ordinal": index + 1, "promptArtifactId": f"art_{tag}_{index + 1}", "promptVersionId": step.get("versionId") or f"ver_{tag}_step{index + 1}", "contentHash": step_hash, "byteLength": len(step_bytes), **({"inference": step["inference"]} if step.get("inference") else {})})
         return slot
 
-    def promote(self, slots: list[dict[str, Any]], *, apply_policy: str = "auto", lease_seconds: int = 3600, experiments: Optional[list[dict]] = None, directives: Optional[list] = None, unlock_window: Optional[dict] = None, sign_with: Optional[dict] = None, generation: Optional[int] = None, protocol: Optional[str] = None, required_capabilities: Optional[list[str]] = None, observations: Optional[list[dict]] = None) -> dict[str, Any]:
+    def promote(self, slots: list[dict[str, Any]], *, apply_policy: str = "auto", lease_seconds: int = 3600, experiments: Optional[list[dict]] = None, directives: Optional[list] = None, unlock_window: Optional[dict] = None, sign_with: Optional[dict] = None, generation: Optional[int] = None, protocol: Optional[str] = None, required_capabilities: Optional[list[str]] = None, observations: Optional[list[dict]] = None, segments: Optional[dict] = None) -> dict[str, Any]:
         """Seal and promote: generation + 1, signed with the signing key. ``protocol`` seals another protocol version."""
         ordered = sorted(slots, key=lambda s: s["tag"])
         self.generation = generation if generation is not None else self.generation + 1
@@ -200,7 +200,7 @@ class FakeControlPlane:
             "protocol": protocol or PROTOCOL,
             **self.scope,
             "generation": self.generation,
-            "releaseDigest": release_digest(ordered),
+            "releaseDigest": release_digest(ordered, segments),
             "issuedAt": iso_ms(now_ms()),
             "leaseSeconds": lease_seconds,
             "applyPolicy": apply_policy,
@@ -214,6 +214,8 @@ class FakeControlPlane:
             payload["requiredCapabilities"] = required_capabilities
         if observations is not None:
             payload["observations"] = observations
+        if segments is not None:  # 0.4.8: the sealed segments, in the digest above
+            payload["segments"] = segments
         if experiments:
             payload["experiments"] = experiments
         signer = sign_with or self.signing_key
@@ -224,7 +226,7 @@ class FakeControlPlane:
         return manifest
 
     def set_holds(self, holds: Optional[list[dict[str, Any]]]) -> None:
-        """4.2.0: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves."""
+        """0.4.2: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves."""
         self.holds = [dict(hold) for hold in holds] if holds is not None else None
         self.edge_etag += 1
 

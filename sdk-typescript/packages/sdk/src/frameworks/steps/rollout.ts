@@ -40,7 +40,7 @@ export function slotsOf(payload: ManifestPayload, nowMs: number): SlotInfo[] {
     let split: SlotInfo["experiment"] = null;
     if (experiment) {
       // The weights in force now: the signed ramp walked on this clock, a disabled arm's share back to the control. A
-      // hold-gated plan (4.2.0) shows step 0: the manifest alone carries no hold, as a host with no hold read serves.
+      // hold-gated plan (0.4.2) shows step 0: the manifest alone carries no hold, as a host with no hold read serves.
       const step = heldRampStep({ experiment, nowMs, observation: null, autoAdvance: "on", lastIndex: null });
       const live = effectiveArms({ arms: experiment.arms, ramp: experiment.ramp, disabledArms: disabledArms(payload, experiment.experimentId), nowMs, weightBps: step.weightBps });
       const weightOf = new Map((live ?? []).map((arm) => [arm.arm, arm.weightBps]));
@@ -67,7 +67,7 @@ export function variablesOf(payload: ManifestPayload, tag: string): VariableInfo
       required: (held?.required ?? false) || variable.required,
       trust: held?.trust === "end_user" || variable.trust === "end_user" ? "end_user" : "operator",
       ...(held?.default !== undefined ? { default: held.default } : variable.default !== undefined ? { default: variable.default } : {}),
-      // 4.5.0: the base pin's type and choices, as for its default; a value is checked before the arm is picked.
+      // 0.4.5: the base pin's type and choices, as for its default; a value is checked before the arm is picked.
       ...(held ? (held.type !== undefined ? { type: held.type } : {}) : variable.type !== undefined && variable.type !== null ? { type: variable.type } : {}),
       ...(held ? (held.choices !== undefined ? { choices: held.choices } : {}) : Array.isArray(variable.choices) ? { choices: [...variable.choices] } : {}),
     });

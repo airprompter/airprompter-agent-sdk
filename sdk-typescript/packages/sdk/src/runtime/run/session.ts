@@ -59,7 +59,7 @@ interface SlotState extends Counts {
   toolsReported: boolean;
   /** Model calls begun through `callBegun` and not yet recorded. One still open when the run ends means a call the row does not hold. */
   inFlight: number;
-  /** 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting. */
+  /** 0.4.6 (AIR-2576): a recorded call or folded observation went out without a sealed setting. */
   settingsLeftOff: boolean;
 }
 
@@ -67,6 +67,12 @@ interface SlotState extends Counts {
 export interface RegistryHooks {
   recorder: RunRecorder;
   forget(session: Session): void;
+  /**
+   * AIR-2618: moves a listed run to the end of the registry's order. The session calls it after stamping its own `lastActive`,
+   * and on `enter`, so a held run leaves the front and the sweep stops at the first live run no scope holds. (The Python twin
+   * also documents its lock order here; a JavaScript registry needs no lock.)
+   */
+  touched(session: Session): void;
   /** True the first time a process sees this key (bounded), so a name is logged once. */
   firstTime(kind: string, key: string): boolean;
 }
@@ -327,6 +333,7 @@ export class Session implements RunSession {
   /** `withRun` holds a scope open, so a long tool never looks idle to the sweep. */
   enter(): () => void {
     this.openScopes += 1;
+    this.hooks.touched(this);
     let left = false;
     return () => {
       if (left) return;
@@ -494,7 +501,7 @@ export class Session implements RunSession {
     const release = this.host.release();
     if (!("resolver" in release)) return "stands";
     const { resolver } = release;
-    // 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+    // 0.4.4: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
     const frozen = this.resolved.get(slot)?.variantId !== undefined ? false : resolver.frozen(slot, this.tags());
     const verdict = pinVerdict({ slot, arm, disabled: resolver.disabled(), frozen, experimentId: resolver.experimentFor(slot)?.experimentId ?? null });
     if (verdict.kind === "disabled") {
@@ -572,6 +579,7 @@ export class Session implements RunSession {
 
   private touch(): void {
     this.lastActiveAt = this.host.now();
+    this.hooks.touched(this);
   }
 
   /** A label is only a display name on the heartbeat: a bad one must not stop a served call. */

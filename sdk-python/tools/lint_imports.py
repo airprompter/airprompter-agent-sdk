@@ -168,7 +168,7 @@ def imported_modules(tree: ast.AST, package: tuple[str, ...]) -> list[tuple[int,
 
 
 def public_names(layer: str) -> set[str]:
-    """A layer's ``__all__``, read from its ``__init__.py``: the names 1.0 promises, and all a satellite may import."""
+    """A layer's ``__all__``, read from its ``__init__.py``: the names the SDK promises, and all a satellite may import."""
     tree = ast.parse((ROOT / "agent" / "src" / PACKAGE / layer / "__init__.py").read_text())
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
@@ -255,7 +255,7 @@ def main() -> int:
                     offenders.append(f"{shown}:{node.lineno}: a satellite imports names from a layer, never the layer itself from airprompter_agent")
             for line, target, imported in names_through_barrels(tree, package):
                 if imported not in public_names(target):
-                    offenders.append(f"{shown}:{line}: {imported} is not in airprompter_agent.{target}.__all__; a satellite imports only what 1.0 promises")
+                    offenders.append(f"{shown}:{line}: {imported} is not in airprompter_agent.{target}.__all__; a satellite imports only what the SDK promises")
     if "--json" in sys.argv:
         print(json.dumps({"layers": LAYERS, "satellites": list(SATELLITES), "edges": sorted(edges)}, indent=2))
     if offenders:

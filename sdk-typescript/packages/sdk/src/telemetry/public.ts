@@ -1,5 +1,5 @@
 /**
- * `@airprompter/agent-sdk/telemetry`, the names 1.0 promises: the content-free spool and its uploader. Minute windows
+ * `@airprompter/agent-sdk/telemetry`, the names the SDK promises: the content-free spool and its uploader. Minute windows
  * written as segments to a directory (or held in memory on a serverless host), and shipped under a grant or to any
  * `UploadSink`. The row schemas and `UploadSink` itself have one home, `@airprompter/agent-sdk/core`.
  *

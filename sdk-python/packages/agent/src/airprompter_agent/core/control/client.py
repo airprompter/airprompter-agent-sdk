@@ -35,7 +35,7 @@ class ManifestFetch:
     http_status: Optional[int] = None
     #: The edge pointer this target's answers name (``x-agent-edge-pointer-url``); None on a deployment without an edge.
     edge_pointer_url: Optional[str] = None
-    #: 4.2.0: what ``x-agent-holds`` said on a 200 or a 304; None when absent or malformed (no read at all).
+    #: 0.4.2: what ``x-agent-holds`` said on a 200 or a 304; None when absent or malformed (no read at all).
     holds: Optional[list[RolloutHold]] = None
 
 
@@ -112,7 +112,7 @@ class SyncClient:
         response = self._send("GET", url, headers)
         status = response.status
         edge_pointer_url = response.header("x-agent-edge-pointer-url")
-        # 4.2.0: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
+        # 0.4.2: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
         holds = holds_header(response.header("x-agent-holds"))
         if status == 304:
             return ManifestFetch("not_modified", edge_pointer_url=edge_pointer_url, holds=holds)

@@ -16,6 +16,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 
 import pytest
 
@@ -54,6 +55,15 @@ def state_dir():
     shutil.rmtree(path, ignore_errors=True)
 
 
+def minute_aligned_clock():
+    """The agent's clock: wall time moved forward to the start of the next minute, so a test's calls land in one spool
+    minute. Window rows are per minute (spool-format.md), so on wall time a test that crossed a minute boundary split one
+    row in two. The shift is forward and under a minute, so nothing the fake plane signs on wall time is read as future."""
+    start = time.time() * 1000
+    shift = 60_000 - start % 60_000
+    return lambda: time.time() * 1000 + shift
+
+
 def start_agent(state_dir: str):
     plane = FakeControlPlane(SCOPE)
     triage = plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-5", variables=[])
@@ -61,7 +71,7 @@ def start_agent(state_dir: str):
         {**triage, "outputChecks": [{"kind": "must_match", "name": "signed", "pattern": "Regards"}]},
         plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]),
     ])
-    ap = start(plane, state_dir, telemetry={"sink": "memory"})
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock())
 
     def windows():
         ap.stop()
@@ -121,7 +131,7 @@ def test_openai_sync_client(state_dir):
     openai = load("openai")
     handler, seen = recorded(openai_routes())
     ap, windows = start_agent(state_dir)
-    client = instrument_openai(openai.OpenAI(api_key="sk-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), ap, slot="support.triage")
+    client = instrument_openai(ap, openai.OpenAI(api_key="sk-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), slot="support.triage")
     assert isinstance(client, openai.OpenAI)
     messages = [{"role": "system", "content": "the caller's own prompt"}, {"role": "user", "content": "hello"}]
     plain = client.chat.completions.create(model="gpt-5", messages=messages)
@@ -155,7 +165,7 @@ def test_openai_async_client(state_dir):
     openai = load("openai")
     handler, seen = recorded(openai_routes())
     ap, windows = start_agent(state_dir)
-    client = instrument_openai(openai.AsyncOpenAI(api_key="sk-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), ap, slot="support.triage")
+    client = instrument_openai(ap, openai.AsyncOpenAI(api_key="sk-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), slot="support.triage")
     messages = [{"role": "user", "content": "hello"}]
 
     async def run():
@@ -198,7 +208,7 @@ def test_anthropic_sync_and_async_clients(state_dir):
     anthropic = load("anthropic")
     handler, seen = recorded(anthropic_routes())
     ap, windows = start_agent(state_dir)
-    client = instrument_anthropic(anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), ap, slot="support.reply")
+    client = instrument_anthropic(ap, anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), slot="support.reply")
     plain = client.messages.create(model="claude-haiku-4-5", max_tokens=64, system="mine", messages=[{"role": "user", "content": "hi"}])
     assert plain.content[0].text == "Hello there"
     streamed = ""
@@ -210,7 +220,7 @@ def test_anthropic_sync_and_async_clients(state_dir):
         text = "".join(helper.text_stream)
     assert text == "Hello there"
 
-    aclient = instrument_anthropic(anthropic.AsyncAnthropic(api_key="sk-ant-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), ap, slot="support.reply")
+    aclient = instrument_anthropic(ap, anthropic.AsyncAnthropic(api_key="sk-ant-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))), slot="support.reply")
 
     async def run():
         message = await aclient.messages.create(model="claude-haiku-4-5", max_tokens=64, messages=[{"role": "user", "content": "hi"}])
@@ -240,8 +250,8 @@ def test_a_sealed_temperature_never_fails_the_call_on_any_anthropic_release(stat
     plane = FakeControlPlane(SCOPE)
     plane.promote([{**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": {"temperatureMilli": 200, "maxOutputTokens": 50}}])
     events: list = []
-    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=events.append)
-    client = instrument_anthropic(anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), ap, slot="support.reply")
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=events.append)
+    client = instrument_anthropic(ap, anthropic.Anthropic(api_key="sk-ant-test", http_client=httpx.Client(transport=httpx.MockTransport(handler))), slot="support.reply")
     with ap.run():
         for _ in range(2):
             assert client.messages.create(model="claude-haiku-4-5", max_tokens=64, messages=[{"role": "user", "content": "hi"}]).content[0].text == "Hello there"
@@ -340,7 +350,7 @@ def test_litellm_every_call_shape_inside_a_run_is_that_run_and_a_forged_or_stale
     assert {(r["tag"], r["model"]) for r in rows} == {("support.triage", "gpt-5")}, rows
     assert (sum(r["count"] for r in rows), sum(r["agentRun"] for r in rows)) == (2, 2), rows
     assert sum(r["modelCalls"] for r in rows) in (4, 5), rows
-    # Protocol 4.1.0: the pre-call hook opened each call, so the first run is measured, and the second only when its log
+    # Protocol 0.4.1: the pre-call hook opened each call, so the first run is measured, and the second only when its log
     # beat the end of the block. Never a run whose call was dropped and still reads as measured.
     assert sum(r["callsReportedRuns"] for r in rows) == sum(r["modelCalls"] for r in rows) - 3, rows
 
@@ -383,7 +393,7 @@ def litellm_openai(litellm, handler):
 
 
 def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_nothing_waits_for_the_logger(state_dir):
-    # AIR-2545: instrument(litellm, ap, slot=...) places and measures at call time. No metadata, no measure_call: the four
+    # AIR-2545: instrument(ap, litellm, slot=...) places and measures at call time. No metadata, no measure_call: the four
     # shapes (sync, sync stream, async, async stream) inside one run are that run's four calls, each with its tokens.
     litellm = load("litellm")
     from airprompter_agent.frameworks.litellm import instrument as instrument_litellm
@@ -391,7 +401,7 @@ def test_litellm_instrumented_every_call_shape_is_one_run_with_its_tokens_and_no
     handler, seen = recorded(openai_routes())
     sync_client, async_client = litellm_openai(litellm, handler)
     ap, windows = start_agent(state_dir)
-    llm = instrument_litellm(litellm, ap, slot="support.triage")
+    llm = instrument_litellm(ap, litellm, slot="support.triage")
     assert llm.completion is not litellm.completion and llm.ModelResponse is litellm.ModelResponse, "only the call functions are wrapped"
     messages = [{"role": "system", "content": "the caller's own prompt"}, {"role": "user", "content": "hello"}]
     usage = {"stream_options": {"include_usage": True}}
@@ -434,7 +444,7 @@ def test_litellm_instrumented_a_run_left_straight_after_the_call_is_measured(sta
     handler, seen = recorded(openai_routes())
     sync_client, _ = litellm_openai(litellm, handler)
     ap, windows = start_agent(state_dir)
-    llm = instrument_litellm(litellm, ap, slot="support.triage")
+    llm = instrument_litellm(ap, litellm, slot="support.triage")
     with ap.run(subject="quick"):
         llm.completion(model="gpt-5", messages=[{"role": "user", "content": "hi"}], client=sync_client)
     rows = windows()
@@ -454,9 +464,9 @@ def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model
         {**plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-4.1", variables=[]), "inference": inference},
     ])
     events: list = []
-    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=events.append)
-    claude = instrument_litellm(litellm, ap, slot="support.reply")
-    gpt = instrument_litellm(litellm, ap, slot="support.triage")
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=events.append)
+    claude = instrument_litellm(ap, litellm, slot="support.reply")
+    gpt = instrument_litellm(ap, litellm, slot="support.triage")
     with ap.run():
         # A Claude model behind an OpenAI-compatible gateway: one sampling parameter, logged once.
         for _ in range(2):
@@ -474,7 +484,7 @@ def test_litellm_instrumented_settings_one_sampling_for_claude_and_another_model
     ap.stop()
     rows = sorted((r for r in ap.drain_memory_sink() if r["type"] == "window"), key=lambda r: (r["tag"], r["status"]))
     assert [(r["tag"], r["status"], r.get("errorClass"), r["modelCalls"]) for r in rows] == [("support.reply", "ok", None, 2), ("support.triage", "error", "model_unresolved", 0), ("support.triage", "ok", None, 1)], rows
-    # AIR-2576 (4.6.0): the Claude run that went out without top_p is marked; the declined and the full runs are not.
+    # AIR-2576 (0.4.6): the Claude run that went out without top_p is marked; the declined and the full runs are not.
     assert [r.get("settingsLeftOffRuns") for r in rows] == [1, None, None]
 
 
@@ -491,7 +501,7 @@ def test_litellm_params_with_the_callback_marks_the_claude_run_that_left_top_p_o
         {**plane.slot(tag="support.reply", text="Reply politely.", model="claude-haiku-4-5", variables=[]), "inference": inference},
         {**plane.slot(tag="support.triage", text="Triage this ticket.", model="gpt-4.1", variables=[]), "inference": inference},
     ])
-    ap = start(plane, state_dir, telemetry={"sink": "memory"}, logger=lambda event: None)
+    ap = start(plane, state_dir, telemetry={"sink": "memory"}, now=minute_aligned_clock(), logger=lambda event: None)
     seen = threading.Semaphore(0)
     sent: list = []
 

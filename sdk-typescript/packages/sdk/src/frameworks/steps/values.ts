@@ -1,5 +1,5 @@
 /**
- * A typed slot variable's value, read and normalised before the render (protocol 4.5.0, `protocol/variable-values.md`).
+ * A typed slot variable's value, read and normalised before the render (protocol 0.4.5, `protocol/variable-values.md`).
  * The type governs how a value is asked for and checked, never what is sent: every value is still rendered as text.
  * A value that reads is normalised, never refused (`"150 "` → `150`, `True` → `yes`, `29 Nov 2026` → `2026-11-29`).
  * One that cannot be read fails with a message that names the variable and never repeats the value. The vectors
@@ -150,7 +150,7 @@ export function normalizeVariableValue(type: VariableType | undefined, value: st
     case "url":
       return LINK.test(s) ? { ok: true, text: s } : { ok: false, reason: "url" };
     default:
-      // A type a later minor adds: rendered as given, as text is. A reader that knows `variable_details` knows these nine.
+      // A type a later patch adds: rendered as given, as text is. A reader that knows `variable_details` knows these nine.
       return { ok: true, text: value };
   }
 }

@@ -6,7 +6,7 @@
 //   $ node conformance/harness.mjs --adapter conformance/adapters/reference.mjs
 //   $ node conformance/harness.mjs --adapter conformance/adapters/reference.mjs --only canonical-json,trust-manifest --json
 
-import { audiencePredicate, audienceValidator } from "../reference.mjs";
+import { audiencePredicate, audienceValidator, bySegment, segmentIds, segmentKeyIds } from "../reference.mjs";
 import { AssignmentError, CanonicalJsonError, assignArm, canonicalJson, effectiveArms, heldRampStep, liveRampStep, mintRunRef, resolveVariant, orderedSteps, parseRunRef, rampWeightsAt, runRefKeyFrom, sha256Prefixed, validateRamp } from "../reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, experimentConflict, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "../trust.mjs";
 import { SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName } from "../spool.mjs";
@@ -70,7 +70,18 @@ export const ops = {
   },
   resolveVariant({ slot, tags, capabilities }) {
     const chosen = resolveVariant(slot, tags, capabilities ?? []);
-    return { variantId: chosen.variantId, versionId: chosen.pin.versionId };
+    return { variantId: chosen.variantId, versionId: chosen.pin.versionId, segments: chosen.segments, overlap: chosen.overlap };
+  },
+  segmentIds({ segments, tags, observationIds }) {
+    return segmentIds({ segments, tags, observationIds: observationIds ?? [] });
+  },
+  bySegment({ segments, block, branches, default: fallback }) {
+    try {
+      const split = branches.map(({ key, value }) => ({ ids: typeof key === "string" ? segmentKeyIds(key) : [key], value }));
+      return bySegment(segments, block, split, fallback);
+    } catch (error) {
+      refusal(error);
+    }
   },
   verifyRootMetadata({ candidate, trusted, pinned, now }) {
     const trustedRoot = trusted ?? trustedRootFromPinnedKey({ purpose: pinned.purpose, environment: pinned.environment, pinnedRootJwk: pinned.pinnedRoot });

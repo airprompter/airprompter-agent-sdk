@@ -139,7 +139,7 @@ refused = [
     {"name": "an empty plan is not a plan", "arms": [{"arm": "control", "weightBps": 10000}, {"arm": "candidate", "weightBps": 0}], "ramp": [], "reason": "ramp_invalid"},
 ]
 
-# 4.2.0, rollout holds (assignment-hash.md › Rollout holds): which step each experiment serves, from the reads a host made.
+# 0.4.2, rollout holds (assignment-hash.md › Rollout holds): which step each experiment serves, from the reads a host made.
 # A read is what one carrier said at one time: the edge pointer's `holds`, the manifest answer's `x-agent-holds`, or the
 # datastore edge record (read at its `holdsFetchedAt`, ignored once older than `leaseSeconds`). The newest valid read
 # decides; an older one never replaces it.

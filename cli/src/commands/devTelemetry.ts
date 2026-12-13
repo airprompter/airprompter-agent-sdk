@@ -8,7 +8,7 @@
  *   nothing of it is kept.
  * - **Every line against the protocol's row contract** (`protocol/schemas/spool-rows.schema.json`), with the SDK's own
  *   reader (`inspectSegment`, the one the conformance vectors hold to that schema): an unknown field is stripped, a row
- *   a later 4.x may have written is skipped and counted, a corrupt line, a row from another instance, and a window or
+ *   a later 0.4.x may have written is skipped and counted, a corrupt line, a row from another instance, and a window or
  *   step whose minute is more than 10 minutes from the segment's are quarantined. A partial last line is skipped.
  * - **Written to the state dir.** The rows kept go to `<dir>/.airprompter-dev/telemetry/<instanceId>/<segment>` (one
  *   JSON row per line; the same key uploaded again replaces the file, as the hosted SET semantics do); a segment with a

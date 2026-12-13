@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // One version across the packages. A satellite peers on the SDK exactly while
-// the version is a release candidate, and with a caret from a final version on
-// (`^1.0.0`), so a 1.1.0 SDK installs beside a 1.0.0 datastore; devDependencies
-// stay exact (the workspace link). `--set` also moves the version in the READMEs
+// the version is a release candidate or a 0.x (beta) version, and with a caret
+// from 1.0.0 on (`^1.0.0`), so a 1.1.0 SDK installs beside a 1.0.0 datastore;
+// devDependencies stay exact (the workspace link). `--set` also moves the version in the READMEs
 // that name it (the repository's, the SDK's, each package's npm page) and, from a
 // final version on, drops what sits between `<!-- release-candidate -->` and
 // `<!-- /release-candidate -->`: advice that only holds for a candidate.
@@ -37,10 +37,22 @@ const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 export const DOCS = [join(root, "..", "README.md"), join(root, "README.md"), ...PACKAGES.map((name) => join(root, "packages", name, "README.md"))];
 export const RC_BLOCK = /<!-- release-candidate -->[\s\S]*?<!-- \/release-candidate -->\n?/g;
 const isPrerelease = (version) => version.includes("-");
+/** A number the SDK may not take again: 0.5.x and 0.6.x (spent), and 0.4.1 or older (published before the 0.4 line). */
+export const burned = (version) => {
+  const [major, minor, patch] = version.split("-")[0].split(".").map(Number);
+  return major === 0 && (minor < 4 || minor === 5 || minor === 6 || (minor === 4 && patch <= 1));
+};
+/** A beta version (0.x): pinned exactly, like a candidate, since a 0.x minor is a breaking line. */
+const isBeta = (version) => version.startsWith("0.");
 /** `version` as a whole token: never inside `1.0.10`, `11.0.0` or `1.0.0-rc.5`. */
 export const versionToken = (version) => new RegExp(`(?<![\\w.-])${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\d)`, "g");
+/**
+ * `version` where a README names the SDK release, never a protocol mention (`protocol 0.4.8`, `protocol/v0.4.8`): an
+ * install pin (`@airprompter/agent-sdk@V`, Python's `==V`) or the status line (`**SDK V**`).
+ */
+export const installToken = (version) => new RegExp(`(?<=@|==|\\*\\*SDK )${versionToken(version).source}`, "g");
 /** What an `@airprompter/*` entry in `field` says for `version`. */
-export const rangeFor = (field, version) => (field === "peerDependencies" && !isPrerelease(version) ? `^${version}` : version);
+export const rangeFor = (field, version) => (field === "peerDependencies" && !isPrerelease(version) && !isBeta(version) ? `^${version}` : version);
 const write = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
 
 /** `1.0.0rc0` as npm writes it, `1.0.0-rc.0`; anything else unchanged. */
@@ -48,6 +60,7 @@ const npmForm = (version) => version.replace(/^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$/, (
 
 if (set) {
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(set)) throw new Error(`not a version: ${set}`);
+  if (burned(set)) throw new Error(`${set} is a burned number: 0.5 and 0.6 are spent and 0.4.1 and older predate the 0.4 line (CONTRIBUTING.md › Releasing). The next free line is 0.7.`);
   for (const name of PACKAGES) {
     const manifest = read(manifestPath(name));
     manifest.version = set;
@@ -55,10 +68,11 @@ if (set) {
     write(manifestPath(name), manifest);
   }
   const previous = read(join(root, "package.json")).version;
-  // The CLI is tied to the SDK on every candidate: a candidate --set moves it, and so does the first final version
-  // after a candidate it matched. After that it is released on its own.
+  // The CLI is tied to the SDK on every candidate and every 0.x (beta) version: such a --set moves it, and so does the
+  // first 1.0.0-or-later version after one it matched. After that it is released on its own.
   const cliPath = join(root, "..", "cli", "package.json");
-  if (existsSync(cliPath) && (isPrerelease(set) || (isPrerelease(previous) && read(cliPath).version === previous))) {
+  const tied = (version) => isPrerelease(version) || isBeta(version);
+  if (existsSync(cliPath) && (tied(set) || (tied(previous) && read(cliPath).version === previous))) {
     write(cliPath, { ...read(cliPath), version: set });
     // Its lockfile names the root package's version twice; npm ci ignores both, but a stale one misleads.
     const lockPath = join(root, "..", "cli", "package-lock.json");
@@ -70,7 +84,7 @@ if (set) {
     }
   }
   for (const path of DOCS) {
-    let text = readFileSync(path, "utf8").replace(versionToken(previous), set);
+    let text = readFileSync(path, "utf8").replace(installToken(previous), set);
     if (!isPrerelease(set)) text = text.replace(RC_BLOCK, "");
     writeFileSync(path, text);
   }
@@ -111,6 +125,15 @@ for (const path of EXAMPLES) {
 }
 if (distinct.size !== 1) problems.push(`versions differ: ${[...versions].map(([n, v]) => `${n}=${v}`).join(", ")}`);
 const version = [...distinct][0];
+// In every mode, so the release jobs' --expect refuses a burned number before anything is published.
+if (version && burned(version)) problems.push(`${version} is a burned number: 0.5 and 0.6 are spent and 0.4.1 and older predate the 0.4 line (CONTRIBUTING.md › Releasing). The next free line is 0.7.`);
+// The repository README's status line names the protocol this tree is at, twice; protocol/VERSION is the one source.
+const protocolFile = join(root, "..", "protocol", "VERSION");
+if (existsSync(protocolFile)) {
+  const protocol = readFileSync(protocolFile, "utf8").trim();
+  const status = /\*\*protocol (\S+)\*\* \(`protocol\/v(\S+)`\)/.exec(readFileSync(DOCS[0], "utf8"));
+  if (!status || status[1] !== protocol || status[2] !== protocol) problems.push(`${DOCS[0]}: the status line must say **protocol ${protocol}** (\`protocol/v${protocol}\`), as protocol/VERSION does`);
+}
 if (expect && version !== npmForm(expect)) problems.push(`the tag says ${expect}; the packages say ${version}`);
 for (const path of DOCS) {
   const text = readFileSync(path, "utf8");

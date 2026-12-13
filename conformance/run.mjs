@@ -33,9 +33,11 @@ import {
   heldRampStep,
   newestHoldRead,
   resolveVariant,
+  bySegment,
+  segmentKeyIds,
 } from "./reference.mjs";
 import { carriedHashes, frozenTags, optionalHashes, servableExperiments, servableSlots, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./trust.mjs";
-import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_4_5_0 } from "./spool.mjs";
+import { LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentPlanner, WindowAggregator, epochMinute, inspectLines, latencyBucketIndex, minuteOf, normalizeFeedback, segmentName, WINDOW_FIELDS_0_4_5 } from "./spool.mjs";
 import { checksRefusals, evaluateChecks, patternRefusal, projectChecks } from "./checks.mjs";
 import { spoolRowsToOtlp } from "./otel.mjs";
 import { datastoreKeys, decodeRecord, encodeRecord } from "./datastore.mjs";
@@ -119,51 +121,6 @@ for (const file of readdirSync(refusedDir).filter((f) => f.endsWith(".json")).so
   else ok(`${file} — ${entry.reason}`);
 }
 
-section("rubric slots and their payloads (4.7.0, rubric_slots)");
-{
-  // Every rubric slot and rubric override the trust vectors seal is the five-member shape, and every rubric payload they
-  // carry is a rubric document; the hand-written refusals are the shapes a reader treats as no rubric.
-  const slotValidate = validatorFor("manifest#/$defs/slot");
-  const rubricValidate = validatorFor("rubric");
-  const vectors = readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests;
-  let entries = 0;
-  let documents = 0;
-  for (const c of vectors) {
-    const carried = new Map((c.payloads ?? []).map((entry) => [entry.contentHash, Buffer.from(entry.bytes, "base64url")]));
-    const payload = c.manifest.payload;
-    const rubrics = [...(payload.slots ?? []), ...(payload.experiments ?? []).flatMap((experiment) => (Array.isArray(experiment.arms) ? experiment.arms : []).flatMap((arm) => arm.overrides ?? []))].filter((entry) => entry?.kind === "rubric" && entry.contentHash);
-    for (const entry of rubrics) {
-      entries += 1;
-      if (!slotValidate(entry)) fail(`${c.name}: rubric entry ${entry.tag}`, ajv.errorsText(slotValidate.errors));
-      const bytes = carried.get(entry.contentHash);
-      if (!bytes) continue;
-      documents += 1;
-      const document = JSON.parse(bytes.toString("utf8"));
-      if (!rubricValidate(document)) fail(`${c.name}: rubric payload of ${entry.tag}`, ajv.errorsText(rubricValidate.errors));
-      else if (canonicalJson(document) !== bytes.toString("utf8")) fail(`${c.name}: rubric payload of ${entry.tag} is canonical JSON`);
-    }
-  }
-  if (entries >= 4 && documents >= 2) ok(`${entries} rubric entries and ${documents} rubric payloads in manifest-verify.json validate`);
-  else fail("the trust vectors carry rubric entries and payloads", `${entries} entries, ${documents} payloads`);
-  const good = { appliesTo: "support.triage", rubricId: "agent-judge-criteria@2", criteria: [{ id: "c1", text: "Names exactly one category." }] };
-  const refusedDocuments = [
-    ["no criteria", { ...good, criteria: [] }],
-    ["eight criteria", { ...good, criteria: Array.from({ length: 8 }, (_, i) => ({ id: `c${i + 1}`, text: "A criterion." })) }],
-    ["a criterion of 281 characters", { ...good, criteria: [{ id: "c1", text: "x".repeat(281) }] }],
-    ["a criterion of white space only", { ...good, criteria: [{ id: "c1", text: "   " }] }],
-    ["a control character in a criterion", { ...good, criteria: [{ id: "c1", text: "Line one\nline two" }] }],
-    ["an id outside c1..c99", { ...good, criteria: [{ id: "c0", text: "A criterion." }] }],
-    ["another rubricId", { ...good, rubricId: "agent-judge-criteria@3" }],
-    ["a member this version does not define", { ...good, weights: [1] }],
-  ];
-  if (rubricValidate(good) && rubricValidate({ ...good, criteria: [{ id: "c1", text: "x".repeat(280) }] })) ok("a rubric document with 1..7 criteria of up to 280 characters validates");
-  else fail("a rubric document validates", ajv.errorsText(rubricValidate.errors));
-  for (const [name, document] of refusedDocuments) {
-    if (rubricValidate(document)) fail(`rubric payload refused: ${name}`, "accepted");
-    else ok(`rubric payload refused: ${name}`);
-  }
-}
-
 section("audience selector schemas match negotiated semantics");
 const audienceVectors = readJson(join(protocolDir, "vectors", "audiences.json"));
 const validateManifest = validatorFor("manifest");
@@ -171,6 +128,15 @@ for (const vector of audienceVectors.manifests.filter((entry) => typeof entry.sc
   const accepted = validateManifest(vector.manifest);
   if (accepted === vector.schemaOk) ok(vector.name);
   else fail(vector.name, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
+}
+
+section("segment vectors: the schema describes the block a writer emits (a reader loads every one either way)");
+const segmentVectors = readJson(join(protocolDir, "vectors", "segments.json"));
+const validateSegments = ajv.getSchema("https://airprompter.com/protocol/0.4/manifest.schema.json#/$defs/segments");
+for (const vector of segmentVectors.schema) {
+  const accepted = validateSegments(vector.block);
+  if (accepted === vector.schemaOk) ok(`segments schema: ${vector.name}`);
+  else fail(`segments schema: ${vector.name}`, `schema ${accepted ? "accepted" : "refused"}; expected ${vector.schemaOk ? "accepted" : "refused"}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -183,8 +149,8 @@ const manifestRules = (label, manifest) => {
   else if (new Set(tags).size !== tags.length) fail(`${label}: slot tags unique`);
   else ok(`${label}: slots sorted and unique`);
 
-  const digest = releaseDigest(payload.slots);
-  if (digest === payload.releaseDigest) ok(`${label}: releaseDigest reproduces from slots`);
+  const digest = releaseDigest(payload.slots, payload.segments);
+  if (digest === payload.releaseDigest) ok(`${label}: releaseDigest reproduces from slots${payload.segments ? " and segments" : ""}`);
   else fail(`${label}: releaseDigest`, `computed ${digest}, manifest says ${payload.releaseDigest}`);
 
   for (const slot of payload.slots) {
@@ -213,11 +179,10 @@ const manifestRules = (label, manifest) => {
     for (const arm of arms.slice(1)) {
       const byTag = new Map(payload.slots.map((s) => [s.tag, s]));
       for (const override of arm.overrides) {
-        // 4.7.0: a rubric override the control lacks is an addition (assignment-hash.md); any other names a slot.
-        if (!byTag.has(override.tag) && override.kind !== "rubric") fail(`${label}: arm ${arm.arm} overrides unknown slot ${override.tag}`);
+        if (!byTag.has(override.tag)) fail(`${label}: arm ${arm.arm} overrides unknown slot ${override.tag}`);
         byTag.set(override.tag, override);
       }
-      const armDigest = releaseDigest([...byTag.values()]);
+      const armDigest = releaseDigest([...byTag.values()], payload.segments);
       if (armDigest === arm.releaseDigest) ok(`${label}: arm ${arm.arm} digest reproduces from slots + overrides`);
       else fail(`${label}: arm ${arm.arm} digest`, `computed ${armDigest}, manifest says ${arm.releaseDigest}`);
     }
@@ -333,13 +298,13 @@ for (const r of as.refused) {
   }
 }
 
-section("vectors: live step and rollout holds (4.2.0)");
+section("vectors: live step and rollout holds (0.4.2)");
 for (const c of readJson(join(protocolDir, "vectors", "live-step.json")).cases) {
   const got = liveRampStep(c.plan, { at: c.at, atStepIndex: c.atStepIndex });
   if (got.index === c.expected.index && got.weightBps === c.expected.weightBps) ok(`live step: ${c.name}`);
   else fail(`live step: ${c.name}`, `${JSON.stringify(got)} ≠ ${JSON.stringify(c.expected)}`);
 }
-const holdValidate = ajv.getSchema("https://airprompter.com/protocol/4/manifest.schema.json#/$defs/rolloutHold");
+const holdValidate = ajv.getSchema("https://airprompter.com/protocol/0.4/manifest.schema.json#/$defs/rolloutHold");
 for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
   const nowMs = Date.parse(c.now);
   const observation = newestHoldRead(c.reads, { nowMs, leaseSeconds: c.leaseSeconds });
@@ -354,14 +319,36 @@ for (const c of readJson(join(protocolDir, "vectors", "ramp.json")).holds) {
   else fail(`holds: ${c.name}`, wrong.join("; "));
 }
 
-section("vectors: variant rules (4.4.0)");
+section("vectors: variant rules (0.4.4; segment rules and overlap 0.4.8)");
 const variantVectors = readJson(join(protocolDir, "vectors", "variants.json"));
 if (variantVectors.cases.length >= 30) ok(`variants.json carries ${variantVectors.cases.length} cases (at least 30)`);
 else fail("variants.json", `${variantVectors.cases.length} cases, fewer than 30`);
 for (const c of variantVectors.cases) {
   const got = resolveVariant(c.slot, c.tags, c.capabilities ?? []);
-  if (got.variantId === c.expect.variantId && got.pin.versionId === c.expect.versionId) ok(`variant: ${c.name}`);
-  else fail(`variant: ${c.name}`, `${got.variantId} ${got.pin.versionId} ≠ ${c.expect.variantId} ${c.expect.versionId}`);
+  const answer = { variantId: got.variantId, versionId: got.pin.versionId, segments: got.segments, overlap: got.overlap };
+  if (JSON.stringify(answer) === JSON.stringify(c.expect)) ok(`variant: ${c.name}`);
+  else fail(`variant: ${c.name}`, `${JSON.stringify(answer)} ≠ ${JSON.stringify(c.expect)}`);
+}
+
+section("vectors: by_segment (0.4.8, AIR-2683), against the reference (an SDK answers them through the harness's by-segment section)");
+for (const c of segmentVectors.bySegment) {
+  const wrong = [];
+  // A case gives each branch's `ids` and its `key` (the ids joined by `&`), or the key alone (a malformed key).
+  const keyOnly = c.branches.every((branch) => branch.ids === undefined);
+  if (!keyOnly && c.branches.some((branch) => branch.ids === undefined || branch.key !== branch.ids.join("&"))) wrong.push("a key is not its ids joined by &");
+  const forms = [...(keyOnly ? [] : [["ids", c.branches]]), ["key", c.branches.map(({ key, value }) => ({ ids: segmentKeyIds(key), value }))]];
+  for (const [form, branches] of forms) {
+    let got;
+    try {
+      got = bySegment(c.segments, c.block, branches, c.default);
+    } catch (error) {
+      got = { refused: error.reason };
+    }
+    const expected = c.expected.refused ? { refused: c.expected.refused } : { value: c.expected.value, reasons: c.expected.reasons ?? [] };
+    if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`${form}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+  }
+  if (wrong.length === 0) ok(`by_segment: ${c.name}`);
+  else fail(`by_segment: ${c.name}`, wrong.join("; "));
 }
 
 section("vectors: ramp plan (S9)");
@@ -405,9 +392,6 @@ for (const r of rp.refused) {
 }
 
 section("vectors: trust chain (root metadata)");
-// A case with `reader` holds only for a reader with (`has`) or without (`lacks`) those capabilities. The reference
-// verifier (trust.mjs) implements none, so it is the reader without every capability; the SDKs run the `has` cases.
-const forThisReader = (c) => (c.reader?.has ?? []).length === 0;
 const trustPath = process.env.TRUST_VECTORS ?? join(protocolDir, "vectors", "manifest-verify.json");
 const tv = readJson(trustPath);
 const verdictMatches = (result, expected) => result.ok === expected.ok && (expected.ok ? (expected.signingKeyId === undefined || result.signingKeyId === expected.signingKeyId) && (expected.generation === undefined || result.generation === expected.generation) : result.reason === expected.reason);
@@ -420,8 +404,8 @@ for (const c of tv.rootMetadata) {
 
 section("vectors: trust chain (manifests)");
 for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).digests) {
-  if (releaseDigest(c.slots) === c.releaseDigest) ok(`digest: ${c.name}`);
-  else fail(`digest: ${c.name}`, releaseDigest(c.slots));
+  if (releaseDigest(c.slots, c.segments) === c.releaseDigest) ok(`digest: ${c.name}`);
+  else fail(`digest: ${c.name}`, releaseDigest(c.slots, c.segments));
 }
 for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests.filter((entry) => entry.frozenTags)) {
   if (sameList(frozenTags(c.manifest.payload), c.frozenTags)) ok(`frozen: ${c.name}`);
@@ -435,7 +419,7 @@ for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).m
 }
 section("vectors: heartbeat readers");
 for (const c of readJson(join(protocolDir, "vectors", "heartbeat-readers.json")).cases) {
-  const writer = ajv.getSchema("https://airprompter.com/protocol/4/heartbeat.schema.json#/$defs/request")(c.document);
+  const writer = ajv.getSchema("https://airprompter.com/protocol/0.4/heartbeat.schema.json#/$defs/request")(c.document);
   if (writer === c.writerSchema && c.reader === "accepted") ok(`heartbeat reader: ${c.name}`);
   else fail(`heartbeat reader: ${c.name}`, `writer schema ${writer}, expected ${c.writerSchema}`);
 }
@@ -445,12 +429,12 @@ for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).c
   if (JSON.stringify(carried) === JSON.stringify(c.carried) && JSON.stringify(optional) === JSON.stringify(c.optional)) ok(`carried: ${c.name}`);
   else fail(`carried: ${c.name}`, JSON.stringify({ carried, optional }));
 }
-for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests.filter((entry) => entry.servableTags && forThisReader(entry))) {
+for (const c of readJson(join(protocolDir, "vectors", "manifest-verify.json")).manifests.filter((entry) => entry.servableTags)) {
   const tags = servableSlots(c.manifest.payload).map((slot) => slot.tag);
   if (sameList(tags, c.servableTags) && servableExperiments(c.manifest.payload).every((experiment) => !c.skippedTags.includes(experiment.tag))) ok(`servable slots: ${c.name}`);
   else fail(`servable slots: ${c.name}`, tags.join(", "));
 }
-for (const c of tv.manifests.filter(forThisReader)) {
+for (const c of tv.manifests) {
   const payloads = c.payloads ? new Map(c.payloads.map((p) => [p.contentHash, Buffer.from(p.bytes, "base64url")])) : null;
   const result = verifyManifest({
     manifest: c.manifest,
@@ -562,16 +546,16 @@ for (const c of sp.tolerance) {
   if (sameJson(sortStripped(got), sortStripped(c.expected))) ok(`tolerance: ${c.name}`);
   else fail(`tolerance: ${c.name}`, JSON.stringify(got));
 }
-// AIR-2576 (4.6.0): a reader on 4.5.0, the platform's included, takes a row carrying settingsLeftOffRuns as the
+// AIR-2576 (0.4.6): a reader on 0.4.5, the platform's included, takes a row carrying settingsLeftOffRuns as the
 // row it already knew: the field is stripped and counted, never a refusal, and every other field reads as before.
 {
   const leftOff = sp.windows.find((c) => c.name.startsWith("settings left off: a measure")).expectedWindows.find((row) => row.settingsLeftOffRuns !== undefined);
   const { settingsLeftOffRuns: _measure, ...asBefore } = leftOff;
   const lines = [JSON.stringify(leftOff), JSON.stringify({ ...leftOff, settingsLeftOffRuns: leftOff.count + 5 })];
-  const got = inspectLines({ instanceId: leftOff.instanceId, lines, nowMs: Date.parse(leftOff.minute), windowFields: WINDOW_FIELDS_4_5_0 });
+  const got = inspectLines({ instanceId: leftOff.instanceId, lines, nowMs: Date.parse(leftOff.minute), windowFields: WINDOW_FIELDS_0_4_5 });
   const want = { rows: [asBefore, asBefore], invalid: [], skipped: [], stripped: [{ line: 1, field: "settingsLeftOffRuns" }, { line: 2, field: "settingsLeftOffRuns" }] };
-  if (sameJson(got, want)) ok("tolerance: a reader on 4.5.0 strips settingsLeftOffRuns and keeps the row, even a value it could not have checked");
-  else fail("tolerance: a reader on 4.5.0 strips settingsLeftOffRuns", JSON.stringify(got));
+  if (sameJson(got, want)) ok("tolerance: a reader on 0.4.5 strips settingsLeftOffRuns and keeps the row, even a value it could not have checked");
+  else fail("tolerance: a reader on 0.4.5 strips settingsLeftOffRuns", JSON.stringify(got));
 }
 for (const c of sp.invalidArtifactIds) {
   try {

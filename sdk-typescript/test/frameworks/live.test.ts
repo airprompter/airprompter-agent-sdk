@@ -113,7 +113,7 @@ test("openai: chat.completions.create (plain and stream: true), chat.completions
       }),
   });
   const { ap, windows } = await startAgent();
-  const openai = instrumentOpenAI(new OpenAI({ apiKey: "sk-test", fetch: fetchImpl }), ap, { slot: "support.triage" });
+  const openai = instrumentOpenAI(ap, new OpenAI({ apiKey: "sk-test", fetch: fetchImpl }), { slot: "support.triage" });
   const messages = [
     { role: "system", content: "the caller's own prompt" },
     { role: "user", content: "hello" },
@@ -168,7 +168,7 @@ test("@anthropic-ai/sdk: messages.create (plain and stream: true) and messages.s
   ];
   const { fetchImpl, seen } = recordedFetch({ "/v1/messages": (body) => (body.stream ? sse(events) : json(message)) });
   const { ap, windows } = await startAgent();
-  const anthropic = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl }), ap, { slot: "support.reply" });
+  const anthropic = instrumentAnthropic(ap, new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl }), { slot: "support.reply" });
   const plain = await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 64, system: "mine", messages: [{ role: "user", content: "hi" }] });
   assert.equal(plain.content[0].text, "Hello there");
   let streamed = "";
@@ -213,8 +213,8 @@ test("AIR-2558: the real TypeScript clients send every sealed setting in the one
     events,
   );
   // The API version is pinned below 2026-10-21 (from @anthropic-ai/sdk 1.x the installed default), which still takes sampling.
-  const anthropic = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2023-06-01" } }), ap, { slot: "support.reply" });
-  const openai = instrumentOpenAI(new OpenAI({ apiKey: "sk-test", fetch: fetchImpl }), ap, { slot: "support.triage" });
+  const anthropic = instrumentAnthropic(ap, new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2023-06-01" } }), { slot: "support.reply" });
+  const openai = instrumentOpenAI(ap, new OpenAI({ apiKey: "sk-test", fetch: fetchImpl }), { slot: "support.triage" });
   await ap.run({}, async () => {
     assert.equal((await anthropic.messages.create({ model: "claude-haiku-4-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] })).content[0].text, "Hello there");
     assert.equal((await openai.chat.completions.create({ model: "gpt-4.1", messages: [{ role: "user", content: "hi" }] })).choices[0].message.content, "Regards, us");
@@ -229,7 +229,7 @@ test("AIR-2558: the real TypeScript clients send every sealed setting in the one
   );
   assert.deepEqual(events.filter((e) => e.event === "adapter_inference_unsupported"), [], "the installed client sends its own default API version, which takes sampling");
   // AIR-2567: a customer who sets API version 2026-10-21 or later gets no sampling setting sent, logged once.
-  const pinned = instrumentAnthropic(new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2026-10-21" } }), ap, { slot: "support.reply" });
+  const pinned = instrumentAnthropic(ap, new Anthropic({ apiKey: "sk-ant-test", fetch: fetchImpl, defaultHeaders: { "anthropic-version": "2026-10-21" } }), { slot: "support.reply" });
   await ap.run({}, async () => {
     for (let i = 0; i < 2; i += 1) await pinned.messages.create({ model: "claude-haiku-4-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] });
   });

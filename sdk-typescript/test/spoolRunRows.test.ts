@@ -126,9 +126,9 @@ test("the validator takes each form and refuses a crossed one", () => {
     assert.deepEqual(validateSpoolRow({ ...row, toolsReported: "yes" }), { ok: false, reason: "toolsReported" }, `${row.type}: toolsReported is a boolean`);
   }
   assert.deepEqual(validateSpoolRow({ ...runRow, agentRun: 2 }), { ok: false, reason: "agentRun" });
-  // Protocol 4.1.0: a count of the row's runs, absent on an earlier writer's row.
+  // Protocol 0.4.1: a count of the row's runs, absent on an earlier writer's row.
   const { callsReportedRuns: _calls, ...earlier } = runRow;
-  assert.equal(validateSpoolRow(earlier).ok, true, "a row from a writer before 4.1.0 passes");
+  assert.equal(validateSpoolRow(earlier).ok, true, "a row from a writer before 0.4.1 passes");
   for (const bad of [2, -1, 0.5, true, "1"]) assert.deepEqual(validateSpoolRow({ ...runRow, callsReportedRuns: bad }), { ok: false, reason: "callsReportedRuns" }, String(bad));
   assert.deepEqual(validateSpoolRow({ ...feedback, callsReportedRuns: 1 }), { ok: false, reason: "callsReportedRuns" });
   const { tokensSq: _tokensSq, ...withoutMoments } = runRow;

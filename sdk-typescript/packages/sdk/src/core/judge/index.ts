@@ -60,10 +60,41 @@ const HEADING = /^##\s+success\s+criteria\s*:?\s*$/iu;
 const MARKDOWN_HEADING = /^#{1,6}\s/u;
 const LIST_MARKER = /^(?:(?:[-*•]|\d{1,3}[.)])\s+)?(?:\[[ xX]\]\s+)?/u;
 
+/** A control or format character (Unicode Cc, Cf): never in a listed criterion, so a newline cannot smuggle in another numbered one. */
+const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
+/** White space as both SDKs count it for a blank criterion: space, line and paragraph separators (Unicode Zs, Zl, Zp). */
+const BLANK = /^[\p{Zs}\p{Zl}\p{Zp}]*$/u;
+
+/** `text` cut to at most `units` UTF-16 code units, never leaving half a surrogate pair. */
+function cutUtf16(text: string, units: number): string {
+  if (text.length <= units) return text;
+  const code = text.charCodeAt(units - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? units - 1 : units);
+}
+
 /**
- * The prompt's own rubric: the lines under its trailing `## Success criteria` heading (list markers stripped, at most
- * seven, each at most 300 characters) — exactly what the hosted judge reads off a sampled run. Empty when the prompt
- * has no such section.
+ * A criteria list given to `ap.judge` as a rubric: 1 to 7 strings, each 1 to 300 UTF-16 code units, not blank (white
+ * space only) and without a control or format character, graded in order with the protection lens after them, as the
+ * prompt's own criteria are. Anything else is refused with `TypeError`, never cut.
+ */
+export function rubricFromList(criteria: readonly unknown[]): JudgeRubric {
+  if (criteria.length < 1 || criteria.length > JUDGE_MAX_CRITERIA) throw new TypeError(`judge: a criteria list holds 1 to ${JUDGE_MAX_CRITERIA} criteria, got ${criteria.length}`);
+  const out: string[] = [];
+  // By index, so a hole in a sparse array is an item, and not a string.
+  for (let index = 0; index < criteria.length; index++) {
+    const criterion = criteria[index];
+    if (typeof criterion !== "string" || criterion.length > JUDGE_MAX_CRITERION_CHARS || BLANK.test(criterion) || CONTROL_OR_FORMAT.test(criterion)) {
+      throw new TypeError(`judge: criterion ${index + 1} must be a string of 1 to ${JUDGE_MAX_CRITERION_CHARS} UTF-16 code units, not blank, without control or format characters`);
+    }
+    out.push(criterion);
+  }
+  return { name: "list", criteria: out, protection: [...PROTECTION_CRITERIA] };
+}
+
+/**
+ * The prompt's own rubric: the lines under its trailing `## Success criteria` heading, list markers stripped, at most
+ * seven, each cut to at most 300 UTF-16 code units (a longer section or line is cut, never refused). Empty when the
+ * prompt has no such section.
  */
 export function rubricFromPrompt(text: string): string[] {
   const lines = text.split(/\r?\n/u);
@@ -77,7 +108,7 @@ export function rubricFromPrompt(text: string): string[] {
     if (MARKDOWN_HEADING.test(line.trim())) break;
     const criterion = line.trim().replace(LIST_MARKER, "").trim();
     if (!criterion) continue;
-    criteria.push(criterion.slice(0, JUDGE_MAX_CRITERION_CHARS));
+    criteria.push(cutUtf16(criterion, JUDGE_MAX_CRITERION_CHARS));
     if (criteria.length >= JUDGE_MAX_CRITERIA) break;
   }
   return criteria;

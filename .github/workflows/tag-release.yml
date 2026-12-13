@@ -75,6 +75,8 @@ jobs:
                 echo "$tag already exists"; exit 1
               fi
             done
+            # Burned numbers (the beta renumber, CONTRIBUTING.md › Releasing): SDK and CLI 0.5.x, 0.6.x and ≤0.4.1; protocol 0.5.x, 0.6.x and ≤0.4.7.
+            node scripts/burned-tags.mjs $TAGS
             git cat-file -e "$SHA^{commit}" || { echo "Unknown commit: $SHA"; exit 1; }
             git merge-base --is-ancestor "$SHA" "origin/$DEFAULT_BRANCH" \
               || { echo "$SHA is not on $DEFAULT_BRANCH"; exit 1; }

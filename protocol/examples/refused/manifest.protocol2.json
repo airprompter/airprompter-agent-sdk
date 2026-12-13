@@ -1,6 +1,6 @@
 {
   "schema": "manifest",
-  "reason": "protocol major 2 is not this wire: only 4.x is",
+  "reason": "protocol 2.0.0 is not this wire: only the 0.4 line is",
   "document": {
     "payload": {
       "protocol": "2.0.0",

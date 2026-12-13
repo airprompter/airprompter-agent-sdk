@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate protocol/vectors/live-step.json: the live step of a signed ramp plan under a rollout hold (4.2.0), from an
+"""Generate protocol/vectors/live-step.json: the live step of a signed ramp plan under a rollout hold (0.4.2), from an
 independent implementation of the rule in assignment-hash.md › Rollout holds::
 
     liveRampStep(plan, at, atStepIndex) = min(the last step whose notBefore <= at (else step 0), atStepIndex)

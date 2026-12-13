@@ -12,14 +12,25 @@
  * ```
  */
 
-import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry } from "../../core/index.js";
+import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry, SegmentIndex, SegmentMembership } from "../../core/index.js";
 import type { ReleaseResolver } from "../release/resolver.js";
 import { fillAsync, planFill } from "../variables/fill.js";
 import type { RunHost } from "./ports.js";
 import type { Placement, UnavailableReason } from "./types.js";
 
-/** A resolved slot: what `resolver.resolve` answers when it serves, and what the facade's `resolveSlot` returns. */
-export type Resolved = ReleaseSlot & { audienceIds?: readonly string[]; runMinute?: string; variantId?: string };
+/**
+ * A resolved slot: what `resolver.resolve` answers when it serves, and what the facade's `resolveSlot` returns.
+ * `servedSegments` (0.4.8): the segment combination of the variant rule that served it, if any. `segments` (0.4.8):
+ * the slot's bucket per sealed attribute, measured once at its first place. Read both here, through the pin, never by
+ * measuring the tags again. `segmentIndex` and `generation` (AIR-2683, internal: stripped from the public types): the
+ * placing release's id → `{ key, unknown }` index (absent: no block) and generation, which `bySegment` reads; a forced
+ * pin carries neither.
+ */
+export type Resolved = ReleaseSlot & {
+  audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
+  /** @internal */ segmentIndex?: SegmentIndex;
+  /** @internal */ generation?: number;
+};
 
 export interface SlotPin {
   placement: Placement;

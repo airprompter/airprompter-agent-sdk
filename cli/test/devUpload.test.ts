@@ -158,7 +158,7 @@ test("the dev ingest: the key is authoritative, every line is held to the row co
     assert.deepEqual(readRows(clean.file!), rows);
     assert.equal(clean.quarantineFile, null);
 
-    // A corrupt line, a row from another instance, a row a minute too far off, a row a later 4.x wrote, an unknown field.
+    // A corrupt line, a row from another instance, a row a minute too far off, a row a later 0.4.x wrote, an unknown field.
     const [window] = rows;
     const far = segmentRows(T0 + 11 * 60_000)[0]!;
     const withTail = Buffer.concat([ndjson(["{not json", { ...window, instanceId: "i-someoneelse" }, far, { ...window, v: 99 }, { ...window, futureField: 1 }]), Buffer.from("{\"partial\":")]);

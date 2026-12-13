@@ -19,6 +19,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Callable, Any, Iterable, Mapping, Optional, Sequence, TypeVar
 
 from .._util import b64url_decode, instant, js_numbers
@@ -143,7 +144,7 @@ def ramp_weights_at(arms: Sequence[Mapping[str, Any]], ramp: Any, now_ms: float)
 def effective_arms(*, arms: Sequence[A], ramp: Any = None, disabled_arms: Any = None, now_ms: float, weight_bps: Optional[Sequence[int]] = None) -> list[dict[str, Any]] | None:
     """The arms as they stand at ``now_ms``: the plan's weights, then any disabled arm's share handed to the first arm in manifest
     order that is not disabled (the control). Every arm disabled is the caller's agent-level refusal (None). ``weight_bps``
-    (4.2.0): the step's weights already chosen (``held_ramp_step``), instead of the clock's walk."""
+    (0.4.2): the step's weights already chosen (``held_ramp_step``), instead of the clock's walk."""
     weights = [int(w) for w in weight_bps] if weight_bps is not None else ramp_weights_at(arms, ramp, now_ms)
     disabled = set(disabled_arms or ())
     first_live = next((i for i, arm in enumerate(arms) if arm["arm"] not in disabled), -1)
@@ -273,7 +274,6 @@ def matches_audience(selector: Mapping[str, Any], tags: Mapping[str, str]) -> bo
     return selector["mode"] == "all" or _condition_matches(selector["when"], tags)
 
 def copy_audience_tags(tags: Mapping[str, str]) -> Mapping[str, str]:
-    from types import MappingProxyType
     if not isinstance(tags, Mapping) or len(tags) > 64 or any(not valid_audience_key(k) or not _audience_string(v, 256) for k,v in tags.items()): raise ValueError("audience_tags_invalid")
     return MappingProxyType(dict(tags))
 
@@ -282,51 +282,11 @@ def _capabilities_met(entry: Mapping[str, Any]) -> bool:
     names = entry["requires"]
     return isinstance(names, list) and all(isinstance(name, str) and name in SUPPORTED_CAPABILITIES for name in names)
 
-#: The one placement rule: a run places (renders, serves text for, assigns an arm over) every slot this SDK can read
-#: except one of a kind it reads and never places. ``prompt()``, ``place()``, the resolver, the rollout views and the
-#: golden walk ask this rule rather than testing kinds one by one. A writer places only ``prompt`` and ``workflow``
-#: slots; 4.7.0 (AIR-2177) adds the first read-only kind, ``rubric``, read by the judge only.
-READ_ONLY_KINDS: frozenset[str] = frozenset({"rubric"})
-#: 4.7.0 (``rubric_slots``): the judge-rubric kind; its tag is ``<graded slot's tag>.rubric``, one per graded slot.
-RUBRIC_KIND = "rubric"
-RUBRIC_CAPABILITY = "rubric_slots"
-
-
-def rubric_tag_of(tag: str) -> str:
-    return f"{tag}.rubric"
-
-
-def _placeable(entry: Mapping[str, Any]) -> bool:
-    return not (isinstance(entry.get("kind"), str) and entry["kind"] in READ_ONLY_KINDS)
-
-
-def _readable_rubric(entry: Any) -> bool:
-    """A rubric entry this SDK reads: kind ``rubric``, every ``requires`` met. Never placed."""
-    return isinstance(entry, Mapping) and entry.get("kind") == RUBRIC_KIND and _capabilities_met(entry)
-
-
 def servable_slots(payload: Mapping[str, Any]) -> list[Any]:
     """A slot whose ``requires`` this SDK does not fully implement is absent: skipped, not validated, its payload not
-    fetched (``protocol/trust-chain.md`` › Slots a reader cannot serve). A slot of a kind that is never placed (a
-    rubric) is not servable either: nothing renders it. Every read of ``slots`` for serving goes through this."""
+    fetched (``protocol/trust-chain.md`` › Slots a reader cannot serve). Every read of ``slots`` for serving goes through this."""
     slots = payload.get("slots")
-    return [slot for slot in slots if isinstance(slot, Mapping) and _capabilities_met(slot) and _placeable(slot)] if isinstance(slots, list) else []
-
-
-def servable_rubrics(payload: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
-    """4.7.0: the rubric slots this SDK reads, each as ``(appliesTo, slot)``: kind ``rubric``, ``requires`` met, and a
-    tag that is ``<tag>.rubric`` of a servable prompt or workflow slot. Any other rubric slot is ignored (no rubric for
-    anyone), never refused: a malformed rubric must not stop a release from serving."""
-    graded = {slot.get("tag") for slot in servable_slots(payload)}
-    slots = payload.get("slots")
-    out: list[tuple[str, Mapping[str, Any]]] = []
-    for slot in slots if isinstance(slots, list) else []:
-        if not _readable_rubric(slot) or not isinstance(slot.get("tag"), str) or not slot["tag"].endswith(".rubric"):
-            continue
-        applies_to = slot["tag"][: -len(".rubric")]
-        if applies_to in graded:
-            out.append((applies_to, slot))
-    return out
+    return [slot for slot in slots if isinstance(slot, Mapping) and _capabilities_met(slot)] if isinstance(slots, list) else []
 
 def servable_overrides(arm: Any) -> list[Any]:
     """An arm's overrides this SDK can serve. An unmet override of another tag goes alone; one of the experiment's own tag takes the experiment with it (``servable_experiments``)."""
@@ -366,7 +326,7 @@ def servable_experiments(payload: Mapping[str, Any]) -> list[Any]:
     kept = [experiment for experiment in experiments if isinstance(experiment, Mapping) and isinstance(experiment.get("tag"), str) and experiment["tag"] in tags and not _sits_out(experiment)] if isinstance(experiments, list) else []
     return [{**experiment, "arms": [{**arm, "overrides": servable_overrides(arm)} if isinstance(arm, Mapping) else arm for arm in experiment["arms"]]} if isinstance(experiment.get("arms"), list) else experiment for experiment in kept]
 
-# 4.4.0: signed per-slot variant rules (``audiences.md`` › Variant rules).
+# 0.4.4: signed per-slot variant rules (``audiences.md`` › Variant rules).
 #: A slot's variants: at most this many rules, each ``variantId`` this shape. ``"default"`` names "no variant" and is never an id.
 VARIANT_LIMITS = {"maxVariants": 16}
 VARIANT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -375,33 +335,45 @@ DEFAULT_VARIANT = "default"
 
 @dataclass(frozen=True)
 class ResolvedVariant:
-    """The variant a slot serves for some tags: a rule's id and pin, or ``"default"`` and the slot itself."""
+    """The variant a slot serves for some tags: a rule's id and pin (and ``served_segments``, the rule's ``segments`` as a
+    tuple, when it names them), or ``"default"`` and the slot itself. ``overlap``: more than one rule matched, a writer's
+    bug the host logs."""
     variant_id: str
     pin: Mapping[str, Any]
+    served_segments: Optional[tuple[str, ...]] = None
+    overlap: bool = False
+
+
+def _rule_matches(rule: Any, tags: Mapping[str, str]) -> bool:
+    """A rule's ``when`` matches the tags. One this reader cannot read (a later operator, past the limits) matches nothing:
+    ``matches_audience`` checks the selector before it matches, once."""
+    return matches_audience({"mode": "when", "when": rule.get("when") if isinstance(rule, Mapping) else None}, tags)
 
 
 def resolve_variant(slot: Mapping[str, Any], tags: Mapping[str, str], supported: Optional[Iterable[str]] = None) -> ResolvedVariant:
-    """First match wins over ``slot["variants"]``, in order. A rule whose ``when`` this reader cannot read stops the walk
-    on the slot's own pin (never a later rule); a matching rule whose pin ``requires`` a capability this reader lacks also
-    falls back to the slot's own pin. No rule, or no match: the slot. Tags never leave this call."""
+    """The one rule whose ``when`` matches the tags serves its pin (``audiences.md`` › Variant rules). Order carries no
+    meaning: a writer never seals two rules a run could both match, so every rule is evaluated, and two or more matches
+    are a writer's bug answered with the slot's own pin and ``overlap`` (never a winner). A match whose pin ``requires``
+    a capability this reader lacks serves the slot's own pin too. Tags never leave this call."""
     names = SUPPORTED_CAPABILITIES if supported is None else frozenset(supported)
-    fallback = ResolvedVariant(DEFAULT_VARIANT, slot)
     rules = slot.get("variants")
-    for rule in rules if isinstance(rules, list) else []:
-        selector = {"mode": "when", "when": rule.get("when") if isinstance(rule, Mapping) else None}
-        if not valid_audience_selector(selector):
-            return fallback
-        if not matches_audience(selector, tags):
-            continue
-        pin = rule.get("pin")
-        requires = pin.get("requires") if isinstance(pin, Mapping) else None
-        met = not isinstance(pin, Mapping) or "requires" not in pin or (isinstance(requires, list) and all(isinstance(name, str) and name in names for name in requires))
-        return ResolvedVariant(rule["variantId"], pin) if met and isinstance(pin, Mapping) else fallback
-    return fallback
+    matched = [rule for rule in (rules if isinstance(rules, list) else []) if _rule_matches(rule, tags)]
+    own_pin = ResolvedVariant(DEFAULT_VARIANT, slot, overlap=len(matched) > 1)
+    if len(matched) != 1:
+        return own_pin
+    rule = matched[0]
+    pin = rule.get("pin")
+    if not isinstance(pin, Mapping):
+        return own_pin
+    requires = pin.get("requires")
+    if "requires" in pin and not (isinstance(requires, list) and all(isinstance(name, str) and name in names for name in requires)):
+        return own_pin
+    segments = rule.get("segments")
+    return ResolvedVariant(rule["variantId"], pin, tuple(segments) if isinstance(segments, list) else None)
 
 
 def servable_variant_pins(slot: Mapping[str, Any]) -> list[Any]:
-    """A slot's variant pins this SDK can serve (their ``requires`` met), in rule order."""
+    """A slot's variant pins this SDK can serve (their ``requires`` met), as carried."""
     rules = slot.get("variants") if isinstance(slot, Mapping) else None
     return [rule["pin"] for rule in rules if isinstance(rule, Mapping) and isinstance(rule.get("pin"), Mapping) and _capabilities_met(rule["pin"])] if isinstance(rules, list) else []
 
@@ -417,46 +389,15 @@ def servable_pins(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], s
     for experiment in servable_experiments(payload):
         for arm in experiment["arms"] if isinstance(experiment.get("arms"), list) else []:
             if isinstance(arm, Mapping):
-                # An arm's rubric override (4.7.0) is read by the judge, never placed: ``servable_rubric_overrides``.
-                pins.extend((override, str(arm.get("arm"))) for override in arm.get("overrides", []) if _placeable(override))
+                pins.extend((override, str(arm.get("arm"))) for override in arm.get("overrides", []))
     return pins
 
 
-def servable_rubric_overrides(payload: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], str, Mapping[str, Any]]]:
-    """4.7.0: every rubric override this SDK reads, as ``(experiment, arm, override)``, in manifest order."""
-    out: list[tuple[Mapping[str, Any], str, Mapping[str, Any]]] = []
-    for experiment in servable_experiments(payload):
-        for arm in experiment["arms"] if isinstance(experiment.get("arms"), list) else []:
-            if not isinstance(arm, Mapping) or not isinstance(arm.get("overrides"), list):
-                continue
-            for override in arm["overrides"]:
-                if _readable_rubric(override) and override.get("tag") == rubric_tag_of(experiment["tag"]):
-                    out.append((experiment, str(arm.get("arm")), override))
-    return out
-
-
-def overrides_conflict(experiment: Mapping[str, Any], overrides: Sequence[Mapping[str, Any]]) -> bool:
-    """M15 for one experiment's overrides, as this SDK reads them (unmet ones already dropped): each names the
-    experiment's tag, or (4.7.0) is a rubric named ``<tag>.rubric``; one of each at most per arm. A reader without
-    ``rubric_slots`` never sees a rubric override here, so it never refuses one."""
-    seen: set[Any] = set()
-    for override in overrides:
-        wanted = rubric_tag_of(experiment["tag"]) if override.get("kind") == RUBRIC_KIND else experiment["tag"]
-        if override.get("tag") != wanted or override.get("tag") in seen:
-            return True
-        seen.add(override.get("tag"))
-    return False
-
-
-def names_unplaceable_slot(payload: Mapping[str, Any], tag: str) -> bool:
-    """4.7.0: the experiment names a rubric slot this SDK reads (a rubric does not vary in experiments)."""
-    slots = payload.get("slots")
-    return any(_readable_rubric(slot) and slot.get("tag") == tag for slot in (slots if isinstance(slots, list) else []))
-
-
-def _valid_variants(slot: Mapping[str, Any]) -> bool:
-    """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, pins of the slot's own tag and
-    kind with no rules of their own. A ``when`` it cannot read is not malformed: ``resolve_variant`` stops there."""
+def _valid_variants(slot: Mapping[str, Any], segment_rules: bool) -> bool:
+    """A slot's rules as this SDK reads them: 1–16, unique ids that are not ``default``, ``segments`` (0.4.8) when present
+    1–8 sorted unique ``aud_`` ids, and only in a manifest that lists ``segment_rules``, pins of the slot's own tag and
+    kind with no rules of their own. A ``when`` it cannot read is not malformed: it matches nothing. Whether
+    ``segments`` name the release's block is the writer's to keep."""
     if "variants" not in slot:
         return True
     rules = slot["variants"]
@@ -464,7 +405,9 @@ def _valid_variants(slot: Mapping[str, Any]) -> bool:
         return False
     ids: set[str] = set()
     for rule in rules:
-        if not isinstance(rule, Mapping) or set(rule) != {"variantId", "when", "pin"}:
+        if not isinstance(rule, Mapping) or not {"variantId", "when", "pin"} <= set(rule) <= {"variantId", "segments", "when", "pin"}:
+            return False
+        if "segments" in rule and not (segment_rules and valid_audience_ids(rule["segments"]) and len(rule["segments"]) > 0):
             return False
         variant_id = rule["variantId"]
         if not isinstance(variant_id, str) or not VARIANT_ID.fullmatch(variant_id) or variant_id == DEFAULT_VARIANT or variant_id in ids:
@@ -487,12 +430,11 @@ def _selector_fingerprint(selector: Any) -> str:
     return json.dumps(selector, separators=(",", ":"), ensure_ascii=False)
 
 def _valid_arms(e: Mapping[str, Any], p: Mapping[str, Any]) -> bool:
-    """The arms as this SDK will assign over them: well-formed weights, one control first, one override of the tag at most
-    (and, 4.7.0, one rubric)."""
+    """The arms as this SDK will assign over them: well-formed weights, one control first, one override at most."""
     arms = e.get("arms")
     if not isinstance(arms, list) or any(not isinstance(arm, Mapping) or type(arm.get("weightBps")) is not int or not 0 <= arm["weightBps"] <= 10000 or not isinstance(arm.get("arm"), str) or not _ARM_NAME.fullmatch(arm["arm"]) or len(arm["arm"]) > 32 or not isinstance(arm.get("overrides"), list) for arm in arms): return False
     if not 2 <= len(arms) <= 8 or sum(arm["weightBps"] for arm in arms) != 10000 or len({arm["arm"] for arm in arms}) != len(arms): return False
-    return arms[0].get("releaseDigest") == p.get("releaseDigest") and len(arms[0]["overrides"]) == 0 and all(sum(1 for o in arm["overrides"] if not _readable_rubric(o)) <= 1 and sum(1 for o in arm["overrides"] if _readable_rubric(o)) <= 1 for arm in arms)
+    return arms[0].get("releaseDigest") == p.get("releaseDigest") and len(arms[0]["overrides"]) == 0 and all(len(arm["overrides"]) <= 1 for arm in arms)
 
 def _valid_audience(e: Mapping[str, Any], observations: list[Any]) -> bool:
     a = e["audience"]
@@ -501,7 +443,9 @@ def _valid_audience(e: Mapping[str, Any], observations: list[Any]) -> bool:
     return o is not None and _selector_fingerprint(o.get("selector")) == _selector_fingerprint(a.get("selector"))
 
 def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
-    """The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it lacks is refused after the signature instead."""
+    """The envelope: well-formed audiences and arms on the slots this SDK can serve. A manifest asking for a capability it
+    lacks is refused after the signature instead. Sealed segments (0.4.8) are not part of it: what a reader cannot read
+    there, it does not measure (``read_segments``)."""
     if not isinstance(p, Mapping): return False
     # 5000.0 is the weight 5000, and a selector bound 1.0 is the bound 1, as in JavaScript (AIR-2611).
     p = js_numbers(p)
@@ -513,8 +457,10 @@ def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
     if "observations" in p:
         listed = p["observations"]
         if not isinstance(listed, list) or not 1 <= len(listed) <= 8: return False
-    # 4.4.0: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
-    if not all(_valid_variants(slot) for slot in servable_slots(p)):
+    # 0.4.4: variant rules on a slot this SDK serves; never on an arm override (until per-variant experiments).
+    # 0.4.8: a rule's ``segments`` only in a manifest that asks for ``segment_rules``.
+    segment_rules = isinstance(p.get("requiredCapabilities"), list) and "segment_rules" in p["requiredCapabilities"]
+    if not all(_valid_variants(slot, segment_rules) for slot in servable_slots(p)):
         return False
     if any(isinstance(arm, Mapping) and isinstance(override, Mapping) and "variants" in override for e in servable_experiments(p) for arm in (e["arms"] if isinstance(e.get("arms"), list) else []) for override in (arm.get("overrides") if isinstance(arm, Mapping) and isinstance(arm.get("overrides"), list) else [])):
         return False
@@ -531,3 +477,161 @@ def valid_audience_manifest(p: Mapping[str, Any]) -> bool:
 
 def captured_audience_ids(observations: Sequence[Mapping[str, Any]], tag: str, tags: Mapping[str,str], now_ms: float) -> tuple[str, ...]:
     return tuple(sorted(o["audienceId"] for o in observations if o["tag"] == tag and instant(o["observeFrom"]) <= now_ms and matches_audience(o["selector"], tags)))
+
+
+# 0.4.8: sealed segments (``audiences.md`` › Segments).
+_SEGMENT_LIMITS = {"maxAttributes": 8, "maxBuckets": 16, "maxValues": 64}
+_AUDIENCE_ID = re.compile(r"aud_[A-Za-z0-9_-]{22}")
+
+
+@dataclass(frozen=True)
+class SegmentMembership:
+    """A run's bucket for one sealed attribute: its ``aud_`` id, and whether that is the attribute's Unknown."""
+    id: str
+    unknown: bool
+
+
+@dataclass(frozen=True)
+class _SealedAttribute:
+    """One attribute this reader measures, compiled once: a value → bucket id map, or half-open spans sorted by their low end."""
+    key: str
+    unknown_id: str
+    values: Optional[Mapping[str, str]]
+    spans: tuple[tuple[float, float, str], ...]
+
+
+@dataclass(frozen=True)
+class SealedSegments:
+    """A ``segments`` block as read once per release (``read_segments`` gives None when there is none): the attributes
+    this reader measures, compiled, and whether it read the whole block (False: log ``segments_unreadable``). A block
+    unreadable as a whole is ``SealedSegments((), False)``."""
+    attributes: tuple[_SealedAttribute, ...]
+    whole: bool
+
+
+def _sealed_attribute(attribute: Any) -> Optional[_SealedAttribute]:
+    """One attribute compiled, or None when this reader cannot read it: an unknown ``match`` or member, or any shape or bound it does not take."""
+    if not isinstance(attribute, Mapping) or not valid_audience_key(attribute.get("key")) or attribute.get("match") not in ("values", "range") or not set(attribute) <= {"key", "match", "unknownId", "buckets"}:
+        return None
+    member = attribute["match"]
+    unknown_id, buckets = attribute.get("unknownId"), attribute.get("buckets")
+    if not isinstance(unknown_id, str) or not _AUDIENCE_ID.fullmatch(unknown_id) or not isinstance(buckets, list) or not 1 <= len(buckets) <= _SEGMENT_LIMITS["maxBuckets"]:
+        return None
+    # Exactly ``{id, <the match's member>}``: a bucket carrying both members, or the other match's, is unread.
+    if not all(isinstance(bucket, Mapping) and isinstance(bucket.get("id"), str) and _AUDIENCE_ID.fullmatch(bucket["id"]) and member in bucket and set(bucket) <= {"id", member} for bucket in buckets):
+        return None
+    if member == "values":
+        by_value: dict[str, str] = {}
+        for bucket in buckets:
+            listed = bucket["values"]
+            if not isinstance(listed, list) or not 1 <= len(listed) <= _SEGMENT_LIMITS["maxValues"] or not all(_audience_string(value, 256) for value in listed):
+                return None
+            # A value in two buckets (or twice in one) is an overlap.
+            for value in listed:
+                if value in by_value:
+                    return None
+                by_value[value] = bucket["id"]
+        return _SealedAttribute(attribute["key"], unknown_id, MappingProxyType(by_value), ())
+    spans: list[tuple[float, float, str]] = []
+    for bucket in buckets:
+        bounds = bucket["range"]
+        if not isinstance(bounds, Mapping) or not 1 <= len(bounds) or not set(bounds) <= {"gte", "lt"} or not all(_safe_integer(bound) for bound in bounds.values()):
+            return None
+        low = float(bounds["gte"]) if "gte" in bounds else -math.inf
+        high = float(bounds["lt"]) if "lt" in bounds else math.inf
+        if not low < high:
+            return None
+        spans.append((low, high, bucket["id"]))
+    spans.sort(key=lambda span: span[0])
+    if any(spans[i][0] < spans[i - 1][1] for i in range(1, len(spans))):
+        return None
+    return _SealedAttribute(attribute["key"], unknown_id, None, tuple(spans))
+
+
+#: A block this reader can read none of.
+_UNREADABLE_SEGMENTS = SealedSegments((), False)
+
+
+def _repeats_a_key_or_id(attributes: Sequence[Any]) -> bool:
+    """A key or an id seen twice anywhere in the block: then no part of it can be trusted to name one bucket."""
+    keys: set[str] = set()
+    ids: set[str] = set()
+
+    def seen_before(seen: set[str], value: Any) -> bool:
+        # A value that is not a string is the attribute's own fault (it is unread below), not a repeat.
+        if not isinstance(value, str):
+            return False
+        if value in seen:
+            return True
+        seen.add(value)
+        return False
+
+    for attribute in attributes:
+        if not isinstance(attribute, Mapping):
+            continue
+        if seen_before(keys, attribute.get("key")) or seen_before(ids, attribute.get("unknownId")):
+            return True
+        buckets = attribute.get("buckets")
+        if isinstance(buckets, list) and any(seen_before(ids, bucket.get("id")) for bucket in buckets if isinstance(bucket, Mapping)):
+            return True
+    return False
+
+
+def read_segments(segments: Any = None) -> Optional[SealedSegments]:
+    """Reads a block once, checking and compiling it in one pass (``audiences.md`` › Segments › What a reader cannot
+    read). Numbers are read as JavaScript reads them (1.0 is 1), without copying the block."""
+    # Absent, None and an empty list are all "no block".
+    if segments is None:
+        return None
+    attributes = segments.get("attributes") if isinstance(segments, Mapping) else None
+    if not isinstance(attributes, list):
+        return _UNREADABLE_SEGMENTS
+    if not attributes:
+        return None
+    # Faults of the whole block: nothing in it is measured.
+    if len(attributes) > _SEGMENT_LIMITS["maxAttributes"] or _repeats_a_key_or_id(attributes):
+        return _UNREADABLE_SEGMENTS
+    # Otherwise each attribute stands alone: one this reader cannot read is skipped, the rest are measured.
+    sealed = tuple(compiled for compiled in (_sealed_attribute(attribute) for attribute in attributes) if compiled is not None)
+    return SealedSegments(sealed, len(sealed) == len(attributes))
+
+
+def _sealed_bucket(attribute: _SealedAttribute, value: str) -> Optional[str]:
+    """The bucket id a tag value falls in, by exact value or by the audience decimal test against the sorted spans."""
+    if attribute.values is not None:
+        return attribute.values.get(value)
+    if not _AUDIENCE_DECIMAL.fullmatch(value):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    for low, high, bucket_id in attribute.spans:
+        if number < low:
+            return None
+        if number < high:
+            return bucket_id
+    return None
+
+
+def measure_segments(sealed: Optional[SealedSegments], tags: Mapping[str, str]) -> Mapping[str, SegmentMembership]:
+    """A run's bucket per measured attribute of a block read once (``read_segments``), keyed by the attribute's ``key``:
+    the matching bucket's id, else the attribute's ``unknownId`` (``unknown=True``). It matches as the leaf
+    ``{key, in: values}`` or ``{key, range}`` would under ``matches_audience``, so a missing tag, a word against a range
+    or an exponent is Unknown. Ids only: tags and labels never leave this call."""
+    out: dict[str, SegmentMembership] = {}
+    for attribute in sealed.attributes if sealed is not None else ():
+        value = tags.get(attribute.key)
+        # A missing tag, or one no leaf could read, is in no bucket: the attribute's Unknown.
+        bucket_id = _sealed_bucket(attribute, value) if value is not None and _audience_string(value, 256) else None
+        out[attribute.key] = SegmentMembership(attribute.unknown_id, True) if bucket_id is None else SegmentMembership(bucket_id, False)
+    return MappingProxyType(out)
+
+
+def run_audience_ids(segment_ids: Sequence[str], observation_ids: Sequence[str]) -> tuple[str, ...]:
+    """The run's ``audienceIds``: the sealed segment ids and the matching observation ids, unique and sorted, at most 8.
+    When the two together pass 8, every segment id stays and the lowest observation ids fill what is left."""
+    # A block holds at most 8 attributes, so the segment ids alone never pass 8.
+    kept = sorted(set(segment_ids))
+    room = max(0, 8 - len(kept))
+    observed = sorted(set(observation_ids) - set(kept))[:room]
+    return tuple(sorted(kept + observed))

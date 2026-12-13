@@ -396,8 +396,8 @@ def test_the_validator_refuses_a_missing_tools_reported_and_a_feedback_row_that_
     refused({**row, "toolsReported": 1}, "toolsReported")
     feedback = {**{key: value for key, value in row.items() if key != "tokensSq"}, "count": 0, "modelCalls": 0, "agentRun": 0, "latencyMs": {"buckets": [0] * len(LATENCY_BUCKET_EDGES_MS), "sum": 0}, "tokens": {"input": 0, "output": 0}, "outcomeRunMinute": row["minute"], "outcomes": {"thumbs": {"n": 1, "sum": 1, "sumSq": 1}}, "toolsReported": True, "callsReportedRuns": 0}
     refused(feedback, "feedback_measurements")
-    # Protocol 4.1.0: a count of the row's runs, absent on an earlier writer's row.
-    assert validate_spool_row({key: value for key, value in row.items() if key != "callsReportedRuns"}).ok, "a row from a writer before 4.1.0 passes"
+    # Protocol 0.4.1: a count of the row's runs, absent on an earlier writer's row.
+    assert validate_spool_row({key: value for key, value in row.items() if key != "callsReportedRuns"}).ok, "a row from a writer before 0.4.1 passes"
     for bad in (2, -1, 0.5, True, "1"):
         refused({**row, "callsReportedRuns": bad}, "callsReportedRuns")
     refused({**feedback, "callsReportedRuns": 1}, "callsReportedRuns")

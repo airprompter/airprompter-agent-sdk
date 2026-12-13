@@ -1,4 +1,4 @@
-"""Rollout holds (protocol 4.2.0, AIR-2251): a hold-gated plan waits at each step until AirPrompter clears it. Parity with
+"""Rollout holds (protocol 0.4.2, AIR-2251): a hold-gated plan waits at each step until AirPrompter clears it. Parity with
 ``sdk-typescript/test/rolloutHold.test.ts``: the protocol's vectors (``live-step.json``, ``ramp.json › holds``), then a
 real agent over the fake control plane with a fake clock — each carrier (edge pointer, ``x-agent-holds``, the datastore
 edge record), the one merge in ``agent.py``, the local switch, and a run in flight keeping its pin across a clear."""
@@ -167,7 +167,7 @@ def test_with_no_clear_at_all_no_host_on_a_hold_gated_plan_ever_leaves_step_0(fx
         ap.sync_now()
         assert fx.step(ap) == 0, f"hour {hour}"
     assert 0.04 < fx.share(ap) < 0.17
-    assert ap.heartbeat_body()["capabilities"] == ["rollout_hold", "rubric_slots", "scenario_input", "scenario_repeats", "variable_details", "variant_rules"]
+    assert ap.heartbeat_body()["capabilities"] == ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"]
 
 
 def test_a_host_steps_only_on_a_read_after_the_boundary_and_never_past_the_signed_plan(fx):

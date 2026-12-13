@@ -15,20 +15,13 @@ One install. Everything below is in the one package; you import the part you
 use, and a part you do not import is not loaded.
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8
+npm install --save-exact @airprompter/agent-sdk@0.4.8
 # With a satellite, pin each one to the same version:
-npm install --save-exact @airprompter/agent-sdk@1.0.0-rc.8 @airprompter/datastore-s3@1.0.0-rc.8 @airprompter/agent-otel@1.0.0-rc.8
+npm install --save-exact @airprompter/agent-sdk@0.4.8 @airprompter/datastore-s3@0.4.8 @airprompter/agent-otel@0.4.8
 ```
 
-<!-- release-candidate -->
-This is a release candidate for 1.0.0: pin every package exactly. An unpinned
-datastore installs 0.6.0, which brings the old split packages in beside this
-one. npm's default range on a candidate also matches later candidates, which
-may still change before 1.0.0. rc.5 removes the wrapped clients of rc.4 (see
-*Coming from an earlier candidate?* below).
-<!-- /release-candidate -->
 
-[docs/stability.md](../docs/stability.md) says what 1.0 promises and the
+[docs/stability.md](../docs/stability.md) says what the SDK promises and the
 support floors.
 
 | Import | Use it when |
@@ -42,14 +35,14 @@ support floors.
 | `@airprompter/agent-sdk/frameworks/openai`, `/frameworks/anthropic`, `/frameworks/ai-sdk` | The OpenAI and Anthropic clients and the Vercel AI SDK as adapters: the approved text, model and settings go on every call, measured into the run ([Use with your framework](#use-with-your-framework)). Their frameworks are optional peers, and these subpaths import nothing of them at run time. |
 | `@airprompter/agent-sdk/frameworks/mastra` | One processor for a Mastra agent's `inputProcessors` and `outputProcessors` ([Mastra](#mastra)). `@mastra/core` is an optional peer, and this subpath imports nothing of it at run time. |
 | `@airprompter/agent-sdk/frameworks/langchain` | Middleware for LangChain's `createAgent`. `langchain`, `@langchain/core` and `zod` are optional peers: install them to use this subpath, and no other subpath loads them. |
-| `@airprompter/agent-sdk/frameworks/openai-agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). `@openai/agents` is an optional peer, loaded at the first model call. Outside the 1.0 promise for now, while `@openai/agents` is 0.x. |
+| `@airprompter/agent-sdk/frameworks/openai-agents` | An OpenAI Agents SDK agent and every agent it hands off to, governed ([OpenAI Agents SDK](#openai-agents-sdk)). `@openai/agents` is an optional peer, loaded at the first model call. Outside the stability promise for now, while `@openai/agents` is 0.x. |
 | `@airprompter/agent-sdk/frameworks/langgraph` | A chat model for a LangGraph graph wired by hand. `@langchain/core` is an optional peer, and `langchain` too when the release's model must be built (`initChatModel`). |
-| `@airprompter/agent-sdk/frameworks/contract` | The contract every adapter follows, for writing your own. Outside the 1.0 promise: a minor may change it. |
-| `@airprompter/agent-sdk/frameworks/steps` | A no-code automation step (one invocation per step, nothing kept warm): `createAutomationClient` — Get prompt, Report run (through `ap.reportRun`, the run's one count), slots and variables for field schemas, rollout events for a polling trigger — over a signed copy kept in the platform's own storage. The core of the [Zapier app](../integrations/zapier/) and the [n8n nodes](../integrations/n8n/), which import the SDK only through it. Outside the 1.0 promise for now; TypeScript only. |
+| `@airprompter/agent-sdk/frameworks/contract` | The contract every adapter follows, for writing your own. Outside the stability promise: any release may change it. |
+| `@airprompter/agent-sdk/frameworks/steps` | A no-code automation step (one invocation per step, nothing kept warm): `createAutomationClient` — Get prompt, Report run (through `ap.reportRun`, the run's one count), slots and variables for field schemas, rollout events for a polling trigger — over a signed copy kept in the platform's own storage. The core of the [Zapier app](../integrations/zapier/) and the [n8n nodes](../integrations/n8n/), which import the SDK only through it. Outside the stability promise for now; TypeScript only. |
 
 Everything runs on your systems.
 
-Each subpath exports a curated list, and that list is what 1.0 promises:
+Each subpath exports a curated list, and that list is what the SDK promises:
 [docs/stability.md](../docs/stability.md) says what is inside the promise and
 what is not, and `test/publicSurface.test.ts` pins every name.
 
@@ -109,7 +102,7 @@ const r = ap.prompt("support.triage").render({ team: "Billing", ticket: userMess
 // classifies a failure into the closed error set, and returns the result unchanged.
 const reply = await ap.observe(r, () => openai.chat.completions.create({ model: r.model, messages: [{ role: "user", content: r.text }] }));
 // …or let an adapter place the approved text, model and settings for you (see "Use with your framework"):
-//   const openai = instrument(new OpenAI(), ap, { slot: "support.triage" });
+//   const openai = instrument(ap, new OpenAI(), { slot: "support.triage" });
 // …or report by hand: ap.report({ tag: r.tag, artifactId: r.artifactId, versionId: r.versionId, arm: r.arm, model: r.model, status: "ok", latencyMs, tokens: { input, output } });
 ap.feedback(r.runRef, { thumbs: "up" });
 ```
@@ -281,11 +274,17 @@ runtime has in flight is aborted so none holds the exit (a `fetch` you pass
 must honour `init.signal`), and whatever did not go stays for the next
 start. `0` skips the pass; so do `upload: false` and a directory spool this
 process does not upload (a daemon's folder, or an `on_invoke` host that
-writes one: use the memory sink there, the `on_invoke` default). A pass that
-sends nothing (a backoff, a hold) logs `stop_upload_held`. `uploadNow()`
+writes one: use the memory sink there, the `on_invoke` default). The pass
+offers every closed segment once, even while the uploader backs off from an
+earlier failure, so one segment's failure never keeps the others back; two
+failures in a row end it, and so does a hold or a hold's retry-after still
+running. A pass that does not send everything logs `stop_upload_held`, and
+`stop_upload_left` says how many segments wait, each beside its manifest, for
+the next start ([telemetry](../docs/telemetry.md#telemetry-without-a-daemon-s5)). `uploadNow()`
 before `stop()` sends nothing new: the windows are still open. Python's
 `ap.stop()` (and `with AirPrompterAgent.start(...) as ap:`) does the same,
-on a daemon thread joined for `TelemetryOptions.stop_upload_timeout_ms`.
+on a daemon thread joined for `TelemetryOptions.stop_upload_timeout_ms`, whose
+deadline the drain keeps: abandoned there, it ships nothing more.
 
 A start whose root does not name the manifest's signing key refuses with
 `unknown_signing_key`, keeps serving what it holds, and logs a `hint`: the
@@ -362,14 +361,14 @@ below its floor stays staged — under `auto` too — until you `unlock()` it
 deliberately (`status().golden` has the counts; `golden_set_failed` in the
 log). `ap.golden()` runs the active release's sets on demand and returns the
 reports; no output ever leaves. After a run ends,
-`ap.judge(session.runRef, finalText, "sealed", invoke)` grades the whole run
-once against the success criteria sealed into the release as the slot's
-rubric (protocol 4.7.0; during an experiment the candidate's criteria grade
-both arms; a run that used several such slots passes `{ slot }`; no rubric
-returns a null score without calling your model). `"protection"`,
-`"helpfulness"` or your own criteria work too, and `"prompt"` (the prompt's
-`## Success criteria`) is deprecated. Only `judgeScore` / `flagged` are
-filed — `protocol/golden-sets.md`.
+`ap.judge(session.runRef, finalText, ["Answers the question asked", "Names the order number"], invoke)`
+grades the whole run once on your model against that fixed list (1 to 7
+criteria, the protection lens after them) and files only `judgeScore` /
+`flagged`. A `{ name, criteria }` rubric, `"protection"` and `"helpfulness"`
+work too, and `"prompt"` reads the `## Success criteria` section of the
+prompt the run rendered (in a golden run, the version under test's).
+`"prompt"` grades each arm against its own prompt's criteria, so to compare
+arms or gate a rollout, pass one fixed list — `protocol/golden-sets.md`.
 
 A set may repeat each case up to five times (`repeats`): a case passes
 only when every repeat passes, so a lucky pass does not count. A case may
@@ -433,7 +432,7 @@ only on a read made after step k+1's start whose hold allows it. A
 silent, late or unreachable registry keeps the host on its current step,
 serving; nothing a hold says moves a host past its signed plan, and a
 run already in progress keeps its version until it ends. The rule is
-[`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-420).
+[`protocol/assignment-hash.md` › Rollout holds](../protocol/assignment-hash.md#rollout-holds-042).
 
 Automatic walking is on by default. To keep a host from walking any plan
 further on its own, switch it off in your code, at start or while running:
@@ -457,13 +456,21 @@ model and settings, puts them into the framework's call, and reports what the
 call cost. The framework package is an optional peer: install it to use its
 subpath, and no other subpath loads it.
 
+Every adapter takes `ap` first, then the object it wraps (if any), then its
+options. An adapter over one call site (a client, one AI SDK model) takes
+`slot`, one slot name (optional on `instrument`: without it the client only
+measures, inside `ap.attribute`). An adapter for a framework that names its
+agents, nodes or steps takes `slots`: one slot for all of them, or a map from
+each name to its slot (`default` for the rest; an unmapped name passes
+through).
+
 | Framework | Import | One line |
 | --- | --- | --- |
-| OpenAI (`openai`) | `@airprompter/agent-sdk/frameworks/openai` | `const openai = instrument(new OpenAI(), ap, { slot: "support.reply" })` |
-| Anthropic (`@anthropic-ai/sdk`) | `@airprompter/agent-sdk/frameworks/anthropic` | `const anthropic = instrument(new Anthropic(), ap, { slot: "support.reply" })` |
+| OpenAI (`openai`) | `@airprompter/agent-sdk/frameworks/openai` | `const openai = instrument(ap, new OpenAI(), { slot: "support.reply" })` |
+| Anthropic (`@anthropic-ai/sdk`) | `@airprompter/agent-sdk/frameworks/anthropic` | `const anthropic = instrument(ap, new Anthropic(), { slot: "support.reply" })` |
 | Vercel AI SDK (`ai`) | `@airprompter/agent-sdk/frameworks/ai-sdk` | `wrapLanguageModel({ model, middleware: airprompterMiddleware(ap, { slot: "support.reply" }) })` |
 | LangChain (`langchain`) | `@airprompter/agent-sdk/frameworks/langchain` | `createAgent({ model, tools, middleware: [airprompter(ap, { slots: "support-reply" })] })` (below) |
-| LangGraph, a hand-built graph (`@langchain/langgraph`) | `@airprompter/agent-sdk/frameworks/langgraph` | `const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5" }))` (below) |
+| LangGraph, a hand-built graph (`@langchain/langgraph`) | `@airprompter/agent-sdk/frameworks/langgraph` | `const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5" }), { slots: "support.reply" })` (below) |
 | Mastra (`@mastra/core`) | `@airprompter/agent-sdk/frameworks/mastra` | `new Agent({ ..., inputProcessors: [p], outputProcessors: [p] })` with `p = airprompterProcessor(ap, { slots: "support.reply" })` (below) |
 | OpenAI Agents SDK (`@openai/agents`) | `@airprompter/agent-sdk/frameworks/openai-agents` | `const governed = governAgent(ap, triage, { slots: { triage: "triage", billing: "billing-reply" } })` (below) |
 
@@ -471,7 +478,7 @@ subpath, and no other subpath loads it.
 import OpenAI from "openai";
 import { instrument } from "@airprompter/agent-sdk/frameworks/openai";
 
-const openai = instrument(new OpenAI(), ap, { slot: "support.reply" });
+const openai = instrument(ap, new OpenAI(), { slot: "support.reply" });
 const reply = await ap.run({ subject: userId }, () =>
   openai.chat.completions.create({ model: "gpt-5", messages: [{ role: "user", content: question }] }),
 ); // the system message is the approved text, on the release's model and settings: one run row
@@ -503,7 +510,7 @@ What every adapter does:
   set in `defaultHeaders` or a call's `headers`, reason `client`), logged once
   per slot, method and model with the client's version (`clientVersion`).
   Every run that sent a call without one is counted on its window row
-  (`settingsLeftOffRuns`, protocol 4.6.0), so the platform can tell
+  (`settingsLeftOffRuns`, protocol 0.4.6), so the platform can tell
   runs measured at other settings apart; every adapter that leaves a setting
   off sets it. On
   Messages the approved text replaces `system` whole, so your own `system`
@@ -560,7 +567,7 @@ tests locally); the supported ranges are the package's `peerDependencies`.
 contract every adapter here follows: `acquireRun`, `chooseModel`,
 `settingsFor`, `measureCall` / `beginMeasure`, `ADAPTER_EVENTS` and the run
 types. It is public so a third-party adapter can
-read it, but it is outside the 1.0 promise: a minor release may change it
+read it, but it is outside the stability promise: any release may change it
 while the LangChain and OpenAI Agents adapters prove its shapes. See
 [CONTRIBUTING.md › Adding a framework adapter](../CONTRIBUTING.md#adding-a-framework-adapter).
 
@@ -604,7 +611,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { MessagesAnnotation, StateGraph } from "@langchain/langgraph";
 import { airprompterChatModel } from "@airprompter/agent-sdk/frameworks/langgraph";
 
-const model = airprompterChatModel(ap, { slots: { research: "support.research", draft: "support.draft" } }, new ChatOpenAI({ model: "gpt-5" }));
+const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5" }), { slots: { research: "support.research", draft: "support.draft" } });
 const researcher = model.bindTools(tools);
 const graph = new StateGraph(MessagesAnnotation)
   .addNode("research", async (state) => ({ messages: [await researcher.invoke(state.messages)] }))
@@ -651,7 +658,7 @@ requestContext.get("airprompter.runRef"); // the run reference, for ap.feedback
 
 ### OpenAI Agents SDK
 
-Outside the 1.0 promise for now, while `@openai/agents` is 0.x: a minor release may change it.
+Outside the stability promise for now, while `@openai/agents` is 0.x: any release may change it.
 
 Govern the entry agent once. You get back a copy of it, and of every agent it can hand off to, whose model calls run on the approved prompt, model and settings of each agent's slot. Run it with your usual runner, inside `ap.run`:
 
@@ -700,7 +707,7 @@ ap.explain(answer.runRef);                                   // which version, a
 
 To let your users rate an answer (a thumbs up or down), keep `runRef` beside it and send `ap.feedback(runRef, { thumbs: "up" })` from your server: [Rate a run](../docs/telemetry.md#rate-a-run) says where each framework hands the reference back.
 
-- **`place` never throws.** When nothing can be served it answers `passthrough` with a reason (`no_verified_release`, `awaiting_unlock`, `slot_disabled`, `no_slot`, `slot_kind_unsupported`, `model_unresolved`, `variables_unfilled`) and your own prompt runs. A disable reaches a pinned slot at its next `place`; a ramp step or a new release reaches the next run.
+- **`place` never throws.** When nothing can be served it answers `passthrough` with a reason (`no_verified_release`, `awaiting_unlock`, `release_past_grace`, `slot_disabled`, `no_slot`, `slot_kind_unsupported`, `model_unresolved`, `variables_unfilled`) and your own prompt runs. A disable reaches a pinned slot at its next `place`; a ramp step or a new release reaches the next run.
 - **`runRef` is a getter.** It grows an entry per slot (up to eight) and keeps one run id. Re-read it after each `place`. `ap.prompt` inside a run renders with the run's reference, and `ap.observe` folds into the run.
 - **Rows.** Nothing is written until the run ends: then one run row per slot, `agentRun` 1 on the first, and a `step` row per named step. See [telemetry](../docs/telemetry.md#runs-and-steps-from-a-run-session).
 - **Resume.** `ap.openRun({ resume: runRef })` returns the live run with that reference's id, or opens one with the same id. `run.end({ interrupted: true })` parks a run waiting for a person; a resume in the same process carries on as the same run and writes one row. A run resumed after the idle sweep (`runIdleTimeoutMs`, default 15 minutes) or on another host counts as a second run. With no `subject`, it keeps its arm, because the run id hashes the same.
@@ -708,9 +715,30 @@ To let your users rate an answer (a thumbs up or down), keep `runRef` beside it 
 - **Work that outlives `ap.run`.** `run.hold()` defers the run's end until the function it returns is called (once; with `{ errorClass }` when the work failed). A hold is not a scope: the sweep still ends a run nothing records on, and a release after that does nothing. The OpenAI Agents adapter's `heldStream` is built on it.
 - **Nothing leaves.** Tag values, subjects, prompt text and output text never reach a row, a log line or the reference. `outputText` is read once for the slot's declared output checks and dropped.
 
-### A version per segment (protocol 4.4.0)
+### A version per segment (protocol 0.4.4)
 
-A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, business]` get version 7, everyone else the released version". The rules are signed into the release and read here, against tags your code sets; tag values never leave this process. At a slot's first `place` in a run the SDK merges process tags (`ap.setTags`), `RunInput.tags` and `run.setTags`, later winning, takes the first rule that matches, and keeps that version for the run. A tag set after a slot's first `place` never moves it; one set before a later slot's first `place` reaches that slot's rules, as with `intent` above. `ap.prompt(tag, { tags })` outside a run is a one-call run. A slot served by a variant takes no experiment arm (`arm: "none"`). The rule is [`protocol/audiences.md` › Variant rules](../protocol/audiences.md#variant-rules).
+A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, business]` get version 7, everyone else the released version". The rules are signed into the release and read here, against tags your code sets; tag values never leave this process. At a slot's first `place` in a run the SDK merges process tags (`ap.setTags`), `RunInput.tags` and `run.setTags`, later winning, serves the one rule that matches (none, or a writer's overlap of two or more: the released version), and keeps that version for the run. A tag set after a slot's first `place` never moves it; one set before a later slot's first `place` reaches that slot's rules, as with `intent` above. `ap.prompt(tag, { tags })` outside a run is a one-call run. A slot served by a variant takes no experiment arm (`arm: "none"`). The rule is [`protocol/audiences.md` › Variant rules](../protocol/audiences.md#variant-rules).
+
+### Branching your code by segment (optional)
+
+Start with variables: a value that only goes into the prompt is a variable, filled from your own data, and it needs no segments. Segments (protocol 0.4.8) are for a group that needs a different prompt: a segment rule in the release names its full segment combination (Enterprise AND EU) and the version it serves, and the SDK picks it for you. Use `bySegment` only when your own code must branch too, for example on a tool, a model or a flow; it never picks the prompt. The prompt handle tells you which segments the run is in for this prompt:
+
+```ts
+const prompt = ap.prompt("ticket-triage", { tags: { plan: acct.plan, company_size: String(acct.seats) } });
+prompt.servedSegments; // the served rule's segment combination: a sorted array of aud_ ids, empty when none
+prompt.segments; // this prompt's segment per attribute (Unknown included): a sorted array of aud_ ids
+const model = prompt.bySegment({
+  "aud_PePY79gn1tb8BuqgSHUzuA&aud_ScKwx2LyMPIdsv2jDeCkEA": "large-model", // Enterprise AND 1001+ seats
+  "aud_Pps6DHY_IvnUOAcvdEMQGA&aud_ScKwx2LyMPIdsv2jDeCkEA": "mid-model",   // Pro or Team AND 1001+ seats
+}, { default: "small-model" });
+```
+
+- **A segment is an `aud_` id**: one bucket of an attribute (an attribute is read from one tag), or that attribute's Unknown for a missing or unlisted value. Copy the ids from AirPrompter. The segments are sealed into the release, so every instance measures the same buckets. Tag values never leave the process.
+- **A key is one branch**: its ids joined by `&`, at most one per attribute, and it matches when the run is in all of them (Enterprise AND 1001+ seats). A key naming an attribute's Unknown never matches: a run in Unknown gets `default`, as it gets the default prompt. A single id is just the id. Every branch of one call names the same attributes, so at most one matches and the order of keys does not matter. With no match the call returns `default`, which is required (`null` is allowed). A matched value is returned as given, even `null`, `false` or `0`. A `Map` works as well as an object.
+- **What the code alone shows is wrong throws** a `TypeError` whose `code` is `"segment_key_invalid"` (the message names the rule, never your key text), whatever is deployed: a part that is not an `aud_` id (an empty part, a stray `&`, spaces), an id twice in one key, keys with different numbers of ids, or two keys with the same ids.
+- **What depends on the deploy never throws for its keys.** A key naming a segment the release no longer has, two ids of one attribute, or an Unknown, is set aside; if the remaining keys name different attributes, all are. The call then answers from what is left, else `default`, and logs `by_segment_ignored` (ids only) once per release, prompt and set of keys.
+- **`servedSegments`** is the combination the serving segment rule names, a frozen copy, for logging or showing which rule served: empty when no segment rule served the slot (its own version, two rules that overlap, a forced run, or a rule without `segments` because the release has no block). Branch with `bySegment`, which reads `segments`, not this.
+- **Per prompt, never per run**: each prompt is measured from its tags at its first `place`, so two prompts in one run can be in different segments. Reading `servedSegments`, `segments` or `bySegment` places the prompt, as `render` does, and throws what `render` throws (a disabled or removed slot). Inside `ap.run` they read the run's pin, so they never disagree with a render in that run; outside a run each call resolves on its own, so read and render inside one `ap.run`. A run forced to a version under test is served by no rule and in no segment: `servedSegments` and `segments` are empty and `bySegment` gives `default`. The rule is [`protocol/audiences.md` › Segments](../protocol/audiences.md#segments); the vectors are `protocol/vectors/segments.json`.
 
 ## Module map
 
@@ -721,7 +749,7 @@ A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, 
 | `packages/sdk/src/core/release/` | `LoadedRelease` / `ReleaseReader` — the seam between the layers — and `BundleRelease`, a bundle the customer loads verified into one |
 | `packages/sdk/src/core/bundle/` | `.apbundle` v1: HPKE X25519 / HKDF-SHA256 / AES-256-GCM (RFC 9180 vectors), AAD `agentId|target` so a bundle cannot be relabelled |
 | `packages/sdk/src/core/render/` | `{{name}}` substitution with trust-aware fencing; `runRef` (HMAC, content-free) |
-| `packages/sdk/src/core/checks/`, `golden/`, `judge/` | Declared output checks; golden sets (`runGoldenSet`: render → invoke → evaluate → count, the threshold); `ap.judge()`'s rubrics and prompt |
+| `packages/sdk/src/core/checks/`, `golden/`, `judge/` | Declared output checks; golden sets (`runGoldenSet`: render → invoke → evaluate → count, the threshold); `ap.judge()`'s criteria list and prompt |
 | `packages/sdk/src/core/telemetry/` | The row schemas (`window`, `refusal`, `dropped`), latency buckets, the feedback catalogue normaliser — pure, so the spool writer and the wrappers build on them without importing each other |
 | `packages/sdk/src/core/control/` | `SyncClient`: edge pointer, manifest with ETag, payloads by hash, heartbeat, upload grants — the one HTTP client, shared by sync and telemetry |
 | `packages/sdk/src/core/protocol/ports.ts`, `ports/` | The seams to the world: `FsPort`, `ClockPort`, `FetchPort` (pure types) and the Node implementations. The spool, the store and the uploader reach the filesystem only through `FsPort`; the spool never throws on the request path (`faults` counts what it could not keep, a `dropped` row says it) |
@@ -730,7 +758,7 @@ A release may give a slot **variant rules**: "runs tagged `plan in [enterprise, 
 | `packages/sdk/src/sync/sync/`, `apply/` | `syncOnce` (root → pointer → manifest → only the changed payloads → verify → stage → policy), `pullToDatastore`, the apply policy's update windows |
 | `packages/sdk/src/runtime/release/` | `ReleaseResolver`: which slot a subject gets under which arm (the plan walked on this host's clock, a retreat honoured), the rendered text with its run reference — over any `LoadedRelease` |
 | `packages/sdk/src/runtime/wrap/`, `adapter/`, `observe.ts` | What the adapters share, behind the internal barrel `runtime/adapter/` that only `frameworks/contract` imports: the client proxy and stream taps (`proxy.ts`), placement and measurement for a direct client (`instrument.ts`), `acquireRun` / `chooseModel` / `settingsFor` / `measureCall` / `beginMeasure` (`adapt.ts`), the log events (`events.ts`); the `ap.attribute` scope (`attribution.ts`) and the settings table (`inference.ts`) are on `/runtime`; `observeCall` (usage off the provider's answer, the closed error set) |
-| `packages/sdk/src/frameworks/` | The adapters, one file each, translation only: `contract.ts` (re-exports what they may use), `openai.ts`, `anthropic.ts`, `ai-sdk.ts`, `langchain.ts`, `langgraph.ts`, `mastra.ts`; `steps/` (the no-code automation core) |
+| `packages/sdk/src/frameworks/` | The adapters, one file each, translation only: `contract.ts` (re-exports what they may use), `openai.ts`, `anthropic.ts`, `ai-sdk.ts`, `openai-agents.ts`, `langchain.ts`, `langgraph.ts`, `mastra.ts`; `steps/` (the no-code automation core) |
 | `packages/sdk/src/telemetry/spool/`, `uploader.ts` | Minute windows per dimension set, segment naming and rotation (`SegmentPlanner`), `DirectorySink` (0600, `.open` until fsync + rename, crash recovery, a manifest per closed segment) and `MemorySink`; `SpoolUploader` (grant, budget, quarantine, manifests, the marker); `spool/manifest.ts` (the daemon's `daemon.json` and the segment manifest) |
 
 Every file in `protocol/vectors/` runs through these modules in `test/`;

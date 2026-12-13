@@ -33,7 +33,7 @@ import type { AgentMiddleware } from "langchain";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
 import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, settingsFor } from "./contract.js";
-import type { AgentRuntime, Placement, RunInput, RunSession, SlotInference } from "./contract.js";
+import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "./contract.js";
 
 export interface AirPrompterMiddlewareOptions {
   /** The slot every agent runs on, or a map from an agent's `name` to its slot (`default` for the rest). */
@@ -45,7 +45,7 @@ export interface AirPrompterMiddlewareOptions {
   /** Likewise for state: the keys `input` reads from it. */
   stateSchema?: { shape: z.ZodRawShape };
   /** Maps the release's model id onto a chat model, or an id for `initChatModel`; undefined declines. */
-  modelFor?: (releaseModelId: string, callerModel: unknown) => unknown;
+  modelFor?: ModelResolver<unknown>;
   /** The agent's clock, for latencies. */
   now?: () => number;
 }

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AirPrompter Agent routes (customer-v1)
-  version: 4.7.0
+  version: 0.4.8
   summary: The routes an agent runtime calls. Pull only; the control plane never opens a connection to you.
   description: |
     Every route is called by the customer's runtime over outbound HTTPS with an
@@ -59,7 +59,7 @@ paths:
         every answer (`200` and `304`) names it in `x-agent-edge-pointer-url`
         (the heartbeat carries the same `edgePointerUrl`), so a puller
         that never heartbeats learns it from its first pull. A deployment
-        without an edge omits the header. `x-agent-holds` (4.2.0) carries the
+        without an edge omits the header. `x-agent-holds` (0.4.2) carries the
         rollout holds on both answers, the same JSON array as the edge
         pointer's `holds`: per experiment, the highest plan step a host may
         serve (`assignment-hash.md` › Rollout holds). A registry that serves no
@@ -100,7 +100,7 @@ paths:
                 type: string
                 format: uri
             x-agent-holds:
-              description: "4.2.0: the rollout holds as JSON, `[{\"experimentId\": …, \"atStepIndex\": n}]`, the shape of the edge pointer's `holds`. A host reads it at the time of this answer (assignment-hash.md › Rollout holds). Omitted by a registry that serves no holds."
+              description: "0.4.2: the rollout holds as JSON, `[{\"experimentId\": …, \"atStepIndex\": n}]`, the shape of the edge pointer's `holds`. A host reads it at the time of this answer (assignment-hash.md › Rollout holds). Omitted by a registry that serves no holds."
               schema:
                 type: string
           content:
@@ -122,7 +122,7 @@ paths:
                 type: string
                 format: uri
             x-agent-holds:
-              description: "4.2.0: as on `200`; a `304` still carries the holds as they stand now."
+              description: "0.4.2: as on `200`; a `304` still carries the holds as they stand now."
               schema:
                 type: string
         "401": { $ref: "#/components/responses/Unauthorized" }

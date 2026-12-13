@@ -43,12 +43,12 @@ NOW = "2026-09-13T00:00:00Z"
 SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"]
 PACKAGES = ["agent", *SATELLITES]
 SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
-#: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this on purpose.
-AGENT_PY_LINES = 3152
+#: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions, plus AIR-2683's segment reads on the prompt handle. A change that grows it moves this on purpose.
+AGENT_PY_LINES = 3346
 #: Modules that import but promise nothing (docs/stability.md, "Outside the promise").
 OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph", "airprompter_agent.frameworks.openai_agents", "airprompter_agent.frameworks.pydantic_ai"}
-#: The 1.0 promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
-#: a promise made on purpose, in a minor release; a name removed is a major release.
+#: The stability promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
+#: a promise made on purpose, in a patch release; a name removed takes a new 0.MINOR line.
 PROMISE = {
     "airprompter_agent": [
         "AgentRuntime",
@@ -108,7 +108,6 @@ PROMISE = {
         "HoldObservation",
         "HttpRequest",
         "HttpResponse",
-        "JudgeError",
         "JudgeResult",
         "JudgeRubric",
         "LATENCY_BUCKET_EDGES_MS",
@@ -119,13 +118,11 @@ PROMISE = {
         "Observation",
         "OsFs",
         "PROTOCOL_VERSION",
-        "RUBRIC_ID",
         "ReleaseReader",
         "ReleaseSlot",
         "ResolvedVariant",
         "RolloutHold",
-        "RubricCheck",
-        "RubricRelease",
+        "RootExpiry",
         "RunDimensions",
         "RunRating",
         "RunTotals",
@@ -133,7 +130,6 @@ PROMISE = {
         "STEP_BOUNDS",
         "SUPPORTED_CAPABILITIES",
         "SYSTEM_CLOCK",
-        "SealedRubric",
         "SpoolRow",
         "StepTotals",
         "SyncClient",
@@ -171,21 +167,18 @@ PROMISE = {
         "outcome_totals_fit",
         "parse_golden_set",
         "parse_rollout_holds",
-        "parse_rubric",
         "placeholders_of",
         "public_jwk_of",
         "ramp_weights_at",
         "release_digest",
         "render_template",
         "resolve_variant",
-        "rubric_for",
         "run_golden_set",
         "sha256_prefixed",
         "subject_hash",
         "trusted_root_from_pinned_key",
         "validate_arms",
         "validate_ramp",
-        "validate_rubric",
         "verify_manifest",
         "verify_root_metadata",
         "x25519_private_key_from_raw",
@@ -383,7 +376,7 @@ def test_direction_is_pinned_and_a_planted_upward_or_deep_import_fails_the_lint(
     util = planted(otel, "from airprompter_agent.core._util import iso_ms\nPROBE = iso_ms\n")
     assert util.returncode == 1, "core._util is the distribution's own: a satellite that names it breaks on a private tidy"
     internal = planted(otel, "from airprompter_agent.sync import resolve_hydration\nPROBE = resolve_hydration\n")
-    assert internal.returncode == 1 and "resolve_hydration is not in airprompter_agent.sync.__all__" in internal.stderr, "a satellite imports only what 1.0 promises"
+    assert internal.returncode == 1 and "resolve_hydration is not in airprompter_agent.sync.__all__" in internal.stderr, "a satellite imports only what the SDK promises"
     assert planted(otel, "from airprompter_agent.core import SDK_VERSION\nPROBE = SDK_VERSION\n").returncode == 0, "a promised name is fine"
     whole = planted(otel, "import airprompter_agent.sync as s\nPROBE = s.resolve_hydration\n")
     assert whole.returncode == 1 and "never the module whole" in whole.stderr, "a layer bound whole would hide which names a satellite uses"
@@ -571,7 +564,7 @@ def test_each_promised_module_lists_exactly_its_pinned_names_one_per_line():
 def test_the_stability_page_promises_each_pinned_module_and_puts_the_contract_outside():
     with open(os.path.join(SDK_PY, "..", "docs", "stability.md"), encoding="utf-8") as f:
         page = f.read()
-    inside = page[page.index("\n## What 1.0 promises\n") : page.index("\n## Outside the promise\n")]
+    inside = page[page.index("\n## The promised names\n") : page.index("\n## Outside the promise\n")]
     outside = page[page.index("\n## Outside the promise\n") :]
     for name in PROMISE:
         assert f"| `{name}` |" in inside, f"docs/stability.md promises {name}"
@@ -581,6 +574,59 @@ def test_the_stability_page_promises_each_pinned_module_and_puts_the_contract_ou
     assert modules - set(PROMISE) == OUTSIDE, "a new adapter is placed inside the promise or in OUTSIDE, on purpose"
     for name in OUTSIDE:
         assert f"`{name}`" in outside and name not in inside, f"docs/stability.md puts {name} outside the promise"
+
+
+
+def test_every_adapter_entry_point_takes_its_positional_arguments_then_slot_or_slots_keyword_only():
+    """``conformance/frameworks/adapter-signatures.json`` (CONTRIBUTING.md › Adding a framework adapter), the table the
+    TypeScript suite checks too: ``ap`` and the object wrapped, in order, then ``slot`` or ``slots``, keyword-only."""
+    import inspect
+
+    with open(os.path.join(SDK_PY, "..", "conformance", "frameworks", "adapter-signatures.json"), encoding="utf-8") as f:
+        table = json.load(f)["python"]
+    frameworks = os.path.join(SRC, "frameworks")
+    adapters = sorted(path[:-3] if path.endswith(".py") else path for path in os.listdir(frameworks) if (path.endswith(".py") and path not in ("__init__.py", "contract.py")) or os.path.isfile(os.path.join(frameworks, path, "__init__.py")))
+    assert adapters == sorted({key.split("#")[0] for key in table}), "a new adapter adds its row to adapter-signatures.json"
+    missing = []
+    for key, row in table.items():
+        adapter = key.split("#")[0]  # a second entry point in one adapter has its own row, keyed <file>#<entry>
+        assert "#" not in key or key.split("#")[1] == row["entry"], f"{key}: the key names its entry"
+        assert row["module"] == f"airprompter_agent.frameworks.{adapter}", f"{adapter}: the row names its module"
+        module = imported(row["module"])
+        if module is None:
+            missing.append(adapter)
+            continue
+        entry = getattr(module, row["entry"])
+        parameters = list(inspect.signature(entry.__init__ if inspect.isclass(entry) else entry).parameters.values())
+        parameters = parameters[1:] if inspect.isclass(entry) else parameters  # self
+        positional = [p.name for p in parameters if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD]
+        assert positional == row["positional"], f"{adapter}: {row['entry']}({', '.join(row['positional'])}, *, ...)"
+        named = {p.name: p for p in parameters}
+        other = "slots" if row["option"] == "slot" else "slot"
+        assert row["option"] in named and other not in named, f"{adapter}: `{row['option']}`, never `{other}`"
+        option = named[row["option"]]
+        assert option.kind is inspect.Parameter.KEYWORD_ONLY, f"{adapter}: `{row['option']}` is keyword-only"
+        assert (option.default is inspect.Parameter.empty) == row["required"], f"{adapter}: `{row['option']}` required is {row['required']}"
+        annotation = str(option.annotation).replace("typing.", "")
+        assert annotation in (("str", "Optional[str]", "str | None") if row["option"] == "slot" else ("Union[str, Mapping[str, str]]",)), f"{adapter}: `{row['option']}` is written as CONTRIBUTING gives it (Optional[str] / Union[str, Mapping[str, str]]), not {annotation}"
+    if missing:  # the extras are installed in the CI lane that runs with WRAP_LIVE=1, so there every row is checked
+        (pytest.fail if os.environ.get("WRAP_LIVE") == "1" else pytest.skip)(f"framework not installed: {', '.join(missing)}")
+
+
+def test_instrument_in_the_rc8_order_raises_a_type_error_naming_the_new_order():
+    from types import SimpleNamespace
+
+    from unittest.mock import MagicMock
+
+    from airprompter_agent.frameworks.anthropic import instrument as instrument_anthropic
+    from airprompter_agent.frameworks.litellm import instrument as instrument_litellm
+    from airprompter_agent.frameworks.openai import instrument
+
+    ap = SimpleNamespace(log=print, open_run=lambda *a, **k: None, current_run=lambda: None)
+    for wire in (instrument, instrument_anthropic, instrument_litellm):
+        with pytest.raises(TypeError, match=r"instrument\(ap, client"):
+            wire(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_: None))), ap, slot="s")
+    instrument(ap, MagicMock(), slot="s")  # the right order stays quiet, even for a client that answers every attribute
 
 
 def test_a_layer_names_every_other_import_as_internal_and_never_as_both():
@@ -706,6 +752,19 @@ def test_version_lockstep_set_a_candidate_pins_exactly_and_a_final_version_moves
     with open(tmp_path / "README.md", "a", encoding="utf-8") as f:
         f.write("<!-- release-candidate -->x<!-- /release-candidate -->\n")
     assert "a release-candidate block on 1.0.0" in subprocess.run(tool, capture_output=True, text=True).stderr
+    # A 0.x (beta) version pins exactly and stays Beta, like a candidate: a 0.x minor is a breaking line. --set moves
+    # install pins only, never a protocol mention of the same number.
+    with open(tmp_path / "README.md", "a", encoding="utf-8") as f:
+        f.write("\nSealed at protocol 1.0.0 (protocol/v1.0.0).\n")
+    assert subprocess.run([*tool, "--set", "0.7.0"], capture_output=True, text=True).returncode == 0
+    assert "Sealed at protocol 1.0.0 (protocol/v1.0.0)." in (tmp_path / "README.md").read_text(), "a protocol mention is not an install pin"
+    assert subprocess.run([*tool, "--set", "0.6.0"], capture_output=True, text=True).returncode == 1, "0.6 is spent"
+    for name in PACKAGES:
+        text = (tmp_path / "packages" / name / "pyproject.toml").read_text()
+        assert '"Development Status :: 4 - Beta"' in text, f"{name}: a 0.x version is Beta"
+        if name != "agent":
+            assert '"airprompter-agent==0.7.0"' in text, f"{name}: exact on a 0.x version"
+    assert subprocess.run(tool, capture_output=True, text=True).returncode == 0, "the check passes on a 0.x version"
 
 
 def test_no_removed_name_is_left_under_sdk_python():

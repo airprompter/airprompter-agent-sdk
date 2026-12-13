@@ -35,7 +35,7 @@ from .uploader import (
     post_segment,
 )
 
-# The names 1.0 promises (docs/stability.md), one per line: tests/test_package_shape.py pins them. Every other name
+# The names the SDK promises (docs/stability.md), one per line: tests/test_package_shape.py pins them. Every other name
 # imported above is the layer's own, for the layers above it, and not public.
 __all__ = [
     "AirPrompterUploadSink",

@@ -17,6 +17,7 @@ import { SECTIONS, runHarness, vectorsDir } from "../harness.mjs";
 import { EXEMPTIONS, FIXTURES_DIR, FRAMEWORK_HOMES, FRAMEWORK_PACKAGES, REQUIRED_KINDS, VECTORS_DIR, coverageGaps, loadFixtures, matchRowSet, runSection, schemaErrors, shippedAdapters, subsetMatches } from "../frameworks/run.mjs";
 import { comparableLines } from "../frameworks/operations/sessionScenario.mjs";
 import { newSealer } from "../frameworks/release.mjs";
+import { heldPin, installedLineMismatch } from "../frameworks/heldPins.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
@@ -438,5 +439,39 @@ test("pins come from the fixtures, one version per package and language; --frame
     assert.ok(none.failed().some((c) => c.label === "frameworks: anthropic"), "a filter that selects nothing fails");
   } finally {
     for (const dir of [tree1, tree2, both]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an integration is held only while its pin is the held string, and a hold past 0.4.8 fails", () => {
+  const root = mkdtempSync(join(tmpdir(), "held-pin-"));
+  try {
+    const write = (path, value) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), JSON.stringify(value));
+    };
+    write("sdk-typescript/packages/sdk/package.json", { version: "0.4.8" });
+    write("integrations/zapier/package.json", { dependencies: { "@airprompter/agent-sdk": "1.0.0-rc.6" } });
+    assert.match(heldPin("zapier", { root }), /^held: zapier pins SDK 1\.0\.0-rc\.6 \(an older line\), until it is bumped/);
+    assert.equal(heldPin("steps", { root }), null, "a framework not listed is never held");
+    write("integrations/zapier/package.json", { dependencies: { "@airprompter/agent-sdk": "0.4.8" } });
+    assert.equal(heldPin("zapier", { root }), null, "the bump ends the hold");
+    write("integrations/zapier/package.json", { dependencies: { "@airprompter/agent-sdk": "1.0.0-rc.6" } });
+    write("sdk-typescript/packages/sdk/package.json", { version: "0.4.9" });
+    write("sdk-typescript/packages/sdk/package.json", { version: "0.4.8-rc.1" });
+    assert.ok(heldPin("zapier", { root }), "a candidate of the hold's own release holds too");
+    write("sdk-typescript/packages/sdk/package.json", { version: "0.4.9" });
+    assert.throws(() => heldPin("zapier", { root }), /still pins SDK 1\.0\.0-rc\.6 while this repository is SDK 0\.4\.9/);
+    // --refuse also refuses an installed SDK of another protocol line, listed or not.
+    mkdirSync(join(root, "protocol"), { recursive: true });
+    writeFileSync(join(root, "protocol", "VERSION"), "0.4.8\n");
+    assert.equal(installedLineMismatch("n8n", { root }), null, "nothing installed");
+    mkdirSync(join(root, "integrations", "n8n", "node_modules", "@airprompter", "agent-sdk", "dist", "esm", "core", "protocol"), { recursive: true });
+    writeFileSync(join(root, "integrations", "n8n", "node_modules", "@airprompter", "agent-sdk", "dist", "esm", "core", "protocol", "version.js"), 'export const PROTOCOL_VERSION = "4.6.0";\n');
+    assert.match(installedLineMismatch("n8n", { root }), /installed SDK speaks protocol 4\.6\.0, not this repository's line 0\.4/);
+    writeFileSync(join(root, "integrations", "n8n", "node_modules", "@airprompter", "agent-sdk", "dist", "esm", "core", "protocol", "version.js"), 'export const PROTOCOL_VERSION = "0.4.9";\n');
+    assert.equal(installedLineMismatch("n8n", { root }), null, "the same line");
+    assert.equal(heldPin("constructor", { root }), null, "an inherited name is never a listed one");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

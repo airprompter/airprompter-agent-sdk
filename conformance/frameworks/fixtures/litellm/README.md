@@ -5,7 +5,7 @@ client passed as `client=` (LiteLLM's own option) on a recorded
 `httpx.MockTransport` (`examples/conformance-adapter/python/drivers/litellm.py`),
 so `expect.calls` is what the provider was sent.
 
-Most fixtures run `instrument(litellm, ap, slot=...)` (AIR-2545), the
+Most fixtures run `instrument(ap, litellm, slot=...)` (AIR-2545), the
 adapter's leading pattern, on the same program as the openai fixtures, and
 carry the openai Python twins' expectations: LiteLLM's module functions take
 and answer the Chat Completions shapes, and the instrument is the same proxy.

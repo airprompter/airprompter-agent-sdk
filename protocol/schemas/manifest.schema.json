@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://airprompter.com/protocol/4/manifest.schema.json",
+  "$id": "https://airprompter.com/protocol/0.4/manifest.schema.json",
   "title": "AirPrompter signed release manifest",
   "description": "What a target is allowed to run, as a signed envelope. The platform signature covers the whole payload; countersignatures cover the releaseDigest of every release the manifest can activate (D58). No prompt text is ever in a manifest: slots name payloads by content hash and the runtime fetches them separately.",
   "type": "object",
@@ -33,9 +33,9 @@
   },
   "$defs": {
     "protocolVersion": {
-      "description": "Any 4.x.y. A feature a reader must understand is gated by requiredCapabilities, never by the minor number; an SDK checks the major and the capabilities only.",
+      "description": "Any 0.4.y: the protocol's 0.4 line. A feature a reader must understand is gated by requiredCapabilities, never by the patch number; an SDK checks the line (0.4) and the capabilities only.",
       "type": "string",
-      "pattern": "^4\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+      "pattern": "^0\\.4\\.(0|[1-9][0-9]*)$"
     },
     "identifier": {
       "description": "A canonical team identifier as minted by the control plane.",
@@ -413,7 +413,7 @@
           ]
         },
         "type": {
-          "description": "4.5.0 (`variable_details`): how a value is asked for and checked; it is always rendered as text. Absent means `text`. A value that can be read is normalised (`variable-values.md`); one that cannot fails the render's caller with a message naming the variable. In the digest input when present. A slot whose variables carry `type` or `choices` lists `variable_details` in its `requires`.",
+          "description": "0.4.5 (`variable_details`): how a value is asked for and checked; it is always rendered as text. Absent means `text`. A value that can be read is normalised (`variable-values.md`); one that cannot fails the render's caller with a message naming the variable. In the digest input when present. A slot whose variables carry `type` or `choices` lists `variable_details` in its `requires`.",
           "type": "string",
           "enum": [
             "text",
@@ -428,7 +428,7 @@
           ]
         },
         "choices": {
-          "description": "4.5.0 (`variable_details`): the values a caller offers to pick from (a dropdown), in the author's order. Each fits the variable's `type`. A hint to the asking UI; a runtime does not refuse a value outside it. In the digest input when present.",
+          "description": "0.4.5 (`variable_details`): the values a caller offers to pick from (a dropdown), in the author's order. Each fits the variable's `type`. A hint to the asking UI; a runtime does not refuse a value outside it. In the digest input when present.",
           "type": "array",
           "minItems": 1,
           "maxItems": 100,
@@ -495,7 +495,7 @@
           "maximum": 10000
         },
         "repeats": {
-          "description": "4.7.0 (`scenario_repeats`): each case runs this many times and passes only when every repeat passes (pass^k, golden-sets.md). 2…5; omitted for once, so \"once\" has one encoding. In the digest input only when present (canonical-json.md). A manifest whose any servable pin's golden set carries it lists `scenario_repeats` in `requiredCapabilities`.",
+          "description": "0.4.7 (`scenario_repeats`): each case runs this many times and passes only when every repeat passes (pass^k, golden-sets.md). 2…5; omitted for once, so \"once\" has one encoding. In the digest input only when present (canonical-json.md). A manifest whose any servable pin's golden set carries it lists `scenario_repeats` in `requiredCapabilities`.",
           "type": "integer",
           "minimum": 2,
           "maximum": 5
@@ -503,7 +503,7 @@
       }
     },
     "pinWithGoldenRepeats": {
-      "description": "4.7.0: a pin whose golden set runs each case more than once (the `scenario_repeats` rule below).",
+      "description": "0.4.7: a pin whose golden set runs each case more than once (the `scenario_repeats` rule below).",
       "type": "object",
       "required": [
         "goldenSet"
@@ -598,7 +598,7 @@
       }
     },
     "slot": {
-      "description": "One pinned slot. These members, sorted by `tag`, are exactly the release digest input (canonical-json.md); `modelRequired` is part of it only when true, `outputChecks`, `goldenSet` and `inference` only when present. `requires`, when present, is in the digest input too. `variants` (4.4.0), when present, is in the digest input too, each pin projected as a slot. 4.7.0: a `rubric` slot projects its five members (tag, kind, requires, contentHash, byteLength) like any open slot.",
+      "description": "One pinned slot. These members, sorted by `tag`, are exactly the release digest input (canonical-json.md); `modelRequired` is part of it only when true, `outputChecks`, `goldenSet` and `inference` only when present. `requires`, when present, is in the digest input too. `variants` (0.4.4), when present, is in the digest input too, each pin projected as a slot.",
       "oneOf": [
         {
           "type": "object",
@@ -686,7 +686,7 @@
               }
             },
             "variants": {
-              "description": "4.4.0 (`variant_rules`): rules evaluated in order at a run's first place of this slot against the run's merged tags; the first match serves its `pin` for the rest of the run, no match serves this slot (audiences.md › Variant rules). Top-level slots only: an arm override and a variant's pin carry none. In the digest input only when present, in this order. A manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`.",
+              "description": "0.4.4 (`variant_rules`): rules evaluated at a run's first place of this slot against the run's merged tags; the one rule that matches serves its `pin` for the rest of the run, and no match serves this slot (audiences.md › Variant rules). Order carries no meaning: a writer never seals two rules a run could both match, and a reader that finds more than one serves this slot. Top-level slots only: an arm override and a variant's pin carry none. In the digest input only when present, as carried. A manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`.",
               "type": "array",
               "minItems": 1,
               "maxItems": 16,
@@ -719,7 +719,7 @@
           }
         },
         {
-          "description": "A slot an older reader may not understand: `tag`, any `kind` and a non-empty `requires`, open otherwise. A reader missing any value of `requires` treats the slot as absent and everything else in the manifest still loads (trust-chain.md › Slots a reader cannot serve). 4.7.0: a `rubric` slot (`rubric_slots`, capabilities.md) is exactly `{ tag, kind, requires, contentHash, byteLength }`: no artifact, version, model or variables, so a 4.6 reader's open-slot projection is its whole digest input. Its tag is `<graded slot>.rubric` and its payload a rubric document (rubric.schema.json).",
+          "description": "A slot an older reader may not understand: `tag`, any `kind` and a non-empty `requires`, open otherwise. A reader missing any value of `requires` treats the slot as absent and everything else in the manifest still loads (trust-chain.md › Slots a reader cannot serve).",
           "type": "object",
           "required": [
             "tag",
@@ -744,59 +744,12 @@
                 "$ref": "#/$defs/capability"
               }
             }
-          },
-          "if": {
-            "type": "object",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "const": "rubric"
-              }
-            }
-          },
-          "then": {
-            "type": "object",
-            "required": [
-              "contentHash",
-              "byteLength"
-            ],
-            "propertyNames": {
-              "enum": [
-                "tag",
-                "kind",
-                "requires",
-                "contentHash",
-                "byteLength"
-              ]
-            },
-            "properties": {
-              "tag": {
-                "type": "string",
-                "pattern": "\\.rubric$"
-              },
-              "requires": {
-                "type": "array",
-                "contains": {
-                  "const": "rubric_slots"
-                }
-              },
-              "contentHash": {
-                "$ref": "#/$defs/sha256"
-              },
-              "byteLength": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 65536
-              }
-            }
           }
         }
       ]
     },
     "slotVariant": {
-      "description": "4.4.0: one variant rule. `variantId` is unique within its slot and never `default` (which names the slot's own pin); `pin` has the slot's `tag` and `kind` (validAudienceManifest checks both, and the uniqueness). A `when` a reader cannot read is not malformed: that reader stops at the rule and serves the slot's own pin.",
+      "description": "0.4.4: one variant rule. `variantId` is unique within its slot and never `default` (which names the slot's own pin); `pin` has the slot's `tag` and `kind` (validAudienceManifest checks both, and the uniqueness). A `when` a reader cannot read is not malformed: it matches nothing. 0.4.8: `segments` names the segment combination the rule serves (audiences.md › Segments › Segment rules).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -812,6 +765,17 @@
             "const": "default"
           }
         },
+        "segments": {
+          "description": "0.4.8: the segment combination this rule serves: 1 to 8 `aud_` ids of the release's `segments` block, sorted in UTF-16 code-unit order (a constraint this schema cannot express; a reader refuses an unsorted list), at most one per attribute and never a retired bucket's id or an attribute's `unknownId`; `when` is the AND of those buckets' leaves. Required on every rule of a release with a block, absent from every rule of one without (the payload's rule below). Readers check the shape (sorted, unique, `aud_` ids) and report it for the served rule; whether the ids are the block's is the writer's to keep. In the digest input when present.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^aud_[A-Za-z0-9_-]{22}$"
+          }
+        },
         "when": {
           "$ref": "#/$defs/audienceCondition"
         },
@@ -821,7 +785,7 @@
       }
     },
     "pinnedSlot": {
-      "description": "A slot entry that carries no `variants`: an arm override, or a variant's pin (4.4.0).",
+      "description": "A slot entry that carries no `variants`: an arm override, or a variant's pin (0.4.4).",
       "allOf": [
         {
           "$ref": "#/$defs/slot"
@@ -862,7 +826,7 @@
           "$ref": "#/$defs/sha256"
         },
         "overrides": {
-          "description": "Slots that differ from the top-level `slots` under this arm, by tag: the experiment's own tag, and (4.7.0, `rubric_slots`) at most one rubric named `<experiment tag>.rubric`, which replaces the control's rubric or, when the control has none, is added to the release this arm activates (assignment-hash.md). The control arm has none.",
+          "description": "Slots that differ from the top-level `slots` under this arm, by tag. The control arm has none.",
           "type": "array",
           "maxItems": 200,
           "items": {
@@ -943,17 +907,17 @@
           "$ref": "#/$defs/audienceSnapshot"
         },
         "autoAdvance": {
-          "description": "4.2.0: whether this experiment walks its plan within one generation at all. `false`: a host serves `arms[].weightBps` and never walks `ramp`; only a new generation moves it. Absent: as `true` (assignment-hash.md › Rollout holds).",
+          "description": "0.4.2: whether this experiment walks its plan within one generation at all. `false`: a host serves `arms[].weightBps` and never walks `ramp`; only a new generation moves it. Absent: as `true` (assignment-hash.md › Rollout holds).",
           "type": "boolean"
         },
         "holdGated": {
-          "description": "4.2.0: a host walks `ramp` only as far as the newest hold it read allows: min(the plan's step at the read's time, atStepIndex), step 0 before any read. A manifest with an experiment whose plan has more than one step and is hold-gated or has `autoAdvance: false` lists `rollout_hold` in `requiredCapabilities`, so a reader that cannot read holds refuses it rather than walking freely. Absent: `false`, the plan walks on the clock (assignment-hash.md › Rollout holds).",
+          "description": "0.4.2: a host walks `ramp` only as far as the newest hold it read allows: min(the plan's step at the read's time, atStepIndex), step 0 before any read. A manifest with an experiment whose plan has more than one step and is hold-gated or has `autoAdvance: false` lists `rollout_hold` in `requiredCapabilities`, so a reader that cannot read holds refuses it rather than walking freely. Absent: `false`, the plan walks on the clock (assignment-hash.md › Rollout holds).",
           "type": "boolean"
         }
       }
     },
     "rolloutHold": {
-      "description": "4.2.0: one experiment's hold, as the edge pointer, the `x-agent-holds` header and the datastore edge record carry it: the highest index into that experiment's signed `ramp` a host may serve (assignment-hash.md › Rollout holds).",
+      "description": "0.4.2: one experiment's hold, as the edge pointer, the `x-agent-holds` header and the datastore edge record carry it: the highest index into that experiment's signed `ramp` a host may serve (assignment-hash.md › Rollout holds).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1120,7 +1084,7 @@
           "maximum": 9007199254740991
         },
         "releaseDigest": {
-          "description": "sha256 over the canonical JSON of the digest input built from `slots` (canonical-json.md). Together with `target` it identifies the release.",
+          "description": "sha256 over the canonical JSON of the digest input built from `slots`, and from `segments` when present (0.4.8) (canonical-json.md). Together with `target` it identifies the release.",
           "$ref": "#/$defs/sha256"
         },
         "previousReleaseDigest": {
@@ -1255,11 +1219,15 @@
             }
           },
           "description": "Optional. The audiences observed on this release; an experiment naming an audience finds its observation here."
+        },
+        "segments": {
+          "description": "0.4.8, optional: the environment's segment definitions sealed into the release (audiences.md › Segments). Ids only, never labels. In the digest input when present (canonical-json.md); never in requiredCapabilities (the capability `segments` is advisory). A writer emits attributes by key, buckets by id and values sorted (UTF-16), so reordering is not a new release; a reader does not check the order.",
+          "$ref": "#/$defs/segments"
         }
       },
       "allOf": [
         {
-          "description": "4.4.0: a manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`, so a reader that cannot read rules refuses it rather than serving every segment the slot's own pin.",
+          "description": "0.4.4: a manifest whose any slot carries `variants` lists `variant_rules` in `requiredCapabilities`, so a reader that cannot read rules refuses it rather than serving every segment the slot's own pin.",
           "if": {
             "type": "object",
             "required": [
@@ -1292,7 +1260,51 @@
           }
         },
         {
-          "description": "4.7.0: a manifest whose any slot, variant pin or arm override carries a golden set with `repeats` lists `scenario_repeats` in `requiredCapabilities`, so a reader that would run each case once refuses it rather than test a weaker question (golden-sets.md).",
+          "description": "0.4.8: a manifest whose any slot carries a variant rule with `segments` lists `segment_rules` in `requiredCapabilities`, so a reader older than 0.4.8 refuses it by name rather than serving rules it would read without their segment combination. The `segments` block itself stays advisory and is never required.",
+          "if": {
+            "type": "object",
+            "required": [
+              "slots"
+            ],
+            "properties": {
+              "slots": {
+                "type": "array",
+                "contains": {
+                  "type": "object",
+                  "required": [
+                    "variants"
+                  ],
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "contains": {
+                        "type": "object",
+                        "required": [
+                          "segments"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "requiredCapabilities"
+            ],
+            "properties": {
+              "requiredCapabilities": {
+                "type": "array",
+                "contains": {
+                  "const": "segment_rules"
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "0.4.7: a manifest whose any slot, variant pin or arm override carries a golden set with `repeats` lists `scenario_repeats` in `requiredCapabilities`, so a reader that would run each case once refuses it rather than test a weaker question (golden-sets.md).",
           "if": {
             "type": "object",
             "anyOf": [
@@ -1387,6 +1399,61 @@
                 "type": "array",
                 "contains": {
                   "const": "scenario_repeats"
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "0.4.8: with a `segments` block every variant rule names its segment combination (`segments`); without one, no rule does (audiences.md › Segments › Segment rules). A reader does not check this.",
+          "if": {
+            "type": "object",
+            "required": [
+              "segments"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "segments"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "not": {
+                          "required": [
+                            "segments"
+                          ]
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1774,6 +1841,167 @@
               "$ref": "#/$defs/audienceConditionDepth3"
             }
           }
+        }
+      ]
+    },
+    "segments": {
+      "description": "0.4.8: 1 to 8 attributes, keys unique. Every bucket id and unknownId is unique across the block. Buckets of one attribute never overlap: no value in two buckets, no two ranges sharing a number (a reader measures that attribute as nothing; JSON Schema cannot express it). At most 64 KiB of canonical JSON (a writer's bound).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attributes"
+      ],
+      "properties": {
+        "attributes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/segmentAttribute"
+          }
+        }
+      }
+    },
+    "segmentAttribute": {
+      "description": "One tag key, matched by value or by range. A run is in the bucket whose leaf ({ key, in: values } or { key, range }) its tags match under matchesAudience, else in unknownId: a missing tag, an unlisted value, a word against a range.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "match",
+        "unknownId",
+        "buckets"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/audienceKey"
+        },
+        "match": {
+          "type": "string",
+          "enum": [
+            "values",
+            "range"
+          ]
+        },
+        "unknownId": {
+          "type": "string",
+          "pattern": "^aud_[A-Za-z0-9_-]{22}$"
+        },
+        "buckets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/segmentBucket"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "match": {
+                "const": "values"
+              }
+            },
+            "required": [
+              "match"
+            ]
+          },
+          "then": {
+            "properties": {
+              "buckets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "values"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "match": {
+                "const": "range"
+              }
+            },
+            "required": [
+              "match"
+            ]
+          },
+          "then": {
+            "properties": {
+              "buckets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "range"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "segmentBucket": {
+      "description": "Exactly one of values (match values) or range (match range). gte is below lt when both are present (a reader refuses otherwise).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^aud_[A-Za-z0-9_-]{22}$"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/audienceValue"
+          }
+        },
+        "range": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "gte": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "lt": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "range"
+          ]
         }
       ]
     }

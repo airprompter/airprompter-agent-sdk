@@ -32,7 +32,7 @@ export function vectorsDir(override) {
   throw new Error("no protocol/vectors directory: pass --vectors <dir>");
 }
 
-export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
+export const PROTOCOL_OPERATIONS = ["audiencePredicate", "audienceValidator", "canonicalJson", "orderedSteps", "assignArm", "experimentConflict", "validateRamp", "rampWeightsAt", "effectiveArms", "liveRampStep", "heldRampStep", "resolveVariant", "segmentIds", "bySegment", "servableSlots", "carriedPayloads", "inspectSegment", "runRefKeyFrom", "mintRunRef", "parseRunRef", "verifyRootMetadata", "verifyManifest", "latencyBucketIndex", "minuteOf", "segmentName", "planSegments", "aggregateWindows", "normalizeFeedback", "evaluateChecks", "patternRefusal", "checksRefusals", "projectChecks", "spoolRowsToOtlp"];
 
 /** Which operations each protocol section needs; a section runs only when its adapter has them all. */
 export const PROTOCOL_SECTIONS = {
@@ -43,10 +43,15 @@ export const PROTOCOL_SECTIONS = {
   // S16: which experiment decides a slot, and the shape rule (M15).
   "assignment-per-tag": ["assignArm", "experimentConflict"],
   ramp: ["validateRamp", "rampWeightsAt", "effectiveArms", "assignArm"],
-  // 4.2.0: the live step under a rollout hold, and each experiment's step from the newest read.
+  // 0.4.2: the live step under a rollout hold, and each experiment's step from the newest read.
   "rollout-holds": ["liveRampStep", "heldRampStep"],
-  // 4.4.0: which pin a slot serves for a run's tags (first match, an unreadable rule stops, an unmet pin falls back).
+  // 0.4.4: which pin a slot serves for a run's tags (the one matching rule; none or several, the slot's own pin; an unmet pin falls back).
+  // 0.4.8: the served rule's segment combination, and whether rules overlapped.
   variants: ["resolveVariant"],
+  // 0.4.8: a run's bucket per sealed attribute and its audienceIds (union with observations, cap 8).
+  segments: ["segmentIds"],
+  // AIR-2683: `by_segment` over the slot's segments and the served block (refusals, set-asides, reasons).
+  "by-segment": ["bySegment"],
   "trust-root": ["verifyRootMetadata"],
   "trust-manifest": ["verifyManifest"],
   "trust-carry": ["carriedPayloads"],
@@ -85,8 +90,6 @@ export async function moduleAdapter(specifier) {
     capabilities,
     // The language of the SDK under test: a framework fixture runs only on its own language's adapter.
     language: typeof mod.language === "string" ? mod.language : null,
-    // The protocol capabilities the SDK under test implements (capabilities.md): a vector case with `reader` runs only on a reader it describes.
-    protocolCapabilities: Array.isArray(mod.protocolCapabilities) ? mod.protocolCapabilities : [],
     async call(fn, args) {
       if (typeof ops[fn] !== "function") return { error: { reason: "unsupported", message: `${fn} is not implemented` } };
       try {
@@ -155,7 +158,6 @@ export async function commandAdapter(command, { cwd = process.cwd(), timeoutMs =
     kind: `command "${command}"`,
     capabilities,
     language: typeof caps.result?.language === "string" ? caps.result.language : null,
-    protocolCapabilities: Array.isArray(caps.result?.protocolCapabilities) ? caps.result.protocolCapabilities : [],
     call,
     async close() {
       child.stdin.end();
@@ -176,18 +178,8 @@ const short = (value) => {
 };
 
 export async function runHarness({ adapter, vectors, only = null, allowSkips = false, compare = null, writeGolden = false, framework = null, log = console.log }) {
-  // 4.7.0: a manifest case with `reader` holds only for a reader with (`has`) or without (`lacks`) those capabilities.
-  // One this adapter's SDK is not is neither passed nor failed: another reader runs it. It is counted apart and printed
-  // (`report.notForReader`, once per case name), so a skip is never silent.
-  const readerCapabilities = new Set(adapter.protocolCapabilities ?? []);
-  const notForReader = new Set();
-  const forReader = (c) => {
-    const fits = (c.reader?.has ?? []).every((name) => readerCapabilities.has(name)) && !(c.reader?.lacks ?? []).some((name) => readerCapabilities.has(name));
-    if (!fits) notForReader.add(c.name);
-    return fits;
-  };
   const readJson = (name) => JSON.parse(readFileSync(join(vectors, "vectors", name), "utf8"));
-  const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [] };
+  const report = { adapter: adapter.kind, sections: [], passed: 0, failed: 0, skipped: [], held: [] };
   let current = null;
   const ok = (label) => {
     current.checks.push({ ok: true, label });
@@ -198,6 +190,13 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     current.checks.push({ ok: false, label, detail });
     report.failed += 1;
     log(`  FAIL ${label}${detail ? `\n       ${detail}` : ""}`);
+  };
+  // A check held back, neither passed nor failed, for a reason outside the code under test: an integration whose SDK
+  // pin is held until the current release is published (frameworks/heldPins.mjs). Named, counted apart, never a failure.
+  const held = (label, detail) => {
+    current.checks.push({ ok: true, held: true, label, detail });
+    report.held.push({ section: current.name, label, detail });
+    log(`  held ${label}${detail ? `\n       ${detail}` : ""}`);
   };
   const expectOk = async (label, fn, args, judge) => {
     const answer = await adapter.call(fn, args);
@@ -312,7 +311,26 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     },
     variants: async () => {
       for (const c of readJson("variants.json").cases) {
-        await expectOk(`variant: ${c.name}`, "resolveVariant", { slot: c.slot, tags: c.tags, capabilities: c.capabilities ?? [] }, (r) => (r.variantId === c.expect.variantId && r.versionId === c.expect.versionId ? true : `got ${short(r)}, expected ${short(c.expect)}`));
+        await expectOk(`variant: ${c.name}`, "resolveVariant", { slot: c.slot, tags: c.tags, capabilities: c.capabilities ?? [] }, (r) => (r.variantId === c.expect.variantId && r.versionId === c.expect.versionId && sameJson(r.segments ?? null, c.expect.segments) && r.overlap === c.expect.overlap ? true : `got ${short(r)}, expected ${short(c.expect)}`));
+      }
+    },
+    segments: async () => {
+      const file = readJson("segments.json");
+      for (const c of file.cases) {
+        const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), tags: c.tags, observationIds: c.observationIds ?? [] };
+        await expectOk(`segments: ${c.name}`, "segmentIds", args, (r) => (r.readable === c.expected.readable && sameJson(r.segments, c.expected.segments) && sameJson(r.audienceIds, c.expected.audienceIds) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      }
+    },
+    "by-segment": async () => {
+      const file = readJson("segments.json");
+      for (const c of file.bySegment) {
+        // The key form only: each branch is the key the customer writes (ids joined by `&`), malformed keys included.
+        const args = { ...(c.segments === undefined ? {} : { segments: c.segments }), ...(c.block === undefined ? {} : { block: c.block }), branches: c.branches.map(({ key, value }) => ({ key, value })), default: c.default };
+        if (c.expected.refused) await expectRefusal(`by_segment: ${c.name}`, "bySegment", args, c.expected.refused);
+        else {
+          const expected = { value: c.expected.value, reasons: c.expected.reasons ?? [] };
+          await expectOk(`by_segment: ${c.name}`, "bySegment", args, (r) => (sameJson({ value: r.value, reasons: r.reasons }, expected) && r.reasons.join() === expected.reasons.join() ? true : `got ${short(r)}, expected ${short(expected)}`));
+        }
       }
     },
     "trust-root": async () => {
@@ -323,7 +341,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     "trust-manifest": async () => {
       const tv = readJson("manifest-verify.json");
       const matches = (result, expected) => result.ok === expected.ok && (expected.ok ? (expected.signingKeyId === undefined || result.signingKeyId === expected.signingKeyId) && (expected.generation === undefined || result.generation === expected.generation) : result.reason === expected.reason && (result.directivesStand === true) === (expected.directivesStand === true));
-      for (const c of tv.manifests.filter(forReader)) await expectOk(c.name, "verifyManifest", { manifest: c.manifest, root: c.root, now: c.now, scope: c.scope, storedGeneration: c.storedGeneration, payloads: c.payloads ?? null, countersignRoot: c.countersignRoot ?? null, requireCountersign: c.requireCountersign ?? false, carrying: c.carrying === true, absentRequires: c.absentRequires === true }, (r) => (matches(r, c.expected) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
+      for (const c of tv.manifests) await expectOk(c.name, "verifyManifest", { manifest: c.manifest, root: c.root, now: c.now, scope: c.scope, storedGeneration: c.storedGeneration, payloads: c.payloads ?? null, countersignRoot: c.countersignRoot ?? null, requireCountersign: c.requireCountersign ?? false, carrying: c.carrying === true, absentRequires: c.absentRequires === true }, (r) => (matches(r, c.expected) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
     },
     "trust-carry": async () => {
       for (const c of readJson("manifest-verify.json").carriers) await expectOk(`carried: ${c.name}`, "carriedPayloads", { payload: c.payload }, (r) => (sameJson(r.carried, c.carried) && sameJson(r.optional, c.optional) ? true : `got ${short(r)}, expected ${short({ carried: c.carried, optional: c.optional })}`));
@@ -364,7 +382,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       for (const c of readJson("spool.json").tolerance) await expectOk(`tolerance: ${c.name}`, "inspectSegment", { instanceId: c.instanceId, lines: c.lines, nowMs: c.nowMs }, (r) => (sameJson(ordered(r), ordered(c.expected)) ? true : `got ${short(r)}, expected ${short(c.expected)}`));
     },
     "slot-requires": async () => {
-      for (const c of readJson("manifest-verify.json").manifests.filter((entry) => entry.servableTags && forReader(entry))) {
+      for (const c of readJson("manifest-verify.json").manifests.filter((entry) => entry.servableTags)) {
         await expectOk(`servable: ${c.name}`, "servableSlots", { payload: c.manifest.payload }, (r) => {
           if (!sameJson(r.tags, c.servableTags)) return `got ${short(r)}, expected ${short(c.servableTags)}`;
           if (c.frozenTags && !sameJson(r.frozen, c.frozenTags)) return `frozen ${short(r.frozen)}, expected ${short(c.frozenTags)}`;
@@ -373,7 +391,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
       }
     },
     "frozen-runs": async () => {
-      for (const c of readJson("manifest-verify.json").manifests.filter((entry) => entry.frozenRuns && forReader(entry))) {
+      for (const c of readJson("manifest-verify.json").manifests.filter((entry) => entry.frozenRuns)) {
         for (const entry of c.frozenRuns) await expectOk(`frozen: ${c.name}: ${entry.name}`, "servableSlots", { payload: c.manifest.payload, tags: entry.tags }, (r) => (sameJson(r.frozen, entry.frozenTags) ? true : `got ${short(r.frozen)}, expected ${short(entry.frozenTags)}`));
       }
     },
@@ -406,7 +424,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     },
   };
 
-  for (const name of Object.keys(frameworksRunner?.SECTIONS ?? {})) sections[name] = () => frameworksRunner.runSection(name, { adapter, ok, fail, report, options: { compare, writeGolden, framework } });
+  for (const name of Object.keys(frameworksRunner?.SECTIONS ?? {})) sections[name] = () => frameworksRunner.runSection(name, { adapter, ok, fail, held, report, options: { compare, writeGolden, framework } });
 
   const wanted = only ? only.split(",").map((s) => s.trim()).filter(Boolean) : Object.keys(sections);
   for (const name of wanted) {
@@ -423,8 +441,7 @@ export async function runHarness({ adapter, vectors, only = null, allowSkips = f
     await sections[name]();
   }
   report.ok = report.failed === 0 && (allowSkips || report.skipped.length === 0);
-  report.notForReader = notForReader.size;
-  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped, ${notForReader.size} case${notForReader.size === 1 ? "" : "s"} skipped as not for this reader${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
+  log(`\nconformance harness (${adapter.kind}): ${report.passed} passed, ${report.failed} failed, ${report.skipped.length} section${report.skipped.length === 1 ? "" : "s"} skipped${report.held.length ? `, ${report.held.length} held (${[...new Set(report.held.map((h) => h.detail))].join("; ")})` : ""}${report.ok ? "" : report.failed ? " — FAILED" : " — incomplete (a section was skipped; --allow-skips to accept)"}`);
   return report;
 }
 

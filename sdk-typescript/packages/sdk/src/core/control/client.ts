@@ -41,8 +41,8 @@ export interface SyncClientOptions {
 }
 
 export type ManifestFetch =
-  | { status: "ok"; manifest: Manifest; etag: string | null; generation: number | null; edgePointerUrl: string | null; /** 4.2.0: what `x-agent-holds` said; null when absent or malformed (no read at all). */ holds: RolloutHold[] | null }
-  | { status: "not_modified"; edgePointerUrl: string | null; /** 4.2.0: what `x-agent-holds` said; null when absent or malformed (no read at all). */ holds: RolloutHold[] | null }
+  | { status: "ok"; manifest: Manifest; etag: string | null; generation: number | null; edgePointerUrl: string | null; /** 0.4.2: what `x-agent-holds` said; null when absent or malformed (no read at all). */ holds: RolloutHold[] | null }
+  | { status: "not_modified"; edgePointerUrl: string | null; /** 0.4.2: what `x-agent-holds` said; null when absent or malformed (no read at all). */ holds: RolloutHold[] | null }
   | { status: "not_found" }
   | { status: "unauthorized" }
   | { status: "forbidden"; code: string | null }
@@ -110,7 +110,7 @@ export class SyncClient {
     // The answer names the edge pointer for this target (`x-agent-edge-pointer-url`): the few hundred bytes an idle
     // puller polls at the CDN instead of here. Null on a deployment without an edge.
     const edgePointerUrl = response.headers.get("x-agent-edge-pointer-url");
-    // 4.2.0: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
+    // 0.4.2: the rollout holds as they stand at this answer, on a 200 and a 304 alike.
     const holds = holdsHeader(response.headers.get("x-agent-holds"));
     if (response.status === 304) return { status: "not_modified", edgePointerUrl, holds };
     if (response.status === 404) return { status: "not_found" };

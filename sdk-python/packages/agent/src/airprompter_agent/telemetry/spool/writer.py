@@ -568,10 +568,10 @@ class SpoolWriter:
             row.pop("outcomeRunMinute")
         row["count"] += 1
         row["agentRun"] += totals.agent_run
-        # A measure, never a dimension (protocol 4.1.0): a 4.0 reader strips it, so in the key it would fold two rows into one.
+        # A measure, never a dimension (protocol 0.4.1): a 0.4.0 reader strips it, so in the key it would fold two rows into one.
         if totals.calls_reported:
             row["callsReportedRuns"] = row.get("callsReportedRuns", 0) + 1
-        # 4.6.0 (AIR-2576): the same kind of measure, written only once a run left a sealed setting off.
+        # 0.4.6 (AIR-2576): the same kind of measure, written only once a run left a sealed setting off.
         if totals.settings_left_off:
             row["settingsLeftOffRuns"] = row.get("settingsLeftOffRuns", 0) + 1
         row["modelCalls"] += count_of(totals.model_calls)

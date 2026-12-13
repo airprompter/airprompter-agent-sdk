@@ -16,6 +16,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 
+import { rootExpiryFor } from "../../../sdk-typescript/packages/sdk/src/core/protocol/trust.js";
 import type { Bundle } from "../../../sdk-typescript/packages/sdk/src/core/protocol/types.js";
 import { isStoreError } from "../../../sdk-typescript/packages/sdk/src/sync/store/slotStore.js";
 import { COMMON_OPTIONS, ROOT_OPTIONS, SCOPE_OPTIONS, STORE_OPTIONS, flag, helpFor, openStore, parse, rootOf, scopeOf, str, type OptionSpec } from "../args.js";
@@ -66,7 +67,7 @@ export async function apply(argv: string[], ctx: Context): Promise<number> {
   const force = flag(parsed, "force");
   const stored = store.state.generation;
   const payloads = payloadsOf(opened.contents);
-  const report = verifyChain({ manifest: opened.contents.manifest, keySet: opened.contents.keySet, payloads, root, scope, now, storedGeneration: force ? 0 : stored });
+  const report = verifyChain({ manifest: opened.contents.manifest, keySet: opened.contents.keySet, payloads, root, scope, now, storedGeneration: force ? 0 : stored, rootExpiry: rootExpiryFor(store.state), storedRoot: store.state.root });
   if (!report.ok) {
     // S7: the sentence a git customer sees on a revert — what happened, and what to do instead.
     if (report.reason === "generation_rollback") throw new CliError(EXIT.refused, `refused: the update file is generation ${opened.contents.manifest.payload.generation}; this host holds ${stored}. A bundle never moves a host backwards — a rollback is \`airprompter rollback\`, never an older bundle (--force stamps a forced downgrade on evidence instead).`, { step: report.step, reason: report.reason, root: report.root, bundleGeneration: opened.contents.manifest.payload.generation, heldGeneration: stored });
@@ -81,8 +82,9 @@ export async function apply(argv: string[], ctx: Context): Promise<number> {
     return EXIT.ok;
   }
 
-  // The root the bundle carried was accepted against --root; the store remembers it for the runtime's next start.
-  store.acceptRoot(report.trustedRoot);
+  // The root the bundle carried was accepted against --root (or the store's own); the store remembers it for the runtime's
+  // next start, never over a newer or a live one.
+  if (!store.acceptRoot(report.trustedRoot, now)) out.line(`note: the store keeps its own root (version ${store.state.root?.signed.version}); the update file's is older, or expired over a live one`);
   const slot = store.stage({ manifest: opened.contents.manifest, payloads, force });
   // S4: the policy is the host's — the bundle's value pins on first use or tightens the pin, never loosens it.
   const said = opened.contents.manifest.payload.applyPolicy;

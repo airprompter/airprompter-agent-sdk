@@ -15,8 +15,8 @@
  * show as "present". Exit 1 when any certified tag is missing, blocked or in conflict. `--skip-without-token` (what
  * release.yml passes) turns a missing token into a warning that lists every tag still owed, instead of an error.
  *
- *   $ node scripts/forks/compat-tags.mjs 1.0.0-rc.7 --registry pypi   # the plan on stderr, JSON on stdout
- *   $ FORK_SYNC_TOKEN=… node scripts/forks/compat-tags.mjs 1.0.0-rc.7 --registry npm --apply   # what release.yml runs
+ *   $ node scripts/forks/compat-tags.mjs 0.4.8 --registry pypi   # the plan on stderr, JSON on stdout
+ *   $ FORK_SYNC_TOKEN=… node scripts/forks/compat-tags.mjs 0.4.8 --registry npm --apply   # what release.yml runs
  */
 
 import { execFileSync } from "node:child_process";
@@ -39,7 +39,7 @@ const log = (line) => process.stderr.write(`[compat-tags] ${line}\n`);
 const annotate = (level, title, message) => process.stdout.write(`::${level} title=${title}::${message.replace(/\r?\n/g, " ")}\n`);
 
 if (!sdkVersion || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(sdkVersion)) {
-  log("usage: node scripts/forks/compat-tags.mjs <sdk version, e.g. 1.0.0-rc.4> [--registry npm|pypi] [--apply]");
+  log("usage: node scripts/forks/compat-tags.mjs <sdk version, e.g. 0.4.8> [--registry npm|pypi] [--apply]");
   process.exit(2);
 }
 if (registry !== null && registry !== "npm" && registry !== "pypi") {

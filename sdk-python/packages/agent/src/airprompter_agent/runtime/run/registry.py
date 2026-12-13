@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextvars
 import threading
+from collections import OrderedDict
 from typing import Any, Callable, Mapping, Optional
 
 from airprompter_agent.core import ReleaseSlot, is_forced_run_ref, new_run_id
@@ -44,6 +45,11 @@ def _as_forced(session: Optional[Session]) -> Optional[ForcedSession]:
 
 
 class _Hooks:
+    """The registry's side of a session. Lock order: a session's lock, then the registry's, never the reverse. The
+    registry never takes a published session's lock while it holds its own (``sweep`` checks ``idle()`` after letting
+    go). ``open`` and ``_open_forced`` build a new session under the registry's lock, and its constructor may take the
+    session's own lock (``set_tags``); that is safe because no other thread has the session yet."""
+
     def __init__(self, registry: "RunRegistry", recorder: RunRecorder):
         self._registry = registry
         self.recorder = recorder
@@ -52,6 +58,17 @@ class _Hooks:
         with self._registry._lock:
             if self._registry._live.get(session.run_id) is session:
                 del self._registry._live[session.run_id]
+
+    def touched(self, session: Session) -> None:
+        """Moves a listed run to the end of the order. The caller holds the session's lock, which makes the unlocked "not
+        listed" answer safe: a run is listed once, by ``open`` before any other thread has it, and once forgotten is never
+        listed again, so "not listed" stays true; "listed" is checked again under the registry's lock."""
+        registry = self._registry
+        if registry._live.get(session.run_id) is not session:
+            return
+        with registry._lock:
+            if registry._live.get(session.run_id) is session:
+                registry._live.move_to_end(session.run_id)
 
     def first_time(self, kind: str, key: str) -> bool:
         with self._registry._lock:
@@ -140,7 +157,8 @@ class RunRegistry:
     def __init__(self, host: RunHost, recorder: RunRecorder):
         self._host = host
         self._lock = threading.Lock()
-        self._live: dict[str, Session] = {}
+        #: In touch order (AIR-2618, ``touched``), so the sweep and the eviction stop at the first live run no scope holds.
+        self._live: OrderedDict[str, Session] = OrderedDict()
         self._said: dict[str, set[str]] = {}
         self._scope: contextvars.ContextVar[Optional[Session]] = contextvars.ContextVar(f"airprompter_run_{id(self):x}", default=None)
         self._hooks = _Hooks(self, recorder)
@@ -270,9 +288,18 @@ class RunRegistry:
         return run.resolve_through(slot, lambda run_subject, run_tags: resolve(run_subject, run_tags), entry=entry), run
 
     def sweep(self) -> None:
+        """Ends the runs idle past the timeout. In touch order, it stops at the first run that is neither held nor idle;
+        each one it ends is checked again under its own lock."""
         now_ms = self._host.now()
+        timeout_ms = self._host.idle_timeout_ms
+        sessions: list[Session] = []
         with self._lock:
-            sessions = list(self._live.values())
+            for session in self._live.values():
+                if session.scoped:
+                    continue
+                if now_ms - session.last_active < timeout_ms:
+                    break
+                sessions.append(session)
         for session in sessions:
             if session.idle(now_ms):
                 session.end_idle()
@@ -290,5 +317,10 @@ class RunRegistry:
 
     def _oldest(self) -> Optional[Session]:
         """The session idle longest outside any ``with_run`` scope; the oldest overall only when every one is scoped."""
-        eligible = [session for session in self._live.values() if not session.scoped]
-        return min(eligible or self._live.values(), key=lambda session: session.last_active, default=None)
+        oldest_scoped: Optional[Session] = None
+        for session in self._live.values():
+            if not session.scoped:
+                return session
+            if oldest_scoped is None or session.last_active < oldest_scoped.last_active:
+                oldest_scoped = session
+        return oldest_scoped

@@ -55,8 +55,9 @@ stores it.
 > ([`sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`](../../sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts),
 > which the Steps core pins from) pins both the hosted `dev` root and the `prod` root (ceremony of 2026-11-27, key id `044af6e8…1793`). This app
 > depends on an SDK release that carries the prod pin (`1.0.0-rc.5` was the first), so a connection to the
-> production API needs no root key. This SDK speaks protocol 4.5.0 (major 4); a deployment that does not serve
-> protocol 4 manifests fails the connection test with `protocol_unsupported`. Staging has no pinned root: ask AirPrompter for its
+> production API needs no root key. The SDK this app pins (1.0.0-rc.6) speaks protocol 4.5.0, the retired 4.x
+> numbering; a deployment that serves protocol 0.4 manifests fails the connection test with `protocol_unsupported`
+> until the app moves to SDK 0.4.8. Staging has no pinned root: ask AirPrompter for its
 > root key and paste it into the advanced field.
 
 ## Where the signed copy lives (storage decision)
@@ -178,10 +179,12 @@ None of these steps have been run. They need the owner's Zapier account.
 
 1. Check that the SDK pin still carries the production root (`HOSTED_ROOTS.prod` in
    `sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`; every release since `1.0.0-rc.5` does), and that
-   production serves protocol 4 manifests (this SDK speaks 4.5.0).
+   production serves manifests at a protocol the pinned SDK speaks. Push only once the app pins SDK 0.4.8 (`npm run push`
+   refuses before that).
 2. `npx zapier-platform login`, then `npx zapier-platform register "AirPrompter Agents"`
    (once). This writes `.zapierapprc`, which is gitignored.
-3. `npm run build && npx zapier-platform push`. The SDK comes from npm
+3. `npm run push` (the build, then `zapier-platform push`; it refuses while the SDK pin is held,
+   `conformance/frameworks/heldPins.mjs`). The SDK comes from npm
    (`@airprompter/agent-sdk`, pinned exactly), so the build zips the published package.
 4. In Zapier, connect with an Agent ID and an Update key. Build a Zap: Get Prompt → AI by
    Zapier (prompt `{{prompt}}`, model `{{model}}`) → Report Run (`{{run_ref}}`, the

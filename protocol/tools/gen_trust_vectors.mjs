@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { canonicalJson, releaseDigest, sha256Prefixed } = await import(join(here, "..", "..", "conformance", "reference.mjs"));
-const { jwkThumbprint, publicJwkOf, signBytes } = await import(join(here, "..", "..", "conformance", "trust.mjs"));
+const { jwkThumbprint, lineVectorCases, publicJwkOf, signBytes } = await import(join(here, "..", "..", "conformance", "trust.mjs"));
 
 const PROTOCOL = readFileSync(join(here, "..", "VERSION"), "utf8").trim();
-const LATER_MINOR = PROTOCOL.replace(/^(\d+)\.(\d+)\.\d+$/, (_, major, minor) => `${major}.${Number(minor) + 1}.0`); // a later minor than this tag: a reader must take it
+const LINE = lineVectorCases(PROTOCOL); // derived from VERSION, and the owner's pinned literals (conformance/trust.mjs)
 const KEYS = {
   root: { kty: "EC", crv: "P-256", x: "kHE8TI-jnQoL1Gb2fyooDgcvVUJGUQQwPXzfX1MGiK4", y: "-7-BQROtrrTIaS5tnbfiS72az-XDBzbph57mB8MT1jU", d: "hUxny0ocprVEGy2YVbwSFp3-SDNGSaZ2CEtyPISSNx8" },
   root2: { kty: "EC", crv: "P-256", x: "hOULaRqrgyc2St_4ql3hM3izY_z_LQttTS86ttFtrog", y: "DMcYKS3vcb6f87MfX9LMswbwb1GHmP4nGdRAn2l_9II", d: "hdViynm0uZGus5CvdSmMOZhmasQlv79Hh8zCLiTafbM" },
@@ -59,7 +59,7 @@ const slots = [
   { tag: "support.triage", kind: "prompt", artifactId: "prm_8b2f3c1d9e4a", versionId: "ver_01j9x4k2m7q8", versionOrdinal: 7, contentHash: sha256Prefixed(triage), byteLength: triage.length, model: "claude-sonnet-5", variables: [{ name: "ticket_body", required: true, trust: "end_user" }] },
 ];
 const digest = releaseDigest(slots);
-// 4.4.0: a slot's variant rules are in its digest input when present, in rule order, each pin projected as a slot is.
+// 0.4.4: a slot's variant rules are in its digest input when present, as carried, each pin projected as a slot is.
 const variantText = (name) => Buffer.from(`Draft a reply for {{customer_name}} (${name}).\n`, "utf8");
 const variantPin = (versionId, versionOrdinal, name) => ({ ...slots[0], versionId, versionOrdinal, contentHash: sha256Prefixed(variantText(name)), byteLength: variantText(name).length });
 const variantRules = [
@@ -71,6 +71,67 @@ const variantDigest = releaseDigest([variantSlot, slots[1]]);
 if (variantDigest === digest) throw new Error("variants must change the release digest");
 if (releaseDigest([{ ...slots[0], variants: [...variantRules].reverse() }, slots[1]]) === variantDigest) throw new Error("variant order is part of the release digest");
 if (releaseDigest([{ ...slots[0], variants: undefined }, slots[1]]) !== digest) throw new Error("a slot without variants keeps its digest");
+// 0.4.8 (AIR-2694): a manifest's segments block is in the digest input, { segments, slots }, the block as carried;
+// without one the input is the bare pins array, so every release sealed before keeps its digest. An arm's digest uses
+// the manifest's block unchanged.
+const segmentId = (label) => `aud_${label.padEnd(22, "0")}`;
+const segmentsBlock = { attributes: [
+  { key: "company_size", match: "range", unknownId: segmentId("Su"), buckets: [{ id: segmentId("Sa"), range: { gte: 1, lt: 11 } }, { id: segmentId("Sb"), range: { gte: 11 } }] },
+  { key: "plan", match: "values", unknownId: segmentId("Pu"), buckets: [{ id: segmentId("Pe"), values: ["business", "enterprise"] }] },
+] };
+const segmentsDigest = releaseDigest(slots, segmentsBlock);
+if (segmentsDigest === digest) throw new Error("a segments block must change the release digest");
+if (releaseDigest(slots, undefined) !== digest || releaseDigest(slots, null) !== digest) throw new Error("a release without segments keeps its digest");
+// The block as carried: a reader never reorders it, so a block out of canonical order (attributes not by key, buckets
+// not by id, values unsorted) has its own digest, and every SDK reproduces it from the bytes it was given.
+const segmentsOutOfOrder = { attributes: [
+  { key: "plan", match: "values", unknownId: segmentId("Pu"), buckets: [{ id: segmentId("Pe"), values: ["enterprise", "business"] }] },
+  { key: "company_size", match: "range", unknownId: segmentId("Su"), buckets: [{ id: segmentId("Sb"), range: { gte: 11 } }, { id: segmentId("Sa"), range: { gte: 1, lt: 11 } }] },
+] };
+const segmentsOutOfOrderDigest = releaseDigest(slots, segmentsOutOfOrder);
+if (segmentsOutOfOrderDigest === segmentsDigest) throw new Error("the digest covers the block as carried, not a reordered copy");
+// A block a reader cannot read as a whole (an id repeated across attributes): the manifest loads, nothing is measured.
+const segmentsUnreadable = { attributes: [segmentsBlock.attributes[1], { key: "tier", match: "values", unknownId: segmentId("Tu"), buckets: [{ id: segmentId("Pe"), values: ["gold"] }] }] };
+// 0.4.8: segment rules (audiences.md › Segments › Segment rules). Each names its combination in `segments` (sorted ids),
+// its `when` the AND of those buckets' leaves; a rule's `segments` enter the digest input only when present.
+const planEnterprise = { key: "plan", in: ["business", "enterprise"] };
+const sizeSmall = { key: "company_size", range: { gte: 1, lt: 11 } };
+const sizeLarger = { key: "company_size", range: { gte: 11 } };
+const segmentRules = [
+  { variantId: "seg-ent-larger", segments: [segmentId("Pe"), segmentId("Sb")], when: { all: [planEnterprise, sizeLarger] }, pin: variantPin("ver_01j9x4k2n0dd", 11, "enterprise") },
+  { variantId: "seg-ent-small", segments: [segmentId("Pe"), segmentId("Sa")], when: { all: [planEnterprise, sizeSmall] }, pin: variantPin("ver_01j9x4k2n0ee", 12, "small") },
+];
+const segmentRuleSlots = [{ ...slots[0], variants: segmentRules }, slots[1]];
+const segmentRulesDigest = releaseDigest(segmentRuleSlots, segmentsBlock);
+const segmentRulesBare = segmentRules.map(({ segments: _segments, ...rule }) => rule);
+if (releaseDigest([{ ...slots[0], variants: segmentRulesBare }, slots[1]], segmentsBlock) === segmentRulesDigest) throw new Error("a rule's segments are part of the release digest");
+// Two rules a run can both match (Enterprise, and a small company): a writer's bug. The manifest loads, and a reader
+// serves the slot's own pin to a run in both, logging variant_rules_overlap; it never refuses the release for it.
+const overlapRules = [
+  { variantId: "seg-ent", segments: [segmentId("Pe")], when: planEnterprise, pin: segmentRules[0].pin },
+  { variantId: "seg-small", segments: [segmentId("Sa")], when: sizeSmall, pin: segmentRules[1].pin },
+];
+const overlapSlots = [{ ...slots[0], variants: overlapRules }, slots[1]];
+const overlapDigest = releaseDigest(overlapSlots, segmentsBlock);
+// A malformed rule refuses the manifest (protocol_unsupported), as a bad variantId always has: a rule's `segments` is
+// checked for shape (1–8 `aud_` ids, sorted in UTF-16 code-unit order, unique), never against the block.
+const malformedRules = [
+  ["segments unsorted", { segments: [segmentId("Sb"), segmentId("Pe")] }],
+  ["segments with an id twice", { segments: [segmentId("Pe"), segmentId("Pe")] }],
+  ["segments empty", { segments: [] }],
+  ["nine segments", { segments: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"].map(segmentId) }],
+  ["segments that are not aud_ ids", { segments: ["plan:enterprise"] }],
+  ["segments null", { segments: null }],
+  ["the variantId default", { variantId: "default" }],
+  ["a pin of another tag", { pin: { ...segmentRules[0].pin, tag: slots[1].tag } }],
+].map(([label, patch]) => {
+  const ruleSlots = [{ ...slots[0], variants: [{ ...segmentRules[0], ...patch }, segmentRules[1]] }, slots[1]];
+  return { label, slots: ruleSlots, releaseDigest: releaseDigest(ruleSlots, segmentsBlock) };
+});
+// 0.4.8: a manifest whose any rule carries `segments` asks for `segment_rules` beside `variant_rules`, so a reader before
+// 0.4.8 refuses it by name; a reader with it refuses segment rules in a manifest that does not ask for it.
+const segmentRuleCaps = ["segment_rules", "variant_rules"];
+const segmentRulePayloads = segmentRules.map((rule, i) => ({ contentHash: rule.pin.contentHash, bytes: variantText(["enterprise", "small"][i]).toString("base64url") }));
 // T15: a slot whose model is required — the flag is part of the digest input only when true, so this release has a
 // different digest from the plain one and every SDK must reproduce it from the pins.
 const requiredSlots = [slots[0], { ...slots[1], modelRequired: true }];
@@ -92,7 +153,7 @@ const goldenSlots = [slots[0], { ...slots[1], goldenSet: { setId: goldenSet.setI
 const goldenDigest = releaseDigest(goldenSlots);
 if (goldenDigest === digest) throw new Error("a golden set must change the release digest");
 const payloadsWithGolden = [...payloadsOk, { contentHash: sha256Prefixed(goldenBytes), bytes: goldenBytes.toString("base64url") }];
-// 4.7.0 (AIR-2227): a set's repeats are in the digest input only when present, so a set run once keeps its digest.
+// 0.4.7 (AIR-2227): a set's repeats are in the digest input only when present, so a set run once keeps its digest.
 const repeatsSlots = [goldenSlots[0], { ...goldenSlots[1], goldenSet: { ...goldenSlots[1].goldenSet, repeats: 3 } }];
 const repeatsDigest = releaseDigest(repeatsSlots);
 if (repeatsDigest === goldenDigest) throw new Error("repeats must change the release digest");
@@ -112,7 +173,7 @@ const variableSlots = [slots[0], { ...slots[1], variables: [{ name: "ticket_body
 const variableDigest = releaseDigest(variableSlots);
 if (variableDigest === digest) throw new Error("a variable's default and source must change the release digest");
 if (releaseDigest([slots[0], { ...slots[1], variables: [{ name: "ticket_body", required: true, trust: "end_user", default: null, source: null }] }]) !== digest) throw new Error("a null default or source is unset");
-// 4.5.0: a variable's type and choices are in the digest input when present, and only then. The slot lists
+// 0.4.5: a variable's type and choices are in the digest input when present, and only then. The slot lists
 // variable_details in requires, so a reader without the capability serves the rest of the release.
 const typedSlots = [slots[0], { ...slots[1], requires: ["variable_details"], variables: [{ name: "ticket_body", required: true, trust: "end_user", type: "long_text" }, { name: "tone", required: false, trust: "operator", default: "warm", type: "text", choices: ["warm", "formal", "playful"] }, { name: "due", required: false, trust: "operator", type: "date" }] }];
 const typedDigest = releaseDigest(typedSlots);
@@ -131,8 +192,8 @@ const stepInferenceDigest = releaseDigest(stepInferenceSlots);
 if (stepInferenceDigest === releaseDigest([workflowSlot, slots[0], slots[1]])) throw new Error("a step's inference must change the release digest");
 const payloadsWithStep = [...payloadsOk, { contentHash: sha256Prefixed(stepText), bytes: stepText.toString("base64url") }];
 
-// slot.requires: a kind this reader cannot serve. The capability is deliberately one no SDK implements (4.7.0 registered
-// rubric_slots, which these cases used to borrow), the slot is open past tag, kind and requires, and its bytes are never fetched.
+// slot.requires: a kind this reader cannot serve. The capability is deliberately one no SDK implements, the slot is open
+// past tag, kind and requires, and its bytes are never fetched.
 const unmetSlot = { tag: "support.scorer", kind: "later_kind", requires: ["later_slots"], contentHash: `sha256:${"e".repeat(64)}`, byteLength: 12, laterStyle: "weighted" };
 const unmetSlots = [slots[0], unmetSlot, slots[1]];
 const laterSlot = { tag: "support.later", kind: "later_kind", requires: ["later_slots"], contentHash: `sha256:${"e".repeat(64)}`, byteLength: 12, laterStyle: "weighted" };
@@ -141,26 +202,18 @@ const unmetExperiment = { experimentId: "exp_scorer", tag: "support.scorer", sal
 const candidateText = Buffer.from("You are a careful triage assistant.\n", "utf8");
 const candidateTriage = { ...slots[1], versionId: "ver_candidate", contentHash: sha256Prefixed(candidateText), byteLength: candidateText.length };
 
-// 4.7.0 (rubric_slots, AIR-2177): a judge rubric is a slot of its own. Its five members are all listed digest members, so
-// a 4.6 reader's open-slot projection and a 4.7 reader's agree; its payload is the canonical rubric document.
-const rubricDocument = (appliesTo, texts) => Buffer.from(canonicalJson({ appliesTo, rubricId: "agent-judge-criteria@2", criteria: texts.map((text, index) => ({ id: `c${index + 1}`, text })) }), "utf8");
-const rubricBytes = rubricDocument("support.triage", ["Names exactly one category.", "Mentions the order number when the ticket has one."]);
-const candidateRubricBytes = rubricDocument("support.triage", ["Names exactly one category.", "Mentions the order number when the ticket has one.", "Never promises a refund."]);
-const rubricPin = (tag, bytes) => ({ tag, kind: "rubric", requires: ["rubric_slots"], contentHash: sha256Prefixed(bytes), byteLength: bytes.length });
-const rubricSlot = rubricPin("support.triage.rubric", rubricBytes);
-const candidateRubric = rubricPin("support.triage.rubric", candidateRubricBytes);
-const rubricSlots = [slots[0], slots[1], rubricSlot];
-const rubricDigest = releaseDigest(rubricSlots);
-if (rubricDigest === digest) throw new Error("a rubric slot must change the release digest");
-const rubricPayload = { contentHash: rubricSlot.contentHash, bytes: rubricBytes.toString("base64url") };
-const candidateRubricPayload = { contentHash: candidateRubric.contentHash, bytes: candidateRubricBytes.toString("base64url") };
-const candidatePayload = { contentHash: candidateTriage.contentHash, bytes: candidateText.toString("base64url") };
-/** The triage experiment on a release with `baseSlots`: the candidate arm carries the candidate prompt and the given rubric overrides. */
-function rubricExperiment(baseSlots, extra, experimentId = "exp_rubric") {
-  return { experimentId, tag: "support.triage", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 9000, releaseDigest: releaseDigest(baseSlots), overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage, ...extra] }] };
-}
-const orphanRubric = rubricPin("support.gone.rubric", rubricDocument("support.gone", ["Says hello."]));
-const orphanSlots = [orphanRubric, slots[0], slots[1]];
+// AIR-2687: the shape a 0.4.7 writer sealed for a judge rubric, kept as one case. `rubric_slots` is retired (0.4.8), so a
+// reader sees an open slot whose capability it lacks (skipped, payload never asked for) and an unmet arm override
+// (dropped); the arm's digest is the slots with both overrides in place, the rubric one added.
+const legacyRubricBytes = (texts) => Buffer.from(canonicalJson({ appliesTo: "support.triage", rubricId: "agent-judge-criteria@2", criteria: texts.map((text, index) => ({ id: `c${index + 1}`, text })) }), "utf8");
+const legacyRubric = (bytes) => ({ tag: "support.triage.rubric", kind: "rubric", requires: ["rubric_slots"], contentHash: sha256Prefixed(bytes), byteLength: bytes.length });
+const legacySlots = [slots[0], slots[1], legacyRubric(legacyRubricBytes(["Names exactly one category."]))];
+const legacyDigest = releaseDigest(legacySlots);
+const legacyExperiment = { experimentId: "exp_legacy_rubric", tag: "support.triage", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 9000, releaseDigest: legacyDigest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage, legacyRubric(legacyRubricBytes(["Names exactly one category.", "Never promises a refund."]))] }] };
+
+// 0.4.8: the candidate arm's release beside a segments block: its override in place, the manifest's block unchanged.
+const segmentsArmDigest = releaseDigest([slots[0], candidateTriage], segmentsBlock);
+if (segmentsArmDigest === releaseDigest([slots[0], candidateTriage])) throw new Error("an arm's digest covers the manifest's segments");
 
 /** S16: a well-formed per-slot experiment — the candidate arm overrides that slot only, on a digest of its own. */
 function experimentFor(tag, experimentId) {
@@ -261,7 +314,7 @@ const manifestCases = [
   { name: "a referenced payload that was not fetched is refused", ...base, root: rootV1, manifest: manifest(payload()), payloads: [payloadsOk[0]], expected: { ok: false, reason: "payload_missing" } },
   { name: "payload bytes that do not hash to contentHash are refused", ...base, root: rootV1, manifest: manifest(payload()), payloads: [payloadsOk[0], { contentHash: slots[1].contentHash, bytes: Buffer.from("tampered", "utf8").toString("base64url") }], expected: { ok: false, reason: "payload_hash_mismatch" } },
   { name: "payload with the right hash but wrong declared length is refused", ...base, root: rootV1, manifest: manifest(payload({ slots: [slots[0], { ...slots[1], byteLength: slots[1].byteLength + 1 }] })), payloads: payloadsOk, expected: { ok: false, reason: "payload_hash_mismatch" } },
-  { name: "unsupported protocol major is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "9.0.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
+  { name: "an unsupported protocol line is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "9.0.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
   { name: "countersign required, none present: refused", ...base, root: rootV1, countersignRoot: customerRoot, manifest: manifest(payload({ requireCountersign: true })), expected: { ok: false, reason: "countersign_missing" } },
   { name: "countersign required, valid customer signature: accepted", ...base, root: rootV1, countersignRoot: customerRoot, manifest: manifest(payload({ requireCountersign: true }), ["targets"], [countersign(digest)]), expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "countersign by a key outside the customer root is refused", ...base, root: rootV1, countersignRoot: customerRoot, manifest: manifest(payload({ requireCountersign: true }), ["targets"], [countersign(digest, "stranger")]), expected: { ok: false, reason: "countersign_missing" } },
@@ -274,7 +327,7 @@ const manifestCases = [
   { name: "a slot with inference settings verifies, and the settings are in its release digest", ...base, root: rootV1, manifest: manifest(payload({ slots: inferenceSlots, releaseDigest: inferenceDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a workflow step with inference settings verifies, and the step's settings are in the release digest", ...base, root: rootV1, manifest: manifest(payload({ slots: stepInferenceSlots, releaseDigest: stepInferenceDigest })), payloads: payloadsWithStep, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a slot variable with a default and a source verifies, and both are in the release digest", ...base, root: rootV1, manifest: manifest(payload({ slots: variableSlots, releaseDigest: variableDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
-  { name: "a slot whose variables carry a type and choices verifies; both are in the release digest and the slot requires variable_details (4.5.0)", ...base, root: rootV1, manifest: manifest(payload({ slots: typedSlots, releaseDigest: typedDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "a slot whose variables carry a type and choices verifies; both are in the release digest and the slot requires variable_details (0.4.5)", ...base, root: rootV1, manifest: manifest(payload({ slots: typedSlots, releaseDigest: typedDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a directive of a kind the runtime does not honour refuses the whole manifest before any payload is fetched (S4)", ...base, root: rootV1, manifest: manifest(payload({ directives: [{ kind: "reboot", issuedAt: "2026-09-12T10:00:00Z" }, { kind: "disable", scope: "agent", issuedAt: "2026-09-12T10:00:00Z" }] })), payloads: payloadsOk, expected: { ok: false, reason: "directive_unknown" } },
   { name: "the two kinds the runtime honours verify (S4): disable acts without a local act, request_unlock only asks", ...base, root: rootV1, manifest: manifest(payload({ directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: "2026-09-12T10:00:00Z", reason: "incident" }, { kind: "request_unlock", releaseDigest: digest, requestedBy: "usr_console", requestedAt: "2026-09-12T10:00:00Z", expiresAt: "2026-09-12T14:00:00Z" }] })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // S16 (M15): per-prompt experiments — a well-formed experiments[] verifies; the conflicts are refused before any payload.
@@ -283,19 +336,20 @@ const manifestCases = [
   { name: "an override naming another experiment's slot is refused (S16, M15)", ...base, root: rootV1, manifest: manifest(payload({ experiments: [{ ...experimentFor("support.triage", "exp_a"), arms: [{ arm: "control", weightBps: 9000, releaseDigest: digest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [slots.find((s) => s.tag === "support.reply")] }] }] })), expected: { ok: false, reason: "experiment_conflict" } },
   { name: "an arm-scoped disable without its experiment on an experiments[] manifest is refused (S16, M15)", ...base, root: rootV1, manifest: manifest(payload({ experiments: [experimentFor("support.triage", "exp_a")], directives: [{ kind: "disable", scope: "arm", arm: "candidate", issuedAt: "2026-09-12T11:30:00Z" }] })), expected: { ok: false, reason: "experiment_conflict" } },
   { name: "experiment on a countersign target: both arms must be countersigned (D58)", ...base, root: rootV1, countersignRoot: customerRoot, manifest: manifest(payload({ requireCountersign: true, experiments: [{ experimentId: "exp_1", tag: "support.triage", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 9000, releaseDigest: digest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage] }] }] }), ["targets"], [countersign(digest)]), expected: { ok: false, reason: "countersign_missing" } },
-  // One wire: any 4.x loads with no capability to ask for; other majors, and a capability this reader lacks, are refused.
-  { name: `a ${LATER_MINOR} manifest with no requiredCapabilities loads`, ...base, root: rootV1, manifest: manifest(payload({ protocol: LATER_MINOR })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  // One wire: any patch of VERSION's line loads with no capability to ask for; other lines (the next, the previous and
+  // the retired 4.x numbering, derived from VERSION by lineCases), and a capability this reader lacks, are refused.
+  ...LINE.accepted.map((protocol) => ({ name: `a ${protocol} manifest (this line) with no requiredCapabilities loads`, ...base, root: rootV1, manifest: manifest(payload({ protocol })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } })),
+  ...LINE.refused.map((protocol) => ({ name: `a ${protocol} manifest (another line) is refused`, ...base, root: rootV1, manifest: manifest(payload({ protocol })), expected: { ok: false, reason: "protocol_unsupported" } })),
   { name: "a major-3 manifest is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "3.1.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
-  { name: "a major-2 manifest is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "2.0.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
-  { name: "a major-0 manifest is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "0.9.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
+  { name: "a major-1 manifest is refused", ...base, root: rootV1, manifest: manifest(payload({ protocol: "1.0.0" })), expected: { ok: false, reason: "protocol_unsupported" } },
   { name: "a manifest naming a capability this reader lacks is refused whole", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["guardrail_slots"] })), expected: { ok: false, reason: "protocol_unsupported", directivesStand: true } },
   { name: "a manifest with no observations loads", ...base, root: rootV1, manifest: manifest(payload()), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // slot.requires (trust-chain.md): an unmet slot is absent; its payload is not required, its experiment is ignored, the rest loads and a disable still applies.
   { name: "a slot of an unknown kind with an unmet requires is skipped; its payload is not required, its experiment is ignored, the others load and a disable applies", ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest, experiments: [unmetExperiment, experimentFor("support.triage", "exp_b")], directives: [{ kind: "disable", scope: "slot", tag: "support.reply", issuedAt: "2026-09-12T10:00:00Z" }, { kind: "disable", scope: "arm", arm: "candidate", experimentId: "exp_scorer", issuedAt: "2026-09-12T10:00:00Z" }] })), payloads: [...payloadsOk, { contentHash: experimentFor("support.triage", "exp_b").arms[1].overrides[0].contentHash, bytes: triage.toString("base64url") }], expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: ["support.scorer"], disabledSlots: ["support.reply"] },
   { name: "the same capability in top-level requiredCapabilities refuses the manifest", ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest, requiredCapabilities: ["later_slots"] })), expected: { ok: false, reason: "protocol_unsupported", directivesStand: true } },
   // An arm override with an unmet requires: only that entry goes; the experiment and its other overrides stay, and no payload is asked of it.
-  // `reader`: the case holds for a reader with (`has`) or without (`lacks`) these capabilities; a runner that is not such a reader skips it.
-  { name: "a reader without rubric_slots: a rubric-shaped override of another tag, with no contentHash, is dropped; the experiment and its prompt override stay and no payload is required of it", reader: { lacks: ["rubric_slots"] }, ...base, root: rootV1, manifest: manifest(payload({ experiments: [{ ...experimentFor("support.triage", "exp_override"), arms: [{ arm: "control", weightBps: 9000, releaseDigest: digest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage, { tag: "support.rubric", kind: "rubric", requires: ["rubric_slots"] }] }] }] })), payloads: [...payloadsOk, { contentHash: candidateTriage.contentHash, bytes: candidateText.toString("base64url") }], expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: [], disabledSlots: [], servableOverrides: { exp_override: { control: [], candidate: ["support.triage"] } } },
+  { name: "an override of another tag with an unmet requires and no contentHash is dropped; the experiment and its prompt override stay and no payload is required of it", ...base, root: rootV1, manifest: manifest(payload({ experiments: [{ ...experimentFor("support.triage", "exp_override"), arms: [{ arm: "control", weightBps: 9000, releaseDigest: digest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateTriage, { tag: "support.scorer", kind: "later_kind", requires: ["later_slots"] }] }] }] })), payloads: [...payloadsOk, { contentHash: candidateTriage.contentHash, bytes: candidateText.toString("base64url") }], expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: [], disabledSlots: [], servableOverrides: { exp_override: { control: [], candidate: ["support.triage"] } } },
+  { name: "the 0.4.7 leftover shape: a rubric slot and a candidate's rubric override requiring the retired rubric_slots load; the slot is skipped, the override dropped, and no rubric payload is asked for", ...base, root: rootV1, manifest: manifest(payload({ slots: legacySlots, releaseDigest: legacyDigest, experiments: [legacyExperiment] })), payloads: [...payloadsOk, { contentHash: candidateTriage.contentHash, bytes: candidateText.toString("base64url") }], expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: ["support.triage.rubric"], disabledSlots: [], servableOverrides: { exp_legacy_rubric: { control: [], candidate: ["support.triage"] } } },
   { name: "an arm that loses the override of the experiment's own tag: the host sits the experiment out", ...base, root: rootV1, manifest: manifest(payload({ experiments: [{ ...experimentFor("support.triage", "exp_open"), arms: [{ arm: "control", weightBps: 9000, releaseDigest: digest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [{ tag: "support.triage", kind: "later_kind", requires: ["later_slots"], contentHash: `sha256:${"f".repeat(64)}`, byteLength: 3 }] }] }] })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: [], disabledSlots: [], servableOverrides: {} },
   { name: "an override of another tag with no requires still conflicts", ...base, root: rootV1, manifest: manifest(payload({ experiments: [{ ...experimentFor("support.triage", "exp_other"), arms: [{ arm: "control", weightBps: 9000, releaseDigest: digest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [slots[0]] }] }] })), expected: { ok: false, reason: "experiment_conflict" } },
   { name: "an unknown subject key: the host sits the experiment out and never hashes by run", ...base, root: rootV1, manifest: manifest(payload({ experiments: [{ ...experimentFor("support.triage", "exp_later_key"), subjectKey: "later_key" }] })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: [], disabledSlots: [], servableOverrides: {} },
@@ -320,17 +374,13 @@ const manifestCases = [
   { name: "a carrier goes without a payload named only under requires", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   { name: "a carrier refuses a missing payload the release needs", carrying: true, absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({})), payloads: [], expected: { ok: false, reason: "payload_missing" } },
   { name: "without absentRequires, M9 is strict even for a carrier", carrying: true, ...base, root: rootV1, manifest: manifest(payload({ slots: unmetSlots, releaseDigest: digest })), payloads: payloadsOk, expected: { ok: false, reason: "payload_missing" } },
-  // 4.7.0 (rubric_slots, AIR-2177): the judge-rubric slot and the candidate's rubric as a second override.
-  { name: "4.7.0: a rubric slot beside two prompt slots loads; the prompt slots are served and the rubric never is", ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest })), payloads: [...payloadsOk, rubricPayload], expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: [], disabledSlots: [] },
-  { name: "4.7.0: a reader with rubric_slots fetches the rubric's payload: without it a stage is refused (M9 strict)", reader: { has: ["rubric_slots"] }, ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest })), payloads: payloadsOk, expected: { ok: false, reason: "payload_missing" } },
-  { name: "4.7.0: a store or a carrier may go without the rubric's payload (optional under requires)", absentRequires: true, ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
-  { name: "4.7.0: a candidate arm carrying a rubric override for the experiment's tag is accepted by a reader with rubric_slots; its digest is slots + overrides", reader: { has: ["rubric_slots"] }, ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest, experiments: [rubricExperiment(rubricSlots, [candidateRubric])] })), payloads: [...payloadsOk, rubricPayload, candidatePayload, candidateRubricPayload], expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: [], disabledSlots: [], servableOverrides: { exp_rubric: { control: [], candidate: ["support.triage", "support.triage.rubric"] } } },
-  { name: "4.7.0: a reader without rubric_slots loads a manifest holding a rubric slot and a rubric override, skips both and serves the prompt slots", reader: { lacks: ["rubric_slots"] }, ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest, experiments: [rubricExperiment(rubricSlots, [candidateRubric])] })), payloads: [...payloadsOk, candidatePayload], expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: ["support.triage.rubric"], disabledSlots: [], servableOverrides: { exp_rubric: { control: [], candidate: ["support.triage"] } } },
-  { name: "4.7.0: a candidate rubric the control lacks is an addition: the arm's digest is the slots with the rubric added", ...base, root: rootV1, manifest: manifest(payload({ experiments: [rubricExperiment(slots, [candidateRubric], "exp_rubric_added")] })), payloads: [...payloadsOk, candidatePayload, candidateRubricPayload], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
-  { name: "4.7.0: an override naming an unrelated tag beside a rubric override still conflicts", ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest, experiments: [{ ...rubricExperiment(rubricSlots, [], "exp_unrelated"), arms: [{ arm: "control", weightBps: 9000, releaseDigest: rubricDigest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [slots[0], candidateRubric] }] }] })), expected: { ok: false, reason: "experiment_conflict" } },
-  { name: "4.7.0: a rubric override not named <experiment tag>.rubric conflicts for a reader with rubric_slots", reader: { has: ["rubric_slots"] }, ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest, experiments: [rubricExperiment(rubricSlots, [rubricPin("support.reply.rubric", candidateRubricBytes)], "exp_misnamed")] })), expected: { ok: false, reason: "experiment_conflict" } },
-  { name: "4.7.0: an experiment whose tag names a rubric slot conflicts for a reader with rubric_slots (a rubric does not vary in experiments)", reader: { has: ["rubric_slots"] }, ...base, root: rootV1, manifest: manifest(payload({ slots: rubricSlots, releaseDigest: rubricDigest, experiments: [{ experimentId: "exp_on_rubric", tag: "support.triage.rubric", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 9000, releaseDigest: rubricDigest, overrides: [] }, { arm: "candidate", weightBps: 1000, releaseDigest: "", overrides: [candidateRubric] }] }] })), expected: { ok: false, reason: "experiment_conflict" } },
-  { name: "4.7.0: a rubric slot that grades no slot of the release is ignored, never refused; its payload is not asked for", ...base, root: rootV1, manifest: manifest(payload({ slots: orphanSlots, releaseDigest: releaseDigest(orphanSlots) })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 }, servableTags: ["support.reply", "support.triage"], skippedTags: ["support.gone.rubric"], disabledSlots: [] },
+  // 0.4.8: segments never refuse a manifest (audiences.md › What a reader cannot read): a block loads, read or not.
+  { name: "a manifest with a segments block loads (0.4.8)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsBlock, releaseDigest: segmentsDigest })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "a manifest with segment rules beside its segments block loads; its digest covers each rule's segments (0.4.8)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: segmentRuleCaps, segments: segmentsBlock, slots: segmentRuleSlots, releaseDigest: segmentRulesDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "segment rules that overlap (a writer's bug) never refuse a manifest: it loads, and a run in both gets the slot's own pin (0.4.8)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: segmentRuleCaps, segments: segmentsBlock, slots: overlapSlots, releaseDigest: overlapDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
+  { name: "segment rules in a manifest that does not list segment_rules are refused (0.4.8)", ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: ["variant_rules"], segments: segmentsBlock, slots: segmentRuleSlots, releaseDigest: segmentRulesDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: false, reason: "protocol_unsupported" } },
+  ...malformedRules.map(({ label, slots: ruleSlots, releaseDigest: ruleDigest }) => ({ name: `a segment rule with ${label} is malformed: the manifest is refused (0.4.8)`, ...base, root: rootV1, manifest: manifest(payload({ requiredCapabilities: segmentRuleCaps, segments: segmentsBlock, slots: ruleSlots, releaseDigest: ruleDigest })), payloads: [...payloadsOk, ...segmentRulePayloads], expected: { ok: false, reason: "protocol_unsupported" } })),
+  { name: "a manifest with a segments block a reader cannot read loads, unmeasured (0.4.8)", ...base, root: rootV1, manifest: manifest(payload({ segments: segmentsUnreadable, releaseDigest: releaseDigest(slots, segmentsUnreadable) })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
   // A stage is a slug: one agent's own stage name loads like any other, and an SDK never branches on it.
   { name: "a custom stage: a manifest for target qa verifies for a runtime on qa", ...base, scope: { ...SCOPE, target: "qa" }, root: rootV1, manifest: manifest(payload({ target: "qa" })), payloads: payloadsOk, expected: { ok: true, signingKeyId: id.targets, generation: 42 } },
 ];
@@ -349,19 +399,22 @@ const doc = {
     { name: "a hash a slot without requires also names is not optional", payload: { slots: [{ tag: "a", contentHash: `sha256:${"9".repeat(64)}`, byteLength: 9 }, { tag: "b", kind: "later_kind", requires: ["later_slots"], contentHash: `sha256:${"9".repeat(64)}`, byteLength: 9 }] }, carried: [[`sha256:${"9".repeat(64)}`, 9]], optional: [] },
     { name: "a requires on the payload root excuses nothing", payload: { requires: ["later_slots"], slots: [{ tag: "a", contentHash: `sha256:${"b".repeat(64)}`, byteLength: 11 }] }, carried: [[`sha256:${"b".repeat(64)}`, 11]], optional: [] },
     { name: "a pair under a member that is not under requires is required", payload: { slots: [{ tag: "a", laterRules: [{ pin: { contentHash: `sha256:${"a".repeat(64)}`, byteLength: 10 } }] }] }, carried: [[`sha256:${"a".repeat(64)}`, 10]], optional: [] },
-    { name: "4.7.0: a rubric slot's payload is carried, and optional under its requires", payload: { slots: [{ tag: "a", kind: "prompt", contentHash: `sha256:${"1".repeat(64)}`, byteLength: 1 }, { tag: "a.rubric", kind: "rubric", requires: ["rubric_slots"], contentHash: `sha256:${"f".repeat(64)}`, byteLength: 15 }] }, carried: [[`sha256:${"1".repeat(64)}`, 1], [`sha256:${"f".repeat(64)}`, 15]], optional: [`sha256:${"f".repeat(64)}`] },
-    // 4.4.0: a variant pin is a position like a slot or an arm override: under its own `requires` its hash may be absent.
+    // 0.4.4: a variant pin is a position like a slot or an arm override: under its own `requires` its hash may be absent.
     { name: "a variant pin carrying requires is a position: its payload is optional", payload: { slots: [{ tag: "a", kind: "prompt", contentHash: `sha256:${"c".repeat(64)}`, byteLength: 12, variants: [{ variantId: "v", when: { key: "plan", is: "enterprise" }, pin: { tag: "a", kind: "prompt", requires: ["later_slots"], contentHash: `sha256:${"d".repeat(64)}`, byteLength: 13 } }] }] }, carried: [[`sha256:${"c".repeat(64)}`, 12], [`sha256:${"d".repeat(64)}`, 13]], optional: [`sha256:${"d".repeat(64)}`] },
     { name: "a variant pin without requires is required", payload: { slots: [{ tag: "a", kind: "prompt", contentHash: `sha256:${"c".repeat(64)}`, byteLength: 12, variants: [{ variantId: "v", when: { key: "plan", is: "enterprise" }, pin: { tag: "a", kind: "prompt", contentHash: `sha256:${"e".repeat(64)}`, byteLength: 14 } }] }] }, carried: [[`sha256:${"c".repeat(64)}`, 12], [`sha256:${"e".repeat(64)}`, 14]], optional: [] },
   ],
   digests: [
-    { name: "4.7.0: two prompt slots and a rubric slot: the rubric's five members are all listed, so the open-slot projection gives the same digest", slots: rubricSlots, releaseDigest: rubricDigest },
-    { name: "a slot with variant rules: variants enter its digest input in rule order, each pin projected as a slot (4.4.0)", slots: [variantSlot, slots[1]], releaseDigest: variantDigest },
+    { name: "a slot with variant rules: variants enter its digest input as carried, each pin projected as a slot (0.4.4)", slots: [variantSlot, slots[1]], releaseDigest: variantDigest },
     { name: "an open slot projects the listed members it has", slots: [laterSlot], releaseDigest: releaseDigest([laterSlot]) },
     { name: "an open slot with nothing but tag, kind and requires", slots: [{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }], releaseDigest: releaseDigest([{ tag: "support.later", kind: "later_kind", requires: ["later_slots"] }]) },
     { name: "a release beside an open slot", slots: [slots[0], laterSlot, slots[1]], releaseDigest: releaseDigest([slots[0], laterSlot, slots[1]]) },
-    { name: "a golden set without repeats: the digest it had before 4.7.0 (each case runs once)", slots: goldenSlots, releaseDigest: goldenDigest },
-    { name: "a golden set with repeats: repeats enter its digest input (4.7.0, scenario_repeats)", slots: repeatsSlots, releaseDigest: repeatsDigest },
+    { name: "a golden set without repeats: the digest it had before 0.4.7 (each case runs once)", slots: goldenSlots, releaseDigest: goldenDigest },
+    { name: "a golden set with repeats: repeats enter its digest input (0.4.7, scenario_repeats)", slots: repeatsSlots, releaseDigest: repeatsDigest },
+    { name: "a release with a segments block: the input is { segments, slots }, the block as carried (0.4.8)", slots, segments: segmentsBlock, releaseDigest: segmentsDigest },
+    { name: "an arm beside a segments block: its override in place, the manifest's block unchanged (0.4.8)", slots: [slots[0], candidateTriage], segments: segmentsBlock, releaseDigest: segmentsArmDigest },
+    { name: "the same pins without a segments block: the bare pins array, the digest they always had (0.4.8)", slots, releaseDigest: digest },
+    { name: "a segments block out of canonical order: the digest covers the block as carried, never reordered (0.4.8)", slots, segments: segmentsOutOfOrder, releaseDigest: segmentsOutOfOrderDigest },
+    { name: "segment rules beside a segments block: each rule's segments enter the digest input (0.4.8)", slots: segmentRuleSlots, segments: segmentsBlock, releaseDigest: segmentRulesDigest },
   ],
 };
 const out = process.argv[2];

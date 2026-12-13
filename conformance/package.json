@@ -1,6 +1,6 @@
 {
   "name": "@airprompter/protocol-conformance",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The AirPrompter agent protocol's conformance harness: every vector in protocol/vectors, run against any SDK through a JSON adapter (an ES module, or any process speaking JSON lines). The reference implementations and the schema/example runner ride along.",
   "type": "module",
   "engines": {

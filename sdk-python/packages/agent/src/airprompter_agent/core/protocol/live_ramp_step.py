@@ -1,4 +1,4 @@
-"""Rollout holds (protocol 4.2.0, ``protocol/assignment-hash.md`` › Rollout holds): the step of a signed ramp plan a
+"""Rollout holds (protocol 0.4.2, ``protocol/assignment-hash.md`` › Rollout holds): the step of a signed ramp plan a
 host serves when AirPrompter must clear each step first. ``live_ramp_step`` is the one live-step function (the
 TypeScript ``liveRampStep`` and the service's domain twin agree on ``vectors/live-step.json``); ``held_ramp_step``
 applies it to one experiment from the newest hold read; ``newer_hold_observation`` is the merge rule the facade's one
@@ -108,7 +108,7 @@ def held_ramp_step(*, experiment: Mapping[str, Any], now_ms: float, observation:
 
     - the experiment's ``autoAdvance: false``: the arms' own weights, the plan never walked;
     - local ``"off"``: frozen at the step last computed (``last_index``); the arms' own weights when there is none;
-    - not hold-gated: the plan walked on the clock, as before 4.2.0;
+    - not hold-gated: the plan walked on the clock, as before 0.4.2;
     - hold-gated: ``live_ramp_step`` at the newest read's time and its entry for this experiment. No usable read (none
       yet, or one stamped after ``now_ms``), or a read with no entry for it: the step last computed (``last_index``), else
       step 0. Never past the clock's step now.

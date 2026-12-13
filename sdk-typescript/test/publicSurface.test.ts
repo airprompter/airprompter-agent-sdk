@@ -1,8 +1,8 @@
 /**
- * The 1.0 promise, name by name (`docs/stability.md`). Every specifier inside the promise is pinned here: the values
+ * The stability promise, name by name (`docs/stability.md`). Every specifier inside the promise is pinned here: the values
  * its built module exports, in ESM and in CommonJS, and the type names its entry declares. A name a layer's barrel
- * exports for another layer is not public; a name added here is, on purpose and in a minor release; a name removed
- * from here is a major release.
+ * exports for another layer is not public; a name added here is, on purpose and in a patch release; a name removed
+ * from here takes a new 0.MINOR line.
  *
  * `@airprompter/agent-sdk/frameworks/contract`, `/frameworks/langgraph`, `/frameworks/openai-agents` and `/frameworks/steps` resolve but sit outside the promise (OUTSIDE):
  * they may change in any release.
@@ -91,11 +91,9 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "GOLDEN_SET_VERSION",
       "GoldenSetError",
       "HOSTED_ROOTS",
-      "JudgeError",
       "LATENCY_BUCKET_EDGES_MS",
       "MissingVariableError",
       "PROTOCOL_VERSION",
-      "RUBRIC_ID",
       "SDK_VERSION",
       "STEP_BOUNDS",
       "SUPPORTED_CAPABILITIES",
@@ -129,14 +127,12 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "outcomeTotalsFit",
       "parseGoldenSet",
       "parseRolloutHolds",
-      "parseRubric",
       "placeholdersOf",
       "publicJwkOf",
       "rampWeightsAt",
       "releaseDigest",
       "renderTemplate",
       "resolveVariant",
-      "rubricFor",
       "runGoldenSet",
       "sha256Prefixed",
       "subjectHash",
@@ -144,7 +140,6 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "trustedRootFromPinnedKey",
       "validateArms",
       "validateRamp",
-      "validateRubric",
       "verifyManifest",
       "verifyRootMetadata",
       "x25519PrivateKeyFromRaw",
@@ -200,6 +195,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "Manifest",
       "ManifestFetch",
       "ManifestPayload",
+      "ManifestSegments",
       "ManifestSlot",
       "NormalizedFeedback",
       "Observation",
@@ -214,18 +210,17 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "RenderInput",
       "ResolvedVariant",
       "RolloutHold",
+      "RootExpiry",
       "RootKeyEntry",
       "RootMetadata",
       "RootMetadataSigned",
       "RootRefusalCode",
       "RootRole",
-      "RubricRefusal",
-      "RubricRelease",
       "RunDimensions",
       "RunRating",
       "RunRefEntry",
       "RunTotals",
-      "SealedRubric",
+      "SegmentMembership",
       "Sha256",
       "Signature",
       "SlotInference",
@@ -545,7 +540,7 @@ test("every specifier is inside the promise or named outside it, and docs/stabil
     const end = page.indexOf("\n## ", start + 1);
     return page.slice(start, end === -1 ? undefined : end);
   };
-  const inside = section("What 1.0 promises");
+  const inside = section("The promised names");
   const outside = section("Outside the promise");
   for (const spec of Object.keys(PROMISE)) {
     assert.ok(inside.includes(`\`${spec}\``), `docs/stability.md promises ${spec}`);

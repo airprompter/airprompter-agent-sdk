@@ -5,7 +5,7 @@
  * once per case and repeat (the case as one JSON object on stdin: `{tag,
  * caseId, text, model, arm, variables, versionId, repeat}`, and `input`, the
  * user's message, when the case carries one; the model's answer on stdout;
- * 4.7.0 runs each case `repeats` times and a case passes only when every
+ * 0.4.7 runs each case `repeats` times and a case passes only when every
  * repeat does), or `--outputs
  * <file>`, answers a harness already produced (`{"<tag>/<caseId>": "…"}` or
  * `{"<tag>": {"<caseId>": "…"}}`; for a set that repeats, one answer per
@@ -77,7 +77,7 @@ export function goldenInvokeOf(input: { run: string | undefined; outputs: string
   throw usage("--golden needs --run <command> or --outputs <file>");
 }
 
-/** Every slot with a golden set — the control arm, each variant pin (4.4.0) and each arm override — run in order; the reports and whether all met. */
+/** Every slot with a golden set — the control arm, each variant pin (0.4.4) and each arm override — run in order; the reports and whether all met. */
 export async function runGoldenSets(input: { manifest: Manifest; payloads: ReadonlyMap<string, Uint8Array>; invoke: GoldenInvoke; concurrency: number; out: Output }): Promise<{ reports: GoldenReport[]; met: boolean; unavailable: string[] }> {
   const payload = input.manifest.payload;
   const targets: Array<{ slot: ManifestSlot; arm: string }> = servablePins(payload).filter(({ pin }) => pin.goldenSet).map(({ pin, arm }) => ({ slot: pin, arm }));

@@ -1,6 +1,6 @@
 {
-  "protocol": "4.7.0",
-  "description": "ap.feedback(runRef, signals) normalisation against feedback-signals.schema.json: what becomes a window outcome, what is rejected and why. `accepted` is the call's return value. `runRef` pins the one token form (spool-format.md › Run reference): a token minted in either SDK parses in the other. A token case's `forced` (4.7.0, absent is false) says whether the reference carries the forced-run mark, so nothing files against it.",
+  "protocol": "0.4.8",
+  "description": "ap.feedback(runRef, signals) normalisation against feedback-signals.schema.json: what becomes a window outcome, what is rejected and why. `accepted` is the call's return value. `runRef` pins the one token form (spool-format.md › Run reference): a token minted in either SDK parses in the other. A token case's `forced` (0.4.7, absent is false) says whether the reference carries the forced-run mark, so nothing files against it.",
   "cases": [
     {
       "name": "thumbs up",
@@ -54,7 +54,7 @@
           "rating": "unknown_signal"
         }
       },
-      "note": "AIR-2318 (4.5.0): a run is rated thumbs up or down only"
+      "note": "AIR-2318 (0.4.5): a run is rated thumbs up or down only"
     },
     {
       "name": "every boolean",
@@ -461,6 +461,37 @@
           ]
         },
         "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoiY2FuZGlkYXRlIiwiYnVja2V0Ijo0MiwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJhdWRpZW5jZUlkcyI6WyJhdWRfQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSJdfV1d.ee9ggP9McvhA8CRanarec8"
+      },
+      {
+        "name": "sealed segment ids and observation ids ride one sorted audienceIds",
+        "facts": {
+          "agentId": "agt_4e8c1b6d",
+          "target": "prod",
+          "runId": "AAECAwQFBgcICQoLDA0ODw",
+          "entries": [
+            {
+              "tag": "support.triage",
+              "artifactId": "prm_support_triage",
+              "versionId": "ver_triage_7",
+              "model": "claude-haiku-4-5",
+              "arm": "none",
+              "bucket": null,
+              "runMinute": "2026-09-12T14:03:00Z",
+              "audienceIds": [
+                "aud_Da00000000000000000000",
+                "aud_Pp00000000000000000000",
+                "aud_Ra00000000000000000000",
+                "aud_Sa00000000000000000000",
+                "aud_Ta00000000000000000000",
+                "aud_Ua00000000000000000000",
+                "aud_oa00000000000000000000",
+                "aud_ob00000000000000000000"
+              ]
+            }
+          ]
+        },
+        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJhdWRpZW5jZUlkcyI6WyJhdWRfRGEwMDAwMDAwMDAwMDAwMDAwMDAwMCIsImF1ZF9QcDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwiYXVkX1JhMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJhdWRfU2EwMDAwMDAwMDAwMDAwMDAwMDAwMCIsImF1ZF9UYTAwMDAwMDAwMDAwMDAwMDAwMDAwIiwiYXVkX1VhMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJhdWRfb2EwMDAwMDAwMDAwMDAwMDAwMDAwMCIsImF1ZF9vYjAwMDAwMDAwMDAwMDAwMDAwMDAwIl19XV0.mjf9B9utVrkH4z6NI1B1Bu",
+        "note": "0.4.8: a run's sealed segment ids (one per attribute, Unknown included) and its observation ids, sorted, at most 8; the entry shape is unchanged"
       },
       {
         "name": "two entries",
@@ -989,12 +1020,12 @@
           ],
           "extra": [
             {
-              "addedBy": "a later minor"
+              "addedBy": "a later patch"
             },
             7
           ]
         },
-        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJsYXRlckZpZWxkIjp7ImtlcHQiOnRydWV9fV0seyJhZGRlZEJ5IjoiYSBsYXRlciBtaW5vciJ9LDdd.g94hgIFrExXBvPMOTX9j_E",
+        "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoiLCJsYXRlckZpZWxkIjp7ImtlcHQiOnRydWV9fV0seyJhZGRlZEJ5IjoiYSBsYXRlciBwYXRjaCJ9LDdd.rGHOqAePu2IBvJ83i3XROG",
         "note": "both survive parse and re-mint, so a 1.0 host can grow a ref a later SDK wrote"
       },
       {
@@ -1022,7 +1053,7 @@
         },
         "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoifV0seyJmb3JjZWQiOnRydWV9XQ.J6vEU2e2k2YxFPN50gwkX0",
         "forced": true,
-        "note": "4.7.0: feedback and reportRun refuse it and write nothing; a 4.6.0 reader keeps it in extra and would file it"
+        "note": "0.4.7: feedback and reportRun refuse it and write nothing; a 0.4.6 reader keeps it in extra and would file it"
       },
       {
         "name": "the forced mark after another element",
@@ -1077,7 +1108,7 @@
         },
         "token": "WyJhZ3RfNGU4YzFiNmQiLCJwcm9kIiwiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyIsW3sidGFnIjoic3VwcG9ydC50cmlhZ2UiLCJhcnRpZmFjdElkIjoicHJtX3N1cHBvcnRfdHJpYWdlIiwidmVyc2lvbklkIjoidmVyX3RyaWFnZV83IiwibW9kZWwiOiJjbGF1ZGUtaGFpa3UtNC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xMlQxNDowMzowMFoifV0seyJmb3JjZWQiOnRydWUsImdlbmVyYXRpb24iOjd9XQ.rfwVUsUhU-nbB5aEu5pV7-",
         "forced": true,
-        "note": "a later minor may add members to the mark's object (a release generation, say); a reader keys on forced alone"
+        "note": "a later patch may add members to the mark's object (a release generation, say); a reader keys on forced alone"
       },
       {
         "name": "look-alikes are not the forced mark",

@@ -126,8 +126,8 @@ that release tested, as `compat/<sdk version>`:
 To see the plan for a release, with no token needed:
 
 ```bash
-node scripts/forks/compat-tags.mjs 1.0.0-rc.7 --registry npm
-node scripts/forks/compat-tags.mjs 1.0.0-rc.7 --registry pypi
+node scripts/forks/compat-tags.mjs 0.4.8 --registry npm
+node scripts/forks/compat-tags.mjs 0.4.8 --registry pypi
 ```
 
 ### Tags for 1.0.0-rc.4 (planned 2026-11-27, not pushed)

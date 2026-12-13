@@ -1,11 +1,11 @@
 /**
- * `@airprompter/agent-sdk/core`, the names 1.0 promises: the protocol with no I/O. Verify a root and a manifest,
+ * `@airprompter/agent-sdk/core`, the names the SDK promises: the protocol with no I/O. Verify a root and a manifest,
  * canonical JSON, arm assignment and the ramp walk, render a template, run output checks or a golden set, write and
  * open a bundle and hold it as a release, the telemetry row schemas, the control-plane client and the port interfaces.
  *
  * This file is the subpath; `./index.ts` is the layer's barrel, what `sync`, `runtime`, `telemetry` and the agent
- * import, and nothing a customer can reach. A name moves here on purpose, in a minor release, and never leaves before
- * a major one. `test/publicSurface.test.ts` pins this list; `docs/stability.md` says what the promise covers.
+ * import, and nothing a customer can reach. A name moves here on purpose, in a patch release, and never leaves before
+ * a new 0.MINOR line. `test/publicSurface.test.ts` pins this list; `docs/stability.md` says what the promise covers.
  *
  * @example
  * ```ts
@@ -56,13 +56,15 @@ export type {
   Target,
 } from "./index.js";
 export type { AudienceCondition, AudienceObservation, AudienceSelector, AudienceSnapshot } from "./index.js";
+// 0.4.8: the sealed segments block a manifest may carry (`protocol/audiences.md` › Segments); `releaseDigest` takes it.
+export type { ManifestSegments, SegmentMembership } from "./index.js";
 
 // Error identity is data: a name and a shape, never the class (two copies of the SDK in one process agree).
 export { errorNamed } from "./index.js";
 
 // The trust chain.
 export { keyThumbprint, publicJwkOf, releaseDigest, trustedRootFromPinnedKey, verifyManifest, verifyRootMetadata } from "./index.js";
-export type { Verdict, VerifyManifestInput } from "./index.js";
+export type { RootExpiry, Verdict, VerifyManifestInput } from "./index.js";
 // AirPrompter's own roots, for comparison with the key a customer pins (and the environment a pinned key belongs to).
 export { HOSTED_ROOTS, hostedEnvironmentOfRoot } from "./index.js";
 
@@ -73,10 +75,10 @@ export type { CanonicalJsonRefusal } from "./index.js";
 // Arm assignment and the ramp walk (`protocol/assignment-hash.md`).
 export type { AssignmentRefusal } from "./index.js";
 export { ASSIGNMENT_MODULUS, AssignmentError, armForBucket, assignArm, bucketFromHash, effectiveArms, isAssignmentError, rampWeightsAt, subjectHash, validateArms, validateRamp } from "./index.js";
-// Rollout holds (4.2.0, `protocol/assignment-hash.md` › Rollout holds): the live step of a hold-gated plan.
+// Rollout holds (0.4.2, `protocol/assignment-hash.md` › Rollout holds): the live step of a hold-gated plan.
 export { heldRampStep, liveRampStep, parseRolloutHolds } from "./index.js";
 export type { AutoAdvance, HeldRampStep } from "./index.js";
-// Variant rules (4.4.0, `protocol/audiences.md` › Variant rules): which pin a slot serves for a run's tags.
+// Variant rules (0.4.4, `protocol/audiences.md` › Variant rules): which pin a slot serves for a run's tags.
 export { resolveVariant } from "./index.js";
 export type { ResolvedVariant } from "./index.js";
 
@@ -91,9 +93,6 @@ export { GOLDEN_SET_FORMAT, GOLDEN_SET_VERSION, GoldenSetError, goldenReportsMee
 export type { GoldenCase, GoldenCaseResult, GoldenInvocation, GoldenInvoke, GoldenReport, GoldenSet } from "./index.js";
 // The rubric `ap.judge` takes and the result it returns.
 export type { JudgeResult, JudgeRubric } from "./index.js";
-// 4.7.0 (`rubric_slots`): the sealed rubric a release carries for a slot, and the `"sealed"` judge's refusal.
-export { JudgeError, RUBRIC_ID, parseRubric, rubricFor, validateRubric } from "./index.js";
-export type { RubricRefusal, RubricRelease, SealedRubric } from "./index.js";
 
 // Bundles (`.apbundle` v1) and the release a bundle becomes.
 export { BundleError, createEncryptedBundle, createPlaintextBundle, distributionKeyId, generateX25519KeyPair, openBundle, x25519PrivateKeyFromRaw, x25519PublicKeyFromRaw } from "./index.js";

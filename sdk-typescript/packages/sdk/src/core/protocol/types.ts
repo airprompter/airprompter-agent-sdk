@@ -1,5 +1,5 @@
 /**
- * Wire types for the protocol (4.x), hand-written to match `protocol/schemas/*`.
+ * Wire types for the protocol (0.4.x), hand-written to match `protocol/schemas/*`.
  * The conformance vectors, not these types, are what proves agreement; keep
  * them narrow and let the schema tests catch drift.
  *
@@ -12,7 +12,7 @@
  * ```
  */
 
-import { namesUnplaceableSlot, overridesConflict, servableOverrides } from "./assignment.js";
+import { servableOverrides } from "./assignment.js";
 
 /** An agent's stage: an immutable lowercase slug (`^[a-z][a-z0-9-]{0,31}$`). An SDK never branches on it, except that a plaintext bundle stays `dev` only. */
 export type Target = string;
@@ -32,9 +32,9 @@ export interface SlotVariable {
   default?: string;
   /** Who the author expects to fill it: the code that renders, or a source the application registers. A hint; a runtime does not act on it. */
   source?: "caller" | "runtime";
-  /** 4.5.0 (`variable_details`): how a value is asked for and checked (`protocol/variable-values.md`); always rendered as text. Absent: `text`. */
+  /** 0.4.5 (`variable_details`): how a value is asked for and checked (`protocol/variable-values.md`); always rendered as text. Absent: `text`. */
   type?: SlotVariableType;
-  /** 4.5.0 (`variable_details`): the values to offer, in the author's order. A hint; a value outside them is not refused. */
+  /** 0.4.5 (`variable_details`): the values to offer, in the author's order. A hint; a value outside them is not refused. */
   choices?: string[];
 }
 
@@ -70,11 +70,7 @@ export interface SlotInference {
 
 export interface ManifestSlot {
   tag: string;
-  /**
-   * Any string on a slot with `requires`; a placed slot is any kind but a read-only one (`READ_ONLY_KINDS`). 4.7.0: a `rubric`
-   * slot (`requires: ["rubric_slots"]`) carries only `tag`, `kind`, `requires`, `contentHash` and `byteLength`, and is
-   * read by the judge, never placed (`servableRubrics`, `rubricFor`).
-   */
+  /** A writer places `prompt` and `workflow`; another kind arrives only with `requires` (and is skipped when this SDK lacks one). */
   kind: "prompt" | "workflow" | (string & {});
   artifactId: string;
   versionId: string;
@@ -95,17 +91,25 @@ export interface ManifestSlot {
   /** Capabilities a reader needs to serve this slot (`capabilities.md`); a reader missing one treats the slot as absent. In the digest input when present. */
   requires?: string[];
   /**
-   * 4.4.0 (`variant_rules`): rules evaluated in order on a run's first place of this slot, first match wins, no match
-   * serves this slot's own pin (`resolveVariant`, audiences.md › Variant rules). Top-level slots only: never on an arm
-   * override, never inside a variant's pin. In the digest input when present.
+   * 0.4.4 (`variant_rules`): rules evaluated on a run's first place of this slot; the one rule that matches serves its
+   * pin, and no match (or, a writer's bug, more than one) serves this slot's own pin (`resolveVariant`, audiences.md ›
+   * Variant rules). Order carries no meaning. Top-level slots only: never on an arm override, never inside a variant's
+   * pin. In the digest input when present.
    */
   variants?: SlotVariant[];
 }
 
-/** 4.4.0: one variant rule. `pin` is a slot entry of this slot's tag and kind, with no `variants` of its own. */
+/** 0.4.4: one variant rule. `pin` is a slot entry of this slot's tag and kind, with no `variants` of its own. */
 export interface SlotVariant {
   /** `^[a-z0-9-]{1,32}$`, unique within the slot; `"default"` is reserved for "no variant". */
   variantId: string;
+  /**
+   * 0.4.8: the segment combination this rule serves, 1 to 8 `aud_` ids sorted in UTF-16 code-unit order, at most one
+   * per attribute of the release's `segments` block, never a retired bucket's id or an Unknown id; `when` is the AND
+   * of those buckets. A writer seals it on every rule of a release with a block, and on none without one. In the
+   * digest input when present.
+   */
+  segments?: string[];
   when: import("./assignment.js").AudienceCondition;
   pin: ManifestSlot;
 }
@@ -118,7 +122,7 @@ export interface GoldenSetRef {
   byteLength: number;
   /** Pass-rate floor in basis points; below it a staged release is not activated. */
   minPassBps: number;
-  /** 4.7.0 (`scenario_repeats`): each case runs this many times (2…5) and passes only when every repeat passes. Absent: once. */
+  /** 0.4.7 (`scenario_repeats`): each case runs this many times (2…5) and passes only when every repeat passes. Absent: once. */
   repeats?: number;
 }
 
@@ -150,16 +154,16 @@ export interface Experiment {
    * strictly increasing and at least an hour apart; each carries one weight per arm summing to 10000.
    */
   ramp?: RampStep[];
-  /** 4.2.0: `false`: the plan is never walked inside a generation; a host serves `arms[].weightBps`. Absent: walked. */
+  /** 0.4.2: `false`: the plan is never walked inside a generation; a host serves `arms[].weightBps`. Absent: walked. */
   autoAdvance?: boolean;
-  /** 4.2.0: the plan is walked only as far as the newest rollout hold read allows (assignment-hash.md › Rollout holds). */
+  /** 0.4.2: the plan is walked only as far as the newest rollout hold read allows (assignment-hash.md › Rollout holds). */
   holdGated?: boolean;
 }
 
-/** 4.2.0: one experiment's rollout hold — the highest index into its signed `ramp` a host may serve. */
+/** 0.4.2: one experiment's rollout hold — the highest index into its signed `ramp` a host may serve. */
 export type RolloutHold = { experimentId: string; atStepIndex: number };
 /**
- * 4.2.0: one read of the holds: what a carrier (the edge pointer, the manifest answer's `x-agent-holds`, the datastore
+ * 0.4.2: one read of the holds: what a carrier (the edge pointer, the manifest answer's `x-agent-holds`, the datastore
  * edge record) said, and when. `readAtMs` is the answer's time; for datastore holds it is their `holdsFetchedAt`.
  */
 export type HoldObservation = { holds: readonly RolloutHold[]; readAtMs: number };
@@ -181,6 +185,8 @@ export type ApplyPolicy = "auto" | "unlock_required";
 export interface ManifestPayload {
   requiredCapabilities?: string[];
   observations?: import("./assignment.js").AudienceObservation[];
+  /** 0.4.8: the sealed segments (audiences.md › Segments). Optional, never a required capability; in the digest when present. */
+  segments?: import("./assignment.js").ManifestSegments;
   protocol: string;
   organizationId: string;
   agentId: string;
@@ -201,9 +207,8 @@ export interface ManifestPayload {
 }
 
 /**
- * M15 (S16): the per-prompt shape is consistent: every `experiments[]` entry names a slot of the release that is placed
- * (never a rubric, 4.7.0), no slot twice; each arm's overrides name that slot, plus at most its rubric `<tag>.rubric`
- * (4.7.0); an arm-scoped disable names one of the experiments. Null when it holds.
+ * M15 (S16): the per-prompt shape is consistent: every `experiments[]` entry names a slot of the release, no slot twice; each arm's overrides name that slot only; an arm-scoped disable names one of the
+ * experiments. Null when it holds.
  */
 export function experimentConflict(payload: Pick<ManifestPayload, "experiments" | "slots" | "directives">): "experiment_conflict" | null {
   const disables = (payload.directives ?? []).filter((directive) => directive && directive.kind === "disable" && directive.scope === "arm") as Array<Extract<Directive, { kind: "disable" }>>;
@@ -217,13 +222,10 @@ export function experimentConflict(payload: Pick<ManifestPayload, "experiments" 
   for (const experiment of list) {
     if (!experiment || typeof experiment !== "object" || typeof experiment.tag !== "string") return "experiment_conflict";
     if (!slotTags.has(experiment.tag) || seen.has(experiment.tag)) return "experiment_conflict";
-    // 4.7.0: a slot this SDK reads and never places (a rubric) does not vary in experiments.
-    if (namesUnplaceableSlot(payload, experiment.tag)) return "experiment_conflict";
     seen.add(experiment.tag);
     ids.add(experiment.experimentId);
-    // An override this SDK cannot serve is dropped before the check: a reader without `rubric_slots` drops a rubric
-    // override whatever its tag. One it reads names the experiment's tag, or is that tag's rubric (4.7.0).
-    for (const arm of Array.isArray(experiment.arms) ? experiment.arms : []) if (overridesConflict(experiment, servableOverrides(arm ?? {}))) return "experiment_conflict";
+    // An override this SDK cannot serve is dropped before the check: an unmet override of another tag must not refuse the manifest.
+    for (const arm of Array.isArray(experiment.arms) ? experiment.arms : []) for (const override of servableOverrides(arm ?? {})) if (override.tag !== experiment.tag) return "experiment_conflict";
   }
   return disables.every((directive) => ids.has(directive.experimentId!)) ? null : "experiment_conflict";
 }
@@ -289,7 +291,7 @@ export interface EdgePointer {
   releaseDigest: Sha256;
   leaseSeconds: number;
   issuedAt?: string;
-  /** 4.2.0: the rollout holds, unsigned like the rest of the pointer: a host never serves past its signed plan. */
+  /** 0.4.2: the rollout holds, unsigned like the rest of the pointer: a host never serves past its signed plan. */
   holds?: RolloutHold[];
 }
 
@@ -338,5 +340,5 @@ export type RefusalCode =
   /** The chain verified; a slot's required model is not in this runtime's declared catalog (T15). */
   | "model_unavailable";
 
-/** The refusals of a root document (R1–R5): what a heartbeat's `rootRefusal` names (4.3.0). */
+/** The refusals of a root document (R1–R5): what a heartbeat's `rootRefusal` names (0.4.3). */
 export type RootRefusalCode = "root_scope_mismatch" | "key_id_mismatch" | "root_rollback" | "root_signature_invalid" | "root_expired";

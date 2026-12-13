@@ -215,10 +215,12 @@ def http_json_exporter(*, endpoint: str, headers: Optional[Mapping[str, str]] = 
     if transport is not None and not callable(transport):
         raise TypeError(f"transport= takes a callable HttpRequest -> HttpResponse (airprompter_agent.core.Transport), not {type(transport).__name__}")
 
-    def export(request: dict[str, Any]) -> Optional[ExportResult]:
+    def export(request: dict[str, Any], *, time_left: Optional[float] = None) -> Optional[ExportResult]:
+        """``time_left``: the seconds left before a stop's bound (``UploadSegment.timeout``); the request gets the lesser."""
+        limit = timeout if time_left is None else max(0.0, min(timeout, time_left))
         try:
             # A default transport is opened and closed per export, as the exporter's own client was.
-            response = _send(transport, HttpRequest("POST", endpoint, {"content-type": "application/json", **dict(headers or {})}, json.dumps(request, separators=(",", ":")).encode("utf-8"), timeout=timeout))
+            response = _send(transport, HttpRequest("POST", endpoint, {"content-type": "application/json", **dict(headers or {})}, json.dumps(request, separators=(",", ":")).encode("utf-8"), timeout=limit))
         except TimeoutError:
             return ExportResult(False, "network:timeout")
         except Exception as error:  # noqa: BLE001 — the network is a reason, never an exception on this path
@@ -249,6 +251,8 @@ class OtlpUploadSink:
         timeout: float = 10.0,
         now_ms: Optional[Callable[[], float]] = None,
     ):
+        # Only the exporter built here takes a stop's time left; one the caller brings keeps its own signature.
+        self._bounded = exporter is None
         if exporter is None:
             if not endpoint:
                 raise ValueError("OtlpUploadSink: an endpoint or an exporter is required")
@@ -268,7 +272,7 @@ class OtlpUploadSink:
     def ship(self, segment: UploadSegment) -> UploadOutcome:
         request = spool_rows_to_otlp(segment.rows, resource=self._resource, sdk_version=self._sdk_version)
         try:
-            result = self._exporter(request)
+            result = self._exporter(request, time_left=segment.timeout) if self._bounded and segment.timeout is not None else self._exporter(request)
         except Exception as error:  # noqa: BLE001
             result = ExportResult(False, f"exporter:{error or 'error'}")
         if result is None or result.ok:

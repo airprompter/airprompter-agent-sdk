@@ -10,7 +10,7 @@ Example::
     with ap.run(subject=user_id) as run:
         placed = run.place("support.reply")
         if placed.kind != "approved":
-            return call_model(own_prompt, own_model)  # the framework's own prompt runs; a kind a later minor adds is handled too
+            return call_model(own_prompt, own_model)  # the framework's own prompt runs; a kind a later patch adds is handled too
         reply = call_model(placed.instructions, placed.model)
         run.record_model_call("support.reply", model=placed.model, latency_ms=300, usage=normalize_usage(reply))
     # one run row per slot the run pinned, ``agentRun`` 1 on the first only
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, ContextManager, Mapping, Optional, Protocol, TypeVar, Union
 
 #: Why a slot passes through: the framework's own prompt and model run unchanged.
-UNAVAILABLE_REASONS = ("no_verified_release", "awaiting_unlock", "slot_disabled", "no_slot", "slot_kind_unsupported", "model_unresolved", "variables_unfilled")
+UNAVAILABLE_REASONS = ("no_verified_release", "awaiting_unlock", "release_past_grace", "slot_disabled", "no_slot", "slot_kind_unsupported", "model_unresolved", "variables_unfilled")
 
 TModel = TypeVar("TModel")
 
@@ -79,7 +79,7 @@ class RunSession(Protocol):
     def decline(self, slot: str, reason: str = "model_unresolved") -> Placement: ...
 
     def record_model_call(self, slot: str, *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, settings_left_off: bool = False) -> None:
-        """``settings_left_off`` (protocol 4.6.0): the call went out without a sealed setting. The SDK's
+        """``settings_left_off`` (protocol 0.4.6): the call went out without a sealed setting. The SDK's
         adapters pass it only when True, so a session of your own written before it keeps working until one does."""
         ...
 

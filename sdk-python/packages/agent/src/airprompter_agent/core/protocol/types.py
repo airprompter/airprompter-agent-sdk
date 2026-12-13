@@ -1,4 +1,4 @@
-"""Wire shapes the protocol adds as named types (4.2.0, ``protocol/assignment-hash.md`` › Rollout holds): one
+"""Wire shapes the protocol adds as named types (0.4.2, ``protocol/assignment-hash.md`` › Rollout holds): one
 experiment's rollout hold, and one read of the holds from a carrier. The rest of the wire stays plain dicts, checked by
 the trust chain and the vectors.
 

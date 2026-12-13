@@ -1,5 +1,5 @@
 /**
- * The OpenAI client as an adapter. `instrument(client, ap, { slot })` puts the
+ * The OpenAI client as an adapter. `instrument(ap, client, { slot })` puts the
  * approved instructions, the release's model and its sealed settings on every
  * Chat Completions and Responses call, and measures the call into the run.
  * Without a slot the client only measures, inside `ap.attribute(rendered, fn)`
@@ -16,7 +16,7 @@
  * import OpenAI from "openai";
  * import { instrument } from "@airprompter/agent-sdk/frameworks/openai";
  *
- * const openai = instrument(new OpenAI(), ap, { slot: "support.reply" });
+ * const openai = instrument(ap, new OpenAI(), { slot: "support.reply" });
  * const reply = await ap.run({ subject: userId }, () =>
  *   openai.chat.completions.create({ model: "gpt-5", messages: [{ role: "user", content: question }] }),
  * ); // the system message is the approved text; one run row
@@ -106,6 +106,6 @@ export interface InstrumentOptions {
 }
 
 /** `client` with its model calls placed and measured. Instrumenting twice is once: the first slot stays. */
-export function instrument<T extends object>(client: T, ap: InstrumentRuntime, options: InstrumentOptions = {}): T {
+export function instrument<T extends object>(ap: InstrumentRuntime, client: T, options: InstrumentOptions = {}): T {
   return instrumentClient(client, ap, { adapter: "openai", methods: OPENAI_METHODS, apply: applyPlacement, ...(options.slot !== undefined ? { slot: options.slot } : {}), ...(options.modelFor ? { modelFor: options.modelFor } : {}), ...(options.now ? { now: options.now } : {}) });
 }

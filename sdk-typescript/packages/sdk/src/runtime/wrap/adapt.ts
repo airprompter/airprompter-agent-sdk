@@ -124,7 +124,7 @@ export interface MeasureOptions {
   /** The caller sees every tool call this slot's requests make (`ModelCallRecord.toolsObserved`). */
   toolsObserved?: boolean;
   /**
-   * Protocol 4.6.0 (AIR-2576): the call goes out without a sealed setting its release carries, as the adapter
+   * Protocol 0.4.6 (AIR-2576): the call goes out without a sealed setting its release carries, as the adapter
    * logs once with `adapter_inference_unsupported`. Pass it on every such call, not only the logged one.
    */
   settingsLeftOff?: boolean;

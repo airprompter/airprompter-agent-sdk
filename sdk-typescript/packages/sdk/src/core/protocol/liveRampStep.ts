@@ -1,5 +1,5 @@
 /**
- * Rollout holds (protocol 4.2.0, `protocol/assignment-hash.md` › Rollout holds): the step of a signed ramp plan a host
+ * Rollout holds (protocol 0.4.2, `protocol/assignment-hash.md` › Rollout holds): the step of a signed ramp plan a host
  * serves when AirPrompter must clear each step first. `liveRampStep` is the one live-step function (the service's
  * domain twin and the Python `live_ramp_step` agree on `vectors/live-step.json`); `heldRampStep` applies it to one
  * experiment from the newest hold read; `newerHoldObservation` is the merge rule the facade's one merge point uses.
@@ -92,7 +92,7 @@ export interface HeldRampStep {
  * One experiment's step on this host (assignment-hash.md › Rollout holds):
  *   - the experiment's `autoAdvance: false`: the arms' own weights, the plan never walked;
  *   - local `"off"`: frozen at the step last computed (`lastIndex`); the arms' own weights when there is none;
- *   - not hold-gated: the plan walked on the clock, as before 4.2.0;
+ *   - not hold-gated: the plan walked on the clock, as before 0.4.2;
  *   - hold-gated: `liveRampStep` at the newest read's time and its entry for this experiment. No usable read (none
  *     yet, or one stamped after `nowMs`), or a read with no entry for it → the step last computed (`lastIndex`), else
  *     step 0. Never past the clock's step now.

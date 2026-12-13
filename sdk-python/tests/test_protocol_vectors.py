@@ -35,7 +35,6 @@ from airprompter_agent.core.protocol import (
     verify_manifest,
     verify_root_metadata,
 )
-from airprompter_agent.core.protocol import assignment
 from airprompter_agent.core.protocol.assignment import frozen_experiment, servable_experiments, servable_slots
 from airprompter_agent.core.protocol.trust import carried_payloads, optional_payloads, referenced_payloads
 from airprompter_agent.core.render.run_ref import RUN_REF_MAX_ENTRIES, RUN_REF_MAX_TOKEN_LENGTH, RUN_REF_READ_MAX_ENTRIES, RUN_REF_READ_MAX_TOKEN_LENGTH, RunRefFacts, is_forced_run_ref, mint_run_ref, parse_run_ref, run_ref_key_from
@@ -112,24 +111,6 @@ def test_assignment_vectors():
         assert raised.value.reason == r["reason"], r["name"]
 
 
-_NOT_THIS_READER = object()
-
-
-def _as_reader(c, fn):
-    """4.7.0: a manifest case with ``reader`` holds for a reader with (``has``) or without (``lacks``) those capabilities.
-    This SDK runs a ``has`` case when it implements them all, and a ``lacks`` case as that reader: the capability is
-    taken out of ``SUPPORTED_CAPABILITIES`` for the call. ``_NOT_THIS_READER``: the case is not for this SDK."""
-    reader = c.get("reader") or {}
-    original = assignment.SUPPORTED_CAPABILITIES
-    if any(name not in original for name in reader.get("has", [])):
-        return _NOT_THIS_READER
-    assignment.SUPPORTED_CAPABILITIES = frozenset(original - set(reader.get("lacks", [])))
-    try:
-        return fn()
-    finally:
-        assignment.SUPPORTED_CAPABILITIES = original
-
-
 def test_manifest_verify_vectors_and_cross_language_digests():
     file = vector("manifest-verify.json")
     assert len(file["rootMetadata"]) >= 10 and len(file["manifests"]) >= 30
@@ -143,11 +124,9 @@ def test_manifest_verify_vectors_and_cross_language_digests():
     arms_checked = 0
     for c in file["manifests"]:
         payloads = {p["contentHash"]: b64url_decode(p["bytes"]) for p in c["payloads"]} if c.get("payloads") is not None else None
-        result = _as_reader(c, lambda: verify_manifest(
+        result = verify_manifest(
             manifest=c["manifest"], root=c["root"], now=c["now"], scope=c["scope"], stored_generation=c["storedGeneration"], payloads=payloads, countersign_root=c.get("countersignRoot"), require_countersign=c.get("requireCountersign", False), carrying=c.get("carrying") is True, absent_requires=c.get("absentRequires") is True
-        ))
-        if result is _NOT_THIS_READER:
-            continue
+        )
         assert result.ok == c["expected"]["ok"], f"{c['name']}: {result}"
         if result.ok:
             assert result.signing_key_id == c["expected"]["signingKeyId"], c["name"]
@@ -157,7 +136,7 @@ def test_manifest_verify_vectors_and_cross_language_digests():
             payload = c["manifest"]["payload"]
             if any(slot.get("requires") is not None for slot in payload["slots"]) or "requiredCapabilities" in payload or c.get("carrying"):
                 continue
-            assert release_digest(payload["slots"]) == payload["releaseDigest"], f"{c['name']}: release digest differs across languages"
+            assert release_digest(payload["slots"], payload.get("segments")) == payload["releaseDigest"], f"{c['name']}: release digest differs across languages"
             for experiment in payload.get("experiments") or []:
                 for arm in experiment["arms"]:
                     if not arm["overrides"]:
@@ -167,7 +146,8 @@ def test_manifest_verify_vectors_and_cross_language_digests():
                         # generator; it must reproduce here, an override with `requires` included (the digest projects it).
                         by_tag = {slot["tag"]: slot for slot in payload["slots"]}
                         by_tag.update({override["tag"]: override for override in arm["overrides"]})
-                        assert release_digest(list(by_tag.values())) == arm["releaseDigest"], f"{c['name']}: arm {arm['arm']} digest differs across languages"
+                        # 0.4.8: with the manifest's segments block unchanged.
+                        assert release_digest(list(by_tag.values()), payload.get("segments")) == arm["releaseDigest"], f"{c['name']}: arm {arm['arm']} digest differs across languages"
                         arms_checked += 1
             digests_checked += 1
         else:
@@ -177,7 +157,7 @@ def test_manifest_verify_vectors_and_cross_language_digests():
     assert arms_checked >= 5, "the valid cases carry JS-sealed arm digests with overrides this SDK must reproduce"
     assert len(file["digests"]) >= 3 and len(file["carriers"]) >= 4
     for c in file["digests"]:
-        assert release_digest(c["slots"]) == c["releaseDigest"], c["name"]
+        assert release_digest(c["slots"], c.get("segments")) == c["releaseDigest"], c["name"]
     for c in file["carriers"]:
         assert sorted([content_hash, byte_length] for content_hash, byte_length in carried_payloads(c["payload"]).items()) == c["carried"], c["name"]
         assert sorted(optional_payloads(c["payload"])) == c["optional"], c["name"]
@@ -198,9 +178,8 @@ def test_manifest_verify_vectors_an_override_with_an_unmet_requires_goes_alone()
     cases = [c for c in vector("manifest-verify.json")["manifests"] if "servableOverrides" in c]
     assert len(cases) >= 2, "the vector carries the cases"
     for c in cases:
-        overrides = _as_reader(c, lambda: {experiment["experimentId"]: {arm["arm"]: [override["tag"] for override in arm["overrides"]] for arm in experiment["arms"]} for experiment in servable_experiments(c["manifest"]["payload"])})
-        if overrides is not _NOT_THIS_READER:
-            assert overrides == c["servableOverrides"], c["name"]
+        overrides = {experiment["experimentId"]: {arm["arm"]: [override["tag"] for override in arm["overrides"]] for arm in experiment["arms"]} for experiment in servable_experiments(c["manifest"]["payload"])}
+        assert overrides == c["servableOverrides"], c["name"]
 
 
 def test_manifest_verify_vectors_a_slot_with_an_unmet_requires_is_absent_and_everything_else_loads():
@@ -208,21 +187,17 @@ def test_manifest_verify_vectors_a_slot_with_an_unmet_requires_is_absent_and_eve
     assert len(cases) >= 1, "the vector carries the case"
     for c in cases:
         payload = c["manifest"]["payload"]
-
-        def check(c=c, payload=payload):
-            assert [slot["tag"] for slot in servable_slots(payload)] == c["servableTags"], c["name"]
-            assert not any(experiment["tag"] in c["skippedTags"] for experiment in servable_experiments(payload)), f"{c['name']}: its experiment is ignored"
-            skipped_hashes = {slot["contentHash"] for slot in payload["slots"] if slot["tag"] in c["skippedTags"]}
-            assert not skipped_hashes & set(referenced_payloads(payload)), f"{c['name']}: its payload is not required"
-            assert disabled_from(payload["directives"]).slots == c["disabledSlots"], f"{c['name']}: a disable still applies"
-
-        _as_reader(c, check)
+        assert [slot["tag"] for slot in servable_slots(payload)] == c["servableTags"], c["name"]
+        assert not any(experiment["tag"] in c["skippedTags"] for experiment in servable_experiments(payload)), f"{c['name']}: its experiment is ignored"
+        skipped_hashes = {slot["contentHash"] for slot in payload["slots"] if slot["tag"] in c["skippedTags"]}
+        assert not skipped_hashes & set(referenced_payloads(payload)), f"{c['name']}: its payload is not required"
+        assert disabled_from(payload["directives"]).slots == c["disabledSlots"], f"{c['name']}: a disable still applies"
 
 
 def test_heartbeat_reader_vectors_each_document_gets_the_writer_schema_verdict_the_vector_names():
     documents = [json.loads(path.read_text(encoding="utf-8")) for path in (Path(VECTORS).parent / "schemas").glob("*.schema.json")]
     registry = Registry().with_resources((document["$id"], Resource.from_contents(document, default_specification=DRAFT202012)) for document in documents)
-    writer = Draft202012Validator({"$ref": "https://airprompter.com/protocol/4/heartbeat.schema.json#/$defs/request"}, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER)
+    writer = Draft202012Validator({"$ref": "https://airprompter.com/protocol/0.4/heartbeat.schema.json#/$defs/request"}, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER)
     cases = vector("heartbeat-readers.json")["cases"]
     assert len(cases) >= 3, "the vector carries the cases"
     assert {c["writerSchema"] for c in cases} == {True, False}, "a verdict each way"
@@ -241,7 +216,7 @@ def test_feedback_vectors_the_one_run_reference_form_the_same_in_every_language(
     for c in rr["tokens"]:
         facts = RunRefFacts.from_wire(c["facts"])
         assert parse_run_ref(c["token"], key).to_wire() == c["facts"], f"parse: {c['name']}"
-        assert is_forced_run_ref(parse_run_ref(c["token"], key)) is c.get("forced", False), f"forced: {c['name']}"  # 4.7.0
+        assert is_forced_run_ref(parse_run_ref(c["token"], key)) is c.get("forced", False), f"forced: {c['name']}"  # 0.4.7
         if c.get("mintRefused"):
             with pytest.raises(ValueError, match="run_ref_facts_invalid"):
                 mint_run_ref(facts, key)
@@ -336,7 +311,7 @@ def test_signed_audience_vectors():
 
 
 def test_a_variables_type_and_choices_ride_the_release_digest_only_when_present():
-    """4.5.0: ``type`` and ``choices`` are in the digest input when present; a null is unset (canonical-json.md)."""
+    """0.4.5: ``type`` and ``choices`` are in the digest input when present; a null is unset (canonical-json.md)."""
     base = {"tag": "support.reply", "kind": "prompt", "artifactId": "art_1", "versionId": "ver_1", "versionOrdinal": 1, "contentHash": "sha256:" + "0" * 64, "byteLength": 1, "model": "m", "variables": [{"name": "due", "required": False, "trust": "operator"}]}
     typed = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": "date", "choices": ["2026-11-29"]}]}
     nulls = {**base, "variables": [{"name": "due", "required": False, "trust": "operator", "type": None, "choices": None}]}

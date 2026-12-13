@@ -1,5 +1,5 @@
 """The runtime over a verified release (S10): which slot a subject gets, under which arm — the signed ramp plan walked
-on this host's clock (S9), or only as far as the newest rollout hold allows (4.2.0), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
+on this host's clock (S9), or only as far as the newest rollout hold allows (0.4.2), a disabled arm's share handed to the control, a disabled agent or slot refused — and the
 rendered text with its run reference. Pure over a ``LoadedRelease``: the slot store, a daemon, and a bundle the
 customer loaded all look the same from here, and nothing here touches a file, a socket or a clock it was not handed.
 
@@ -25,6 +25,8 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_slots
 from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
+from airprompter_agent.core import SealedSegments, SegmentMembership, measure_segments, read_segments, run_audience_ids
+from airprompter_agent.core import SegmentIndexEntry, segment_attribute_index
 from airprompter_agent.core import DEFAULT_VARIANT, resolve_variant
 from airprompter_agent.core import slot_hashes
 from airprompter_agent.core import minute_of
@@ -60,7 +62,7 @@ class Rendered:
     inference: Optional[Mapping[str, Any]] = None
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
-    #: 4.4.0: the variant rule this render served; None for the slot's own pin. Local only: never in a row or the reference.
+    #: 0.4.4: the variant rule this render served; None for the slot's own pin. Local only: never in a row or the reference.
     variant_id: Optional[str] = None
     #: Internal (the LiteLLM adapter reads it; in no promise): rendered inside an open run, so ``run_ref`` is that run's.
     _run_bound: bool = field(default=False, repr=False, compare=False)
@@ -147,8 +149,20 @@ def _entry(*, tag: str, artifact_id: str, version_id: str, model: str, arm: str,
 class AudienceReleaseSlot(ReleaseSlot):
     audience_ids: Optional[tuple[str, ...]] = None
     run_minute: Optional[str] = None
-    #: 4.4.0: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
+    #: 0.4.4: the variant rule that chose ``slot``; None when the slot serves its own pin (``"default"``).
     variant_id: Optional[str] = None
+    #: 0.4.8: that rule's segment combination, sorted ``aud_`` ids; None with ``variant_id``, or when the rule names none.
+    served_segments: Optional[tuple[str, ...]] = None
+    #: 0.4.8: the slot's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
+    #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). Both are per
+    #: slot: a run reads them through the slot's pin, never by measuring the tags again.
+    segments: Optional[Mapping[str, SegmentMembership]] = None
+    #: Internal (AIR-2683; in no promise, hence the underscores): the placing release's id → (key, unknown) over the
+    #: attributes it reads (``segment_attribute_index``), None exactly when that release has no block; and its
+    #: generation. ``by_segment`` reads both from the pin, so a later release never re-reads a placed slot. A forced pin
+    #: carries neither.
+    _segment_attributes: Optional[Mapping[str, SegmentIndexEntry]] = field(default=None, compare=False, repr=False)
+    _generation: Optional[int] = field(default=None, compare=False, repr=False)
 
 
 class ReleaseResolver:
@@ -167,6 +181,7 @@ class ReleaseResolver:
         hold_observation: Optional[Callable[[], Optional[HoldObservation]]] = None,
         auto_advance: "str | Callable[[], str]" = "on",
         ramp_steps: Optional[dict[str, int]] = None,
+        on_variant_rules_overlap: Optional[Callable[[str], None]] = None,
     ):
         self._tags = tags or (lambda: {})
         self.release = release
@@ -179,13 +194,24 @@ class ReleaseResolver:
         #: Directives that outrank the release's own: (generation, directives) — the facade keeps the latest verified
         #: manifest's directives standing across a downgrade.
         self._standing = standing_directives
-        #: 4.2.0: the newest rollout-hold read, kept by the facade's one merge point; a hold-gated plan walks only as far as
+        #: 0.4.2: the newest rollout-hold read, kept by the facade's one merge point; a hold-gated plan walks only as far as
         #: it allows. None: no read (a hold-gated plan serves step 0).
         self._hold_observation = hold_observation or (lambda: None)
-        #: 4.2.0: the local switch. ``"off"`` serves every experiment's own arm weights and never walks a plan.
+        #: 0.4.2: the local switch. ``"off"`` serves every experiment's own arm weights and never walks a plan.
         self._auto_advance = auto_advance
-        #: 4.2.0: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
+        #: 0.4.2: the step last computed per hold-gated experiment, owned by the caller so it outlives this resolver.
         self._ramp_steps = ramp_steps
+        #: 0.4.8: called with the tag when more than one of a slot's variant rules matched a run (a writer's bug, served as
+        #: the slot's own pin); the facade logs ``variant_rules_overlap`` once per distinct ``{tag, generation}``.
+        self._on_variant_rules_overlap = on_variant_rules_overlap
+        #: 0.4.8: the release's ``segments`` block, checked and compiled once (None: none); what this reader cannot read it
+        #: does not measure.
+        self._sealed: Optional[SealedSegments] = read_segments(self._payload.get("segments"))
+        #: 0.4.8 (internal): False when part of that block went unread, for the host's one ``segments_unreadable`` line per
+        #: activation; True with no block.
+        self._segments_whole: bool = self._sealed is None or self._sealed.whole
+        #: AIR-2683: the block's id → (key, unknown) index, built once per resolver and shared by every pin it places.
+        self._segment_attributes: Optional[Mapping[str, SegmentIndexEntry]] = segment_attribute_index(self._sealed)
 
     @property
     def _payload(self) -> Mapping[str, Any]:
@@ -230,7 +256,7 @@ class ReleaseResolver:
         return effective_arms(arms=experiment["arms"], ramp=experiment.get("ramp"), disabled_arms=disabled, now_ms=self._now_ms(), weight_bps=step.weight_bps)
 
     def ramp_step(self, experiment: Mapping[str, Any]) -> HeldRampStep:
-        """4.2.0: the plan step this host serves for an experiment now (``held_ramp_step``): the clock's walk, a hold-gated
+        """0.4.2: the plan step this host serves for an experiment now (``held_ramp_step``): the clock's walk, a hold-gated
         plan's step from the newest hold read, or the arms' own weights when the plan is not walked. A run reads it once
         per slot, at its first place, so a clear or a re-hold changes the next run, never one in flight."""
         memory = self._ramp_steps
@@ -264,23 +290,27 @@ class ReleaseResolver:
         slot = next((entry for entry in servable_slots(payload) if entry.get("tag") == tag), None)
         if slot is None or not present(slot):
             return ResolveOutcome(False, reason="no_slot", tag=tag)
-        now = self._now_ms()
-        cohort = {"run_minute": minute_of(now), **({"audience_ids": captured_audience_ids(payload["observations"], tag, local_tags, now)} if "observations" in payload else {})}
+        cohort = self._cohort(tag, local_tags)
+        # AIR-2683: the placing release's index and generation ride a served pin, beside (never inside) its cohort.
+        placing = {"_segment_attributes": self._segment_attributes, "_generation": self.release.generation}
         # S16: the experiment for this slot — its own salt and arms, so two slots split independently.
         experiment = self.experiment_for(tag)
-        # 4.4.0: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
+        # 0.4.4: the slot's variant comes first. A chosen variant serves its own pin, and no experiment applies to the slot
         # for this run (arm none, bucket None), so an experiment's freeze does not stop it; a slot disable still does
         # (above). A variant pin this release does not hold serves the slot, as no match would.
         variant = resolve_variant(slot, local_tags)
+        # 0.4.8: two matching rules are a writer's bug. No winner is picked: the slot's own pin, and the host is told.
+        if variant.overlap and self._on_variant_rules_overlap is not None:
+            self._on_variant_rules_overlap(tag)
         if variant.variant_id != DEFAULT_VARIANT and present(variant.pin):
-            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id))
+            return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id, served_segments=variant.served_segments, **placing))
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
         if experiment and any(entry["tag"] == tag and not present(entry) for arm in experiment["arms"] for entry in arm.get("overrides", [])):
-            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort))
+            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort, **placing))
         if not experiment or (experiment.get("audience") and not matches_audience(experiment["audience"]["selector"],local_tags)):
-            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort))
+            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort, **placing))
         # The instance id only when the experiment asks for it: hashing the instance for an absent subject would split instances, not users.
         subject_value = self._instance_id if experiment.get("subjectKey") == "instance" else (subject if subject is not None else new_subject())
         arms = self.arms(experiment)
@@ -288,7 +318,23 @@ class ReleaseResolver:
             return ResolveOutcome(False, reason="disabled", tag=tag)
         assigned = assign_arm(salt=experiment["salt"], subject=subject_value, arms=arms)
         override = next((entry for entry in assigned.arm.get("overrides", []) if entry["tag"] == tag), None)
-        return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(assigned.arm["arm"]), assigned.bucket, **cohort))
+        return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(assigned.arm["arm"]), assigned.bucket, **cohort, **placing))
+
+    def _cohort(self, tag: str, tags: Mapping[str, str]) -> dict[str, Any]:
+        """0.4.8: what a run is measured in, from the tag snapshot the variant reads, as ``AudienceReleaseSlot`` fields.
+        Every run carries ``run_minute``; it carries ``audience_ids`` and ``segments`` only when it was measured.
+        ``segments`` is the slot's bucket per attribute this reader can read; ``audience_ids`` is those bucket ids with
+        the ids of the observations the run matched (``run_audience_ids``)."""
+        now = self._now_ms()
+        # No block, or none of it readable: no segments, so nothing to attach.
+        segments = measure_segments(self._sealed, tags) if self._sealed is not None and self._sealed.attributes else None
+        # No observations in the release: none to match.
+        observed = captured_audience_ids(self._payload["observations"], tag, tags, now) if "observations" in self._payload else None
+        if segments is None and observed is None:
+            return {"run_minute": minute_of(now)}
+        segment_ids = [membership.id for membership in segments.values()] if segments is not None else []
+        audience_ids = run_audience_ids(segment_ids, observed or ())
+        return {"run_minute": minute_of(now), "audience_ids": audience_ids, **({"segments": segments} if segments is not None else {})}
 
     def text_of(self, slot: Mapping[str, Any]) -> str:
         """A slot's verified payload as text."""

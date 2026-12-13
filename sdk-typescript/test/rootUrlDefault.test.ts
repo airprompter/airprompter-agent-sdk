@@ -334,7 +334,7 @@ test("the root document is read conditionally: the ETag goes back, and a 304 kee
 test("a refused root document keeps no ETag: after a clock fix the next read is in full, and the release arrives", async () => {
   const plane = promoted();
   const seen: Array<Record<string, string>> = [];
-  let clock = Date.parse("2028-06-01T00:00:00.000Z"); // past the fake root's expiry: refused as root_expired
+  let clock = Date.parse("2100-06-01T00:00:00.000Z"); // past the fake root's expiry: refused as root_expired
   const events: Array<Record<string, unknown>> = [];
   await asHosted("prod", publicJwkOf(plane.rootKey), async () => {
     const ap = await AirPrompterAgent.start(options(plane, { sync: { mode: "on_invoke" }, now: () => clock, fetch: hijacked(plane, () => plane.root, seen) }, events));

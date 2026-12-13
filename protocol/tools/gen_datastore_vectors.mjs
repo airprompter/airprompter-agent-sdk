@@ -45,11 +45,11 @@ const recordInputs = [
   { name: "the latest pointer", fields: { kind: "latest", generation: 42 } },
   { name: "the edge state", fields: { kind: "edge", pointerUrl: "https://edge.airprompter.com/p/agt_1/prod/generation.json", pointerEtag: '"abc"', manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z" } },
   { name: "the edge state before any pull", fields: { kind: "edge", pointerUrl: null, pointerEtag: null, manifestEtag: null, lastOriginAt: null } },
-  { name: "the edge state with the rollout holds the puller read (4.2.0)", fields: { kind: "edge", pointerUrl: "https://edge.airprompter.com/p/agt_1/prod/generation.json", pointerEtag: '"abd"', manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z", holds: [{ experimentId: "exp_1", atStepIndex: 2 }, { experimentId: "exp_2", atStepIndex: 0 }], holdsFetchedAt: "2026-09-20T01:05:00.000Z" } },
+  { name: "the edge state with the rollout holds the puller read (0.4.2)", fields: { kind: "edge", pointerUrl: "https://edge.airprompter.com/p/agt_1/prod/generation.json", pointerEtag: '"abd"', manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z", holds: [{ experimentId: "exp_1", atStepIndex: 2 }, { experimentId: "exp_2", atStepIndex: 0 }], holdsFetchedAt: "2026-09-20T01:05:00.000Z" } },
   { name: "the edge state with an empty holds list: read, and nothing held", fields: { kind: "edge", pointerUrl: null, pointerEtag: null, manifestEtag: 'W/"g42"', lastOriginAt: "2026-09-20T01:00:00.000Z", holds: [], holdsFetchedAt: "2026-09-20T01:00:00.000Z" } },
   { name: "a rollback with its reason", fields: { kind: "control", generation: 41, heldBackBelow: 42, setAt: "2026-09-20T03:00:00.000Z", reason: "INC-4312: élevated refusals", setBy: "ops@example.com" } },
-  { name: "the disables of a release the puller could not carry (4.6.0)", fields: { kind: "disables", generation: 43, recordedAt: "2026-09-20T04:00:00.000Z", manifest: disablesManifest } },
-  { name: "the disables of a release the puller could not carry, with the reason (4.6.0)", fields: { kind: "disables", generation: 43, recordedAt: "2026-09-20T04:00:00.000Z", manifest: disablesManifest, reason: "payload_missing" } },
+  { name: "the disables of a release the puller could not carry (0.4.6)", fields: { kind: "disables", generation: 43, recordedAt: "2026-09-20T04:00:00.000Z", manifest: disablesManifest } },
+  { name: "the disables of a release the puller could not carry, with the reason (0.4.6)", fields: { kind: "disables", generation: 43, recordedAt: "2026-09-20T04:00:00.000Z", manifest: disablesManifest, reason: "payload_missing" } },
   { name: "a rollback with neither reason nor author", fields: { kind: "control", generation: 3, heldBackBelow: 5, setAt: "2026-09-20T03:00:00.000Z" } },
 ];
 const records = recordInputs.map(({ name, fields }) => ({ name, fields, text: encodeRecord(fields) }));

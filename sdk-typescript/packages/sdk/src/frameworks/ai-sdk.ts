@@ -111,7 +111,7 @@ interface Placed {
   model: string;
   /** The caller's own params, for a call declined once its model is known. */
   original: unknown;
-  /** Protocol 4.6.0: a sealed setting had no name in this call's options, so it went out without it. */
+  /** Protocol 0.4.6: a sealed setting had no name in this call's options, so it went out without it. */
   settingsLeftOff: boolean;
 }
 

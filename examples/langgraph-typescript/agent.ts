@@ -48,7 +48,7 @@ const lookupOrder = tool(async ({ order_id }) => JSON.stringify({ order_id, stat
 });
 
 // The one line that adds AirPrompter. The release's model replaces gpt-5-nano; your key and base URL stay.
-const model = airprompterChatModel(ap, { slots: "support.reply" }, new ChatOpenAI({ model: "gpt-5-nano" })).bindTools([lookupOrder]);
+const model = airprompterChatModel(ap, new ChatOpenAI({ model: "gpt-5-nano" }), { slots: "support.reply" }).bindTools([lookupOrder]);
 
 const graph = new StateGraph(MessagesAnnotation)
   .addNode("agent", async ({ messages }) => ({ messages: [await model.invoke([new SystemMessage("You are a helpful assistant."), ...messages])] })) // that system text runs only while AirPrompter has nothing approved to serve

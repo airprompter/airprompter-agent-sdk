@@ -45,7 +45,7 @@ class PullEdgeState:
     manifest_etag: Optional[str] = None
     #: When the origin last answered (ISO); the pointer is trusted to say "nothing moved" only for ``max_pointer_age_ms`` after it.
     last_origin_at: Optional[str] = None
-    #: 4.2.0: the rollout holds this puller last read — the edge pointer's ``holds`` or the manifest answer's
+    #: 0.4.2: the rollout holds this puller last read — the edge pointer's ``holds`` or the manifest answer's
     #: ``x-agent-holds`` — and when (the answer's time). A runtime hydrating from the datastore counts them read then and
     #: ignores them once older than the manifest's ``leaseSeconds``. Both None until a carrier sent holds.
     holds: Optional[list[RolloutHold]] = None
@@ -130,7 +130,7 @@ def pull_bundle(
     state = replace(given)
 
     def heard(holds: Optional[list[RolloutHold]]) -> None:
-        # 4.2.0: a read of the holds moves no ETag, so it is kept on every answer, the failures' included.
+        # 0.4.2: a read of the holds moves no ETag, so it is kept on every answer, the failures' included.
         nonlocal given
         if holds is None:
             return

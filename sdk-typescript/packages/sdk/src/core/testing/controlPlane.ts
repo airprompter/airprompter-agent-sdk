@@ -45,7 +45,7 @@ export function rootDocument(input: { rootKey: P256PrivateJwk; signingKeys: P256
     purpose: input.purpose ?? "platform",
     environment: input.environment,
     version: input.version ?? 1,
-    expires: input.expires ?? "2027-12-11T00:00:00Z",
+    expires: input.expires ?? "2099-12-31T00:00:00Z",
     keys,
     roles: { root: { keyIds: [rootId], threshold: 1 }, targets: { keyIds: targetIds, threshold: 1 } },
   };
@@ -105,7 +105,7 @@ export class FakeControlPlane {
       model: spec.model ?? "claude-sonnet-5",
       variables: spec.variables ?? [],
       ...(spec.inference ? { inference: spec.inference } : {}),
-      // 4.5.0: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
+      // 0.4.5: as the service seals it, a slot whose variables carry a type or choices requires variable_details.
       ...((spec.variables ?? []).some((v) => v.type !== undefined || v.choices !== undefined) ? { requires: ["variable_details"] } : {}),
     };
     if (spec.steps) {
@@ -134,9 +134,9 @@ export class FakeControlPlane {
   edgePointerUrl: string | null = "https://edge.test/g/target-token/generation.json";
   /** S3: a party between the fleet and the edge pins the pointer at this generation; the origin moves on regardless. */
   pinnedPointer: { generation: number } | null = null;
-  /** 4.2.0: the rollout holds this registry serves (null: none, as a registry before 4.2.0); change them with `setHolds`. */
+  /** 0.4.2: the rollout holds this registry serves (null: none, as a registry before 0.4.2); change them with `setHolds`. */
   holds: RolloutHold[] | null = null;
-  /** 4.2.0: which carriers say the holds: the edge pointer's `holds`, the manifest answer's `x-agent-holds`. */
+  /** 0.4.2: which carriers say the holds: the edge pointer's `holds`, the manifest answer's `x-agent-holds`. */
   holdsCarriers: { pointer: boolean; header: boolean } = { pointer: true, header: true };
   /** S3: whether the heartbeat answer names the origin's generation (an older service does not). */
   heartbeatLatestGeneration = true;
@@ -210,14 +210,14 @@ export class FakeControlPlane {
     return { status: 204, body: "" };
   }
 
-  promote(slots: ManifestSlot[], options: Partial<Pick<ManifestPayload, "applyPolicy" | "leaseSeconds" | "experiments" | "directives" | "unlockWindow" | "observations" | "requiredCapabilities">> & { signWith?: P256PrivateJwk; generation?: number; /** Seal as an older service would (same major): what a runtime sends depends on it. */ protocol?: string } = {}): Manifest {
+  promote(slots: ManifestSlot[], options: Partial<Pick<ManifestPayload, "applyPolicy" | "leaseSeconds" | "experiments" | "directives" | "unlockWindow" | "observations" | "requiredCapabilities" | "segments">> & { signWith?: P256PrivateJwk; generation?: number; /** Seal as an older service would (same major): what a runtime sends depends on it. */ protocol?: string } = {}): Manifest {
     const sorted = [...slots].sort((a, b) => (a.tag < b.tag ? -1 : 1));
     this.generation = options.generation ?? this.generation + 1;
     const payload: ManifestPayload = {
       protocol: options.protocol ?? PROTOCOL,
       ...this.scope,
       generation: this.generation,
-      releaseDigest: releaseDigest(sorted),
+      releaseDigest: releaseDigest(sorted, options.segments),
       issuedAt: new Date().toISOString(),
       leaseSeconds: options.leaseSeconds ?? 3600,
       applyPolicy: options.applyPolicy ?? "auto",
@@ -226,6 +226,8 @@ export class FakeControlPlane {
       slots: sorted,
       ...(options.requiredCapabilities ? { requiredCapabilities: options.requiredCapabilities } : {}),
       ...(options.observations ? { observations: options.observations } : {}),
+      // 0.4.8: the sealed segments, in the digest above.
+      ...(options.segments ? { segments: options.segments } : {}),
       ...(options.experiments ? { experiments: options.experiments } : {}),
       directives: options.directives ?? [],
     };
@@ -237,7 +239,7 @@ export class FakeControlPlane {
     return manifest;
   }
 
-  /** 4.2.0: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves. */
+  /** 0.4.2: hold or clear steps. The pointer's body changes, so its ETag does too; no generation moves. */
   setHolds(holds: RolloutHold[] | null): void {
     this.holds = holds ? holds.map((hold) => ({ ...hold })) : null;
     this.edgeEtag += 1;

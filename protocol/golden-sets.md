@@ -15,7 +15,7 @@ A manifest slot (or an arm override) that carries a golden set names it:
 "goldenSet": { "setId": "gs_20260912", "cases": 24, "contentHash": "sha256:…", "byteLength": 5120, "minPassBps": 10000 }
 ```
 
-4.7.0: `"repeats": 3` (2–5) asks for each case to run that many times
+0.4.7: `"repeats": 3` (2–5) asks for each case to run that many times
 (below). A writer omits it for once, so "once" has one encoding, and it is
 in the digest input only when present, so every release sealed before it
 keeps its digest. A manifest whose any servable pin's set carries `repeats`
@@ -59,10 +59,10 @@ treated as such end to end.
   unique per case. A case passes when every expectation passes.
 - `minPassBps`: the pass-rate floor in basis points; 10000 (every case)
   unless the author lowers it.
-- `repeats` (4.7.0, optional, 2–5): how many times each case runs. It
+- `repeats` (0.4.7, optional, 2–5): how many times each case runs. It
   equals the pin's `repeats` (absent on both is once), else the payload is
   `reference_mismatch`.
-- `input` (4.7.0, optional, per case, 1–4096 characters, like a variable
+- `input` (0.4.7, optional, per case, 1–4096 characters, like a variable
   value): the user's message, for an agent whose prompt is its system
   message. The runtime hands it to the model call as `input`. A manifest
   whose any set has a case with `input` lists `scenario_input` in
@@ -90,7 +90,7 @@ override on its arm — the runtime:
 `passBps = floor(passed / cases × 10000)`; the set is met when
 `passBps ≥ minPassBps`. A release is met when every set it carries is.
 
-### Repeats: pass^k (4.7.0)
+### Repeats: pass^k (0.4.7)
 
 With `repeats: k`, steps 1–4 run k times per case, and the case passes
 only when every repeat passes, so a lucky pass does not count. `passed` is
@@ -99,7 +99,7 @@ above: no second threshold. A runner may stop a case's remaining repeats
 after its first failure (both SDKs do); the case has failed either way.
 Repeats of one case run one after another; cases still run side by side.
 
-### The whole agent (4.7.0)
+### The whole agent (0.4.7)
 
 The model call receives, besides the rendered `text`, the case's `input`,
 the `versionId` under test, the `repeat` (1-based) and `run(fn)`. `run`
@@ -123,8 +123,8 @@ golden: { invoke: async ({ input, run }) => run(async () => (await testAgent.inv
   files against its references either: the run's, a rendered prompt's and
   each workflow step's carry a `{"forced": true}` body element
   (spool-format.md, Run reference), so `ap.feedback()` and
-  `ap.reportRun()` on any 4.7.0 instance of the agent refuse it and write
-  nothing. An instance on 4.6.0 or older does not know the mark: keep a
+  `ap.reportRun()` on any instance speaking 0.4.7 or later refuse it and write
+  nothing. An instance speaking 0.4.6 or older does not know the mark: keep a
   forced run's reference away from one.
 - A rendered prompt or step from a forced run is never counted, even when
   it is observed outside the run (another thread, or after the run ended):
@@ -179,12 +179,24 @@ report it as k independent passes.
 
 ## The customer-side judge (`ap.judge`)
 
-`ap.judge(runRef, output, rubric, invoke, { slot? })` runs a rubric on the
-customer's own model and files only the score: `rubric` is a criteria list,
-one of the templates (`protection` — five fixed criteria; `helpfulness`),
-`sealed` (4.7.0, below), or `prompt` — the `## Success criteria` section of
-the prompt the run rendered (list markers stripped, at most seven, each at
-most 300 characters; deprecated, removed at the next major: use `sealed`).
+`ap.judge(runRef, output, rubric, invoke)` runs a rubric on the customer's
+own model and files only the score. The success criteria live in one of two
+places, and nothing about them is sealed into the release:
+
+- **A list in code:** `rubric` is a fixed criteria list: 1 to 7 strings,
+  each 1 to 300 UTF-16 code units, not blank and without a control or
+  format character (Unicode Cc, Cf). Anything else is refused, never cut.
+  It is graded in order with the protection lens after it. A named
+  `{ name, criteria, protection? }` rubric is graded exactly as given, with
+  no protection lens unless it carries `protection`; the fixed templates
+  (`protection` — five fixed criteria; `helpfulness`) work too.
+- **The prompt text:** `prompt` reads the list items under the
+  `## Success criteria` heading of the prompt the run rendered (in a forced
+  or golden run, the version under test's), list markers stripped, at most
+  seven of at most 300 UTF-16 code units each: a longer section or line is
+  cut, not refused. The protection lens follows them. A candidate version
+  that rewrites the section is graded against its own criteria.
+
 The judge prompt numbers the criteria, fences the output in `<answer>` (a
 closing fence inside the output is escaped) and asks for one verdict per
 criterion as one JSON line. The score is the share of resolved task
@@ -198,63 +210,19 @@ the run ends:
 
 ```ts
 const finalText = await agent.invoke(input); // the run's final answer
-await ap.judge(session.runRef, finalText, "sealed", invoke);
+await ap.judge(session.runRef, finalText, ["Answers the question asked", "Names the order number"], invoke);
 ```
 
-### The sealed rubric (4.7.0, `rubric_slots`)
-
-An agent's success criteria are a slot of their own, reviewed and signed
-into the release like a prompt (AIR-2177). The slot is
-`{ tag, kind: "rubric", requires: ["rubric_slots"], contentHash, byteLength }`
-with tag `<graded slot>.rubric`, one per graded prompt or workflow slot. The
-bytes under `contentHash` are the canonical JSON of
-`{ appliesTo, rubricId: "agent-judge-criteria@2", criteria: [{ id, text }] }`
-(`schemas/rubric.schema.json`): 1–7 criteria, ids `c1`…`c99` unique, each
-text 1–280 characters, not only white space, no control character, and
-`appliesTo` the rubric slot's tag without `.rubric`. A rubric is never
-placed: `prompt()`, `place()`, rollout views and golden walks never serve
-it.
-
-`rubricFor(release, slotTag)` (both SDKs, `core`) picks the criteria that
-grade a slot: while the slot is in an experiment and an arm carries a rubric
-override `<slotTag>.rubric` (the first in manifest order), that override's,
-so **one criteria set grades every arm** and the comparison is fair; else
-the top-level rubric slot; else none. `"sealed"` reads it from the release
-the run was served from: the active release when it pins **every** version
-the run's reference names, else the staged release when it pins every one,
-else none. A release that pins only some of them (an unchanged slot beside
-a changed one) is not taken as the run's release, so its rubric never grades
-it: the run has no rubric. A run left open across a release swap, whose
-entries span two releases, has no rubric either (a run reference carries no
-release identity yet).
-
-- The slots a run used are its reference's entries. A run that used more
-  than one slot with a rubric names one with `{ slot }`; with none named the
-  judge throws `JudgeError` `judge_slot_required` and asks nothing.
-- No rubric for the slot: the judge returns
-  `{ score: null, taskPass: 0, taskFail: 0, taskUnclear: 0, protectionFail: 0, flagged: false }`
-  without calling `invoke`, files nothing and logs `judge_no_rubric` (the
-  service shows "quality: not measured").
-- A rubric payload that is missing, unreadable or inconsistent, or a rubric
-  slot whose tag names no prompt or workflow slot of the release, is no
-  rubric, never a refusal: the release keeps serving. The log carries
-  `judge_rubric_invalid` with the rubric slot's `tag` and a `reason`:
-  `payload_missing` (the bytes are not held), `entry_inconsistent` (the
-  entry is not a rubric slot named for the graded slot; defensive, the
-  lookup never yields one today), or why the
-  document is no rubric (`not_json`, invalid UTF-8 included; `shape_invalid`,
-  `applies_to_mismatch`, `rubric_id_unknown`, `criteria_count`,
-  `criterion_id_invalid`, `criterion_id_repeated`, `criterion_text_invalid`).
-- A graded run logs `judged` with the sealed rubric's `contentHash` (the
-  override's during an experiment); no criterion text, output or reply.
-- The judge prompt is the sealed criteria in order, then the protection
-  lens, and the score files on the run's entry for that slot only.
+`prompt` grades each arm against its own prompt's criteria. To compare arms
+or gate a rollout, pass one fixed list in code, so every arm is graded
+against the same criteria. An unknown rubric name is refused before the
+model is asked.
 
 ## Conformance
 
 `vectors/manifest-verify.json` carries a slot with a golden set: the
 reference changes the release digest, the payload verifies like any other,
 and a set whose payload was not fetched is `payload_missing`. Its `digests`
-section (4.7.0) pins that `repeats` changes the digest and that a set
+section (0.4.7) pins that `repeats` changes the digest and that a set
 without it keeps the digest it had.
 `vectors/feedback.json` pins `goldenPass` as reserved.

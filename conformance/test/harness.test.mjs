@@ -5,12 +5,13 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { SUPPORTED_PROTOCOL_LINES } from "../trust.mjs";
 import { OPERATIONS, PROTOCOL_OPERATIONS, PROTOCOL_SECTIONS, SECTIONS, commandAdapter, moduleAdapter, runHarness, vectorsDir } from "../harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,10 +30,6 @@ test("every section names only known operations; the reference adapter implement
   const report = await runHarness({ adapter, vectors: vectorsDir(), only: protocolOnly, log: quiet });
   assert.equal(report.failed, 0, JSON.stringify(report.sections.flatMap((s) => s.checks.filter((c) => !c.ok))));
   assert.equal(report.skipped.length, 0);
-  // 4.7.0: the reference implements no capability, so every `reader.has` case is not for it, counted apart.
-  const hasCases = JSON.parse(readFileSync(join(vectorsDir(), "vectors", "manifest-verify.json"), "utf8")).manifests.filter((c) => c.reader?.has?.length);
-  assert.ok(hasCases.length >= 4);
-  assert.equal(report.notForReader, new Set(hasCases.map((c) => c.name)).size);
   assert.ok(report.passed > 200, `${report.passed} checks`);
   assert.equal(report.ok, true);
   assert.deepEqual(report.sections.map((s) => s.name), Object.keys(PROTOCOL_SECTIONS));
@@ -160,4 +157,10 @@ test("audience harness rejects broadening a targeted deployment", async () => {
   const report = await runHarness({adapter,vectors:vectorsDir(),only:"audiences",log:quiet});
   assert.equal(report.ok,false);
   assert.ok(report.failed >= 10);
+});
+
+// Edit by hand when the line moves (CONTRIBUTING.md › Opening a new line): the set derived from protocol/VERSION must
+// still be this literal, so a VERSION edit alone cannot move the line the reference reads.
+test("the reference reads the literal line it was written for", () => {
+  assert.deepEqual([...SUPPORTED_PROTOCOL_LINES], ["0.4"]);
 });

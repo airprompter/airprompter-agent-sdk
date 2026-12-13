@@ -105,7 +105,7 @@ class _SlotState(_Counts):
         self.steps: dict[tuple[str, str, str], _StepCounts] = {}
         #: Model calls begun through ``_call_begun`` and not yet recorded. One still open at the end is a call the row lacks.
         self.in_flight = 0
-        #: 4.6.0 (AIR-2576): a recorded call or folded observation went out without a sealed setting.
+        #: 0.4.6 (AIR-2576): a recorded call or folded observation went out without a sealed setting.
         self.settings_left_off = False
 
     @property
@@ -128,6 +128,13 @@ class RegistryHooks(Protocol):
     recorder: RunRecorder
 
     def forget(self, session: "Session") -> None: ...
+
+    def touched(self, session: "Session") -> None:
+        """AIR-2618: moves a listed run to the end of the registry's order. The session calls it after stamping its own
+        ``last_active``, and on ``enter``, so a held run leaves the front and the sweep stops at the first live run no scope
+        holds. Called with the session's lock held; it may take the registry's lock. Lock order: session, then registry,
+        never the reverse."""
+        ...
 
     def first_time(self, kind: str, key: str) -> bool:
         """True the first time a process sees this key (bounded), so a name is logged once."""
@@ -293,7 +300,7 @@ class Session:
     def record_model_call(self, slot: str, *, model: str, latency_ms: float, step: Optional[str] = None, usage: Any = None, error_class: Optional[str] = None, output_text: Optional[str] = None, tools_observed: bool = False, settings_left_off: bool = False) -> None:
         """``output_text`` is read once for the slot's declared checks, then dropped: never kept, never recorded.
         ``tools_observed=True`` says the adapter sees this run's tool calls, so a run with none writes ``toolsReported``
-        true and ``tools.calls`` 0. ``settings_left_off=True`` (protocol 4.6.0) says the call went out without a
+        true and ``tools.calls`` 0. ``settings_left_off=True`` (protocol 0.4.6) says the call went out without a
         sealed setting its release carries, so the slot's run row counts the run in ``settingsLeftOffRuns``."""
         self._add_model_call(slot, None, model=model, latency_ms=latency_ms, step=step, usage=usage, error_class=error_class, output_text=output_text, tools_observed=tools_observed, settings_left_off=settings_left_off)
 
@@ -431,6 +438,7 @@ class Session:
         """``with_run`` holds a scope open, so a long tool never looks idle to the sweep."""
         with self._lock:
             self._open_scopes += 1
+            self._hooks.touched(self)
         left = [False]
 
         def leave() -> None:
@@ -686,7 +694,7 @@ class Session:
             return "stands"
         resolver = release
         experiment = resolver.experiment_for(slot)
-        # 4.4.0: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
+        # 0.4.4: a slot pinned to a variant is out of its experiment for this run, so the experiment's freeze does not reach it.
         frozen = False if getattr(self._resolved.get(slot), "variant_id", None) is not None else resolver.frozen(slot, self._tags())
         verdict = pin_verdict(slot=slot, arm=arm, disabled=resolver.disabled(), frozen=frozen, experiment_id=experiment.get("experimentId") if experiment else None)
         if verdict.kind == "disabled":
@@ -759,6 +767,7 @@ class Session:
 
     def _touch(self) -> None:
         self._last_active_at = self._host.now()
+        self._hooks.touched(self)
 
     def _touch_locked(self) -> None:
         with self._lock:

@@ -50,7 +50,7 @@ Every record names its `format` and its `kind`.
 | `latest.json` | `{ format, kind: "latest", generation }` | by the puller, after the release, `ifVersion` | only ever moves **forward**; a writer that finds a newer one stops |
 | `edge.json` | `{ format, kind: "edge", pointerUrl, pointerEtag, manifestEtag, lastOriginAt, holds?, holdsFetchedAt? }` | by the puller, **after** the release and `latest.json`, `ifVersion` | never moves back: a writer that finds a later `lastOriginAt` stops, and on the same `lastOriginAt` one that finds a later `holdsFetchedAt` stops |
 | `control.json` | `{ format, kind: "control", generation, heldBackBelow, setAt, reason?, setBy? }` | by an operator, `ifVersion` against what was read | cleared by `delete` |
-| `disables.json` | `{ format, kind: "disables", generation, manifest, recordedAt, reason? }` (4.6.0) | by the puller, `ifAbsent` or `ifVersion` | only ever moves **forward**: a writer that finds the same or a higher generation, or a format above its own, stops. Never deleted to lift |
+| `disables.json` | `{ format, kind: "disables", generation, manifest, recordedAt, reason? }` (0.4.6) | by the puller, `ifAbsent` or `ifVersion` | only ever moves **forward**: a writer that finds the same or a higher generation, or a format above its own, stops. Never deleted to lift |
 
 - `bundle` is the `.apbundle` document itself (`bundle.schema.json`) —
   ciphertext to the fleet's distribution key off the dev target. The
@@ -60,7 +60,7 @@ Every record names its `format` and its `kind`.
   experiment the arms and their base weights (the dial-up percentages) and
   the ramp steps; the apply policy; the `disable` directives. It is for the
   customer's own queries and is **never read when serving**.
-- `holds` and `holdsFetchedAt` (4.2.0) come together or not at all: the
+- `holds` and `holdsFetchedAt` (0.4.2) come together or not at all: the
   rollout holds the puller last read — the edge pointer's `holds`, or the
   manifest answer's `x-agent-holds` — as `[{ experimentId, atStepIndex }]`,
   and the answer's time. A runtime hydrating from the datastore counts them
@@ -68,8 +68,8 @@ Every record names its `format` and its `kind`.
   `leaseSeconds` (`assignment-hash.md` › Rollout holds). A pointer poll that
   only re-reads the holds writes the record again with a later
   `holdsFetchedAt` and the same `lastOriginAt`. A record without them is the
-  record of a puller before 4.2.0, or one whose registry serves no holds.
-- `disables.json` (4.6.0; AIR-2632) carries the signed manifest
+  record of a puller before 0.4.2, or one whose registry serves no holds.
+- `disables.json` (0.4.6; AIR-2632) carries the signed manifest
   (`manifest.schema.json`, as the control plane served it) of the newest
   generation whose envelope the puller verified (signature, scope) but which it
   could not carry: a payload missing, not matching, or the release refused

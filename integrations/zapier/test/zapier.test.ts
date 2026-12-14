@@ -19,9 +19,10 @@ import { DEV_API_KEY, SCOPE, abRelease, startRegistry, type Registry } from "../
 
 /**
  * The local registry seals at this repository's protocol, and the app runs on the SDK it pins from npm. While that pin is
- * the held one (`conformance/frameworks/heldPins.mjs`: an SDK of the retired 4.x numbering, until the current release is
- * published), it refuses every release the registry serves, so the tests that need one are held (skipped with the
- * reason); the bump ends the hold, and a hold past SDK 0.4.8 fails here.
+ * the held one (`conformance/frameworks/heldPins.mjs`: an SDK of an older protocol line, until the new line's first
+ * release is published), it refuses every release the registry serves, so the tests that need one are held (skipped
+ * with the reason); the bump ends the hold, and a hold past `HELD_UNTIL_SDK` fails here. Nothing is held while the app
+ * pins 0.4.8.
  */
 const HELD = heldPin("zapier") ?? false;
 if (HELD) console.warn(HELD);

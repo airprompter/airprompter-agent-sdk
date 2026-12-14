@@ -22,6 +22,19 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### Zapier and n8n move to SDK 0.4.8
+
+- **`@airprompter/zapier` and `n8n-nodes-airprompter` pin `@airprompter/agent-sdk` 0.4.8** (was 1.0.0-rc.6), exactly,
+  from npm. rc.6 spoke protocol 4.5.0, the retired numbering, so it refuses (`protocol_unsupported`) every release
+  from a deployment that serves the 0.4 protocol line (AirPrompter's hosted production still serves 4.7.0 until its
+  next release); on 0.4.8 both read protocol 0.4 releases. No code change was needed: both typecheck and pass their tests on 0.4.8.
+- **Nothing is held:** `HELD_PINS` in `conformance/frameworks/heldPins.mjs` is empty, so the conformance harness runs
+  the ten Zapier and n8n fixtures again (they name SDK 0.4.8 in `packages`, and pass unchanged), Zapier's
+  registry tests run, and `heldPins.mjs --refuse` passes for both. The mechanism stays for the next line (0.7);
+  `heldPin` takes `pins` and `until` options so its test checks it with a map of its own.
+- **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), released by the tag
+  `n8n/v0.2.0`. The Zapier app keeps 0.1.0 (never pushed).
+
 ## 0.4.8 — 2026-12-07 (protocol 0.4.8)
 
 The first release under the beta numbering (› Numbering, above): it supersedes 1.0.0-rc.8, and speaks protocol 0.4.8 (`PROTOCOL_VERSION`; protocol changelog › 0.4.8), the release proposed as 4.8.0. 1.0.0-rc.8 spoke 4.6.0, now read 0.4.6. `rubric_slots` and the sealed judge, added during this cycle, were withdrawn before release (AIR-2687): judge with a criteria list or `"prompt"`.

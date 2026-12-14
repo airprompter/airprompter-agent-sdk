@@ -20,8 +20,9 @@ can name a **Subject**.
 > **Self-hosted n8n only at launch.** This package does not run on n8n Cloud: n8n Cloud installs only community
 > nodes that n8n has verified, and this one cannot be verified as built (see [n8n verification](#n8n-verification)).
 >
-> **Built on `@airprompter/agent-sdk` 1.0.0-rc.6**, a release candidate of the SDK, pinned exactly. The node needs
-> Node.js 22 or later, as the SDK does.
+> **Built on `@airprompter/agent-sdk` 0.4.8** (protocol 0.4.8, beta), pinned exactly. The node needs Node.js 22 or
+> later, as the SDK does. The `1.0.0-rc.N` releases named below came before 0.4.8 (the beta renumber); 0.4.8
+> includes everything they fixed.
 
 ## Install (self-hosted)
 
@@ -45,7 +46,7 @@ same way n8n's manual install works. Then restart n8n:
 
 ```bash
 cd integrations/n8n && npm ci --legacy-peer-deps && npm run build && npm pack
-mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install --omit=dev --omit=peer /path/to/n8n-nodes-airprompter-0.1.0.tgz
+mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install --omit=dev --omit=peer /path/to/n8n-nodes-airprompter-0.2.0.tgz
 ```
 
 ## Credentials
@@ -57,7 +58,7 @@ Create an **AirPrompter Agent API** credential:
 | Agent ID | The agent in AirPrompter that holds the slots. |
 | Update Key | The agent's Update key (key kind "agent", bound to one agent and one environment). It reads approved releases and nothing more. |
 | Environment | The environment the key is bound to, such as `prod`. |
-| Root Public Key | Leave it empty for **Production** and **Dev**: the SDK this version depends on pins both roots (`HOSTED_ROOTS` in [`core/protocol/hostedRoots.ts`](https://github.com/airprompter/airprompter-agent-sdk/blob/main/sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts), since `1.0.0-rc.5`; prod key id `044af6e8…1793`). Only for **Staging** (ask AirPrompter for its root key; the SDK pins none) or a local `airprompter dev` registry (its `root.pub.json`): that root's public key, a JSON Web Key. A credential that holds the Production key from an earlier version keeps working, since it is the same key. Every release is verified against the root before it is stored or used. The SDK this version pins (1.0.0-rc.6) speaks protocol 4.5.0, the retired 4.x numbering; a deployment that serves protocol 0.4 manifests fails the credential test with `protocol_unsupported` until the node moves to SDK 0.4.8. |
+| Root Public Key | Leave it empty for **Production** and **Dev**: the SDK this version depends on pins both roots (`HOSTED_ROOTS` in [`core/protocol/hostedRoots.ts`](https://github.com/airprompter/airprompter-agent-sdk/blob/main/sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts), since `1.0.0-rc.5`; prod key id `044af6e8…1793`). Only for **Staging** (ask AirPrompter for its root key; the SDK pins none) or a local `airprompter dev` registry (its `root.pub.json`): that root's public key, a JSON Web Key. A credential that holds the Production key from an earlier version keeps working, since it is the same key. Every release is verified against the root before it is stored or used. |
 | API Base URL | `https://api.airprompter.com` by default. For testing, use a dev URL or a local `airprompter dev` registry. |
 | AirPrompter Deployment | The deployment that signs the releases: `prod`, `staging` or `dev`. This is not the agent's environment. |
 | Root Document URL | Optional. Defaults to *API Base URL*`/roots/<deployment>/root.json`. |
@@ -236,6 +237,14 @@ requires a node published from GitHub Actions with provenance.
    `npm publish --provenance --access public`, and creates a GitHub release with the SBOM attached. A version with
    a prerelease part (`X.Y.Z-rc.N`) goes out under the dist-tag `next` and a pre-release; any other under `latest`.
    A version already on npm is skipped, so a failed run can be re-run.
+
+**Order for 0.2.0** (the move to SDK 0.4.8):
+
+1. Hosted AirPrompter serves the 0.4 protocol line first: its prod deploy goes out before the publish (until then
+   prod serves 4.7.0, which 0.2.0 refuses).
+2. Tag `n8n/v0.2.0` on the merged commit on `main` while `protocol/VERSION` there is still 0.4.8.
+3. Tagging on a later day than the `## 0.2.0 — <date>` heading in [`CHANGELOG.md`](CHANGELOG.md)? Re-date it first.
+4. After the publish: `npm deprecate n8n-nodes-airprompter@0.1.0 "<message>"`.
 
 **One-time setup on npmjs.com** (saved on 2026-11-30): **n8n-nodes-airprompter › Settings › Trusted Publisher ›
 GitHub Actions**, with the values below. The job must stay in `release.yml` and must not set a GitHub

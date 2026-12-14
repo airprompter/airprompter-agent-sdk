@@ -54,7 +54,7 @@ repository needs **Node 22 or later** and npm. To try the first two steps withou
    git clone --depth 1 https://github.com/airprompter/airprompter-agent-sdk
    cd airprompter-agent-sdk/integrations/n8n
    npm ci --legacy-peer-deps && npm run build && npm pack
-   pkg="$PWD/n8n-nodes-airprompter-0.1.0.tgz"
+   pkg="$PWD/n8n-nodes-airprompter-0.2.0.tgz"
    mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes
    [ -f package.json ] || echo '{"name":"installed-nodes","private":true}' > package.json
    npm install --omit=dev --omit=peer "$pkg"

@@ -10,7 +10,8 @@ when Zapier should retry the step later. `frameworkVersion` is the
 the app pins. `../../../test/frameworks.test.mjs` holds both to the app's
 package files.
 
-Recorded on 1.0.0-rc.6. The passthrough case's empty required variable writes
+Recorded on 1.0.0-rc.6 and run unchanged on 0.4.8, the SDK the app pins now
+(the rc line is retired by the beta renumber). The passthrough case's empty required variable writes
 no row (AIR-2559; on rc.5 it wrote an error run row), and a root that does not
 verify is refused (`AppError refused`), not a `ThrottledError` (AIR-2565).
 `feedback-rate-run-ts.json` is the app's Rate Run (AIR-2318) in the minute

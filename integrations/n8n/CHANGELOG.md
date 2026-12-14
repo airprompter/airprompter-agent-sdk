@@ -7,6 +7,17 @@ entry here. The SDK it is built on has its own [changelog](../../CHANGELOG.md). 
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-13
+
+- **Built on `@airprompter/agent-sdk` 0.4.8** (was 1.0.0-rc.6), pinned exactly, from npm. 0.4.8 is the first SDK
+  release under the beta numbering and speaks protocol 0.4.8; rc.6 spoke protocol 4.5.0, the retired 4.x numbering,
+  so AirPrompter refuses it (`protocol_unsupported`) and 0.1.0 can no longer load a release. **Breaking:** the node
+  reads protocol 0.4 releases only; a release sealed under the 4.x numbering is refused until AirPrompter reseals it.
+  Upgrade from 0.1.0.
+- From the SDK (rc.7 through 0.4.8): a node that starts from its stored copy keeps serving that release after
+  AirPrompter's root document expires (AIR-2673; the production root expires on 2027-02-25). Get Prompt, Report Run,
+  Rate Run and the trigger keep their fields and behaviour.
+- No longer held: `conformance/frameworks/heldPins.mjs` lists nothing, so this release job's held-pin check passes.
 - Released from GitHub Actions with npm provenance (the `n8n` job in `release.yml`, tag `n8n/vX.Y.Z`), as n8n's
   verification requires.
 

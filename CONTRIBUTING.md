@@ -262,10 +262,11 @@ up the registries so nothing older is installed by default:
   <package> next` on all five, and `npm dist-tag ls` to check.
 - Move the Zapier and n8n integrations to the new SDK (their pins and their
   fixtures' `packages["@airprompter/agent-sdk"]`), which ends their hold
-  (`conformance/frameworks/heldPins.mjs`).
+  (`conformance/frameworks/heldPins.mjs`). Done: both pin 0.4.8 and
+  `HELD_PINS` is empty.
 
 **Before 0.4.9** two things must land, or its checks fail: the Zapier and n8n
-bump above (a hold past SDK 0.4.8 fails), and the dev dependency
+bump above (landed; a hold past SDK 0.4.8 fails), and the dev dependency
 `"agent-sdk-previous": "npm:@airprompter/agent-sdk@0.4.8"` with `PREVIOUS` set
 to it in `sdk-typescript/test/noStrandingAcrossVersions.test.ts` (it asserts
 `SDK_VERSION` is 0.4.8 until then).

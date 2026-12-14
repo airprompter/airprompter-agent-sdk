@@ -35,6 +35,25 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 - **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), released by the tag
   `n8n/v0.2.0`. The Zapier app keeps 0.1.0 (never pushed).
 
+### Zapier: connection checks and zapier-platform-core 19.4.0
+
+- **The API base URL is limited to AirPrompter's two APIs:** an https origin on `api.airprompter.com` or
+  `api.airprompter.dev`, on the default port, with no path, query or credentials. Anything else is refused before the
+  Update key is sent (Zapier check D026).
+- **http on localhost only with `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1`** in a developer's own shell (`zapier invoke`, the
+  tests, an `airprompter dev` registry). A connection's user cannot set it; before, any loopback http URL was accepted.
+- **The signing root is chosen by the API host, not the environment:** `api.airprompter.com` verifies against the prod
+  root and `api.airprompter.dev` against the dev root, whatever the environment slug (AIR-2695). Before, the dev API
+  with environment `prod` picked the prod root, and a slug named `staging` picked a root that has no pin.
+- **A Root key is refused on AirPrompter's hosted APIs** ("Root key must be left empty"), before any request, so whoever
+  edits the connection cannot make the app trust another root. It is honoured only with
+  `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` in the app's own process (a local development registry; the conformance
+  harness's Zapier driver sets it for its run).
+- **Every connection field's help links to the public docs** (`/docs/integrations`, `/docs/integrations/typescript#the-root`;
+  Zapier check D002).
+- **`zapier-platform-core` 19.4.0** (was 19.3.0; check D027), and `zapier-platform-cli` 19.4.0 in the `validate` and
+  `push` scripts and `examples/zapier`; the Zapier fixtures' `frameworkVersion` follows. The app keeps 0.1.0.
+
 ## 0.4.8 — 2026-12-07 (protocol 0.4.8)
 
 The first release under the beta numbering (› Numbering, above): it supersedes 1.0.0-rc.8, and speaks protocol 0.4.8 (`PROTOCOL_VERSION`; protocol changelog › 0.4.8), the release proposed as 4.8.0. 1.0.0-rc.8 spoke 4.6.0, now read 0.4.6. `rubric_slots` and the sealed judge, added during this cycle, were withdrawn before release (AIR-2687): judge with a criteria list or `"prompt"`.

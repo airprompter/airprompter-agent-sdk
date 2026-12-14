@@ -13,7 +13,7 @@ import { generateKeyPairSync } from "node:crypto";
 import zapier from "zapier-platform-core";
 import App from "../src/zapier/app.js";
 import { VARIABLE_PREFIX, variableField } from "../src/zapier/steps.js";
-import { hostedEnvironmentOf, PRODUCTION_API } from "../src/zapier/connection.js";
+import { ALLOWED_API_HOSTS, baseUrlOf, connectionOf, DEV_API, hostedEnvironmentOf, LOCAL_REGISTRY_ENV, PRODUCTION_API } from "../src/zapier/connection.js";
 import { heldPin } from "../../../conformance/frameworks/heldPins.mjs";
 import { DEV_API_KEY, SCOPE, abRelease, startRegistry, type Registry } from "../../../sdk-typescript/test/frameworks/steps/registry.js";
 
@@ -34,6 +34,9 @@ const PROMPTS = {
   "sales/reply.md": "---\nvariables: name, tone=friendly\nversion: reply_v1\n---\nReply to {{name}} in a {{tone}} tone.",
 };
 
+// The tests run against a registry on this machine, which only a developer's own shell may allow (see `baseUrlOf`).
+process.env[LOCAL_REGISTRY_ENV] = "1";
+
 const authOf = (registry: Registry, extra: Record<string, string> = {}) => ({ agentId: SCOPE.agentId, updateKey: DEV_API_KEY, environment: SCOPE.target, baseUrl: registry.baseUrl, rootKey: JSON.stringify(registry.root), ...extra });
 
 type Perform = (z: unknown, bundle: unknown) => Promise<unknown>;
@@ -44,11 +47,21 @@ const rateRun = perform(App.creates.rate_run);
 const slotList = perform(App.triggers.slot_list);
 const rollout = perform(App.triggers.rollout_changed);
 
-test("the production API is verified against the production root; anything else names its stage", () => {
-  assert.equal(hostedEnvironmentOf(PRODUCTION_API, "prod"), "prod");
-  assert.equal(hostedEnvironmentOf(`${PRODUCTION_API}/`, "staging"), "prod");
-  assert.equal(hostedEnvironmentOf("http://127.0.0.1:4180", "dev"), "dev");
-  assert.equal(hostedEnvironmentOf("https://api.staging.example", "staging"), "staging");
+test("the signing root follows the API host (AIR-2695)", () => {
+  assert.equal(hostedEnvironmentOf(PRODUCTION_API), "prod");
+  assert.equal(hostedEnvironmentOf(`${PRODUCTION_API}/`), "prod");
+  assert.equal(hostedEnvironmentOf(DEV_API), "dev");
+  assert.equal(hostedEnvironmentOf("http://127.0.0.1:4180"), "dev");
+});
+
+test("the connection takes the root of its host: dev API + prod slug → dev root, production API + staging slug → prod root, custom slugs on both", () => {
+  const cases: Array<[string, string, string]> = [[DEV_API, "prod", "dev"], [PRODUCTION_API, "staging", "prod"], [PRODUCTION_API, "eu-canary", "prod"], [DEV_API, "eu-canary", "dev"]];
+  for (const [baseUrl, environment, root] of cases) {
+    const connection = connectionOf({ agentId: "agt_1", updateKey: "apa_x", environment, baseUrl });
+    assert.equal(connection.hostedEnvironment, root, `${baseUrl} + ${environment}`);
+    assert.equal(connection.environment, environment, "the slug is sent as given");
+    assert.equal(connection.root, undefined, "no root key: the pinned root of the host");
+  }
 });
 
 registryTest("connection test, slot dropdown, variable fields, Get prompt", async () => {
@@ -259,19 +272,103 @@ test("SDK 1.0.0-rc.6 (AIR-2565): a root that does not verify stops the step with
   }
 });
 
-test("the API base URL is an https origin (a local registry may use http)", async () => {
-  const { baseUrlOf } = await import("../src/zapier/connection.js");
-  assert.equal(baseUrlOf("https://api.airprompter.com/"), "https://api.airprompter.com");
-  assert.equal(baseUrlOf("http://127.0.0.1:4180"), "http://127.0.0.1:4180");
-  assert.throws(() => baseUrlOf("http://api.airprompter.com"), /https/);
-  assert.throws(() => baseUrlOf("https://user:pw@api.airprompter.com"), /origin only/);
-  assert.throws(() => baseUrlOf("https://api.airprompter.com/v1?x=1"), /origin only/);
+test("the API base URL is an https origin on AirPrompter's production or dev API", () => {
+  assert.deepEqual(ALLOWED_API_HOSTS, ["api.airprompter.com", "api.airprompter.dev"]);
+  for (const allowLocal of [false, true]) {
+    assert.equal(baseUrlOf("https://api.airprompter.com/", { allowLocal }), PRODUCTION_API);
+    assert.equal(baseUrlOf("https://api.airprompter.dev", { allowLocal }), DEV_API);
+    assert.equal(baseUrlOf("https://API.AirPrompter.com", { allowLocal }), PRODUCTION_API);
+  }
+  const notOurs = /must be AirPrompter's API: https:\/\/api\.airprompter\.com or https:\/\/api\.airprompter\.dev/;
+  for (const raw of [
+    "https://example.com",
+    "https://api.airprompter.com.evil.example",
+    "https://evil.api.airprompter.com",
+    "https://airprompter.com",
+    "https://api.airprompter.com:8443",
+    "https://169.254.169.254",
+    "https://localhost",
+  ]) assert.throws(() => baseUrlOf(raw, { allowLocal: false }), notOurs, raw);
+  assert.throws(() => baseUrlOf("http://api.airprompter.com", { allowLocal: false }), /must use https/);
+  assert.throws(() => baseUrlOf("ftp://api.airprompter.com", { allowLocal: false }), /must use https/);
+  assert.throws(() => baseUrlOf("http://127.0.0.1:4180", { allowLocal: false }), /must use https/);
+  assert.throws(() => baseUrlOf("https://user:pw@api.airprompter.com", { allowLocal: false }), /origin only/);
+  assert.throws(() => baseUrlOf("https://api.airprompter.com/v1?x=1", { allowLocal: false }), /origin only/);
+  assert.throws(() => baseUrlOf("api.airprompter.com", { allowLocal: false }), /not a URL/);
 });
 
-test("the SDK this app pins carries AirPrompter's prod and dev roots, not staging, as the README says", async () => {
+test(`a registry on this machine only with ${LOCAL_REGISTRY_ENV}=1 in the developer's shell`, () => {
+  assert.equal(baseUrlOf("http://127.0.0.1:4180", { allowLocal: true }), "http://127.0.0.1:4180");
+  assert.equal(baseUrlOf("http://localhost:4180", { allowLocal: true }), "http://localhost:4180");
+  assert.throws(() => baseUrlOf("http://example.com", { allowLocal: true }), /must use https/);
+  const saved = process.env[LOCAL_REGISTRY_ENV];
+  try {
+    delete process.env[LOCAL_REGISTRY_ENV];
+    assert.throws(() => baseUrlOf("http://127.0.0.1:4180"), /must use https/, "off by default");
+    process.env[LOCAL_REGISTRY_ENV] = "1";
+    assert.equal(baseUrlOf("http://127.0.0.1:4180"), "http://127.0.0.1:4180");
+  } finally {
+    process.env[LOCAL_REGISTRY_ENV] = saved;
+  }
+});
+
+test("the connection test refuses a base URL that is not AirPrompter's API before sending the key", async () => {
+  const appTester = zapier.createAppTester(App);
+  const authData = { agentId: SCOPE.agentId, updateKey: DEV_API_KEY, environment: "prod", baseUrl: "https://example.com" };
+  await assert.rejects(appTester(App.authentication.test as Perform, { authData }), /must be AirPrompter's API/);
+});
+
+/** Run `body` with the developer opt-in off (the deployed app's case), then restore it. */
+async function withoutOptIn<T>(body: () => Promise<T> | T): Promise<T> {
+  const saved = process.env[LOCAL_REGISTRY_ENV];
+  delete process.env[LOCAL_REGISTRY_ENV];
+  try {
+    return await body();
+  } finally {
+    process.env[LOCAL_REGISTRY_ENV] = saved;
+  }
+}
+
+test("a root key is refused on both hosted APIs without the opt-in, before any request or manifest", async () => {
+  const { x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  const rootKey = JSON.stringify({ kty: "EC", crv: "P-256", x, y });
+  const appTester = zapier.createAppTester(App);
+  const platformFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests += 1;
+    throw new Error("no request expected");
+  }) as typeof fetch;
+  try {
+    await withoutOptIn(async () => {
+      for (const baseUrl of [PRODUCTION_API, DEV_API]) {
+        assert.throws(() => connectionOf({ agentId: "agt_1", updateKey: "apa_x", baseUrl, rootKey }), /Root key must be left empty/, baseUrl);
+        const authData = { agentId: "agt_1", updateKey: "apa_x", environment: "prod", baseUrl, rootKey };
+        await assert.rejects(appTester(App.authentication.test as Perform, { authData }), /Root key must be left empty/, baseUrl);
+        await assert.rejects(appTester(getPrompt, { authData, inputData: { slot: "sales.reply" } }), /Root key must be left empty/, baseUrl);
+      }
+      assert.equal(connectionOf({ agentId: "agt_1", updateKey: "apa_x", baseUrl: DEV_API, rootKey: "  " }).root, undefined, "blank is empty");
+    });
+    assert.equal(requests, 0, "refused before fetching a manifest");
+  } finally {
+    globalThis.fetch = platformFetch;
+  }
+});
+
+test(`a root key is honoured with ${LOCAL_REGISTRY_ENV}=1 in the app's own process`, () => {
+  const { x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  for (const baseUrl of [PRODUCTION_API, DEV_API, "http://127.0.0.1:4180"]) {
+    assert.deepEqual(connectionOf({ agentId: "agt_1", updateKey: "apa_x", baseUrl, rootKey: JSON.stringify({ kty: "EC", crv: "P-256", x, y }) }).root, { kty: "EC", crv: "P-256", x, y }, baseUrl);
+  }
+});
+
+test("every connection field's help links to a public AirPrompter docs page", () => {
+  for (const field of App.authentication.fields) assert.match(field.helpText ?? "", /\[[^\]]+\]\(https:\/\/airprompter\.com\/docs\/[a-z/-]+(#[a-z0-9-]+)?\)$/, field.key);
+});
+
+test("the SDK this app pins carries the roots of both AirPrompter APIs, prod and dev, as the README says", async () => {
   const { HOSTED_ROOTS } = await import("@airprompter/agent-sdk/frameworks/steps");
   assert.ok(HOSTED_ROOTS.prod && HOSTED_ROOTS.dev, "a Production or Dev connection needs no root key");
-  assert.equal(HOSTED_ROOTS.staging, undefined, "Staging still needs its root pasted into the advanced field");
 });
 
 test("0.4.5: a variable's type picks its Zapier field type, its choices a dropdown; no type is a one-line string", () => {

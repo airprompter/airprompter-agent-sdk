@@ -47,9 +47,9 @@ a real agent.
    git clone --depth 1 https://github.com/airprompter/airprompter-agent-sdk
    cd airprompter-agent-sdk/integrations/zapier
    npm ci
-   npx --yes --package zapier-platform-cli@19.3.0 zapier-platform login
-   npx --yes --package zapier-platform-cli@19.3.0 zapier-platform register "AirPrompter Agents"
-   npm run build && npx --yes --package zapier-platform-cli@19.3.0 zapier-platform push
+   npx --yes --package zapier-platform-cli@19.4.0 zapier-platform login
+   npx --yes --package zapier-platform-cli@19.4.0 zapier-platform register "AirPrompter Agents"
+   npm run build && npx --yes --package zapier-platform-cli@19.4.0 zapier-platform push
    ```
 
    `register` runs once per Zapier account and writes `.zapierapprc`, which

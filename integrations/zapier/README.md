@@ -44,10 +44,17 @@ Custom auth, with these fields:
 - **Update key**: an Agent key (`apa_…`) bound to one agent and one environment. It can
   only read approved releases.
 - **Environment**: default `prod`.
-- **API base URL**: default `https://api.airprompter.com`. Must be an https origin. Only
-  a registry on this machine may use http.
-- **Root key (advanced)**: leave empty for AirPrompter Production and Dev. Only for Staging (ask AirPrompter for
-  its root key; the SDK pins none) or a development registry (its `root.pub.json`).
+- **API base URL**: default `https://api.airprompter.com`. Only AirPrompter's APIs are
+  accepted, as an https origin: `https://api.airprompter.com` or `https://api.airprompter.dev`
+  (the dev deployment). Anything else is refused before the key is sent. A registry on this
+  machine (`airprompter dev`, http) works only from a developer's shell with
+  `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` (`zapier invoke`, the tests), never on the deployed app.
+- **Root key (advanced)**: leave empty. The app pins the roots of both AirPrompter APIs and picks
+  one by the API host, never by the environment: `api.airprompter.com` is verified against the
+  prod root and `api.airprompter.dev` against the dev root, whatever the environment slug. A
+  root key is refused on AirPrompter's hosted APIs, so editing the connection cannot make the app
+  trust another root. The field works only with `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` in the
+  app's own process (a local development registry's `root.pub.json`, the conformance harness).
 
 The connection test fetches the signed manifest, verifies it against the pinned root, and
 stores it.
@@ -56,14 +63,13 @@ stores it.
 > ([`sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`](../../sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts),
 > which the Steps core pins from) pins both the hosted `dev` root and the `prod` root (ceremony of 2026-11-27, key id `044af6e8…1793`). This app
 > depends on an SDK release that carries the prod pin (`1.0.0-rc.5` was the first), so a connection to the
-> production API needs no root key. Staging has no pinned root: ask AirPrompter for its
-> root key and paste it into the advanced field.
+> production or dev API needs no root key.
 
 ## Where the signed copy lives (storage decision)
 
 Zapier runs each step in its own cloud invocation, and nothing on disk survives between
 steps. Here "offline" means AirPrompter is unreachable from Zapier. These are the options
-that were checked, in `zapier-platform-core` 19.3.0 and `zapier-platform-cli` 19.3.0:
+that were checked, in `zapier-platform-core` 19.4.0 and `zapier-platform-cli` 19.4.0:
 
 | Option | Survives between steps? | Verdict |
 |---|---|---|

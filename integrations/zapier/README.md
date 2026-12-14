@@ -44,8 +44,11 @@ Custom auth, with these fields:
 - **Update key**: an Agent key (`apa_…`) bound to one agent and one environment. It can
   only read approved releases.
 - **Environment**: default `prod`.
-- **API base URL**: default `https://api.airprompter.com`. Must be an https origin. Only
-  a registry on this machine may use http.
+- **API base URL**: default `https://api.airprompter.com`. Only AirPrompter's APIs are
+  accepted, as an https origin: `https://api.airprompter.com` or `https://api.airprompter.dev`
+  (the dev deployment). Anything else is refused before the key is sent. A registry on this
+  machine (`airprompter dev`, http) works only from a developer's shell with
+  `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` (`zapier invoke`, the tests), never on the deployed app.
 - **Root key (advanced)**: leave empty for AirPrompter Production and Dev. Only for Staging (ask AirPrompter for
   its root key; the SDK pins none) or a development registry (its `root.pub.json`).
 
@@ -63,7 +66,7 @@ stores it.
 
 Zapier runs each step in its own cloud invocation, and nothing on disk survives between
 steps. Here "offline" means AirPrompter is unreachable from Zapier. These are the options
-that were checked, in `zapier-platform-core` 19.3.0 and `zapier-platform-cli` 19.3.0:
+that were checked, in `zapier-platform-core` 19.4.0 and `zapier-platform-cli` 19.4.0:
 
 | Option | Survives between steps? | Verdict |
 |---|---|---|

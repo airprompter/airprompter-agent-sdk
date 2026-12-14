@@ -19,12 +19,12 @@
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --import tsx --test --test-timeout=60000 --test-force-exit \"test/**/*.test.ts\"",
-    "validate": "npm run build && npx --yes --package zapier-platform-cli@19.3.0 zapier-platform validate",
-    "push": "node ../../conformance/frameworks/heldPins.mjs --refuse zapier && npm run build && npx --yes --package zapier-platform-cli@19.3.0 zapier-platform push"
+    "validate": "npm run build && npx --yes --package zapier-platform-cli@19.4.0 zapier-platform validate",
+    "push": "node ../../conformance/frameworks/heldPins.mjs --refuse zapier && npm run build && npx --yes --package zapier-platform-cli@19.4.0 zapier-platform push"
   },
   "dependencies": {
     "@airprompter/agent-sdk": "0.4.8",
-    "zapier-platform-core": "19.3.0"
+    "zapier-platform-core": "19.4.0"
   },
   "devDependencies": {
     "@types/node": "^22.16.5",

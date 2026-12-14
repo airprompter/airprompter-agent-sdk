@@ -1,7 +1,7 @@
 {
   "framework": "zapier",
   "language": "ts",
-  "frameworkVersion": "19.3.0",
+  "frameworkVersion": "19.4.0",
   "packages": {
     "@airprompter/agent-sdk": "0.4.8"
   },

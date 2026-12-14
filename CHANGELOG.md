@@ -25,8 +25,9 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 ### Zapier and n8n move to SDK 0.4.8
 
 - **`@airprompter/zapier` and `n8n-nodes-airprompter` pin `@airprompter/agent-sdk` 0.4.8** (was 1.0.0-rc.6), exactly,
-  from npm. rc.6 spoke protocol 4.5.0, the retired numbering, which AirPrompter refuses (`protocol_unsupported`); on
-  0.4.8 both read protocol 0.4 releases. No code change was needed: both typecheck and pass their tests on 0.4.8.
+  from npm. rc.6 spoke protocol 4.5.0, the retired numbering, so it refuses (`protocol_unsupported`) every release
+  from a deployment that serves the 0.4 protocol line (AirPrompter's hosted production still serves 4.7.0 until its
+  next release); on 0.4.8 both read protocol 0.4 releases. No code change was needed: both typecheck and pass their tests on 0.4.8.
 - **Nothing is held:** `HELD_PINS` in `conformance/frameworks/heldPins.mjs` is empty, so the conformance harness runs
   the ten Zapier and n8n fixtures again (they name SDK 0.4.8 in `packages`, and pass unchanged), Zapier's
   registry tests run, and `heldPins.mjs --refuse` passes for both. The mechanism stays for the next line (0.7);

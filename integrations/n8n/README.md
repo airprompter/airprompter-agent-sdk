@@ -21,7 +21,8 @@ can name a **Subject**.
 > nodes that n8n has verified, and this one cannot be verified as built (see [n8n verification](#n8n-verification)).
 >
 > **Built on `@airprompter/agent-sdk` 0.4.8** (protocol 0.4.8, beta), pinned exactly. The node needs Node.js 22 or
-> later, as the SDK does.
+> later, as the SDK does. The `1.0.0-rc.N` releases named below came before 0.4.8 (the beta renumber); 0.4.8
+> includes everything they fixed.
 
 ## Install (self-hosted)
 
@@ -236,6 +237,14 @@ requires a node published from GitHub Actions with provenance.
    `npm publish --provenance --access public`, and creates a GitHub release with the SBOM attached. A version with
    a prerelease part (`X.Y.Z-rc.N`) goes out under the dist-tag `next` and a pre-release; any other under `latest`.
    A version already on npm is skipped, so a failed run can be re-run.
+
+**Order for 0.2.0** (the move to SDK 0.4.8):
+
+1. Hosted AirPrompter serves the 0.4 protocol line first: its prod deploy goes out before the publish (until then
+   prod serves 4.7.0, which 0.2.0 refuses).
+2. Tag `n8n/v0.2.0` on the merged commit on `main` while `protocol/VERSION` there is still 0.4.8.
+3. Tagging on a later day than the `## 0.2.0 — <date>` heading in [`CHANGELOG.md`](CHANGELOG.md)? Re-date it first.
+4. After the publish: `npm deprecate n8n-nodes-airprompter@0.1.0 "<message>"`.
 
 **One-time setup on npmjs.com** (saved on 2026-11-30): **n8n-nodes-airprompter › Settings › Trusted Publisher ›
 GitHub Actions**, with the values below. The job must stay in `release.yml` and must not set a GitHub

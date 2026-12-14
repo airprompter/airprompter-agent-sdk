@@ -449,8 +449,10 @@ jobs:
         working-directory: integrations/zapier
         env:
           TSX_DISABLE_CACHE: "1"
+      # zapier-platform's wrapper imports the app by its package name, which an ESM package resolves only through
+      # `exports`: importing ./index.js by path would pass without it (the 0.4.8 push failed at "Testing build").
       - name: The app loads as zapier-platform build would load it
-        run: npm run build && node -e 'import("./index.js").then((m) => { if (!m.default.creates.get_prompt || !m.default.triggers.rollout_changed) process.exit(1); })'
+        run: npm run build && node -e 'import("@airprompter/zapier").then((m) => { if (!m.default.creates.get_prompt || !m.default.triggers.rollout_changed) process.exit(1); })'
         working-directory: integrations/zapier
       # examples/zapier/ cannot run outside Zapier's cloud: its steps and README are held against the app just built.
       - name: The Zapier example matches the app

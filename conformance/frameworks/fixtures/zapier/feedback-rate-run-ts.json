@@ -3,7 +3,7 @@
   "language": "ts",
   "frameworkVersion": "19.3.0",
   "packages": {
-    "@airprompter/agent-sdk": "1.0.0-rc.6"
+    "@airprompter/agent-sdk": "0.4.8"
   },
   "kind": "feedback",
   "note": "AIR-2318, Rate Run (from SDK 1.0.0-rc.6): a person gives the run a thumbs down after Report Run counted it. It files a feedback-only row (count 0) on the run's own minute, so the run still counts once; a reference with its MAC altered, and a Rate Run with no thumbs, are refused and write nothing. Zapier's driver reads the wall clock, so the rating lands in the same minute; steps/feedback-rate-run-later-ts.json holds the later minute. Run as the Zapier app's steps (app tester), errors in Zapier's terms: an app error with its code, ThrottledError for one Zapier retries later.",

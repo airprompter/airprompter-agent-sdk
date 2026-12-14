@@ -63,8 +63,9 @@ export const DEV_API = "https://api.airprompter.dev";
 /** The only hosts a connection may send its Update key to: AirPrompter's production and dev APIs. */
 export const ALLOWED_API_HOSTS: readonly string[] = Object.freeze([new URL(PRODUCTION_API).hostname, new URL(DEV_API).hostname]);
 /**
- * Set to `1` in the developer's own shell (never on the deployed app) to let `zapier invoke` and the tests reach a
- * registry on this machine (`airprompter dev`, `http://127.0.0.1:4180`). A connection's user cannot set it.
+ * Set to `1` in the developer's own process (never on the deployed app) to let `zapier invoke`, the tests and the
+ * conformance harness reach a registry on this machine (`airprompter dev`, `http://127.0.0.1:4180`) and use the Root
+ * key field. Only `process.env` counts: a connection's user cannot set it.
  */
 export const LOCAL_REGISTRY_ENV = "AIRPROMPTER_ZAPIER_LOCAL_REGISTRY";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -91,7 +92,13 @@ export function baseUrlOf(raw: string, { allowLocal = process.env[LOCAL_REGISTRY
 
 /** The connection a step's auth fields describe: the base URL checked, and the signing root chosen by its host. */
 export function connectionOf(auth: AuthData): { agentId: string; updateKey: string; environment: string; baseUrl: string; hostedEnvironment: HostedEnvironment; root?: P256PublicJwk } {
-  const baseUrl = baseUrlOf(String(auth.baseUrl ?? "").trim() || PRODUCTION_API);
+  const developer = process.env[LOCAL_REGISTRY_ENV] === "1";
+  const baseUrl = baseUrlOf(String(auth.baseUrl ?? "").trim() || PRODUCTION_API, { allowLocal: developer });
+  // A root key would replace the root this app pins, so whoever edits the connection could make it trust any root:
+  // refused unless the app's own process opted in, before any request is made or any manifest is read.
+  if (auth.rootKey && String(auth.rootKey).trim() && !developer) {
+    throw new Error("Root key must be left empty: this app verifies AirPrompter's APIs against the roots it pins.");
+  }
   const root = rootOf(auth.rootKey);
   return {
     agentId: String(auth.agentId ?? "").trim(),
@@ -137,7 +144,7 @@ export const authentication = {
     { key: "updateKey", label: "Update key", required: true, type: "password" as const, helpText: "An Agent key for that agent and environment, from its Settings › Keys. [About Agent keys](https://airprompter.com/docs/integrations#before-you-integrate)" },
     { key: "environment", label: "Environment", required: false, type: "string" as const, default: "prod", helpText: "The environment slug the key is bound to (often `prod`). [Environments](https://airprompter.com/docs/integrations#what-an-integration-is)" },
     { key: "baseUrl", label: "API base URL", required: false, type: "string" as const, default: PRODUCTION_API, helpText: "Leave as is, or use `https://api.airprompter.dev` for AirPrompter's dev deployment. [Base URL and root](https://airprompter.com/docs/integrations/typescript#the-root)" },
-    { key: "rootKey", label: "Root key (advanced)", required: false, type: "text" as const, helpText: "Leave empty: this app pins the roots of both AirPrompter APIs. Only for a local development registry. [About roots](https://airprompter.com/docs/integrations/typescript#the-root)" },
+    { key: "rootKey", label: "Root key (advanced)", required: false, type: "text" as const, helpText: "Leave empty: this app pins the roots of both AirPrompter APIs and refuses a root key for them. [About roots](https://airprompter.com/docs/integrations/typescript#the-root)" },
   ],
   test: async (z: ZObject, bundle: Bundle) => {
     const result = await withClient(z, bundle, (client) => client.testConnection());

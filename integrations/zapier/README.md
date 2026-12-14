@@ -51,9 +51,10 @@ Custom auth, with these fields:
   `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` (`zapier invoke`, the tests), never on the deployed app.
 - **Root key (advanced)**: leave empty. The app pins the roots of both AirPrompter APIs and picks
   one by the API host, never by the environment: `api.airprompter.com` is verified against the
-  prod root and `api.airprompter.dev` against the dev root, whatever the environment slug. The
-  field is only for a local development registry (its `root.pub.json`), which needs
-  `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1`.
+  prod root and `api.airprompter.dev` against the dev root, whatever the environment slug. A
+  root key is refused on AirPrompter's hosted APIs, so editing the connection cannot make the app
+  trust another root. The field works only with `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` in the
+  app's own process (a local development registry's `root.pub.json`, the conformance harness).
 
 The connection test fetches the signed manifest, verifies it against the pinned root, and
 stores it.

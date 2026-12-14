@@ -47,10 +47,8 @@ const rateRun = perform(App.creates.rate_run);
 const slotList = perform(App.triggers.slot_list);
 const rollout = perform(App.triggers.rollout_changed);
 
-test("the signing root follows the API host, whatever the environment slug (AIR-2695)", () => {
-  for (const environment of ["prod", "staging", "dev", "eu-canary"]) {
-    assert.equal(hostedEnvironmentOf(PRODUCTION_API), "prod", environment);
-  }
+test("the signing root follows the API host (AIR-2695)", () => {
+  assert.equal(hostedEnvironmentOf(PRODUCTION_API), "prod");
   assert.equal(hostedEnvironmentOf(`${PRODUCTION_API}/`), "prod");
   assert.equal(hostedEnvironmentOf(DEV_API), "dev");
   assert.equal(hostedEnvironmentOf("http://127.0.0.1:4180"), "dev");
@@ -318,6 +316,50 @@ test("the connection test refuses a base URL that is not AirPrompter's API befor
   const appTester = zapier.createAppTester(App);
   const authData = { agentId: SCOPE.agentId, updateKey: DEV_API_KEY, environment: "prod", baseUrl: "https://example.com" };
   await assert.rejects(appTester(App.authentication.test as Perform, { authData }), /must be AirPrompter's API/);
+});
+
+/** Run `body` with the developer opt-in off (the deployed app's case), then restore it. */
+async function withoutOptIn<T>(body: () => Promise<T> | T): Promise<T> {
+  const saved = process.env[LOCAL_REGISTRY_ENV];
+  delete process.env[LOCAL_REGISTRY_ENV];
+  try {
+    return await body();
+  } finally {
+    process.env[LOCAL_REGISTRY_ENV] = saved;
+  }
+}
+
+test("a root key is refused on both hosted APIs without the opt-in, before any request or manifest", async () => {
+  const { x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  const rootKey = JSON.stringify({ kty: "EC", crv: "P-256", x, y });
+  const appTester = zapier.createAppTester(App);
+  const platformFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests += 1;
+    throw new Error("no request expected");
+  }) as typeof fetch;
+  try {
+    await withoutOptIn(async () => {
+      for (const baseUrl of [PRODUCTION_API, DEV_API]) {
+        assert.throws(() => connectionOf({ agentId: "agt_1", updateKey: "apa_x", baseUrl, rootKey }), /Root key must be left empty/, baseUrl);
+        const authData = { agentId: "agt_1", updateKey: "apa_x", environment: "prod", baseUrl, rootKey };
+        await assert.rejects(appTester(App.authentication.test as Perform, { authData }), /Root key must be left empty/, baseUrl);
+        await assert.rejects(appTester(getPrompt, { authData, inputData: { slot: "sales.reply" } }), /Root key must be left empty/, baseUrl);
+      }
+      assert.equal(connectionOf({ agentId: "agt_1", updateKey: "apa_x", baseUrl: DEV_API, rootKey: "  " }).root, undefined, "blank is empty");
+    });
+    assert.equal(requests, 0, "refused before fetching a manifest");
+  } finally {
+    globalThis.fetch = platformFetch;
+  }
+});
+
+test(`a root key is honoured with ${LOCAL_REGISTRY_ENV}=1 in the app's own process`, () => {
+  const { x, y } = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" });
+  for (const baseUrl of [PRODUCTION_API, DEV_API, "http://127.0.0.1:4180"]) {
+    assert.deepEqual(connectionOf({ agentId: "agt_1", updateKey: "apa_x", baseUrl, rootKey: JSON.stringify({ kty: "EC", crv: "P-256", x, y }) }).root, { kty: "EC", crv: "P-256", x, y }, baseUrl);
+  }
 });
 
 test("every connection field's help links to a public AirPrompter docs page", () => {

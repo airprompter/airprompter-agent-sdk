@@ -44,8 +44,11 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   tests, an `airprompter dev` registry). A connection's user cannot set it; before, any loopback http URL was accepted.
 - **The signing root is chosen by the API host, not the environment:** `api.airprompter.com` verifies against the prod
   root and `api.airprompter.dev` against the dev root, whatever the environment slug (AIR-2695). Before, the dev API
-  with environment `prod` picked the prod root, and a slug named `staging` picked a root that has no pin. The Root key
-  field is now only for a local development registry.
+  with environment `prod` picked the prod root, and a slug named `staging` picked a root that has no pin.
+- **A Root key is refused on AirPrompter's hosted APIs** ("Root key must be left empty"), before any request, so whoever
+  edits the connection cannot make the app trust another root. It is honoured only with
+  `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` in the app's own process (a local development registry; the conformance
+  harness's Zapier driver sets it for its run).
 - **Every connection field's help links to the public docs** (`/docs/integrations`, `/docs/integrations/typescript#the-root`;
   Zapier check D002).
 - **`zapier-platform-core` 19.4.0** (was 19.3.0; check D027), and `zapier-platform-cli` 19.4.0 in the `validate` and

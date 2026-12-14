@@ -4,7 +4,7 @@
  *
  * Fields: the agent id, the Update key (a password field), the environment the key is bound to (default `prod`), the
  * API base URL (default the production API; only AirPrompter's production or dev API is accepted, see `baseUrlOf`),
- * and an advanced root key for a root this app does not pin (Staging, or `airprompter dev`'s `root.pub.json`).
+ * and an advanced root key, only for a local development registry (`airprompter dev`'s `root.pub.json`).
  *
  * Errors, mapped for Zapier's own retry semantics:
  * - `unauthorized` → `ExpiredAuthError` (Zapier asks the user to reconnect);
@@ -36,10 +36,13 @@ export interface AuthData {
   rootKey?: string;
 }
 
-/** Which hosted root signs this API's manifests: production for the production API, else the stage the environment names. */
-export function hostedEnvironmentOf(baseUrl: string, environment: string): HostedEnvironment {
-  if (baseUrl.replace(/\/+$/, "") === PRODUCTION_API) return "prod";
-  return environment === "staging" || environment === "prod" ? environment : "dev";
+/**
+ * Which hosted root signs this API's manifests, chosen by the API host, never by the environment: environments are
+ * slugs the customer names (AIR-2695), all served by the same deployment. The production API is verified against the
+ * prod root; the dev API (and a local registry, which brings its own root key) against the dev root.
+ */
+export function hostedEnvironmentOf(baseUrl: string): HostedEnvironment {
+  return baseUrl.replace(/\/+$/, "").toLowerCase() === PRODUCTION_API ? "prod" : "dev";
 }
 
 function rootOf(raw: string | undefined): P256PublicJwk | undefined {
@@ -86,20 +89,25 @@ export function baseUrlOf(raw: string, { allowLocal = process.env[LOCAL_REGISTRY
   return url.origin;
 }
 
-export function clientFor(z: ZObject, bundle: Bundle, overrides: { now?: () => number } = {}): AutomationClient {
-  const auth = bundle.authData as unknown as AuthData;
-  const agentId = String(auth.agentId ?? "").trim();
-  const updateKey = String(auth.updateKey ?? "").trim();
-  const environment = String(auth.environment ?? "").trim() || "prod";
+/** The connection a step's auth fields describe: the base URL checked, and the signing root chosen by its host. */
+export function connectionOf(auth: AuthData): { agentId: string; updateKey: string; environment: string; baseUrl: string; hostedEnvironment: HostedEnvironment; root?: P256PublicJwk } {
   const baseUrl = baseUrlOf(String(auth.baseUrl ?? "").trim() || PRODUCTION_API);
   const root = rootOf(auth.rootKey);
-  return createAutomationClient({
-    agentId,
-    updateKey,
+  return {
+    agentId: String(auth.agentId ?? "").trim(),
+    updateKey: String(auth.updateKey ?? "").trim(),
+    environment: String(auth.environment ?? "").trim() || "prod",
     baseUrl,
-    environment,
-    hostedEnvironment: hostedEnvironmentOf(baseUrl, environment),
+    hostedEnvironment: hostedEnvironmentOf(baseUrl),
     ...(root ? { root } : {}),
+  };
+}
+
+export function clientFor(z: ZObject, bundle: Bundle, overrides: { now?: () => number } = {}): AutomationClient {
+  const connection = connectionOf(bundle.authData as unknown as AuthData);
+  const { agentId, updateKey, environment } = connection;
+  return createAutomationClient({
+    ...connection,
     datastore: zapierDatastore(z.cache as unknown as ZapierCache, connectionLabel({ updateKey, agentId, environment })),
     ...(overrides.now ? { now: overrides.now } : {}),
     logger: (event) => z.console.log(JSON.stringify(event)),
@@ -127,9 +135,9 @@ export const authentication = {
   fields: [
     { key: "agentId", label: "Agent ID", required: true, type: "string" as const, helpText: "The agent whose approved prompts these steps serve, shown on its Settings tab. [Where to find it](https://airprompter.com/docs/integrations#before-you-integrate)" },
     { key: "updateKey", label: "Update key", required: true, type: "password" as const, helpText: "An Agent key for that agent and environment, from its Settings › Keys. [About Agent keys](https://airprompter.com/docs/integrations#before-you-integrate)" },
-    { key: "environment", label: "Environment", required: false, type: "string" as const, default: "prod", helpText: "The environment the key is bound to: `dev`, `staging` or `prod`. [Environments](https://airprompter.com/docs/integrations#what-an-integration-is)" },
+    { key: "environment", label: "Environment", required: false, type: "string" as const, default: "prod", helpText: "The environment slug the key is bound to (often `prod`). [Environments](https://airprompter.com/docs/integrations#what-an-integration-is)" },
     { key: "baseUrl", label: "API base URL", required: false, type: "string" as const, default: PRODUCTION_API, helpText: "Leave as is, or use `https://api.airprompter.dev` for AirPrompter's dev deployment. [Base URL and root](https://airprompter.com/docs/integrations/typescript#the-root)" },
-    { key: "rootKey", label: "Root key (advanced)", required: false, type: "text" as const, helpText: "Leave empty for Production and Dev; paste a root public key (JSON) only for Staging. [About roots](https://airprompter.com/docs/integrations/typescript#the-root)" },
+    { key: "rootKey", label: "Root key (advanced)", required: false, type: "text" as const, helpText: "Leave empty: this app pins the roots of both AirPrompter APIs. Only for a local development registry. [About roots](https://airprompter.com/docs/integrations/typescript#the-root)" },
   ],
   test: async (z: ZObject, bundle: Bundle) => {
     const result = await withClient(z, bundle, (client) => client.testConnection());

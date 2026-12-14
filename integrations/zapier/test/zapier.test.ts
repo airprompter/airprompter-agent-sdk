@@ -13,7 +13,7 @@ import { generateKeyPairSync } from "node:crypto";
 import zapier from "zapier-platform-core";
 import App from "../src/zapier/app.js";
 import { VARIABLE_PREFIX, variableField } from "../src/zapier/steps.js";
-import { ALLOWED_API_HOSTS, baseUrlOf, DEV_API, hostedEnvironmentOf, LOCAL_REGISTRY_ENV, PRODUCTION_API } from "../src/zapier/connection.js";
+import { ALLOWED_API_HOSTS, baseUrlOf, connectionOf, DEV_API, hostedEnvironmentOf, LOCAL_REGISTRY_ENV, PRODUCTION_API } from "../src/zapier/connection.js";
 import { heldPin } from "../../../conformance/frameworks/heldPins.mjs";
 import { DEV_API_KEY, SCOPE, abRelease, startRegistry, type Registry } from "../../../sdk-typescript/test/frameworks/steps/registry.js";
 
@@ -47,11 +47,23 @@ const rateRun = perform(App.creates.rate_run);
 const slotList = perform(App.triggers.slot_list);
 const rollout = perform(App.triggers.rollout_changed);
 
-test("the production API is verified against the production root; anything else names its stage", () => {
-  assert.equal(hostedEnvironmentOf(PRODUCTION_API, "prod"), "prod");
-  assert.equal(hostedEnvironmentOf(`${PRODUCTION_API}/`, "staging"), "prod");
-  assert.equal(hostedEnvironmentOf("http://127.0.0.1:4180", "dev"), "dev");
-  assert.equal(hostedEnvironmentOf("https://api.staging.example", "staging"), "staging");
+test("the signing root follows the API host, whatever the environment slug (AIR-2695)", () => {
+  for (const environment of ["prod", "staging", "dev", "eu-canary"]) {
+    assert.equal(hostedEnvironmentOf(PRODUCTION_API), "prod", environment);
+  }
+  assert.equal(hostedEnvironmentOf(`${PRODUCTION_API}/`), "prod");
+  assert.equal(hostedEnvironmentOf(DEV_API), "dev");
+  assert.equal(hostedEnvironmentOf("http://127.0.0.1:4180"), "dev");
+});
+
+test("the connection takes the root of its host: dev API + prod slug → dev root, production API + staging slug → prod root, custom slugs on both", () => {
+  const cases: Array<[string, string, string]> = [[DEV_API, "prod", "dev"], [PRODUCTION_API, "staging", "prod"], [PRODUCTION_API, "eu-canary", "prod"], [DEV_API, "eu-canary", "dev"]];
+  for (const [baseUrl, environment, root] of cases) {
+    const connection = connectionOf({ agentId: "agt_1", updateKey: "apa_x", environment, baseUrl });
+    assert.equal(connection.hostedEnvironment, root, `${baseUrl} + ${environment}`);
+    assert.equal(connection.environment, environment, "the slug is sent as given");
+    assert.equal(connection.root, undefined, "no root key: the pinned root of the host");
+  }
 });
 
 registryTest("connection test, slot dropdown, variable fields, Get prompt", async () => {
@@ -312,10 +324,9 @@ test("every connection field's help links to a public AirPrompter docs page", ()
   for (const field of App.authentication.fields) assert.match(field.helpText ?? "", /\[[^\]]+\]\(https:\/\/airprompter\.com\/docs\/[a-z/-]+(#[a-z0-9-]+)?\)$/, field.key);
 });
 
-test("the SDK this app pins carries AirPrompter's prod and dev roots, not staging, as the README says", async () => {
+test("the SDK this app pins carries the roots of both AirPrompter APIs, prod and dev, as the README says", async () => {
   const { HOSTED_ROOTS } = await import("@airprompter/agent-sdk/frameworks/steps");
   assert.ok(HOSTED_ROOTS.prod && HOSTED_ROOTS.dev, "a Production or Dev connection needs no root key");
-  assert.equal(HOSTED_ROOTS.staging, undefined, "Staging still needs its root pasted into the advanced field");
 });
 
 test("0.4.5: a variable's type picks its Zapier field type, its choices a dropdown; no type is a one-line string", () => {

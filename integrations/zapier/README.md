@@ -49,8 +49,11 @@ Custom auth, with these fields:
   (the dev deployment). Anything else is refused before the key is sent. A registry on this
   machine (`airprompter dev`, http) works only from a developer's shell with
   `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` (`zapier invoke`, the tests), never on the deployed app.
-- **Root key (advanced)**: leave empty for AirPrompter Production and Dev. Only for Staging (ask AirPrompter for
-  its root key; the SDK pins none) or a development registry (its `root.pub.json`).
+- **Root key (advanced)**: leave empty. The app pins the roots of both AirPrompter APIs and picks
+  one by the API host, never by the environment: `api.airprompter.com` is verified against the
+  prod root and `api.airprompter.dev` against the dev root, whatever the environment slug. The
+  field is only for a local development registry (its `root.pub.json`), which needs
+  `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1`.
 
 The connection test fetches the signed manifest, verifies it against the pinned root, and
 stores it.
@@ -59,8 +62,7 @@ stores it.
 > ([`sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`](../../sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts),
 > which the Steps core pins from) pins both the hosted `dev` root and the `prod` root (ceremony of 2026-11-27, key id `044af6e8…1793`). This app
 > depends on an SDK release that carries the prod pin (`1.0.0-rc.5` was the first), so a connection to the
-> production API needs no root key. Staging has no pinned root: ask AirPrompter for its
-> root key and paste it into the advanced field.
+> production or dev API needs no root key.
 
 ## Where the signed copy lives (storage decision)
 

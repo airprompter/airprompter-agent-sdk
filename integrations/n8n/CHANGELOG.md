@@ -17,7 +17,8 @@ entry here. The SDK it is built on has its own [changelog](../../CHANGELOG.md). 
   0.1.0.
 - From the SDK (rc.7 through 0.4.8): a node that starts from its stored copy keeps serving that release for up to 60
   days after AirPrompter's root document expires or the release's signing key passes its `notAfter`, then stops
-  (`/healthz` `grace_expired`) until a renewed root arrives (AIR-2673; the production root expires on 2027-02-25).
+  (`/healthz` `grace_expired`) until a renewed root, or a release signed by a current key, arrives (AIR-2673; the
+  production root expires on 2027-02-25).
   Get Prompt, Report Run, Rate Run and the trigger keep their fields and behaviour.
 - Released from GitHub Actions with npm provenance (the `n8n` job in `release.yml`, tag `n8n/vX.Y.Z`), as n8n's
   verification requires.

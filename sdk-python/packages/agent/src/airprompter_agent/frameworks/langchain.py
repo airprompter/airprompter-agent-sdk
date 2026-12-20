@@ -105,7 +105,7 @@ def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input
     passes through unmeasured). ``input(context, state)`` builds the run's input (default ``context["airprompter"]``),
     read again before each model call so a tag written to state reaches a later slot. ``model_for(release_model_id,
     caller_model)`` answers a chat model or an id for ``init_chat_model``; None declines. ``now``: the agent's clock.
-    ``own_prompt``: the ``system_prompt`` given to ``create_agent`` (``""`` for none), the only text the approved replaces."""
+    ``own_prompt``: the agent's own prompt (Managed Agents: ``instructions.md``), replaced alone when found exactly once."""
     return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now, own_prompt=own_prompt)
 
 
@@ -183,11 +183,11 @@ class AirPrompterMiddleware(AgentMiddleware):
             return None  # a passthrough: the request goes out untouched
         mapped = settings_for(placed.settings, SETTINGS_KEYS)
         say_unsupported_once(self._ap.log, adapter="langchain", slot=slot, model=placed.model, method="wrap_model_call", settings=[{"setting": key, "reason": "framework"} for key in mapped.unsupported])
-        content = placed.instructions if self._own is None else _swap_own_prompt(getattr(request.system_message, "content", ""), self._own, placed.instructions)
-        if content is None and slot not in self._said:  # not found: the whole message, never the caller's text beside it
+        content, miss = (placed.instructions, None) if self._own is None else _swap_own_prompt(getattr(request.system_message, "content", ""), self._own, placed.instructions)
+        if miss is not None and slot not in self._said:  # blank, not found or twice: the whole message, never the caller's beside it
             self._said.add(slot)
-            self._ap.log({"event": ADAPTER_EVENTS["own_prompt_not_found"], "adapter": "langchain", "slot": slot, "method": "wrap_model_call"})
-        return request.override(model=model, system_message=SystemMessage(content=placed.instructions if content is None else content), model_settings={**(request.model_settings or {}), **mapped.values})
+            self._ap.log({"event": ADAPTER_EVENTS["own_prompt_not_found"], "adapter": "langchain", "slot": slot, "method": "wrap_model_call", "reason": miss})
+        return request.override(model=model, system_message=SystemMessage(content=placed.instructions if miss else content), model_settings={**(request.model_settings or {}), **mapped.values})
 
     @contextmanager
     def _measure(self, run: RunSession, slot: str, placed: Approved, step: Optional[str]) -> Iterator[list]:

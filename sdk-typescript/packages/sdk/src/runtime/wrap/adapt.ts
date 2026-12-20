@@ -212,3 +212,33 @@ export async function measureCall<T>(run: RunSession, slot: string, call: () => 
   measurement.settle(result);
   return result;
 }
+
+/** Why an agent's own prompt was not swapped: blank, in no text block, or in more than one place. */
+export type OwnPromptMiss = "blank" | "not_found" | "ambiguous";
+type ContentBlock = { type?: unknown; text?: unknown } & Record<string, unknown>;
+
+/**
+ * A system message's content (a string, or blocks) with `own`, the agent's own prompt, swapped for the approved text
+ * and all else as received; for middleware that adds to the message before the adapter's. Only when `own` is not blank
+ * and occurs exactly once across the text blocks: a second copy would leave the caller's prompt beside the approved
+ * one, so any other count answers why, and the adapter replaces the whole message. Sliced, not `String.replace`, which
+ * would read `$&` in the approved text as a pattern.
+ */
+export function swapOwnPrompt(content: unknown, own: string, instructions: string): { content: string | ContentBlock[] } | { miss: OwnPromptMiss } {
+  if (own.trim() === "") return { miss: "blank" };
+  const blocks: ContentBlock[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
+  const counts = blocks.map(({ type, text }) => {
+    let found = 0;
+    if (type === "text" && typeof text === "string") for (let at = text.indexOf(own); at >= 0 && found < 2; at = text.indexOf(own, at + 1)) found += 1;
+    return found;
+  });
+  const total = counts.reduce((sum, found) => sum + found, 0);
+  if (total !== 1) return { miss: total === 0 ? "not_found" : "ambiguous" };
+  const swapped = blocks.map((block, index) => {
+    if (counts[index] === 0) return block;
+    const text = block.text as string;
+    const at = text.indexOf(own);
+    return { ...block, text: text.slice(0, at) + instructions + text.slice(at + own.length) };
+  });
+  return { content: typeof content === "string" ? (swapped[0]!.text as string) : swapped };
+}

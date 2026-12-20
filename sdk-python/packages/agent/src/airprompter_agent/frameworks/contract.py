@@ -128,25 +128,33 @@ def _id_field(model: Any) -> Optional[str]:
     return next((name for name in ("model_name", "model") if name in getattr(type(model), "model_fields", {})), None)
 
 
-def _swap_own_prompt(content: Any, own: str, instructions: str) -> Any:
-    """A system message's content (a string or a list of blocks) with the first ``own`` in one text block swapped for the
-    approved text, all else as received (sliced: ``re.sub`` would read ``\\g<0>`` in it); ``""`` puts the approved text
-    first, as its own block. None when ``own`` is not found, so the adapter replaces the whole message. LangChain uses it:
-    middleware before its own may add to the message, and LangChain never says which part is the agent's own prompt."""
-    if own == "":
-        return [{"type": "text", "text": instructions}, *(([{"type": "text", "text": content}] if content else []) if isinstance(content, str) else content)]
+def _swap_own_prompt(content: Any, own: str, instructions: str) -> tuple[Any, Optional[str]]:
+    """A system message's content (a string, or blocks) with ``own``, the agent's own prompt, swapped for the approved
+    text and all else as received; for middleware that adds to the message before the adapter's. Only when ``own`` is not
+    blank and occurs exactly once across the text blocks: a second copy would leave the caller's prompt beside the
+    approved one. Answers ``(content, None)``, else ``(None, why)``: ``"blank"``, ``"not_found"`` or ``"ambiguous"``,
+    and the adapter replaces the whole message. Sliced, not ``re.sub``, which would read ``\\g<0>`` in the approved text."""
+    if not own.strip():
+        return None, "blank"
+    blocks = [content] if isinstance(content, str) else list(content) if isinstance(content, list) else []
+    texts = [b if isinstance(b, str) else b.get("text") if isinstance(b, Mapping) and b.get("type") == "text" else None for b in blocks]
 
-    def swap(text: Any) -> Optional[str]:
-        at = text.find(own) if isinstance(text, str) else -1
-        return None if at < 0 else text[:at] + instructions + text[at + len(own):]
+    def count(text: Any) -> int:  # 0, 1, or 2 for any more
+        found, at = 0, text.find(own) if isinstance(text, str) else -1
+        while at >= 0 and found < 2:
+            found, at = found + 1, text.find(own, at + 1)
+        return found
 
+    counts = [count(text) for text in texts]
+    if sum(counts) != 1:
+        return None, "not_found" if sum(counts) == 0 else "ambiguous"
+    index = counts.index(1)
+    text, block = texts[index], blocks[index]
+    at = text.find(own)
+    swapped = text[:at] + instructions + text[at + len(own):]
     if isinstance(content, str):
-        return swap(content)
-    for index, block in enumerate(content):
-        text = swap(block) if isinstance(block, str) else swap(block.get("text")) if isinstance(block, Mapping) and block.get("type") == "text" else None
-        if text is not None:
-            return [*content[:index], text if isinstance(block, str) else {**block, "text": text}, *content[index + 1:]]
-    return None
+        return swapped, None
+    return [*blocks[:index], swapped if isinstance(block, str) else {**block, "text": swapped}, *blocks[index + 1:]], None
 
 
 __all__ = [

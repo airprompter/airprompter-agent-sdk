@@ -33,13 +33,13 @@ import { MODEL_PROVIDER_CONFIG, _inferModelProvider } from "langchain/chat_model
 import type { AgentMiddleware } from "langchain";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
-import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, settingsFor } from "./contract.js";
+import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, settingsFor, swapOwnPrompt } from "./contract.js";
 import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "./contract.js";
 
 export interface AirPrompterMiddlewareOptions {
   /** The slot every agent runs on, or a map from an agent's `name` to its slot (`default` for the rest). */
   slots: string | Readonly<Record<string, string>>;
-  /** The `systemPrompt` given to `createAgent` (`""` for none): the approved text replaces it alone, and what a middleware before this one added stays. Unset, or not found as one piece, the approved text replaces the whole message: LangChain never says which part is the agent's own. */
+  /** The agent's own prompt: the `systemPrompt` given to `createAgent`, or in LangSmith Managed Agents the text of `instructions.md`. Found exactly once, the approved text replaces it alone and what a middleware before this one added stays; otherwise the whole message, as unset. LangChain never says which part is the agent's own. */
   ownPrompt?: string;
   /** Builds the run's input from the agent's context and state, by default from `context.airprompter`. Read again before each model call, so tags a classifier step wrote to state reach a later slot. */
   input?: (context: unknown, state: Record<string, unknown>) => RunInput;
@@ -136,18 +136,6 @@ function measured(message: MessageLike) {
   };
 }
 
-/** The received system message with the first `ownPrompt` in one text block swapped for the approved text, all else as received (sliced: `String.replace` would read `$&` in it); `""` puts it first. Undefined when not found. */
-function swapOwnPrompt(received: unknown, own: string, instructions: string): SystemMessage | undefined {
-  if (!SystemMessage.isInstance(received)) return undefined;
-  const { content } = received;
-  const rebuilt = (next: unknown) => new SystemMessage({ ...received, content: next } as never);
-  if (own === "") return rebuilt([{ type: "text", text: instructions }, ...(typeof content !== "string" ? content : content === "" ? [] : [{ type: "text", text: content }])]);
-  const swap = (text: unknown) => (typeof text === "string" && text.includes(own) ? text.slice(0, text.indexOf(own)) + instructions + text.slice(text.indexOf(own) + own.length) : undefined);
-  if (typeof content === "string") return swap(content) === undefined ? undefined : rebuilt(swap(content));
-  const at = content.findIndex((block) => (block as { type?: unknown; text?: unknown }).type === "text" && swap((block as { type?: unknown; text?: unknown }).text) !== undefined);
-  return at < 0 ? undefined : rebuilt(content.map((block, index) => (index === at ? { ...(block as { type?: unknown; text?: unknown }), text: swap((block as { type?: unknown; text?: unknown }).text) } : block)));
-}
-
 // The field is unknown, because a schema here would reject the caller's request over a bad subject. `softInput` reads it.
 const contextSchema = z.object({ airprompter: z.unknown().optional() });
 
@@ -171,12 +159,15 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
   const now = options.now ?? Date.now;
   const built = new WeakMap<object, Map<string, Promise<unknown>>>();
   const unresolved = new Set<string>();
-  const notFound = new Set<string>();
+  const missed = new Set<string>();
   const systemFor = (received: unknown, placed: Approved, slot: string): SystemMessage => {
-    const swapped = options.ownPrompt === undefined ? undefined : swapOwnPrompt(received, options.ownPrompt, placed.instructions);
-    // Not found: the whole message, never the caller's text beside the approved, said once per slot.
-    if (!swapped && options.ownPrompt !== undefined && !notFound.has(slot) && notFound.add(slot)) ap.log({ event: ADAPTER_EVENTS.ownPromptNotFound, adapter: "langchain", slot, method: "wrapModelCall" });
-    return swapped ?? new SystemMessage(placed.instructions);
+    if (options.ownPrompt === undefined) return new SystemMessage(placed.instructions);
+    const swapped = swapOwnPrompt(SystemMessage.isInstance(received) ? received.content : "", options.ownPrompt, placed.instructions);
+    // A fresh message, never `received`'s fields: its `lc_kwargs` hold the caller's prompt, which traces would show.
+    if ("content" in swapped) return new SystemMessage({ content: swapped.content } as never);
+    // Blank, not found or more than once: the whole message, never the caller's text beside the approved, said once per slot.
+    if (!missed.has(slot) && missed.add(slot)) ap.log({ event: ADAPTER_EVENTS.ownPromptNotFound, adapter: "langchain", slot, method: "wrapModelCall", reason: swapped.miss });
+    return new SystemMessage(placed.instructions);
   };
 
   const inputOf = (runtime: RuntimeLike | undefined, state: StateLike): RunInput => {

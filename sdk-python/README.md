@@ -616,10 +616,14 @@ middleware, joins the run; it never ends it.
 - **Keep what middleware before it adds: pass `own_prompt`.** By default the approved text replaces the whole system
   message, including anything a middleware listed before it added, such as the Slack file-transfer rules LangSmith
   Managed Agents puts in front of your own middleware. LangChain never tells a middleware which part is your own prompt.
-  Pass the `system_prompt` you gave `create_agent` as `own_prompt` (`""` if you gave none), and the approved text
-  replaces only that; everything around it reaches the model as received. If it is not found in one piece, for example
-  because a middleware rewrote it, the whole message is replaced as without the option, and
-  `adapter_own_prompt_not_found` is logged once per slot. Your own prompt never runs beside the approved one.
+  Pass your own prompt as `own_prompt`, and the approved text replaces only that; everything around it reaches the
+  model as received. Your own prompt is the `system_prompt` you gave `create_agent`; in LangSmith Managed Agents, the
+  text of your agent's `instructions.md`, which the runtime puts after its platform prompt. Keep `instructions.md`
+  deployed: `own_prompt` does not take its place, it tells the middleware where it is. The swap happens only when that
+  text appears exactly once across the message's text blocks. Blank, missing (a middleware rewrote it, or your copy
+  drifted) or there more than once, the whole message is replaced as without the option, and
+  `adapter_own_prompt_not_found` is logged once per slot with `reason` `blank`, `not_found` or `ambiguous`. Your own
+  prompt never runs beside the approved one.
 - **The run's input** comes from `context["airprompter"]` (`subject`, `tags`, `variables`; LangChain's `thread_id`
   stands in for the subject's conversation). `input=lambda context, state: RunInput(...)` replaces it; it is read again
   before each model call, so a tag a classifier step wrote to graph state reaches a later slot's variant rule.

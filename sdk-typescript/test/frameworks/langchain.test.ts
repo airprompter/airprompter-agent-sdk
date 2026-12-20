@@ -540,15 +540,41 @@ test("ownPrompt inside a longer block or a string an outer middleware joined ont
   await rows();
 });
 
-test("ownPrompt \"\" for an agent with no prompt of its own: the approved text goes first, everything received follows", async () => {
+test("ownPrompt blank (\"\" or spaces) never keeps the received text: the whole message is replaced, said once with reason blank", async () => {
+  const { ap, events, rows } = await host();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  for (const ownPrompt of ["", "  "]) await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: "The caller's own prompt.", middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ownPrompt })] }).invoke(ask());
+  assert.deepEqual(requests.map((request) => request.system), [["Approved text."], ["Approved text."]]);
+  assert.deepEqual(events.filter((event) => event.event === "adapter_own_prompt_not_found").map((event) => event.reason), ["blank", "blank"], "one per middleware instance and slot");
+  await rows();
+});
+
+test("ownPrompt found more than once, in one block or across blocks: the whole message is replaced, never a copy of the caller's text left beside the approved", async () => {
+  const { ap, events, rows } = await host();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  const own = "The caller's own prompt.";
+  const repeating = (where: "block" | "string") => createMiddleware({
+    name: `Repeats${where}`,
+    wrapModelCall: async (request, handler) => handler({ ...request, systemMessage: where === "block" ? new SystemMessage({ content: [{ type: "text", text: own }, { type: "text", text: `Quoted: ${own}` }] as never }) : new SystemMessage(`${own} You are helpful. You answer.`) }),
+  });
+  await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [repeating("block"), airprompter(ap, { slots: TAG, ownPrompt: own })] }).invoke(ask());
+  await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [repeating("string"), airprompter(ap, { slots: TAG, ownPrompt: "You" })] }).invoke(ask());
+  assert.deepEqual(requests.map((request) => request.system), [["Approved text."], ["Approved text."]]);
+  assert.deepEqual(events.filter((event) => event.event === "adapter_own_prompt_not_found").map((event) => event.reason), ["ambiguous", "ambiguous"]);
+  await rows();
+});
+
+test("ownPrompt: the message handed on is built fresh, so no trace or serialization of it carries the caller's prompt", async () => {
   const { ap, rows } = await host();
   const { fetch } = provider([{ content: "ok" }]);
-  const seen: unknown[] = [];
-  await createAgent({ model: chatModel(fetch), tools: [], middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ownPrompt: "" }), spy(seen)] }).invoke(ask());
-  assert.deepEqual(seen[0], [{ type: "text", text: "Approved text." }, { type: "text", text: "OUTER-NOTE" }]);
-  const bare: unknown[] = [];
-  await createAgent({ model: chatModel(fetch), tools: [], middleware: [airprompter(ap, { slots: TAG, ownPrompt: "" }), spy(bare)] }).invoke(ask());
-  assert.deepEqual(bare[0], [{ type: "text", text: "Approved text." }], "nothing added: the approved text alone");
+  const handed: unknown[] = [];
+  const keep = createMiddleware({ name: "Keeps", wrapModelCall: async (request, handler) => { handed.push(request.systemMessage); return handler(request); } });
+  const own = new SystemMessage({ content: [{ type: "text", text: "The caller's own prompt." }] as never, id: "sys-1", name: "own" });
+  await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ownPrompt: "The caller's own prompt." }), keep] }).invoke(ask());
+  const message = handed[0] as SystemMessage;
+  assert.equal(message.text, "Approved text.OUTER-NOTE");
+  assert.equal(JSON.stringify(message).includes("The caller's own prompt."), false, "toJSON, as LangSmith serializes it");
+  assert.equal(JSON.stringify(message.toDict?.() ?? {}).includes("The caller's own prompt."), false);
   await rows();
 });
 
@@ -562,7 +588,7 @@ test("ownPrompt not found: the whole message is replaced, never the caller's tex
   await agent.invoke(ask());
   assert.deepEqual(requests.map((request) => request.system), [["Approved text."], ["Approved text."]]);
   const said = events.filter((event) => event.event === "adapter_own_prompt_not_found");
-  assert.deepEqual(said.map(({ event, adapter, slot, method }) => ({ event, adapter, slot, method })), [{ event: "adapter_own_prompt_not_found", adapter: "langchain", slot: TAG, method: "wrapModelCall" }]);
+  assert.deepEqual(said.map(({ event, adapter, slot, method, reason }) => ({ event, adapter, slot, method, reason })), [{ event: "adapter_own_prompt_not_found", adapter: "langchain", slot: TAG, method: "wrapModelCall", reason: "not_found" }]);
   assert.equal(JSON.stringify(said).includes("caller"), false, "the event carries no prompt text");
   await rows();
 });

@@ -140,8 +140,8 @@ test("applyBundle under unlock_required stages and waits; unlock() makes it live
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A bundle re-sealed to the fleet's public key (no secret) around a manifest the trusted root did not sign. */
-function forged(plane: FakeControlPlane, publicRaw: Uint8Array, generation: number, notAfter = "2027-01-01T00:00:00Z") {
+/** A bundle re-sealed to the fleet's public key (no secret) around a manifest the trusted root did not sign. Live for 90 days from now by default, as the runtime checks expiry against the real clock before the signature. */
+function forged(plane: FakeControlPlane, publicRaw: Uint8Array, generation: number, notAfter = new Date(Date.now() + 90 * 86_400_000).toISOString()) {
   const rogue = new FakeControlPlane(scope, "apa_live_testkey", { rootKey: plane.rootKey });
   const manifest = rogue.promote([rogue.slot({ tag: "support.reply", text: "forged", versionId: "ver_x" })], { generation });
   return JSON.stringify(createEncryptedBundle({ createdAt: new Date().toISOString(), notAfter, manifest, keySet: plane.root, payloads: [...rogue.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) }, publicRaw));

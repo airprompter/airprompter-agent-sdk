@@ -448,6 +448,60 @@ def test_own_prompt_with_nothing_approved_sends_the_request_as_received(fx):
     rows(fx, ap)
 
 
+def test_own_prompt_may_be_the_system_message_given_to_create_agent_and_a_value_that_is_not_text_fails_construction(fx):
+    ap = promoted(fx)
+    provider = Provider([{"content": "ok"}])
+    own = SystemMessage(content=OWN)
+    ask(create_agent(provider.model(), system_prompt=own, middleware=[adding("OUTER-NOTE"), airprompter(ap, slots=TAG, own_prompt=own)]))
+    assert [_text(r["system"][0]) for r in provider.requests] == [TEXT + "OUTER-NOTE"]
+    for bad in (42, {"triage": 7}, ["text"], {"triage": None}):
+        with pytest.raises(TypeError):
+            airprompter(ap, slots=TAG, own_prompt=bad)
+    assert not fx.named("adapter_own_prompt_not_found")
+    rows(fx, ap)
+
+
+def test_own_prompt_keyed_like_slots_swaps_each_agents_own_and_an_agent_the_map_does_not_name_is_as_unset(fx):
+    ap = promoted(fx)
+    provider = Provider([{"content": "ok"}])
+    middleware = airprompter(ap, slots={"triage": TAG, "reply": TAG, "other": TAG}, own_prompt={"triage": "Triage's own.", "reply": SystemMessage(content="Reply's own.")})
+    for name, own in (("triage", "Triage's own."), ("reply", "Reply's own."), ("other", "Other's own.")):
+        ask(create_agent(provider.model(), name=name, system_prompt=own, middleware=[adding("OUTER-NOTE"), middleware]))
+    assert [_text(r["system"][0]) for r in provider.requests] == [TEXT + "OUTER-NOTE", TEXT + "OUTER-NOTE", TEXT]
+    assert not fx.named("adapter_own_prompt_not_found"), "an unnamed entry is not drift"
+    fallback = airprompter(ap, slots={"reply": TAG, "default": TAG}, own_prompt={"default": "Anyone's own."})
+    ask(create_agent(provider.model(), name="reply", system_prompt="Anyone's own.", middleware=[adding("OUTER-NOTE"), fallback]))
+    assert _text(provider.requests[-1]["system"][0]) == TEXT + "OUTER-NOTE", "default answers for a name the map lacks, as slots does"
+    rows(fx, ap)
+
+
+def test_a_miss_is_said_once_per_slot_and_reason_so_a_later_drift_is_reported_after_an_ambiguity(fx):
+    ap = promoted(fx)
+    shapes = iter([f"{OWN} {OWN}", "Rewritten.", "Rewritten.", f"{OWN} {OWN}"])
+
+    @wrap_model_call(name="Drifts")
+    def drifting(request: Any, handler: Any) -> Any:
+        return handler(request.override(system_message=SystemMessage(content=next(shapes))))
+
+    agent = create_agent(Provider([{"content": "ok"}]).model(), system_prompt=OWN, middleware=[drifting, airprompter(ap, slots=TAG, own_prompt=OWN)])
+    for _ in range(4):
+        ask(agent)
+    assert [e["reason"] for e in fx.named("adapter_own_prompt_not_found")] == ["ambiguous", "not_found"]
+    rows(fx, ap)
+
+
+def test_swap_own_prompt_reads_text_blocks_and_bare_strings_skips_none_and_other_blocks_as_the_typescript_twin():
+    from airprompter_agent.frameworks.contract import _swap_own_prompt
+
+    image = {"type": "image_url", "image_url": "x"}
+    assert _swap_own_prompt(["Own.", None, image, {"type": "text", "text": "After."}], "Own.", "A") == (["A", None, image, {"type": "text", "text": "After."}], None)
+    assert _swap_own_prompt([None, {"type": "text", "text": "Pre Own."}], "Own.", "A") == ([None, {"type": "text", "text": "Pre A"}], None)
+    assert _swap_own_prompt(["Own.", {"type": "text", "text": "Own."}], "Own.", "A") == (None, "ambiguous")
+    assert _swap_own_prompt([None], "Own.", "A") == (None, "not_found")
+    assert _swap_own_prompt(None, "Own.", "A") == (None, "not_found")
+    assert _swap_own_prompt("x", " \n", "A") == (None, "blank")
+
+
 def test_without_langchain_the_import_names_the_extra_to_install():
     code = "import sys\nfor name in ('langchain', 'langchain.agents', 'langchain.agents.middleware'): sys.modules[name] = None\ntry:\n    import airprompter_agent.frameworks.langchain\nexcept ImportError as e:\n    print(e)\n"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout

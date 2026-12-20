@@ -16,6 +16,7 @@ import { HumanMessage, SystemMessage, ToolMessage, createAgent, createMiddleware
 import { z } from "zod";
 
 import { AirPrompterAgent } from "../../packages/sdk/src/agent.js";
+import { swapOwnPrompt } from "../../packages/sdk/src/frameworks/contract.js";
 import { airprompter } from "../../packages/sdk/src/frameworks/langchain.js";
 import { publicJwkOf, releaseDigest } from "../../packages/sdk/src/core/protocol/trust.js";
 import { FakeControlPlane } from "../../packages/sdk/src/core/testing/index.js";
@@ -601,7 +602,55 @@ test("ownPrompt with nothing approved: the request goes out as received, outer t
   await rows();
 });
 
-type Counted = WindowRow &{ modelCalls: number; tools: { calls: number; errors: number } };
+test("ownPrompt may be the SystemMessage given to createAgent; a value that is not text fails construction, never a call", async () => {
+  const { ap, events, rows } = await host();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  const own = new SystemMessage("The caller's own prompt.");
+  await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ownPrompt: own })] }).invoke(ask());
+  assert.deepEqual(requests[0]!.system, ["Approved text.OUTER-NOTE"]);
+  for (const bad of [42, null, { triage: 7 }, ["text"]]) assert.throws(() => airprompter(ap, { slots: TAG, ownPrompt: bad as never }), TypeError, JSON.stringify(bad));
+  assert.equal(events.filter((event) => event.event === "adapter_own_prompt_not_found").length, 0);
+  await rows();
+});
+
+test("ownPrompt keyed like slots: each agent's own prompt is swapped; an agent the map does not name is as unset", async () => {
+  const { ap, events, rows } = await host();
+  const { requests, fetch } = provider([{ content: "ok" }]);
+  const middleware = airprompter(ap, { slots: { triage: TAG, reply: TAG, other: TAG }, ownPrompt: { triage: "Triage's own.", reply: new SystemMessage("Reply's own.") } });
+  for (const [name, own] of [["triage", "Triage's own."], ["reply", "Reply's own."], ["other", "Other's own."]] as Array<[string, string]>) {
+    await createAgent({ model: chatModel(fetch), tools: [], name, systemPrompt: own, middleware: [adding("OUTER-NOTE"), middleware] }).invoke(ask());
+  }
+  assert.deepEqual(requests.map((request) => request.system), [["Approved text.OUTER-NOTE"], ["Approved text.OUTER-NOTE"], ["Approved text."]]);
+  assert.equal(events.filter((event) => event.event === "adapter_own_prompt_not_found").length, 0, "an unnamed entry is not drift");
+  const fallback = airprompter(ap, { slots: { reply: TAG, default: TAG }, ownPrompt: { default: "Anyone's own." } });
+  await createAgent({ model: chatModel(fetch), tools: [], name: "reply", systemPrompt: "Anyone's own.", middleware: [adding("OUTER-NOTE"), fallback] }).invoke(ask());
+  assert.deepEqual(requests.at(-1)!.system, ["Approved text.OUTER-NOTE"], "default answers for a name the map lacks, as slots does");
+  await rows();
+});
+
+test("a miss is said once per slot and reason: a later drift is reported after an earlier ambiguity", async () => {
+  const { ap, events, rows } = await host();
+  const { fetch } = provider([{ content: "ok" }]);
+  const own = "The caller's own prompt.";
+  const shapes = [`${own} ${own}`, "Rewritten.", "Rewritten.", `${own} ${own}`];
+  let call = 0;
+  const drifting = createMiddleware({ name: "Drifts", wrapModelCall: async (request, handler) => handler({ ...request, systemMessage: new SystemMessage(shapes[call++]!) }) });
+  const agent = createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [drifting, airprompter(ap, { slots: TAG, ownPrompt: own })] });
+  for (let i = 0; i < shapes.length; i += 1) await agent.invoke(ask());
+  assert.deepEqual(events.filter((event) => event.event === "adapter_own_prompt_not_found").map((event) => event.reason), ["ambiguous", "not_found"]);
+  await rows();
+});
+
+test("swapOwnPrompt reads text blocks and bare strings in a list, skips null and other blocks, and matches the Python twin", () => {
+  assert.deepEqual(swapOwnPrompt(["Own.", null, { type: "image_url", image_url: "x" }, { type: "text", text: "After." }], "Own.", "A"), { content: ["A", null, { type: "image_url", image_url: "x" }, { type: "text", text: "After." }] });
+  assert.deepEqual(swapOwnPrompt([null, { type: "text", text: "Pre Own." }], "Own.", "A"), { content: [null, { type: "text", text: "Pre A" }] });
+  assert.deepEqual(swapOwnPrompt(["Own.", { type: "text", text: "Own." }], "Own.", "A"), { miss: "ambiguous" });
+  assert.deepEqual(swapOwnPrompt([null], "Own.", "A"), { miss: "not_found" });
+  assert.deepEqual(swapOwnPrompt(undefined, "Own.", "A"), { miss: "not_found" });
+  assert.deepEqual(swapOwnPrompt("x", " \n", "A"), { miss: "blank" });
+});
+
+type Counted = WindowRow & { modelCalls: number; tools: { calls: number; errors: number } };
 
 for (const mode of ["invoke", "stream"] as const) {
   test(`five model calls and four tools are one run, one runId, count 1, modelCalls 5, the approved text on all five (${mode})`, async () => {

@@ -30,7 +30,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Mapping, Optional, Union
 
-from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, _swap_own_prompt, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
+from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, _own_prompt_of, _system_for, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
 
 try:
     from langchain.agents.middleware import AgentMiddleware, AgentState
@@ -100,25 +100,25 @@ def _build(model: Any, release_id: str) -> Any:
     return init_chat_model(bare, model_provider=provider)
 
 
-def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Optional[str] = None) -> "AirPrompterMiddleware":
+def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Any = None) -> "AirPrompterMiddleware":
     """``slots``: one slot, or a map from an agent's ``name`` to its slot (``"default"`` for the rest; an unmapped name
     passes through unmeasured). ``input(context, state)`` builds the run's input (default ``context["airprompter"]``),
     read again before each model call so a tag written to state reaches a later slot. ``model_for(release_model_id,
     caller_model)`` answers a chat model or an id for ``init_chat_model``; None declines. ``now``: the agent's clock.
-    ``own_prompt``: the agent's own prompt (Managed Agents: ``instructions.md``), replaced alone when found exactly once."""
+    ``own_prompt``: the agent's own prompt (Managed Agents: ``instructions.md``), or a map of them keyed like ``slots``."""
     return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now, own_prompt=own_prompt)
 
 
 class AirPrompterMiddleware(AgentMiddleware):
     state_schema = AirPrompterState
 
-    def __init__(self, ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Optional[str] = None):
+    def __init__(self, ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Any = None):
         super().__init__()
         # Shared across requests, so it holds no session: each hook finds its run.
-        self._ap, self._slots, self._input, self._model_for, self._own = ap, slots, input, model_for, own_prompt
+        self._ap, self._slots, self._input, self._model_for, self._own = ap, slots, input, model_for, _own_prompt_of(own_prompt)
         self._now = now or (lambda: time.time() * 1000)
         self._built: dict[tuple[int, str], tuple[Any, Any]] = {}  # (caller model, release id) → (caller model, built)
-        self._said: set[Any] = set()  # (slot, model) once per model_unresolved; slot once per own prompt not found
+        self._said: set[Any] = set()  # (slot, model) once per model_unresolved; (own_prompt, slot, reason) once each
 
     name = "AirPrompter"  # type: ignore[assignment]  # the base's property: one name, so it may appear once per agent
 
@@ -177,17 +177,17 @@ class AirPrompterMiddleware(AgentMiddleware):
         self._built[(id(model), placed.model)] = (model, chosen)
         return chosen
 
-    def _override(self, request: Any, run: RunSession, slot: str, placed: Any) -> Any:
+    def _override(self, request: Any, run: RunSession, slot: str, placed: Any, step: Optional[str]) -> Any:
         model = self._model(run, slot, placed, request.model) if placed.kind == "approved" else None
         if model is None:
             return None  # a passthrough: the request goes out untouched
         mapped = settings_for(placed.settings, SETTINGS_KEYS)
         say_unsupported_once(self._ap.log, adapter="langchain", slot=slot, model=placed.model, method="wrap_model_call", settings=[{"setting": key, "reason": "framework"} for key in mapped.unsupported])
-        content, miss = (placed.instructions, None) if self._own is None else _swap_own_prompt(getattr(request.system_message, "content", ""), self._own, placed.instructions)
-        if miss is not None and slot not in self._said:  # blank, not found or twice: the whole message, never the caller's beside it
-            self._said.add(slot)
+        content, miss = _system_for(getattr(request.system_message, "content", ""), self._own, step, placed.instructions)
+        if miss is not None and ("own_prompt", slot, miss) not in self._said:  # the whole message, never the own prompt beside it
+            self._said.add(("own_prompt", slot, miss))
             self._ap.log({"event": ADAPTER_EVENTS["own_prompt_not_found"], "adapter": "langchain", "slot": slot, "method": "wrap_model_call", "reason": miss})
-        return request.override(model=model, system_message=SystemMessage(content=placed.instructions if miss else content), model_settings={**(request.model_settings or {}), **mapped.values})
+        return request.override(model=model, system_message=SystemMessage(content=content), model_settings={**(request.model_settings or {}), **mapped.values})
 
     @contextmanager
     def _measure(self, run: RunSession, slot: str, placed: Approved, step: Optional[str]) -> Iterator[list]:
@@ -236,7 +236,7 @@ class AirPrompterMiddleware(AgentMiddleware):
             return handler(request)  # an unmapped agent passes through unmeasured
         self._late_tags(run, request)
         placed = run.place(slot)  # sync variable sources only: a coroutine one answers variables_unfilled
-        override = self._override(request, run, slot, placed)
+        override = self._override(request, run, slot, placed, step)
         with self._ap.with_run(run):
             if override is None:
                 return handler(request)
@@ -250,7 +250,7 @@ class AirPrompterMiddleware(AgentMiddleware):
             return await handler(request)
         self._late_tags(run, request)
         placed = await run.place_async(slot)  # every variable source, coroutine ones awaited
-        override = self._override(request, run, slot, placed)
+        override = self._override(request, run, slot, placed, step)
         async with self._ap.with_run(run):
             if override is None:
                 return await handler(request)

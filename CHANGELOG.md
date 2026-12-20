@@ -28,13 +28,16 @@ Until now the LangChain middleware, in both SDKs, replaced the whole system mess
 That also dropped what a middleware listed before it had added. In LangSmith Managed Agents (managed-deepagents 0.11.0),
 that is the Slack file-transfer block, which tells the model to treat file contents as data, not instructions. LangChain
 hands a middleware only the message as it stands, never the agent's own prompt, so the fix is an option. With
-`airprompter(ap, { slots, ownPrompt })` (Python `own_prompt=`), the agent's own prompt is the only text replaced. That
-is the `systemPrompt` given to `createAgent`, or in Managed Agents the text of `instructions.md`, which stays deployed.
-The swap happens only when that text appears exactly once across the message's text blocks. Every other block and
-character reaches the model as received, and the block keeps its own fields (`cache_control`); the message handed on is
-built fresh, so no trace carries the caller's prompt. If the text is blank, missing or there more than once, the whole
-message is replaced as before, and the new `adapter_own_prompt_not_found` event is logged once per slot with `reason`
-(`blank`, `not_found`, `ambiguous`). Without the option nothing changes.
+`airprompter(ap, { slots, ownPrompt })` (Python `own_prompt=`), the `ownPrompt` text is the only text replaced. Pass
+the whole prompt given to the agent: the `systemPrompt` string or `SystemMessage` given to `createAgent`, or in Managed
+Agents the text of `instructions.md`, which stays deployed. Several agents on one middleware take a map keyed like
+`slots`; an agent the map does not name is as unset. A value that is not text fails at construction. The swap happens
+only when that text appears exactly once across the message's text blocks. Every other block and character reaches the
+model as received, and the block keeps its own fields (`cache_control`); the message handed on is built fresh, so no
+trace carries the caller's prompt. Kept text is not reviewed in AirPrompter, including any text of the caller's own
+beyond `ownPrompt`. If the text is blank, missing or there more than once, the whole message is replaced as before, and
+the new `adapter_own_prompt_not_found` event is logged once per slot and reason, with `reason` (`blank`, `not_found`,
+`ambiguous`). Without the option nothing changes.
 
 ## 0.4.8 — 2026-12-07 (protocol 0.4.8)
 

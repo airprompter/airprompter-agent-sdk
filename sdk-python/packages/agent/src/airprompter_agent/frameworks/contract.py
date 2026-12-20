@@ -128,12 +128,37 @@ def _id_field(model: Any) -> Optional[str]:
     return next((name for name in ("model_name", "model") if name in getattr(type(model), "model_fields", {})), None)
 
 
+def _own_prompt_of(value: Any) -> Any:
+    """An adapter's ``own_prompt`` option, read once at construction: None, the text of a string or of a message
+    (LangChain's ``SystemMessage``, by its ``text``), or a map of those by agent name keyed like ``slots`` (``"default"``
+    for the rest). Anything else raises TypeError there, so it never fails an approved call."""
+
+    def text_of(item: Any) -> str:
+        text = item if isinstance(item, str) else getattr(item, "text", None)
+        if not isinstance(text, str):
+            raise TypeError(f"own_prompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name, not {type(item).__name__}")
+        return text
+
+    return None if value is None else {name: text_of(item) for name, item in value.items()} if isinstance(value, Mapping) else text_of(value)
+
+
+def _system_for(content: Any, own: Any, step: Optional[str], instructions: str) -> tuple[Any, Optional[str]]:
+    """The content a governed call sends, and why the own prompt was not swapped. ``own`` (from ``_own_prompt_of``) is
+    looked up for the agent like ``slots``: unset, or a map with no entry for it, sends the approved text alone with no
+    reason; else ``_swap_own_prompt``, and on a miss the approved text alone with the reason."""
+    mine = (own[step] if step is not None and step in own else own.get("default")) if isinstance(own, Mapping) else own
+    if mine is None:
+        return instructions, None
+    swapped, miss = _swap_own_prompt(content, mine, instructions)
+    return (instructions, miss) if miss else (swapped, None)
+
+
 def _swap_own_prompt(content: Any, own: str, instructions: str) -> tuple[Any, Optional[str]]:
     """A system message's content (a string, or blocks) with ``own``, the agent's own prompt, swapped for the approved
     text and all else as received; for middleware that adds to the message before the adapter's. Only when ``own`` is not
-    blank and occurs exactly once across the text blocks: a second copy would leave the caller's prompt beside the
-    approved one. Answers ``(content, None)``, else ``(None, why)``: ``"blank"``, ``"not_found"`` or ``"ambiguous"``,
-    and the adapter replaces the whole message. Sliced, not ``re.sub``, which would read ``\\g<0>`` in the approved text."""
+    blank and occurs exactly once across the text blocks (a text block, or a bare string in the list): a second copy would
+    leave the caller's prompt beside the approved one. Answers ``(content, None)``, else ``(None, why)``: ``"blank"``,
+    ``"not_found"`` or ``"ambiguous"``. Sliced, not ``re.sub``, which would read ``\\g<0>`` in the approved text."""
     if not own.strip():
         return None, "blank"
     blocks = [content] if isinstance(content, str) else list(content) if isinstance(content, list) else []

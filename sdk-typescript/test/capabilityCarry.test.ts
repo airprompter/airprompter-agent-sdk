@@ -154,7 +154,7 @@ test("M9 is strict by default: only a store or a carrier goes without a payload 
     assert.deepEqual(verify(new Map([[base.contentHash, baseBytes]]), false), { ok: false, reason: "payload_missing" }, "strict for every other caller");
     assert.equal(verify(new Map([[base.contentHash, baseBytes]]), true).ok, true);
     assert.deepEqual(verify(new Map([[future.contentHash, plane.payloads.get(future.contentHash)!]]), true), { ok: false, reason: "payload_missing" });
-    const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-01-01T00:00:00Z", manifest, keySet: plane.root, payloads: [{ contentHash: base.contentHash as `sha256:${string}`, byteLength: baseBytes.length, bytes: baseBytes.toString("base64url") }] });
+    const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(), manifest, keySet: plane.root, payloads: [{ contentHash: base.contentHash as `sha256:${string}`, byteLength: baseBytes.length, bytes: baseBytes.toString("base64url") }] });
     assert.deepEqual(BundleRelease.load({ bundle, root, scope, now: new Date().toISOString() }), { ok: false, reason: "payload_missing" }, "a bundle release stays strict");
   });
 });
@@ -368,8 +368,10 @@ test("a bundle with wrong bytes for a skipped slot is refused at stage, the acti
   const manifest = plane.promote([base, future]);
   const held = plane.payloads.get(base.contentHash)!;
   const wrong = Buffer.alloc(future.byteLength, 1);
-  const bundle = createEncryptedBundle({ createdAt: new Date().toISOString(), notAfter: "2030-01-01T00:00:00Z", manifest, keySet: plane.root, payloads: [{ contentHash: base.contentHash as `sha256:${string}`, byteLength: held.length, bytes: held.toString("base64url") }, { contentHash: future.contentHash as `sha256:${string}`, byteLength: wrong.length, bytes: wrong.toString("base64url") }] }, key.publicRaw);
-  assert.equal((await ap.applyBundle(bundle)).outcome, "refused");
+  const bundle = createEncryptedBundle({ createdAt: new Date().toISOString(), notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(), manifest, keySet: plane.root, payloads: [{ contentHash: base.contentHash as `sha256:${string}`, byteLength: held.length, bytes: held.toString("base64url") }, { contentHash: future.contentHash as `sha256:${string}`, byteLength: wrong.length, bytes: wrong.toString("base64url") }] }, key.publicRaw);
+  const refusal = await ap.applyBundle(bundle);
+  assert.deepEqual([refusal.outcome, (refusal as { reason?: string }).reason], ["refused", "unusable"], "refused for its bytes, not its date");
+  assert.match((refusal as { detail?: string }).detail ?? "", /does not hash to its name/);
   assert.equal(ap.generation, 1, "the active release stands");
   assert.equal(ap.prompt("support.reply").render({}).text, "Reply politely.");
   await ap.stop();

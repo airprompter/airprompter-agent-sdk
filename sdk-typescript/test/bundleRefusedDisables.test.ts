@@ -29,7 +29,7 @@ const offline = async (): Promise<Response> => {
 };
 
 /** A bundle of `manifest` as the puller writes it, with the plane's payloads, sealed to the fleet key. */
-function bundleOf(plane: FakeControlPlane, manifest: Manifest, publicRaw: Uint8Array, notAfter = "2099-01-01T00:00:00Z"): string {
+function bundleOf(plane: FakeControlPlane, manifest: Manifest, publicRaw: Uint8Array, notAfter = new Date(Date.now() + 90 * 86_400_000).toISOString()): string {
   const payloads = [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") }));
   return JSON.stringify(createEncryptedBundle({ createdAt: new Date().toISOString(), notAfter, manifest, keySet: plane.root, payloads }, publicRaw));
 }

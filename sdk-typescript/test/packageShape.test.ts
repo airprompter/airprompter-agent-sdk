@@ -205,7 +205,7 @@ test("two copies agree: an error, a release and a sink from one copy are recogni
   assert.equal(sinkB.drain(Date.now()).length, 1);
 });
 
-function bundleOf(plane: FakeControlPlane, notAfter = "2027-01-01T00:00:00Z"): Bundle {
+function bundleOf(plane: FakeControlPlane, notAfter = new Date(Date.now() + 90 * 86_400_000).toISOString()): Bundle {
   return createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter, manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
 }
 

@@ -22,6 +22,11 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+- **LangChain `ownPrompt` / `own_prompt` refuses a plain message object.** `{ role: "system", content: "…" }` was read as a
+  map of agents named `role` and `content`, so the option did nothing and nothing was logged. It now fails at
+  `airprompter(...)` with a `TypeError`: pass the string or the `SystemMessage`. The option's own doc comment now also says
+  the prompt must be one text block.
+
 ## 0.4.9 — 2026-12-21 (protocol 0.4.8)
 
 Fixes lost telemetry, and adds the LangChain `ownPrompt` / `own_prompt` option. It still speaks protocol 0.4.8, so 0.4.8

@@ -39,7 +39,7 @@ import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, Slot
 export interface AirPrompterMiddlewareOptions {
   /** The slot every agent runs on, or a map from an agent's `name` to its slot (`default` for the rest). */
   slots: string | Readonly<Record<string, string>>;
-  /** The agent's own prompt: the whole `systemPrompt` given to `createAgent` (a string or a `SystemMessage`), or in LangSmith Managed Agents the text of `instructions.md`; or a map of them keyed like `slots`. Found exactly once, the approved text replaces it alone and what a middleware before this one added stays; otherwise the whole message, as unset. LangChain never says which part is the agent's own. */
+  /** The agent's own prompt: the whole `systemPrompt` given to `createAgent` (a string or a `SystemMessage`), or in LangSmith Managed Agents the text of `instructions.md`; or a map of them keyed like `slots`. Give it as one text block: a `SystemMessage` with several is never matched. Found exactly once, the approved text replaces it alone and what a middleware before this one added stays; otherwise the whole message, as unset. LangChain never says which part is the agent's own. */
   ownPrompt?: string | SystemMessage | Readonly<Record<string, string | SystemMessage>>;
   /** Builds the run's input from the agent's context and state, by default from `context.airprompter`. Read again before each model call, so tags a classifier step wrote to state reach a later slot. */
   input?: (context: unknown, state: Record<string, unknown>) => RunInput;
@@ -160,13 +160,13 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
   const built = new WeakMap<object, Map<string, Promise<unknown>>>();
   const unresolved = new Set<string>();
   const missed = new Set<string>();
-  // Read once, here: a value that is not text fails construction, never an approved call.
+  // Read once, here: a value that is not text fails construction, never an approved call. A plain `{ role, content }` message is no map of agents.
   const textOf = (value: unknown): string => {
     if (typeof value === "string" || SystemMessage.isInstance(value)) return typeof value === "string" ? value : value.text;
     throw new TypeError("airprompter: ownPrompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name");
   };
   const given = options.ownPrompt;
-  const own = given === undefined ? undefined : typeof given === "object" && given !== null && !Array.isArray(given) && !SystemMessage.isInstance(given) ? new Map(Object.entries(given).map(([name, value]) => [name, textOf(value)])) : textOf(given);
+  const own = given === undefined ? undefined : typeof given === "object" && given !== null && !Array.isArray(given) && !SystemMessage.isInstance(given) && !("content" in given && ("role" in given || "type" in given)) ? new Map(Object.entries(given).map(([name, value]) => [name, textOf(value)])) : textOf(given);
   const systemFor = (received: unknown, placed: Approved, slot: string, step: string | undefined): SystemMessage => {
     // A map is read like `slots`: the agent's name, else `default`; no entry is as unset.
     const mine = own instanceof Map ? own.get(step !== undefined && own.has(step) ? step : "default") : own;

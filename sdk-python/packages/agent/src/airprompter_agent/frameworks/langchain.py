@@ -105,7 +105,7 @@ def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input
     passes through unmeasured). ``input(context, state)`` builds the run's input (default ``context["airprompter"]``),
     read again before each model call so a tag written to state reaches a later slot. ``model_for(release_model_id,
     caller_model)`` answers a chat model or an id for ``init_chat_model``; None declines. ``now``: the agent's clock.
-    ``own_prompt``: the agent's own prompt (Managed Agents: ``instructions.md``), or a map of them keyed like ``slots``."""
+    ``own_prompt``: the agent's own prompt as one text block (Managed Agents: ``instructions.md``), or a map like ``slots``."""
     return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now, own_prompt=own_prompt)
 
 

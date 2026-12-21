@@ -454,9 +454,10 @@ def test_own_prompt_may_be_the_system_message_given_to_create_agent_and_a_value_
     own = SystemMessage(content=OWN)
     ask(create_agent(provider.model(), system_prompt=own, middleware=[adding("OUTER-NOTE"), airprompter(ap, slots=TAG, own_prompt=own)]))
     assert [_text(r["system"][0]) for r in provider.requests] == [TEXT + "OUTER-NOTE"]
-    for bad in (42, {"triage": 7}, ["text"], {"triage": None}):
+    for bad in (42, {"triage": 7}, ["text"], {"triage": None}, {"role": "system", "content": "Own."}, {"type": "system", "content": "Own."}, {"type": "text", "text": "Own."}):
         with pytest.raises(TypeError):
             airprompter(ap, slots=TAG, own_prompt=bad)
+    airprompter(ap, slots=TAG, own_prompt={"role": "Role's own prompt.", "type": own, "content": "Content's own.", "text": "Text's own."})
     assert not fx.named("adapter_own_prompt_not_found")
     rows(fx, ap)
 

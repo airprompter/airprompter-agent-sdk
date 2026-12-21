@@ -22,6 +22,23 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### LangChain: `ownPrompt` / `own_prompt` keeps what middleware before it adds to the system message
+
+Until now the LangChain middleware, in both SDKs, replaced the whole system message it received with the approved text.
+That also dropped what a middleware listed before it had added. In LangSmith Managed Agents (managed-deepagents 0.11.0),
+that is the Slack file-transfer block, which tells the model to treat file contents as data, not instructions. LangChain
+hands a middleware only the message as it stands, never the agent's own prompt, so the fix is an option. With
+`airprompter(ap, { slots, ownPrompt })` (Python `own_prompt=`), the `ownPrompt` text is the only text replaced. Pass
+the whole prompt given to the agent: the `systemPrompt` string or `SystemMessage` given to `createAgent`, or in Managed
+Agents the text of `instructions.md`, which stays deployed. Several agents on one middleware take a map keyed like
+`slots`; an agent the map does not name is as unset. A value that is not text fails at construction. The swap happens
+only when that text appears exactly once across the message's text blocks. Every other block and character reaches the
+model as received, and the block keeps its own fields (`cache_control`); the message handed on is built fresh, so no
+trace carries the caller's prompt. Kept text is not reviewed in AirPrompter, including any text of the caller's own
+beyond `ownPrompt`. If the text is blank, missing or there more than once, the whole message is replaced as before, and
+the new `adapter_own_prompt_not_found` event is logged once per slot and reason, with `reason` (`blank`, `not_found`,
+`ambiguous`). Without the option nothing changes.
+
 ## 0.4.8 — 2026-12-07 (protocol 0.4.8)
 
 The first release under the beta numbering (› Numbering, above): it supersedes 1.0.0-rc.8, and speaks protocol 0.4.8 (`PROTOCOL_VERSION`; protocol changelog › 0.4.8), the release proposed as 4.8.0. 1.0.0-rc.8 spoke 4.6.0, now read 0.4.6. `rubric_slots` and the sealed judge, added during this cycle, were withdrawn before release (AIR-2687): judge with a criteria list or `"prompt"`.

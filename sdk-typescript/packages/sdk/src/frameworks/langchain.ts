@@ -17,6 +17,7 @@
  * to a model the release did not pin. A thrown provider error reaches the
  * caller as LangChain's `MiddlewareError`, the original in `e.cause`. A resume
  * after the idle sweep, or on another host, is a new run on the same subject.
+ * With `ownPrompt`, text a middleware before it added to the system message stays.
  *
  * @example
  * ```ts
@@ -32,12 +33,14 @@ import { MODEL_PROVIDER_CONFIG, _inferModelProvider } from "langchain/chat_model
 import type { AgentMiddleware } from "langchain";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
-import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, settingsFor } from "./contract.js";
+import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, settingsFor, swapOwnPrompt } from "./contract.js";
 import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "./contract.js";
 
 export interface AirPrompterMiddlewareOptions {
   /** The slot every agent runs on, or a map from an agent's `name` to its slot (`default` for the rest). */
   slots: string | Readonly<Record<string, string>>;
+  /** The agent's own prompt: the whole `systemPrompt` given to `createAgent` (a string or a `SystemMessage`), or in LangSmith Managed Agents the text of `instructions.md`; or a map of them keyed like `slots`. Found exactly once, the approved text replaces it alone and what a middleware before this one added stays; otherwise the whole message, as unset. LangChain never says which part is the agent's own. */
+  ownPrompt?: string | SystemMessage | Readonly<Record<string, string | SystemMessage>>;
   /** Builds the run's input from the agent's context and state, by default from `context.airprompter`. Read again before each model call, so tags a classifier step wrote to state reach a later slot. */
   input?: (context: unknown, state: Record<string, unknown>) => RunInput;
   /** LangChain hands a middleware only the context keys it declares, so `input` sees only the keys listed here. */
@@ -156,6 +159,25 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
   const now = options.now ?? Date.now;
   const built = new WeakMap<object, Map<string, Promise<unknown>>>();
   const unresolved = new Set<string>();
+  const missed = new Set<string>();
+  // Read once, here: a value that is not text fails construction, never an approved call.
+  const textOf = (value: unknown): string => {
+    if (typeof value === "string" || SystemMessage.isInstance(value)) return typeof value === "string" ? value : value.text;
+    throw new TypeError("airprompter: ownPrompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name");
+  };
+  const given = options.ownPrompt;
+  const own = given === undefined ? undefined : typeof given === "object" && given !== null && !Array.isArray(given) && !SystemMessage.isInstance(given) ? new Map(Object.entries(given).map(([name, value]) => [name, textOf(value)])) : textOf(given);
+  const systemFor = (received: unknown, placed: Approved, slot: string, step: string | undefined): SystemMessage => {
+    // A map is read like `slots`: the agent's name, else `default`; no entry is as unset.
+    const mine = own instanceof Map ? own.get(step !== undefined && own.has(step) ? step : "default") : own;
+    if (mine === undefined) return new SystemMessage(placed.instructions);
+    const swapped = swapOwnPrompt(SystemMessage.isInstance(received) ? received.content : "", mine, placed.instructions);
+    // A fresh message, never `received`'s fields: its `lc_kwargs` hold the caller's prompt, which traces would show.
+    if ("content" in swapped) return new SystemMessage({ content: swapped.content } as never);
+    // Blank, not found or more than once: the whole message, never the own prompt beside the approved, said once per slot and reason.
+    if (!missed.has(`${slot}\0${swapped.miss}`) && missed.add(`${slot}\0${swapped.miss}`)) ap.log({ event: ADAPTER_EVENTS.ownPromptNotFound, adapter: "langchain", slot, method: "wrapModelCall", reason: swapped.miss });
+    return new SystemMessage(placed.instructions);
+  };
 
   const inputOf = (runtime: RuntimeLike | undefined, state: StateLike): RunInput => {
     const threadId = runtime?.configurable?.thread_id;
@@ -210,7 +232,7 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
       return { airprompter_run_ref: run.runRef };
     },
     wrapModelCall: async (request: never, handler: (request: never) => Promise<never>) => {
-      const { state, runtime, model, modelSettings } = request as unknown as { state: StateLike; runtime?: RuntimeLike; model: ModelLike; modelSettings?: Record<string, unknown> };
+      const { state, runtime, model, modelSettings, systemMessage } = request as unknown as { state: StateLike; runtime?: RuntimeLike; model: ModelLike; modelSettings?: Record<string, unknown>; systemMessage?: unknown };
       const run = findRun(state, runtime);
       const step = agentName();
       const slot = run.slotFor(slots, step);
@@ -229,7 +251,7 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
       if (placed.kind !== "approved") return ap.withRun(run, () => handler(request));
       const approvedModel = await modelFor(model, placed, run, slot);
       if (!approvedModel) return ap.withRun(run, () => handler(request));
-      const override = { ...(request as object), model: approvedModel, systemMessage: new SystemMessage(placed.instructions), modelSettings: { ...modelSettings, ...settingsFor(placed.settings, CALL_KEYS).values } };
+      const override = { ...(request as object), model: approvedModel, systemMessage: systemFor(systemMessage, placed, slot, step), modelSettings: { ...modelSettings, ...settingsFor(placed.settings, CALL_KEYS).values } };
       const started = now();
       const base = { model: placed.model, toolsObserved: true, ...(step ? { step } : {}) };
       try {

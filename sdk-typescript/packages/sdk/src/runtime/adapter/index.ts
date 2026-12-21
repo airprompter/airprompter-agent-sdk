@@ -11,8 +11,8 @@
  * ```
  */
 
-export { acquireRun, applySettings, beginMeasure, chooseModel, measureCall, settingsFor } from "../wrap/adapt.js";
-export type { ChooseModelInput, MappedSettings, MeasureOptions, Measurement, SettingsKeys } from "../wrap/adapt.js";
+export { acquireRun, applySettings, beginMeasure, chooseModel, measureCall, settingsFor, swapOwnPrompt } from "../wrap/adapt.js";
+export type { ChooseModelInput, MappedSettings, MeasureOptions, Measurement, OwnPromptMiss, SettingsKeys } from "../wrap/adapt.js";
 export { ADAPTER_EVENTS, type AdapterEvent } from "../wrap/events.js";
 export { refusedAtApiVersion } from "../wrap/inference.js";
 export { instrumentClient } from "../wrap/instrument.js";

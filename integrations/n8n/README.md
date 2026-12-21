@@ -240,11 +240,13 @@ requires a node published from GitHub Actions with provenance.
 
 **Order for 0.2.1** (the first release on SDK 0.4.x to reach npm):
 
-1. Check the trusted publisher on npmjs.com first (below). The 0.2.0 run failed at the publish with npm's 404,
-   which can mean npm does not accept the publisher, so 0.2.0 is tagged but was never published. Do not re-run it; 0.2.1 replaces it.
+1. On npmjs.com, check the trusted publisher against the table below, **Allowed actions** first. The 0.2.0 run passed
+   every gate and failed at the publish with npm's 404, so 0.2.0 is tagged but was never published. Do not re-run it;
+   0.2.1 replaces it.
 2. Tag `n8n/v0.2.1` on the merged commit on `main` while `protocol/VERSION` there is still 0.4.8.
 3. Tagging on a later day than the `## 0.2.1 — <date>` heading in [`CHANGELOG.md`](CHANGELOG.md)? Re-date it first.
-4. After the publish: `npm deprecate n8n-nodes-airprompter@0.1.0 "<message>"`.
+4. If the publish gets a 404 again, correct the trusted publisher and re-run the failed job; no new version is needed.
+5. After the publish: `npm deprecate n8n-nodes-airprompter@0.1.0 "<message>"`.
 
 **One-time setup on npmjs.com** (saved on 2026-11-30): **n8n-nodes-airprompter › Settings › Trusted Publisher ›
 GitHub Actions**, with the values below. The job must stay in `release.yml` and must not set a GitHub
@@ -257,6 +259,7 @@ match.
 | Repository | `airprompter-agent-sdk` |
 | Workflow filename | `release.yml` |
 | Environment name | *(empty: the job uses no GitHub environment)* |
+| Allowed actions | `npm publish` must be selected. npm allows only `npm stage publish` by default on a publisher saved after 2026-09-03, as this one was |
 
 npm adds a trusted publisher only to a package that exists, which is why 0.1.0 was published by hand on
 2026-11-30.

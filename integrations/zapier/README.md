@@ -186,8 +186,9 @@ These steps need the owner's Zapier account. The app is registered, and 0.1.0 is
    `sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`; every release since `1.0.0-rc.5` does), and that
    production serves manifests at a protocol the pinned SDK speaks (protocol 0.4 for SDK 0.4.9). Production serves
    protocol 0.4.8.
-2. `npx zapier-platform login`, then `npx zapier-platform register "AirPrompter Agents"`
-   (once). This writes `.zapierapprc`, which is gitignored.
+2. `npx --yes --package zapier-platform-cli@19.4.0 zapier-platform login`. A plain `npx zapier-platform` fetches an
+   unrelated placeholder package. The push needs `.zapierapprc`, which is gitignored: `zapier-platform register` wrote
+   it once, so in a new checkout run the same command with `link` instead of `login` first.
 3. `npm run push` (the build, then `zapier-platform push`; it refuses while the SDK pin is held,
    `conformance/frameworks/heldPins.mjs`). The SDK comes from npm
    (`@airprompter/agent-sdk`, pinned exactly), so the build zips the published package.

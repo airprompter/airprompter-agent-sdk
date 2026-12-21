@@ -25,7 +25,7 @@ from airprompter_agent.core.protocol.trust import public_jwk_of
 from airprompter_agent.sync.store.slot_store import SlotStore
 
 from .control_plane import FakeControlPlane, transport_of
-from .test_apply_bundle import ReleaseTable, puller
+from .test_apply_bundle import ReleaseTable, clock, puller
 
 SCOPE = {"organizationId": "org_1", "agentId": "agt_1", "target": "prod"}
 KW = {"organization_id": "org_1", "agent_id": "agt_1", "target": "prod"}
@@ -288,7 +288,7 @@ def test_bundle_a_bundle_refused_at_the_stage_contributes_its_disables_never_its
     table = ReleaseTable()
     pull = puller(plane, table, fleet.public_raw)
     pull()
-    ap = AirPrompterAgent.start(**KW, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
+    ap = AirPrompterAgent.start(**KW, now=clock, state_dir=state_dir, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
     try:
         assert ap.status().disabled["slots"] == ["support.reply"]
         stage = ap._store.stage

@@ -50,7 +50,7 @@ Example::
         return measure_call(run, "support.reply", lambda: request.next(system=placed.instructions, model=model, **mapped.values), model=placed.model, settings_left_off=bool(mapped.unsupported))
 """
 
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from airprompter_agent.core import output_text_of
 from airprompter_agent.runtime import AgentRuntime, AppliedInference, Approved, Attribution, ModelResolver, Passthrough, Placement, RunInput, RunSession, UsageNormalized, classify_error, classify_result, normalize_usage
@@ -120,6 +120,66 @@ def _open_call(run: RunSession, slot: str) -> Callable[..., bool]:
     keywords and answers False when the run had already ended (the record is dropped as late). A run that ends first
     writes ``callsReported`` false for the slot. A session without the hook just records. Never raises."""
     return _begin_call(run, slot)
+
+
+def _id_field(model: Any) -> Optional[str]:
+    """The id field of a LangChain chat model, for the LangChain and LangGraph adapters: ChatOpenAI's ``model_name``,
+    ChatAnthropic's ``model``."""
+    return next((name for name in ("model_name", "model") if name in getattr(type(model), "model_fields", {})), None)
+
+
+def _own_prompt_of(value: Any) -> Any:
+    """An adapter's ``own_prompt`` option, read once at construction: None, the text of a string or of a message
+    (LangChain's ``SystemMessage``, by its ``text``), or a map of those by agent name keyed like ``slots`` (``"default"``
+    for the rest). Anything else raises TypeError there, so it never fails an approved call."""
+
+    def text_of(item: Any) -> str:
+        text = item if isinstance(item, str) else getattr(item, "text", None)
+        if not isinstance(text, str):
+            raise TypeError(f"own_prompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name, not {type(item).__name__}")
+        return text
+
+    return None if value is None else {name: text_of(item) for name, item in value.items()} if isinstance(value, Mapping) else text_of(value)
+
+
+def _system_for(content: Any, own: Any, step: Optional[str], instructions: str) -> tuple[Any, Optional[str]]:
+    """The content a governed call sends, and why the own prompt was not swapped. ``own`` (from ``_own_prompt_of``) is
+    looked up for the agent like ``slots``: unset, or a map with no entry for it, sends the approved text alone with no
+    reason; else ``_swap_own_prompt``, and on a miss the approved text alone with the reason."""
+    mine = (own[step] if step is not None and step in own else own.get("default")) if isinstance(own, Mapping) else own
+    if mine is None:
+        return instructions, None
+    swapped, miss = _swap_own_prompt(content, mine, instructions)
+    return (instructions, miss) if miss else (swapped, None)
+
+
+def _swap_own_prompt(content: Any, own: str, instructions: str) -> tuple[Any, Optional[str]]:
+    """A system message's content (a string, or blocks) with ``own``, the agent's own prompt, swapped for the approved
+    text and all else as received; for middleware that adds to the message before the adapter's. Only when ``own`` is not
+    blank and occurs exactly once across the text blocks (a text block, or a bare string in the list): a second copy would
+    leave the caller's prompt beside the approved one. Answers ``(content, None)``, else ``(None, why)``: ``"blank"``,
+    ``"not_found"`` or ``"ambiguous"``. Sliced, not ``re.sub``, which would read ``\\g<0>`` in the approved text."""
+    if not own.strip():
+        return None, "blank"
+    blocks = [content] if isinstance(content, str) else list(content) if isinstance(content, list) else []
+    texts = [b if isinstance(b, str) else b.get("text") if isinstance(b, Mapping) and b.get("type") == "text" else None for b in blocks]
+
+    def count(text: Any) -> int:  # 0, 1, or 2 for any more
+        found, at = 0, text.find(own) if isinstance(text, str) else -1
+        while at >= 0 and found < 2:
+            found, at = found + 1, text.find(own, at + 1)
+        return found
+
+    counts = [count(text) for text in texts]
+    if sum(counts) != 1:
+        return None, "not_found" if sum(counts) == 0 else "ambiguous"
+    index = counts.index(1)
+    text, block = texts[index], blocks[index]
+    at = text.find(own)
+    swapped = text[:at] + instructions + text[at + len(own):]
+    if isinstance(content, str):
+        return swapped, None
+    return [*blocks[:index], swapped if isinstance(block, str) else {**block, "text": swapped}, *blocks[index + 1:]], None
 
 
 __all__ = [

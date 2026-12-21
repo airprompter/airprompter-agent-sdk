@@ -613,6 +613,29 @@ middleware, joins the run; it never ends it.
 - **List it last in `middleware`.** The first entry is outermost: listed before `ModelFallbackMiddleware`, a fallback
   model would receive the approved text, which the release never pinned to it. Listed last, it re-places on every
   attempt, so a retry or a fallback runs the release's model.
+- **Keep what middleware before it adds: pass `own_prompt`.** By default the approved text replaces the whole system
+  message, including anything a middleware listed before it added, such as the Slack file-transfer rules LangSmith
+  Managed Agents puts in front of your own middleware. LangChain never tells a middleware which part is your own prompt.
+  Pass it as `own_prompt`, and the approved text replaces only that; everything around it reaches the model as received.
+  - Pass the whole prompt you give the agent, exactly as you give it: the `system_prompt` string or `SystemMessage` you
+    gave `create_agent`. In LangSmith Managed Agents it is the text of your agent's `instructions.md`, which the
+    runtime puts after its platform prompt. Keep `instructions.md` deployed: `own_prompt` does not take its place, it
+    tells the middleware where it is.
+  - Only the `own_prompt` text is removed, matched exactly. Any other text of your own (text you join onto it, the
+    rest of a prompt you build from parts) stays beside the approved text. Text kept from outside the `own_prompt`
+    text is not reviewed in AirPrompter: what a middleware or the harness adds, and any text of your own beyond
+    `own_prompt`, reaches the model as it is.
+  - The swap happens only when the `own_prompt` text appears exactly once across the message's text blocks. Blank,
+    missing (a middleware rewrote it, or your copy drifted) or there more than once, the whole message is replaced as
+    without the option, and `adapter_own_prompt_not_found` is logged once per slot and reason, with `reason` `blank`,
+    `not_found` or `ambiguous`. The `own_prompt` text never runs beside the approved one.
+  - Several agents on one middleware: give `own_prompt` as a dict keyed like `slots`, from each agent's `name` to its
+    own prompt (`"default"` for the rest). An agent the dict does not name runs as if `own_prompt` were unset: the
+    whole message is replaced, and nothing is logged. A value that is not text raises TypeError at `airprompter(...)`,
+    not at a call.
+  - Deep Agents: a subagent declared as a fork inherits the lead's middleware, `airprompter(...)` included, and keeps
+    the lead's system prompt byte for byte (its own instructions travel with the task), so with the lead's
+    `own_prompt` it swaps cleanly. Any other subagent gets none of it: give it its own `airprompter(...)`.
 - **The run's input** comes from `context["airprompter"]` (`subject`, `tags`, `variables`; LangChain's `thread_id`
   stands in for the subject's conversation). `input=lambda context, state: RunInput(...)` replaces it; it is read again
   before each model call, so a tag a classifier step wrote to graph state reaches a later slot's variant rule.

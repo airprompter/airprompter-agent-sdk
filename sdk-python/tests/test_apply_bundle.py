@@ -26,6 +26,14 @@ from .control_plane import FakeControlPlane, transport_of
 
 SCOPE = {"organizationId": "org_1", "agentId": "agt_1", "target": "prod"}
 KW = {"organization_id": "org_1", "agent_id": "agt_1", "target": "prod"}
+# One fixed instant for the puller and every runtime here: the puller stamps notAfter from it and the runtime judges
+# expiry by it, so these tests never depend on the wall clock.
+NOW = "2026-09-16T00:00:00.000Z"
+NOW_MS = datetime(2026, 9, 16, tzinfo=timezone.utc).timestamp() * 1000
+
+
+def clock() -> float:
+    return NOW_MS
 
 
 class ReleaseTable:
@@ -50,7 +58,7 @@ def puller(plane: FakeControlPlane, table: ReleaseTable, distribution_public_key
         return edge.get("https://edge.test/roots/prod/root.json").json()
 
     def pull() -> int:
-        result = pull_bundle(client=client, scope=scope, trusted_root=trusted_root, fetch_root=fetch_root, now=lambda: "2026-09-16T00:00:00.000Z", distribution_public_key=distribution_public_key)
+        result = pull_bundle(client=client, scope=scope, trusted_root=trusted_root, fetch_root=fetch_root, now=lambda: NOW, distribution_public_key=distribution_public_key)
         assert result.status == "ok", result
         table.rows.setdefault(result.generation, {"bundle": json.dumps(result.bundle), "release_digest": result.release_digest})
         return result.generation
@@ -76,7 +84,7 @@ def test_puller_store_apply_bundle_dial_refuse_restart():
     dir_a = tempfile.mkdtemp(prefix="ap-apply-a-")
     dir_b = tempfile.mkdtemp(prefix="ap-apply-b-")
     try:
-        boot = lambda d: AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
+        boot = lambda d: AirPrompterAgent.start(**KW, now=clock, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
         a = boot(dir_a)
         b = boot(dir_b)
         assert a.generation == 1
@@ -105,7 +113,7 @@ def test_puller_store_apply_bundle_dial_refuse_restart():
         assert relabelled["outcome"] == "refused"
 
         a.stop()
-        again = AirPrompterAgent.start(**KW, state_dir=dir_a, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key)
+        again = AirPrompterAgent.start(**KW, now=clock, state_dir=dir_a, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key)
         assert again.generation == 2 and again.status().source == "store"
         again.stop()
         b.stop()
@@ -125,7 +133,7 @@ def test_apply_bundle_unlock_required_stages_and_plaintext_off_dev_refused():
     d = tempfile.mkdtemp(prefix="ap-apply-u-")
     try:
         staged: list[int] = []
-        ap = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])}, apply={"on_staged": lambda s: staged.append(s.generation)})
+        ap = AirPrompterAgent.start(**KW, now=clock, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])}, apply={"on_staged": lambda s: staged.append(s.generation)})
         plane.promote([plane.slot(tag="support.reply", text="v2", version_id="ver_2")], apply_policy="unlock_required")
         pull()
         assert ap.apply_bundle(table.newest()["bundle"]) == {"outcome": "staged", "generation": 2}
@@ -137,7 +145,7 @@ def test_apply_bundle_unlock_required_stages_and_plaintext_off_dev_refused():
         shutil.rmtree(d, ignore_errors=True)
 
     client = SyncClient(base_url="https://api.test", agent_id="agt_1", target="prod", api_key=plane.api_key, transport=plane.transport())
-    plaintext = pull_bundle(client=client, scope=SCOPE, trusted_root=trusted_root_from_pinned_key(purpose="platform", environment="prod", pinned_root=public_jwk_of(plane.root_key)), now=lambda: "2026-09-16T00:00:00.000Z", distribution_public_key=None)
+    plaintext = pull_bundle(client=client, scope=SCOPE, trusted_root=trusted_root_from_pinned_key(purpose="platform", environment="prod", pinned_root=public_jwk_of(plane.root_key)), now=lambda: NOW, distribution_public_key=None)
     assert (plaintext.status, plaintext.reason) == ("refused", "plaintext_not_allowed")
 
 def _forged(plane: FakeControlPlane, public_raw: bytes, generation: int, not_after: str = "2027-01-01T00:00:00Z") -> str:
@@ -145,7 +153,7 @@ def _forged(plane: FakeControlPlane, public_raw: bytes, generation: int, not_aft
     rogue = FakeControlPlane(SCOPE, "apa_live_testkey")
     rogue.root_key = plane.root_key
     manifest = rogue.promote([rogue.slot(tag="support.reply", text="forged", version_id="ver_x")], generation=generation)
-    contents = {"createdAt": "2026-09-16T00:00:00.000Z", "notAfter": not_after, "manifest": manifest, "keySet": plane.root, "payloads": [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in rogue.payloads.items()]}
+    contents = {"createdAt": NOW, "notAfter": not_after, "manifest": manifest, "keySet": plane.root, "payloads": [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in rogue.payloads.items()]}
     return json.dumps(create_encrypted_bundle(contents, public_raw))
 
 
@@ -160,11 +168,11 @@ def test_compromised_store_cannot_poison_a_runtime():
     d = tempfile.mkdtemp(prefix="ap-poison-")
     try:
         events: list[dict] = []
-        poisoned = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(_forged(plane, fleet.public_raw, 999))}, logger=events.append)
+        poisoned = AirPrompterAgent.start(**KW, now=clock, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(_forged(plane, fleet.public_raw, 999))}, logger=events.append)
         assert poisoned.generation == 0, "nothing verified: it serves nothing rather than the forgery"
         poisoned.stop()
         assert any(e.get("event") == "vendored_bundle_refused" for e in events), events
-        real = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
+        real = AirPrompterAgent.start(**KW, now=clock, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
         assert real.generation == 1, "the forgery left no generation behind"
         forged = real.apply_bundle(_forged(plane, fleet.public_raw, 2))
         assert forged["outcome"] == "refused" and forged["reason"] in ("signature_invalid", "unknown_signing_key")
@@ -194,7 +202,7 @@ def test_bundle_refused_at_stage_keeps_its_disables_not_its_lift_and_stages_noth
     d = tempfile.mkdtemp(prefix="ap-stage-refused-")
     try:
         events: list[dict] = []
-        ap = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])}, logger=events.append)
+        ap = AirPrompterAgent.start(**KW, now=clock, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])}, logger=events.append)
         assert ap.status().disabled["slots"] == ["support.reply"]
         plane.promote([{**slot, "versionId": "ver_2"}], directives=[])
         pull()
@@ -231,7 +239,7 @@ def test_older_bundle_staged_after_a_newer_refused_one_is_accepted_whole():
     pull()
     d = tempfile.mkdtemp(prefix="ap-older-bundle-")
     try:
-        ap = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=DistributionKey(fleet.private_key, fleet.public_raw), models={"gpt-5": {"provider": "openai"}}, vendored_bundle={"bundle": json.loads(table.rows[1]["bundle"])})
+        ap = AirPrompterAgent.start(**KW, now=clock, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=DistributionKey(fleet.private_key, fleet.public_raw), models={"gpt-5": {"provider": "openai"}}, vendored_bundle={"bundle": json.loads(table.rows[1]["bundle"])})
         assert ap.apply_bundle(table.rows[3]["bundle"])["outcome"] == "refused"
         assert ap.apply_bundle(table.rows[2]["bundle"])["outcome"] == "activated"
         assert ap.status().disabled["slots"] == ["support.reply"], "generation 3, never staged, does not lift generation 2's disable"
@@ -250,7 +258,7 @@ def test_staged_first_release_is_a_held_generation_for_apply_bundle():
     d = tempfile.mkdtemp(prefix="ap-staged-")
     try:
         from airprompter_agent.agent import SyncOptions
-        ap = AirPrompterAgent.start(**KW, api_key=plane.api_key, base_url="https://api.test", state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="resident", poll_seconds=3600, root_url="https://edge.test/roots/prod/root.json"), transport=plane.transport(), distribution_key=DistributionKey(fleet.private_key, fleet.public_raw))
+        ap = AirPrompterAgent.start(**KW, now=clock, api_key=plane.api_key, base_url="https://api.test", state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, sync=SyncOptions(mode="resident", poll_seconds=3600, root_url="https://edge.test/roots/prod/root.json"), transport=plane.transport(), distribution_key=DistributionKey(fleet.private_key, fleet.public_raw))
         assert ap.status().apply_state == "awaiting_unlock"
         assert ap.apply_bundle(table.newest()["bundle"]) == {"outcome": "unchanged", "generation": 1}
         assert ap.generation == 0 and ap.status().apply_state == "awaiting_unlock"
@@ -270,7 +278,7 @@ def test_rollback_holds_back_a_row_until_a_newer_generation():
     pull()
     d = tempfile.mkdtemp(prefix="ap-hold-")
     try:
-        ap = AirPrompterAgent.start(**KW, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
+        ap = AirPrompterAgent.start(**KW, now=clock, state_dir=d, root={"pinned": public_jwk_of(plane.root_key)}, transport=transport_of(_no_network), distribution_key=key, vendored_bundle={"bundle": json.loads(table.newest()["bundle"])})
         plane.promote([plane.slot(tag="support.reply", text="v2", version_id="ver_2")])
         pull()
         row = table.newest()["bundle"]

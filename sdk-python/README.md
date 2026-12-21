@@ -632,8 +632,9 @@ middleware, joins the run; it never ends it.
     `not_found` or `ambiguous`. The `own_prompt` text never runs beside the approved one.
   - Several agents on one middleware: give `own_prompt` as a dict keyed like `slots`, from each agent's `name` to its
     own prompt (`"default"` for the rest). An agent the dict does not name runs as if `own_prompt` were unset: the
-    whole message is replaced, and nothing is logged. A value that is not text raises TypeError at `airprompter(...)`,
-    not at a call.
+    whole message is replaced, and nothing is logged. A value that is not text, or a plain message or text
+    block dict (`{"role": ..., "content": ...}`), raises TypeError at `airprompter(...)`, not at a call: pass the string or the
+    `SystemMessage`.
   - Deep Agents: a subagent declared as a fork inherits the lead's middleware, `airprompter(...)` included, and keeps
     the lead's system prompt byte for byte (its own instructions travel with the task), so with the lead's
     `own_prompt` it swaps cleanly. Any other subagent gets none of it: give it its own `airprompter(...)`.

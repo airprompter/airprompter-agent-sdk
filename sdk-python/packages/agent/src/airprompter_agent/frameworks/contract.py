@@ -131,15 +131,19 @@ def _id_field(model: Any) -> Optional[str]:
 def _own_prompt_of(value: Any) -> Any:
     """An adapter's ``own_prompt`` option, read once at construction: None, the text of a string or of a message
     (LangChain's ``SystemMessage``, by its ``text``), or a map of those by agent name keyed like ``slots`` (``"default"``
-    for the rest). Anything else raises TypeError there, so it never fails an approved call."""
+    for the rest). Anything else raises TypeError there, so it never fails an approved call. A plain message or text
+    block (a dict whose ``role`` or ``type`` is ``system``, ``user``, ``text``, …) raises too, or it would read as a map of agents."""
 
     def text_of(item: Any) -> str:
         text = item if isinstance(item, str) else getattr(item, "text", None)
         if not isinstance(text, str):
-            raise TypeError(f"own_prompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name, not {type(item).__name__}")
+            raise TypeError(f"own_prompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name, not {type(item).__name__}; for a plain message, pass its text")
         return text
 
-    return None if value is None else {name: text_of(item) for name, item in value.items()} if isinstance(value, Mapping) else text_of(value)
+    if value is None:
+        return None
+    a_map = isinstance(value, Mapping) and (value.get("role") or value.get("type")) not in ("system", "developer", "user", "human", "assistant", "ai", "tool", "text")
+    return {name: text_of(item) for name, item in value.items()} if a_map else text_of(value)
 
 
 def _system_for(content: Any, own: Any, step: Optional[str], instructions: str) -> tuple[Any, Optional[str]]:

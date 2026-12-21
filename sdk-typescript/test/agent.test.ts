@@ -247,7 +247,7 @@ test("offline: with no key the store serves what it last verified; with the stor
   // The vendored bundle is the same release, sealed to the target's distribution key.
   const distribution = generateX25519KeyPair();
   const bundle = createEncryptedBundle(
-    { createdAt: new Date().toISOString(), notAfter: "2027-01-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) },
+    { createdAt: new Date().toISOString(), notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(), manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) },
     distribution.publicRaw,
   );
   assert.equal(JSON.stringify(bundle).includes("triage assistant"), false, "an encrypted bundle carries no plaintext");
@@ -268,7 +268,7 @@ test("offline: with no key the store serves what it last verified; with the stor
   assert.deepEqual(expiry.map((e) => [e.event, e.daysLeft]), [["vendored_bundle_expiring_soon", 10]]);
   await expiring.stop();
   // A plaintext bundle for another target is refused; with nothing at all it starts, serving nothing.
-  const other = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-01-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [] });
+  const other = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(), manifest: plane.manifest!, keySet: plane.root, payloads: [] });
   const refused = await AirPrompterAgent.start({ ...scope, target: "staging", stateDir: tempDir(), root: { pinned: publicJwkOf(plane.rootKey) }, vendoredBundle: { bundle: other } });
   assert.equal(refused.generation, 0);
   await refused.stop();

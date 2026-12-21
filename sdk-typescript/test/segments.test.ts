@@ -78,7 +78,7 @@ test("the resolver exposes ids per attribute from the served release's block, an
   const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
   const observed = { audienceId: id("oa"), selector: { mode: "when" as const, when: { key: "region", is: "eu" } }, tag: slot.tag, observeFrom: "2026-01-01T00:00:00Z" };
   plane.promote([slot], { segments: block, observations: [observed] });
-  const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-12-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
+  const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(), manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
   const loaded = BundleRelease.load({ bundle, root: trustedRootFromPinnedKey({ purpose: "platform", environment: "prod", pinnedRoot: publicJwkOf(plane.rootKey) }), scope, now: new Date().toISOString() });
   assert.ok(loaded.ok, JSON.stringify(loaded));
   let tags: Record<string, string> = { plan: "team", company_size: "250", region: "eu" };
@@ -113,7 +113,7 @@ for (const [label, segments] of nothingMeasured) {
     const plane = new FakeControlPlane(scope);
     const slot = plane.slot({ tag: "support.reply", text: "Reply", versionId: "ver_1", variables: [] });
     plane.promote([slot], segments ? { segments: segments as ManifestSegments } : {});
-    const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-12-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
+    const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(), manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
     const loaded = BundleRelease.load({ bundle, root: trustedRootFromPinnedKey({ purpose: "platform", environment: "prod", pinnedRoot: publicJwkOf(plane.rootKey) }), scope, now: new Date().toISOString() });
     assert.ok(loaded.ok);
     const outcome = new ReleaseResolver({ release: loaded.release.current(), runRefKey: Buffer.alloc(32, 7), agentId: scope.agentId, target: scope.target, instanceId: "host-1", nowMs: () => Date.now() }).resolve(slot.tag, undefined, { plan: "team" });

@@ -145,7 +145,7 @@ test("in-process: a host with no Agent key runs the exporter from AirPrompterAge
     plane.promote([plane.slot({ tag: "support.reply", text: "Reply {{name}}", versionId: "v1", variables: [{ name: "name", required: false, trust: "operator" }] })]);
     // Vendored bundle, no key: the host never calls AirPrompter — and still exports its telemetry.
     const { createPlaintextBundle } = await import("../packages/sdk/src/core/bundle/apbundle.js");
-    const bundle = createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter: "2027-01-01T00:00:00Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
+    const bundle = createPlaintextBundle({ createdAt: new Date(T0).toISOString(), notAfter: new Date(T0 + 90 * 86_400_000).toISOString(), manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
     const c = collector([]);
     const clock = { ms: T0 };
     const sink = otlpUploadSink({ endpoint: "http://collector.test/v1/metrics", resource: { "service.name": "support-bot" }, fetch: c.fetch, now: () => clock.ms });

@@ -7,7 +7,15 @@ entry here. The SDK it is built on has its own [changelog](../../CHANGELOG.md). 
 
 ## Unreleased
 
+## 0.2.1 — 2026-12-21
+
+- **Built on `@airprompter/agent-sdk` 0.4.9** (was 0.4.8), pinned exactly, from npm. It speaks the same protocol, 0.4.8,
+  and nothing changes for Get Prompt, Report Run, Rate Run or the trigger.
+- **Upgrading from 0.1.0?** 0.2.0 was tagged but never published, so its notes below, **Breaking** included, apply too.
+
 ## 0.2.0 — 2026-12-13
+
+Tagged, never published to npm: 0.2.1 replaces it.
 
 - **Built on `@airprompter/agent-sdk` 0.4.8** (was 1.0.0-rc.6), pinned exactly, from npm. 0.4.8 is the first SDK
   release under the beta numbering and speaks protocol 0.4.8; rc.6 spoke protocol 4.5.0, the retired 4.x numbering,

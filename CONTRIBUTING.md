@@ -254,7 +254,7 @@ up the registries so nothing older is installed by default:
 - **PyPI** (web UI, per project): yank 0.3.0, 0.4.0, 0.4.1 and 0.5.0 of
   `airprompter-agent` and the three `airprompter-datastore-*` projects, and
   every 1.0.0rc version of those four and of `airprompter-agent-otel`. Check
-  with `pip index versions airprompter-agent`.
+  with `pip index versions airprompter-agent`. Done on 2026-12-21.
 - **npm** (all five packages): deprecate every version except 0.4.8 and later
   **by exact version** (0.5.0, 0.6.0 and each 1.0.0-rc.N included; a range
   misses prereleases), with the message "Superseded: AirPrompter Agents is in
@@ -262,7 +262,7 @@ up the registries so nothing older is installed by default:
   <package> next` on all five, and `npm dist-tag ls` to check.
 - Move the Zapier and n8n integrations to the new SDK (their pins and their
   fixtures' `packages["@airprompter/agent-sdk"]`), which ends their hold
-  (`conformance/frameworks/heldPins.mjs`). Done: both pin 0.4.8 and
+  (`conformance/frameworks/heldPins.mjs`). Done: both pin 0.4.9 and
   `HELD_PINS` is empty.
 
 Every release on the 0.4 line is tested against 0.4.8, its first: the dev

@@ -53,7 +53,7 @@ test("the credential declares the fields the nodes read, and its test verifies t
     const unpinned = await node.methods.credentialTest.airPrompterAgentApiTest.call({} as never, { id: "c", name: "c", type: "airPrompterAgentApi", data: { ...credentialsFor(h.plane, server.baseUrl), rootKey: "", hostedEnvironment: "staging" } } as never);
     assert.equal(unpinned.status, "Error");
     assert.match(unpinned.message, /root key is pinned/i);
-    // The credential text says Production and Dev need no key: the SDK this node depends on (0.4.8) pins both, and
+    // The credential text says Production and Dev need no key: the SDK this node depends on pins both, and
     // not Staging. A prod credential with no key uses the pinned prod root, so against this fake plane (signed by its
     // own root) the test fails on verification, never on a missing root.
     assert.ok(HOSTED_ROOTS.prod && HOSTED_ROOTS.dev && !HOSTED_ROOTS.staging, "the SDK pins prod and dev, not staging, as the credential text says");

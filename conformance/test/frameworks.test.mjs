@@ -442,7 +442,7 @@ test("pins come from the fixtures, one version per package and language; --frame
   }
 });
 
-test("nothing is held while both integrations pin the current SDK (0.4.8)", () => {
+test("nothing is held while both integrations pin the current line (0.4)", () => {
   assert.deepEqual(Object.keys(HELD_PINS), [], "HELD_PINS is empty until a new line (0.7) leaves an integration behind");
   for (const framework of ["zapier", "n8n"]) assert.equal(heldPin(framework), null, `${framework} is not held`);
 });

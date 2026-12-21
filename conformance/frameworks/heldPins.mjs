@@ -10,7 +10,7 @@
  * The hold expires: once this repository's SDK is past `HELD_UNTIL_SDK`, a pin still held is a failure.
  *
  * History: at the beta renumber both integrations pinned `1.0.0-rc.6` (the retired 4.x numbering) and were held until
- * SDK 0.4.8 was published; both now pin 0.4.8, so nothing is held. CONTRIBUTING.md › Opening a new line says when to
+ * SDK 0.4.8 was published; both pin the current line now, so nothing is held. CONTRIBUTING.md › Opening a new line says when to
  * list one again.
  *
  *   import { heldPin } from "./heldPins.mjs";

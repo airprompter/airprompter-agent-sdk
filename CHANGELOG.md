@@ -22,6 +22,19 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### Fixed: telemetry lost when two segments closed in one minute (TypeScript and Python)
+
+- **A segment no longer reuses the name of one already sent.** The writer looked for a free name in the spool folder only,
+  and a sent segment is deleted from it. So a second segment closed in the same minute took the first one's name, which is
+  also its object key, and replaced it in AirPrompter's bucket. Runs in the first were missing from Metrics unless they had
+  already been read, and nothing was logged. Most likely at `stop()` within a minute of an upload. The writer now remembers
+  the names it used, across a change of spool folder and a clock that steps back.
+- **The uploader's own `dropped` rows** (spool over budget) take their names from the same memory in an agent's process, so
+  neither replaces the other. If you wire `DirectorySink` and `SpoolUploader` yourself under one instance id, pass the
+  sink's names on: `segmentNames: sink.segmentNames` (`segment_names=sink.segment_names`), a new optional option.
+- **A serverless flush** no longer reuses a name when the clock steps back into a minute it already flushed.
+- No row or wire change. Runs already replaced cannot be recovered.
+
 ### Zapier and n8n move to SDK 0.4.8
 
 - **`@airprompter/zapier` and `n8n-nodes-airprompter` pin `@airprompter/agent-sdk` 0.4.8** (was 1.0.0-rc.6), exactly,

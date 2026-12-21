@@ -368,6 +368,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "OutcomeDimensions",
       "PassResult",
       "SegmentInspection",
+      "SegmentNames",
       "SinkFaults",
       "SpoolSink",
       "UploadGrant",

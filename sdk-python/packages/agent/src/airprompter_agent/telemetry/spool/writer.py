@@ -86,6 +86,36 @@ def segment_name(instance_id: str, minute: int, n: int) -> str:
     return f"seg-{instance_id}-{minute}-{n}.ndjson"
 
 
+#: Minutes a ``SegmentNames`` keeps one by one, so it does not grow for the life of a process.
+_REMEMBERED_MINUTES = 64
+
+
+class SegmentNames:
+    """The names one instance has already given its segments. An acknowledged segment is deleted, so the folder cannot say
+    a name was used, and the name is the object key: using it again replaces the first segment in the bucket and loses its
+    rows. Everything in a process that writes segments under one instance id takes its names here."""
+
+    def __init__(self, instance_id: str):
+        self.instance_id = instance_id
+        #: The next free ``n``, by epoch minute.
+        self._next: dict[int, int] = {}
+        #: The minutes no longer kept one by one: up to the first, no ``n`` at or above the second was given.
+        self._forgotten = (-1, 0)
+        self._lock = threading.Lock()
+
+    def take(self, minute: int, n: int = 0, on_disk: Callable[[str], bool] = lambda _name: False) -> tuple[str, int]:
+        """The first name at or after ``n`` in ``minute`` that was never taken here and that ``on_disk`` does not find."""
+        with self._lock:
+            free = max(n, self._next.get(minute, self._forgotten[1] if minute <= self._forgotten[0] else 0))
+            while on_disk(segment_name(self.instance_id, minute, free)):
+                free += 1
+            self._next[minute] = free + 1
+            if len(self._next) > _REMEMBERED_MINUTES:
+                oldest = min(self._next)
+                self._forgotten = (max(self._forgotten[0], oldest), max(self._forgotten[1], self._next.pop(oldest)))
+            return segment_name(self.instance_id, minute, free), free
+
+
 class SegmentPlanner:
     """Which segment an appended line lands in: a new one on a new minute, or when the line would push past 1 MiB. Pure; ``protocol/vectors/spool.json`` pins it."""
 
@@ -198,6 +228,8 @@ class DirectorySink(SpoolSink):
         self._fd: Optional[int] = None
         self._open_path: Optional[str] = None
         self._planner = SegmentPlanner(instance_id)
+        #: The names this writer has used: hand it to an uploader under the same instance id (``segment_names``).
+        self.segment_names = SegmentNames(instance_id)
         self._lock = threading.RLock()
         self.faults: dict[str, Any] = {"pendingRows": 0, "pendingBytes": 0, "byCode": {}, "last": None}
         if self._open_dir():
@@ -304,16 +336,18 @@ class DirectorySink(SpoolSink):
     def append(self, row: SpoolRow, now_ms_: float) -> None:
         line = _row_bytes(row)
         with self._lock:
-            segment, rotated = self._planner.append(now_ms_, len(line))
+            _segment, rotated = self._planner.append(now_ms_, len(line))
             if rotated or self._fd is None:
                 self.flush(now_ms_)
 
                 def open_segment() -> None:
-                    # A name already on disk (a previous process of the same instance in the same minute) is skipped, never appended to.
-                    name = segment
-                    while self._fs.exists(os.path.join(self.dir, name)) or self._fs.exists(os.path.join(self.dir, f"{name}.open")):
-                        self._planner.n += 1
-                        name = segment_name(self._instance_id, self._planner.open_minute or 0, self._planner.n)
+                    # A name already used is skipped, never appended to: on disk (a previous process of the same instance in the
+                    # same minute), or closed earlier in this minute and since uploaded and deleted.
+                    name, self._planner.n = self.segment_names.take(
+                        self._planner.open_minute or 0,
+                        self._planner.n,
+                        lambda used: self._fs.exists(os.path.join(self.dir, used)) or self._fs.exists(os.path.join(self.dir, f"{used}.open")),
+                    )
                     open_path = os.path.join(self.dir, f"{name}.open")
                     self._fd = self._fs.open(open_path, "a", 0o600)
                     self._open_path = open_path

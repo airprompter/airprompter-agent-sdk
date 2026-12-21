@@ -41,7 +41,7 @@ import type { Delimiters } from "./core/index.js";
 import { bySegment as chooseBySegment, segmentBranches, segmentLogKeys, type SegmentIndex } from "./core/index.js";
 import { normalizeFeedback, type RunRating } from "./core/index.js";
 import { ERROR_CLASSES, type ErrorClass } from "./core/index.js";
-import { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SpoolWriter, epochMinute, segmentName, type Observation, type RefusalRow, type SpoolRow, type SpoolSink } from "./telemetry/index.js";
+import { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SegmentNames, SpoolWriter, epochMinute, type Observation, type RefusalRow, type SpoolRow, type SpoolSink } from "./telemetry/index.js";
 import { readDaemonDiscovery, type DiscoveryResult } from "./telemetry/index.js";
 import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.js";
 import { requiredModelsMissing } from "./sync/index.js";
@@ -673,8 +673,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private spoolDirFrom: SpoolDirSource;
   private discovery: DiscoveryResult | null;
   private placing: Promise<void> | null = null;
-  private flushSegmentN = 0;
-  private lastFlushMinute: number | null = null;
+  /** The names of the segments a buffered sink's flush sends. */
+  private readonly flushNames: SegmentNames;
   private trustedRoot: RootMetadata;
   /** The key a new run reference is minted under. */
   private readonly runRefKey: Buffer;
@@ -730,6 +730,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const memory = options.telemetry?.sink === "memory" || (options.telemetry?.sink === undefined && serverless);
     // Every closed segment gets its manifest: the writer's scope and its heartbeat report, for the telemetry daemon.
     this.directorySink = memory ? null : new DirectorySink(placement.dir, ownInstanceId, options.telemetry?.spoolBudgetBytes, options.fs, { manifest: () => this.manifestContext(), now: () => this.nowMs() });
+    this.flushNames = new SegmentNames(ownInstanceId);
     this.sink = this.directorySink ?? new MemorySink({ instanceId: ownInstanceId }, options.telemetry?.bufferBytes);
     this.spool = new SpoolWriter(this.sink, { instanceId: ownInstanceId, instanceClass: options.telemetry?.instanceClass ?? (serverless ? "ephemeral" : "resident"), sdk: `${SDK_NAME}/${SDK_VERSION}` });
     this.variables = new VariableSourceRegistry(options.variables);
@@ -1375,6 +1376,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const uploader = new SpoolUploader({
       dir: this.spoolDir,
       instanceId: this.ownInstanceId,
+      segmentNames: this.directorySink.segmentNames,
       // A shared folder: another agent's or target's segments are left for its own uploader.
       scope: { agentId: this.options.agentId, target: this.options.target },
       ...(customSink
@@ -2251,10 +2253,7 @@ export class AirPrompterAgent implements AgentRuntime {
       requeue();
       return { status: "held", reason: decision.kind === "hold" ? `retry_after:${decision.retryAfterSeconds}` : decision.reason, rows: rows.length };
     }
-    const minute = epochMinute(this.nowMs());
-    this.flushSegmentN = this.lastFlushMinute === minute ? this.flushSegmentN + 1 : 0;
-    this.lastFlushMinute = minute;
-    const segment = segmentName(this.ownInstanceId, minute, this.flushSegmentN);
+    const segment = this.flushNames.take(epochMinute(this.nowMs())).name;
     const bytes = Buffer.from(rows.map((row) => JSON.stringify(row)).join("\n") + "\n", "utf8");
     const outcome = await postSegment({ grant: decision.grant, segment, bytes, fetch: this.fetchImpl, now: () => this.nowMs(), ...(options.signal ? { signal: options.signal } : {}) });
     if (outcome.status === "ok") {

@@ -30,7 +30,7 @@ const scope = { organizationId: "org_1", agentId: "agt_stop", target: "prod" as 
 const T0 = Date.parse("2026-11-16T12:00:00Z");
 const BUCKET = "https://bucket.test";
 
-type Telemetry = { upload?: boolean; sink?: "memory" | "directory"; stopUploadTimeoutMs?: number; uploadSink?: UploadSink };
+type Telemetry = { upload?: boolean; sink?: "memory" | "directory"; stopUploadTimeoutMs?: number; spoolBudgetBytes?: number; uploadSink?: UploadSink };
 
 function plane(): FakeControlPlane {
   const p = new FakeControlPlane(scope);
@@ -112,6 +112,23 @@ test("a pass in flight at stop() still lets the last segment go", async () => {
   await stopping;
   assert.equal(p.uploads.length, 2, "the segment closed at stop() went after the pass in flight");
   assert.deepEqual(p.uploads.map((k) => rowsOf(p, k)[0]!.latencyMs?.sum), [11, 22]);
+  assert.deepEqual(unsent(stateDir), []);
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("a second segment closed in a minute whose first was already sent gets its own name: neither upload replaces the other", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-stop-"));
+  const p = plane();
+  const clock = { ms: T0 };
+  const ap = await start(p, stateDir, { clock });
+  serveOne(ap, 11);
+  clock.ms += 60_000;
+  serveOne(ap, 22); // the minute turned: the first run's window is closed into this minute's first segment
+  assert.equal((await ap.uploadNow())?.uploaded, 1, "sent, and deleted from the folder");
+  await ap.stop(); // still the same minute
+  assert.equal(p.uploads.length, 2);
+  assert.equal(new Set(p.uploads).size, 2, `two object keys: ${p.uploads.join(", ")}`);
+  assert.deepEqual(p.uploads.map((k) => rowsOf(p, k)[0]!.latencyMs?.sum), [11, 22], "both runs are in the bucket");
   assert.deepEqual(unsent(stateDir), []);
   rmSync(stateDir, { recursive: true, force: true });
 });
@@ -338,6 +355,40 @@ test("memory sink: stop() flushes the buffer under the same bound; a later flush
   assert.ok(Date.now() - began < 1500);
   const after = await ap2.flushTelemetry();
   assert.equal(after.status, "held", `the rows are back in the buffer, not lost: ${JSON.stringify(after)}`);
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("an agent's writer and its uploader never give one name twice: a dropped row lands beside the segments sent in the same minute", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-stop-"));
+  const p = plane();
+  const clock = { ms: T0 };
+  const ap = await start(p, stateDir, { clock, telemetry: { spoolBudgetBytes: 4000 } });
+  serveOne(ap, 11);
+  clock.ms += 60_000;
+  serveOne(ap, 22);
+  await ap.uploadNow();
+  writeFileSync(join(spoolDir(stateDir), "seg-i-stranger000000-1-0.ndjson"), "x".repeat(5000)); // over the budget: evicted
+  await ap.uploadNow();
+  await ap.stop();
+  const own = p.uploads.filter((k) => k.includes(ap.instanceId));
+  assert.equal(new Set(own).size, 3, own.join(", "));
+  assert.deepEqual(own.map((k) => rowsOf(p, k)[0]!.type), ["window", "dropped", "window"]);
+  rmSync(stateDir, { recursive: true, force: true });
+});
+
+test("memory sink: a clock that steps back into a minute already flushed gives its segment a new name", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-stop-"));
+  const p = plane();
+  const clock = { ms: T0 };
+  const ap = await start(p, stateDir, { telemetry: { sink: "memory" }, mode: "on_invoke", clock });
+  for (const [i, at] of [T0, T0 + 60_000, T0].entries()) {
+    clock.ms = at;
+    serveOne(ap, 11 * (i + 1));
+    ap.spool.closeWindows(at);
+    assert.equal((await ap.flushTelemetry()).status, "uploaded");
+  }
+  assert.equal(new Set(p.uploads).size, 3, p.uploads.join(", "));
+  await ap.stop();
   rmSync(stateDir, { recursive: true, force: true });
 });
 

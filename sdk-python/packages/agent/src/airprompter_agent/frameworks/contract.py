@@ -132,17 +132,17 @@ def _own_prompt_of(value: Any) -> Any:
     """An adapter's ``own_prompt`` option, read once at construction: None, the text of a string or of a message
     (LangChain's ``SystemMessage``, by its ``text``), or a map of those by agent name keyed like ``slots`` (``"default"``
     for the rest). Anything else raises TypeError there, so it never fails an approved call. A plain message or text
-    block (a dict with ``role`` or ``type`` beside ``content`` or ``text``) raises too, or it would read as a map of agents."""
+    block (a dict whose ``role`` or ``type`` is ``system``, ``user``, ``text``, …) raises too, or it would read as a map of agents."""
 
     def text_of(item: Any) -> str:
         text = item if isinstance(item, str) else getattr(item, "text", None)
         if not isinstance(text, str):
-            raise TypeError(f"own_prompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name, not {type(item).__name__}")
+            raise TypeError(f"own_prompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name, not {type(item).__name__}; for a plain message, pass its text")
         return text
 
     if value is None:
         return None
-    a_map = isinstance(value, Mapping) and not (("role" in value or "type" in value) and ("content" in value or "text" in value))
+    a_map = isinstance(value, Mapping) and (value.get("role") or value.get("type")) not in ("system", "developer", "user", "human", "assistant", "ai", "tool", "text")
     return {name: text_of(item) for name, item in value.items()} if a_map else text_of(value)
 
 

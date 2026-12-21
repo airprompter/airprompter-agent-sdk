@@ -160,13 +160,13 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
   const built = new WeakMap<object, Map<string, Promise<unknown>>>();
   const unresolved = new Set<string>();
   const missed = new Set<string>();
-  // Read once, here: a value that is not text fails construction, never an approved call. A plain message or text block is no map of agents.
+  // Read once, here: a value that is not text fails construction, never an approved call. A plain message or text block (by its `role` or `type`) is no map of agents.
   const textOf = (value: unknown): string => {
     if (typeof value === "string" || (SystemMessage.isInstance(value) && typeof value.text === "string")) return typeof value === "string" ? value : value.text;
-    throw new TypeError("airprompter: ownPrompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name");
+    throw new TypeError("airprompter: ownPrompt takes the agent's own prompt (a string or a SystemMessage) or a map of them by agent name, not a plain message object: pass its text");
   };
   const given = options.ownPrompt;
-  const own = given === undefined ? undefined : typeof given === "object" && given !== null && !Array.isArray(given) && !SystemMessage.isInstance(given) && !(("role" in given || "type" in given) && ("content" in given || "text" in given)) ? new Map(Object.entries(given).map(([name, value]) => [name, textOf(value)])) : textOf(given);
+  const own = given === undefined ? undefined : typeof given === "object" && given !== null && !Array.isArray(given) && !SystemMessage.isInstance(given) && !/^(system|developer|user|human|assistant|ai|tool|text)$/.test(String((given as Record<string, unknown>).role || (given as Record<string, unknown>).type)) ? new Map(Object.entries(given).map(([name, value]) => [name, textOf(value)])) : textOf(given);
   const systemFor = (received: unknown, placed: Approved, slot: string, step: string | undefined): SystemMessage => {
     // A map is read like `slots`: the agent's name, else `default`; no entry is as unset.
     const mine = own instanceof Map ? own.get(step !== undefined && own.has(step) ? step : "default") : own;

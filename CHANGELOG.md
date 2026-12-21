@@ -25,8 +25,8 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 - **LangChain `ownPrompt` / `own_prompt` refuses a plain message object.** `{ role: "system", content: "…" }` was read as a
   map of agents named `role` and `content`, so the option did nothing and nothing was logged. It now fails at
   `airprompter(...)` with a `TypeError`: pass the string or the `SystemMessage`. A text block (`{ type: "text", text }`) is
-  refused too, and in TypeScript a spread copy of a `SystemMessage`. So is a map that names an agent `role` or `type`
-  beside one named `content` or `text`. The option's doc comment now says the prompt must be one text block.
+  refused too, and in TypeScript a spread copy of a `SystemMessage`. A map of agents works as before, whatever their names.
+  The option's doc comment now says the prompt must be one text block.
 
 ## 0.4.9 — 2026-12-21 (protocol 0.4.8)
 

@@ -10,9 +10,7 @@ entry here. The SDK it is built on has its own [changelog](../../CHANGELOG.md). 
 ## 0.2.1 — 2026-12-21
 
 - **Built on `@airprompter/agent-sdk` 0.4.9** (was 0.4.8), pinned exactly, from npm. It speaks the same protocol, 0.4.8,
-  and Get Prompt, Report Run, Rate Run and the trigger keep their fields and behaviour. From the SDK: a flush no longer
-  reuses a telemetry segment's name when the clock steps back into a minute it already flushed, which could overwrite
-  run counts already sent.
+  and nothing changes for Get Prompt, Report Run, Rate Run or the trigger.
 - **Upgrading from 0.1.0?** 0.2.0 was tagged but never published, so its notes below, **Breaking** included, apply too.
 
 ## 0.2.0 — 2026-12-13

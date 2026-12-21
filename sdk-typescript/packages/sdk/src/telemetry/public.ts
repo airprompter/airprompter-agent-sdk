@@ -16,7 +16,7 @@
 
 // Writing the spool.
 export { DirectorySink, HOST_SPOOL_BUDGET_BYTES, MemorySink, SEGMENT_MAX_BYTES, SERVERLESS_BUFFER_BYTES, SpoolWriter } from "./index.js";
-export type { DirectorySinkOptions, OutcomeDimensions, SinkFaults, SpoolSink } from "./index.js";
+export type { DirectorySinkOptions, OutcomeDimensions, SegmentNames, SinkFaults, SpoolSink } from "./index.js";
 
 // Shipping it.
 export { SpoolUploader, airprompterUploadSink, inspectSegment } from "./index.js";

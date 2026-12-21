@@ -7,7 +7,7 @@
  * ```ts
  * // The defaults every I/O module falls back to; a test hands in a MemoryFs / FakeClock instead.
  * const sink = new DirectorySink(dir, instanceId, HOST_SPOOL_BUDGET_BYTES, nodeFs);
- * const uploader = new SpoolUploader({ dir, instanceId, grantFor, fetch, fs: nodeFs, now: systemClock.nowMs });
+ * const uploader = new SpoolUploader({ dir, instanceId, segmentNames: sink.segmentNames, grantFor, fetch, fs: nodeFs, now: systemClock.nowMs });
  * ```
  */
 

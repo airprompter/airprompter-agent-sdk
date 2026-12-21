@@ -58,6 +58,12 @@ default above (`daemon.md` › What an SDK does).
 - Rotate when the minute changes or the file reaches **1 MiB**.
 - Names are unique per `(instanceId, epochMinute, n)`; the object key in S3
   is derived from the file name, which is what makes retries idempotent.
+  A writer **never gives a name twice**: a sent segment is deleted, so a
+  name missing from the folder may still be an object in the bucket, and a
+  second segment under it would replace the first. A writer remembers the
+  `n` it has used for as long as its process lives (the next process has
+  its own `instanceId`, below); every part of a process that writes under one
+  `instanceId` (an uploader's own `dropped` rows included) shares that memory.
 - Disk budget per host: 100 MiB by default. When exceeded, the writer (or
   the uploader, on a shared host) evicts the **oldest unsent** segments and
   writes the count and bytes as a `dropped` row — its own small closed

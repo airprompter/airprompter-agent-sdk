@@ -22,10 +22,29 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## 0.4.9 — 2026-12-21 (protocol 0.4.8)
 
-An additive release: it still speaks protocol 0.4.8, so 0.4.8 and 0.4.9 hosts read the same releases and the same
-stores, in either order. New is the LangChain `ownPrompt` / `own_prompt` option. The five npm packages, the five Python
-distributions and the CLI are 0.4.9, in lockstep; the CLI has no change of its own. Install it pinned:
+Fixes lost telemetry, and adds the LangChain `ownPrompt` / `own_prompt` option. It still speaks protocol 0.4.8, so 0.4.8
+and 0.4.9 hosts read the same releases and the same stores, and can run side by side.
+
+**Who should upgrade:** every 0.4.8 host. Until a host is upgraded it can replace one telemetry segment with the next one
+of the same minute (› Fixed, below); runs lost that way cannot be recovered. No code change is needed, unless you wire
+`DirectorySink` and `SpoolUploader` yourself.
+
+The five npm packages, the five Python distributions and the CLI are 0.4.9, in lockstep; the CLI has no change of its own.
+Install it pinned:
 `npm install --save-exact @airprompter/agent-sdk@0.4.9`, `pip install "airprompter-agent==0.4.9"`.
+
+### Fixed: telemetry lost when two segments closed in one minute (TypeScript and Python)
+
+- **A segment no longer reuses the name of one already sent.** The writer looked for a free name in the spool folder only,
+  and a sent segment is deleted from it. So a second segment closed in the same minute took the first one's name, which is
+  also its object key, and replaced it in AirPrompter's bucket. Runs in the first were missing from Metrics unless they had
+  already been read, and nothing was logged. Most likely at `stop()` within a minute of an upload. The writer now remembers
+  the names it used, across a change of spool folder and a clock that steps back.
+- **The uploader's own `dropped` rows** (spool over budget) take their names from the same memory in an agent's process, so
+  neither replaces the other. If you wire `DirectorySink` and `SpoolUploader` yourself under one instance id, pass the
+  sink's names on: `segmentNames: sink.segmentNames` (`segment_names=sink.segment_names`), a new optional option.
+- **A serverless flush** no longer reuses a name when the clock steps back into a minute it already flushed.
+- No row or wire change. Runs already replaced cannot be recovered.
 
 ### LangChain: `ownPrompt` / `own_prompt` keeps what middleware before it adds to the system message
 

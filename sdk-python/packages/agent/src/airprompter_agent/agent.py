@@ -58,7 +58,7 @@ from airprompter_agent.core import FORCED_RUN_MARK, RunRefFacts, is_forced_run_r
 from airprompter_agent.core import Delimiters
 from airprompter_agent.core import RunRating, normalize_feedback
 from airprompter_agent.telemetry import read_daemon_discovery
-from airprompter_agent.telemetry import DirectorySink, MemorySink, Observation, SpoolSink, SpoolWriter, WriterIdentity, epoch_minute, segment_name
+from airprompter_agent.telemetry import DirectorySink, MemorySink, Observation, SegmentNames, SpoolSink, SpoolWriter, WriterIdentity, epoch_minute
 from airprompter_agent.sync import KeyProvider, file_key
 from airprompter_agent.sync import LoadedSlot, SlotStore, StoreError, StoreHooks
 from airprompter_agent.sync import HydrationPlan, ReleaseDatastore, ReleaseKey, resolve_hydration
@@ -712,8 +712,8 @@ class AirPrompterAgent:
         #: S6: closes the windows of a minute that has passed, so an idle writer never parks a burst's last minute in an ``.open`` file.
         self._spool_timer = _Timer()
         self._flush_lock = threading.Lock()
-        self._flush_segment_n = 0
-        self._last_flush_minute: Optional[int] = None
+        #: The names of the segments a buffered sink's flush sends.
+        self._flush_names = SegmentNames(own_instance_id)
         #: ``protocol/daemon.md``: the folder, where it came from, and the daemon's discovery file as last read.
         self._spool_dir: str = placement["dir"]
         self._spool_dir_from: str = placement["from"]
@@ -1512,6 +1512,7 @@ class AirPrompterAgent:
         uploader = SpoolUploader(
             directory=self._spool_dir,
             instance_id=self._own_instance_id,
+            segment_names=self._directory_sink.segment_names if self._directory_sink is not None else None,
             # A shared folder: another agent's or target's segments are left for its own uploader.
             scope={"agentId": self._o["agent_id"], "target": self._o["target"]},
             **({"sink": custom_sink} if custom_sink is not None else {"grant_for": grant_for}),
@@ -2367,10 +2368,7 @@ class AirPrompterAgent:
                 requeue()
                 reason = f"retry_after:{decision.retry_after_seconds}" if decision.kind == "hold" else str(decision.reason)
                 return {"status": "held", "reason": reason, "rows": len(rows)}
-            minute = epoch_minute(self._now_ms())
-            self._flush_segment_n = self._flush_segment_n + 1 if self._last_flush_minute == minute else 0
-            self._last_flush_minute = minute
-            segment = segment_name(self._own_instance_id, minute, self._flush_segment_n)
+            segment, _n = self._flush_names.take(epoch_minute(self._now_ms()))
             data = ("\n".join(json.dumps(row, separators=(",", ":")) for row in rows) + "\n").encode("utf-8")
             outcome = post_segment(grant=decision.grant, segment=segment, data=data, transport=self._o.get("transport"), now_ms=self._now_ms)
             if outcome.status == "ok":

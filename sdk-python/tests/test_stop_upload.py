@@ -159,6 +159,21 @@ def test_a_pass_in_flight_at_stop_still_lets_the_last_segment_go(state_dir):
     assert unsent(state_dir) == []
 
 
+def test_a_second_segment_in_a_minute_whose_first_was_sent_gets_its_own_name(state_dir):
+    p = plane()
+    clock = Clock(T0)
+    ap = start(p, state_dir, clock=clock)
+    serve_one(ap, 11)
+    clock.ms += 60_000
+    serve_one(ap, 22)  # the minute turned: the first run's window is closed into this minute's first segment
+    assert (ap.upload_now() or {}).get("uploaded") == 1, "sent, and deleted from the folder"
+    ap.stop()  # still the same minute
+    assert len(p.uploads) == 2
+    assert len(set(p.uploads)) == 2, f"two object keys: {p.uploads}"
+    assert [rows_of(p, key)[0]["latencyMs"]["sum"] for key in p.uploads] == [11, 22], "both runs are in the bucket"
+    assert unsent(state_dir) == []
+
+
 def test_with_no_drain_at_stop_a_pass_in_flight_finishes_before_stop_returns(state_dir):
     """AIR-2677, as TypeScript's: with ``stop_upload_timeout_ms=0`` no drain runs, so stop() waits for the pass in flight
     before it closes the client under it."""
@@ -345,6 +360,36 @@ def test_memory_sink_stop_flushes_the_buffer(state_dir):
     ap.stop()
     assert len(p.uploads) == 1, "the memory sink's run went at stop()"
     assert ap.flush_telemetry() == {"status": "nothing"}
+
+
+def test_an_agents_writer_and_its_uploader_never_give_one_name_twice(state_dir):
+    """A dropped row lands beside the segments sent in the same minute."""
+    p = plane()
+    clock = Clock(T0)
+    ap = start(p, state_dir, telemetry=TelemetryOptions(spool_budget_bytes=4000), clock=clock)
+    serve_one(ap, 11)
+    clock.ms += 60_000
+    serve_one(ap, 22)
+    ap.upload_now()
+    Path(spool_dir(state_dir), "seg-i-stranger000000-1-0.ndjson").write_text("x" * 5000, encoding="utf-8")  # over the budget: evicted
+    ap.upload_now()
+    ap.stop()
+    own = [key for key in p.uploads if ap.instance_id in key]
+    assert len(set(own)) == 3, own
+    assert [rows_of(p, key)[0]["type"] for key in own] == ["window", "dropped", "window"]
+
+
+def test_memory_sink_a_clock_that_steps_back_into_a_minute_already_flushed_gives_its_segment_a_new_name(state_dir):
+    p = plane()
+    clock = Clock(T0)
+    ap = start(p, state_dir, telemetry=TelemetryOptions(sink="memory"), mode="on_invoke", clock=clock)
+    for i, at in enumerate((T0, T0 + 60_000, T0)):
+        clock.ms = at
+        serve_one(ap, 11 * (i + 1))
+        ap.spool.close_windows(at)
+        assert ap.flush_telemetry()["status"] == "uploaded"
+    assert len(set(p.uploads)) == 3, p.uploads
+    ap.stop()
 
 
 def test_unknown_signing_key_logs_what_to_check(state_dir):

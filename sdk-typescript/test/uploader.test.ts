@@ -20,7 +20,7 @@ import test from "node:test";
 
 import { AirPrompterAgent } from "../packages/sdk/src/agent.js";
 import { publicJwkOf } from "../packages/sdk/src/core/protocol/trust.js";
-import { epochMinute, segmentName, type SpoolRow } from "../packages/sdk/src/telemetry/spool/writer.js";
+import { DirectorySink, epochMinute, segmentName, type SpoolRow } from "../packages/sdk/src/telemetry/spool/writer.js";
 import { backoffDelayMs, inspectSegment, multipartBody, postSegment, SEGMENT_NAME, SpoolUploader, UPLOAD_BACKOFF_CAP_MS, validateSpoolRow, type GrantDecision, type UploadGrant } from "../packages/sdk/src/telemetry/uploader.js";
 import type { UploadOutcome, UploadSink } from "../packages/sdk/src/core/index.js";
 import { FakeControlPlane } from "./helpers/controlPlane.js";
@@ -369,6 +369,38 @@ test("the host budget across writers: the oldest unsent segments go first and th
     assert.equal(h.uploader.status().droppedSegments, 3);
   } finally {
     rmSync(h.dir, { recursive: true, force: true });
+  }
+});
+
+test("a writer and an uploader under one instance id share their names: a dropped row never replaces a segment already sent, nor the reverse", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ap-uploader-"));
+  try {
+    const shipped: Array<{ segment: string; type: string }> = [];
+    const sink = new DirectorySink(dir, WRITER_A);
+    const uploader = new SpoolUploader({
+      dir,
+      instanceId: WRITER_A,
+      segmentNames: sink.segmentNames,
+      sink: { kind: "test", ship: async (s) => (shipped.push({ segment: s.segment, type: (JSON.parse(Buffer.from(s.bytes).toString("utf8").split("\n")[0]!) as { type: string }).type }), { status: "ok" as const }) },
+      now: () => T0,
+      budgetBytes: 1500,
+    });
+    const write = () => {
+      sink.append(windowRow(WRITER_A, "2026-09-12T14:03:00Z") as unknown as SpoolRow, T0);
+      sink.flush(T0);
+    };
+    const overBudget = () => [0, 1, 2].forEach((n) => writeSegment(dir, WRITER_B, T0 - 60_000, n, [JSON.stringify(windowRow(WRITER_B, "2026-09-12T14:02:00Z"))]));
+    write();
+    await uploader.runOnce();
+    overBudget();
+    await uploader.runOnce(); // evicts, and writes its own dropped row
+    write();
+    await uploader.runOnce();
+    const own = shipped.filter((s) => s.segment.includes(WRITER_A));
+    assert.deepEqual(own.map((s) => s.type), ["window", "dropped", "window"]);
+    assert.deepEqual(own.map((s) => s.segment), [0, 1, 2].map((n) => segmentName(WRITER_A, epochMinute(T0), n)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

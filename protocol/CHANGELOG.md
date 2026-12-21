@@ -4,6 +4,8 @@ Numbering (2026-12-07): AirPrompter Agents is in beta, so the protocol and the S
 
 ## Unreleased
 
+- `spool-format.md` › Segment files says outright what "names are unique" asks of a writer: a name is never given twice, even once its segment was sent and deleted, and everything in a process that writes under one `instanceId` shares one memory of the names used. A clarification: no schema, vector or version changes. Both SDKs broke it (see the SDK [changelog](../CHANGELOG.md)); the example writers keep it while the clock only moves forward.
+
 ## 0.4.8 · The 0.4 line; rubric slots retired (AIR-2687); sealed segments and segment rules (AIR-2694); every segment goes at a stop (AIR-2677); a new host from the fleet's copy after the root expired (AIR-2673)
 
 Released 2026-12-07, the first release under the beta numbering (› Numbering, above): this release, proposed as 4.8.0, is 0.4.8, and every earlier 4.Y.0 is now read 0.4.Y. `VERSION`, `openapi.yaml`'s `info.version`, both SDKs' `PROTOCOL_VERSION` and the `protocol` of every vector and example are 0.4.8; the signed vectors (`manifest-verify.json`, `audiences.json`) are re-signed. SDK 0.4.8 speaks it; no earlier published SDK reads it.

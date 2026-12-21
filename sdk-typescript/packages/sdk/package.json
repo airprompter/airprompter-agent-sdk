@@ -243,7 +243,7 @@
       "./core": 402500,
       "./sync": 226500,
       "./runtime": 288500,
-      "./telemetry": 200000,
+      "./telemetry": 203000,
       "./testing": 85000,
       "./frameworks/contract": 10000,
       "./frameworks/openai": 14000,

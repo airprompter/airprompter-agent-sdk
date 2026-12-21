@@ -46,7 +46,7 @@ import { fsFailureCode, type FsPort } from "../core/index.js";
 import { join } from "node:path";
 
 import { MANIFEST_GRACE_MS, MANIFEST_NAME, manifestNameOf, readSegmentManifest, segmentNameOfManifest, sha256Hex } from "./spool/manifest.js";
-import { HOST_SPOOL_BUDGET_BYTES, LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, epochMinute, segmentName, type SpoolRow } from "./spool/writer.js";
+import { HOST_SPOOL_BUDGET_BYTES, LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, epochMinute, SegmentNames, type SpoolRow } from "./spool/writer.js";
 import type { FetchLike, UploadSink } from "../core/index.js";
 
 export const UPLOAD_BACKOFF_BASE_MS = 1000;
@@ -353,6 +353,8 @@ export interface UploaderOptions {
   dir: string;
   /** The daemon's own instance id: `dropped` rows written by the budget sweep name it. */
   instanceId: string;
+  /** The names a writer under the same `instanceId` in this process has used: pass its `DirectorySink.segmentNames`, so neither reuses the other's. Not needed under an id of its own. */
+  segmentNames?: SegmentNames;
   /**
    * A grant for one writer's prefix — the heartbeat carrying that writer's instance id (AirPrompter's sink). `report` is
    * the writer's heartbeat report from its newest manifest (without `spool`), absent for a segment with no manifest.
@@ -494,6 +496,7 @@ export class SpoolUploader {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
 
+  private readonly segmentNames: SegmentNames;
   private readonly fs: FsPort;
   /** Filesystem failures by code — a sweep that could not stat, an evict that found the file gone (S2). */
   readonly fsFaults: Record<string, number> = {};
@@ -501,6 +504,7 @@ export class SpoolUploader {
   constructor(private readonly options: UploaderOptions) {
     this.intervalSeconds = options.intervalSeconds ?? 300;
     this.fs = options.fs ?? nodeFs;
+    this.segmentNames = options.segmentNames ?? new SegmentNames(options.instanceId);
     if (options.sink) this.sink = options.sink;
     else {
       if (!options.grantFor || !options.fetch) throw new Error("SpoolUploader: a sink, or grantFor + fetch for AirPrompter's, is required");
@@ -609,9 +613,7 @@ export class SpoolUploader {
     if (evicted > 0) {
       const at = this.now();
       const row = { type: "dropped", v: 1, at: new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z"), instanceId: this.options.instanceId, segments: evicted, bytes: evictedBytes };
-      let n = 0;
-      let name = segmentName(this.options.instanceId, epochMinute(at), n);
-      while (this.fs.exists(join(this.options.dir, name)) || this.fs.exists(join(this.options.dir, `${name}.open`))) name = segmentName(this.options.instanceId, epochMinute(at), (n += 1));
+      const { name } = this.segmentNames.take(epochMinute(at), 0, (used) => this.fs.exists(join(this.options.dir, used)) || this.fs.exists(join(this.options.dir, `${used}.open`)));
       this.guard("write_dropped_row", () => this.fs.writeFile(join(this.options.dir, name), Buffer.from(`${JSON.stringify(row)}\n`, "utf8"), 0o600));
       // Written whole by this uploader: no writer will add a manifest, so it waits for no grace.
       this.firstSeen.set(name, -Infinity);

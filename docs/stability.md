@@ -17,7 +17,7 @@ both, and the next breaking line for both is 0.7. A host reads one protocol
 line, `0.4`.
 
 The 0.4 promise starts at 0.4.8. 0.4.0 and 0.4.1 (October 2026) predate it and
-are deprecated; a `^0.4.0` (npm) or `~=0.4.0` (Python) range jumps from them to
+are superseded; a `^0.4.0` (npm) or `~=0.4.0` (Python) range jumps from them to
 0.4.8, which is breaking. Pin 0.4.8 or later exactly.
 
 The pinned lists are the promise, name by name. Each list is one name per
@@ -188,4 +188,4 @@ writes:
 | A version from 1.0.0 on, e.g. `1.0.0` | `^1.0.0` (Python `airprompter-agent>=1.0.0,<2`) | 1.0.0 and every later 1.x SDK, never a candidate |
 
 So every release installs as a set:
-`npm install --save-exact @airprompter/agent-sdk@0.4.8 @airprompter/datastore-s3@0.4.8`.
+`npm install --save-exact @airprompter/agent-sdk@0.4.9 @airprompter/datastore-s3@0.4.9`.

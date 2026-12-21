@@ -1,6 +1,6 @@
 {
   "name": "@airprompter/agent-sdk",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Run prompts and workflows approved in AirPrompter on your own systems: signed pull-only updates, an encrypted restart-safe slot store, offline operation, content-free telemetry. One package: the agent at the root, its parts behind the subpaths /core, /sync, /runtime and /telemetry, the CI kit at /testing, framework adapters under /frameworks on the contract at /frameworks/contract (/frameworks/openai, /frameworks/anthropic, /frameworks/ai-sdk, /frameworks/openai-agents, /frameworks/langchain, /frameworks/langgraph, /frameworks/mastra; /frameworks/steps: no-code automation steps, the core of the Zapier and n8n integrations).",
   "keywords": [
     "airprompter",
@@ -242,7 +242,7 @@
       ".": 367500,
       "./core": 402500,
       "./sync": 226500,
-      "./runtime": 284000,
+      "./runtime": 288500,
       "./telemetry": 203000,
       "./testing": 85000,
       "./frameworks/contract": 10000,
@@ -250,7 +250,7 @@
       "./frameworks/anthropic": 15000,
       "./frameworks/ai-sdk": 30000,
       "./frameworks/openai-agents": 40000,
-      "./frameworks/langchain": 30000,
+      "./frameworks/langchain": 34500,
       "./frameworks/langgraph": 40000,
       "./frameworks/mastra": 36000,
       "./frameworks/steps": 125000

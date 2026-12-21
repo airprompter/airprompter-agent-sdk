@@ -265,11 +265,9 @@ up the registries so nothing older is installed by default:
   (`conformance/frameworks/heldPins.mjs`). Done: both pin 0.4.8 and
   `HELD_PINS` is empty.
 
-**Before 0.4.9** two things must land, or its checks fail: the Zapier and n8n
-bump above (landed; a hold past SDK 0.4.8 fails), and the dev dependency
-`"agent-sdk-previous": "npm:@airprompter/agent-sdk@0.4.8"` with `PREVIOUS` set
-to it in `sdk-typescript/test/noStrandingAcrossVersions.test.ts` (it asserts
-`SDK_VERSION` is 0.4.8 until then).
+Every release on the 0.4 line is tested against 0.4.8, its first: the dev
+dependency `"agent-sdk-previous": "npm:@airprompter/agent-sdk@0.4.8"`, which
+`PREVIOUS` in `sdk-typescript/test/noStrandingAcrossVersions.test.ts` names.
 
 ### Opening a new line (0.7, say)
 

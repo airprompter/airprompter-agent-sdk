@@ -135,7 +135,7 @@ test("a runtime that never syncs needs no rootUrl: no apiKey, sync.mode offline,
 test("a custom pin with a vendored bundle still starts and serves, and says that a key rotation will be refused", async () => {
   const plane = promoted();
   const now = new Date().toISOString();
-  const bundle = createPlaintextBundle({ createdAt: now, notAfter: "2027-12-01T00:00:00.000Z", manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
+  const bundle = createPlaintextBundle({ createdAt: now, notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(), manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
   const events: Array<Record<string, unknown>> = [];
   assert.equal(await served(await AirPrompterAgent.start(options(plane, { vendoredBundle: { bundle } }, events))), "ver_reply_1");
   const missing = events.find((e) => e.event === "root_url_missing");

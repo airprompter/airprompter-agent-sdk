@@ -180,12 +180,12 @@ npm run validate                                         # zapier-platform valid
 
 ## Push to your Zapier account (owner)
 
-None of these steps have been run. They need the owner's Zapier account.
+These steps need the owner's Zapier account. The app is registered, and 0.1.0 is pushed (private).
 
 1. Check that the SDK pin still carries the production root (`HOSTED_ROOTS.prod` in
    `sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`; every release since `1.0.0-rc.5` does), and that
-   production serves manifests at a protocol the pinned SDK speaks (protocol 0.4 for SDK 0.4.8). Prod first: push
-   only after AirPrompter's prod deploy serves the 0.4 line (until its next release it serves 4.7.0).
+   production serves manifests at a protocol the pinned SDK speaks (protocol 0.4 for SDK 0.4.8). Production serves
+   protocol 0.4.8.
 2. `npx zapier-platform login`, then `npx zapier-platform register "AirPrompter Agents"`
    (once). This writes `.zapierapprc`, which is gitignored.
 3. `npm run push` (the build, then `zapier-platform push`; it refuses while the SDK pin is held,

@@ -23,7 +23,8 @@ import { FakeControlPlane } from "../packages/sdk/src/core/testing/index.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_vendored", target: "prod" as const };
 
-function bundleOf(plane: FakeControlPlane, notAfter = "2027-01-01T00:00:00Z"): Bundle {
+// Live for 90 days from now: the runtime checks expiry against the real clock.
+function bundleOf(plane: FakeControlPlane, notAfter = new Date(Date.now() + 90 * 86_400_000).toISOString()): Bundle {
   return createPlaintextBundle({ createdAt: new Date().toISOString(), notAfter, manifest: plane.manifest!, keySet: plane.root, payloads: [...plane.payloads].map(([contentHash, bytes]) => ({ contentHash: contentHash as `sha256:${string}`, byteLength: bytes.length, bytes: bytes.toString("base64url") })) });
 }
 

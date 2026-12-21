@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-airprompter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "n8n nodes for AirPrompter Agents: get the approved, signed prompt version for a slot (A/B and dial-up decided in AirPrompter), report how the run went, and trigger on rollout changes. Serves offline from a copy kept on the n8n side.",
   "keywords": [
     "n8n-community-node-package",
@@ -54,7 +54,7 @@
     ]
   },
   "dependencies": {
-    "@airprompter/agent-sdk": "1.0.0-rc.6"
+    "@airprompter/agent-sdk": "0.4.8"
   },
   "peerDependencies": {
     "n8n-workflow": "*"

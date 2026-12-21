@@ -40,6 +40,10 @@ export async function driveRun({ fixture, load, host }) {
   const platformFetch = globalThis.fetch;
   const { log, error } = console;
   globalThis.fetch = origin.fetch;
+  // The app refuses a Root key on AirPrompter's hosted APIs unless its own process opts in (as a developer's shell
+  // does); the harness sends its own root against the production URL, so it opts in for the run.
+  const optIn = process.env.AIRPROMPTER_ZAPIER_LOCAL_REGISTRY;
+  process.env.AIRPROMPTER_ZAPIER_LOCAL_REGISTRY = "1";
   // The app tester writes every `z.console` line and a memory line per invocation to the process's console; the
   // harness's report is the case's verdict, so the platform's own chatter is kept out of it.
   console.log = () => {};
@@ -71,6 +75,8 @@ export async function driveRun({ fixture, load, host }) {
     return { calls: [], runRefs, results };
   } finally {
     globalThis.fetch = platformFetch;
+    if (optIn === undefined) delete process.env.AIRPROMPTER_ZAPIER_LOCAL_REGISTRY;
+    else process.env.AIRPROMPTER_ZAPIER_LOCAL_REGISTRY = optIn;
     Object.assign(console, { log, error });
   }
 }

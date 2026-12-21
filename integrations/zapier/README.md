@@ -7,8 +7,9 @@ prompt version and records content-free counts. No model runs on AirPrompter.
 The app is a thin client of [`@airprompter/agent-sdk`](../../sdk-typescript/). Every
 step starts a fresh agent in `on_invoke` mode over a signed copy kept on the Zapier side.
 
-> **Built on `@airprompter/agent-sdk` 1.0.0-rc.6**, a release candidate of the SDK, pinned exactly. The app needs
-> Node.js 22 or later, as the SDK does.
+> **Built on `@airprompter/agent-sdk` 0.4.8** (protocol 0.4.8, beta), pinned exactly. The app needs Node.js 22 or
+> later, as the SDK does. The `1.0.0-rc.N` releases named below came before 0.4.8 (the beta renumber); 0.4.8
+> includes everything they fixed.
 
 ## What a Zap does with it
 
@@ -43,10 +44,17 @@ Custom auth, with these fields:
 - **Update key**: an Agent key (`apa_…`) bound to one agent and one environment. It can
   only read approved releases.
 - **Environment**: default `prod`.
-- **API base URL**: default `https://api.airprompter.com`. Must be an https origin. Only
-  a registry on this machine may use http.
-- **Root key (advanced)**: leave empty for AirPrompter Production and Dev. Only for Staging (ask AirPrompter for
-  its root key; the SDK pins none) or a development registry (its `root.pub.json`).
+- **API base URL**: default `https://api.airprompter.com`. Only AirPrompter's APIs are
+  accepted, as an https origin: `https://api.airprompter.com` or `https://api.airprompter.dev`
+  (the dev deployment). Anything else is refused before the key is sent. A registry on this
+  machine (`airprompter dev`, http) works only from a developer's shell with
+  `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` (`zapier invoke`, the tests), never on the deployed app.
+- **Root key (advanced)**: leave empty. The app pins the roots of both AirPrompter APIs and picks
+  one by the API host, never by the environment: `api.airprompter.com` is verified against the
+  prod root and `api.airprompter.dev` against the dev root, whatever the environment slug. A
+  root key is refused on AirPrompter's hosted APIs, so editing the connection cannot make the app
+  trust another root. The field works only with `AIRPROMPTER_ZAPIER_LOCAL_REGISTRY=1` in the
+  app's own process (a local development registry's `root.pub.json`, the conformance harness).
 
 The connection test fetches the signed manifest, verifies it against the pinned root, and
 stores it.
@@ -55,16 +63,13 @@ stores it.
 > ([`sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`](../../sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts),
 > which the Steps core pins from) pins both the hosted `dev` root and the `prod` root (ceremony of 2026-11-27, key id `044af6e8…1793`). This app
 > depends on an SDK release that carries the prod pin (`1.0.0-rc.5` was the first), so a connection to the
-> production API needs no root key. The SDK this app pins (1.0.0-rc.6) speaks protocol 4.5.0, the retired 4.x
-> numbering; a deployment that serves protocol 0.4 manifests fails the connection test with `protocol_unsupported`
-> until the app moves to SDK 0.4.8. Staging has no pinned root: ask AirPrompter for its
-> root key and paste it into the advanced field.
+> production or dev API needs no root key.
 
 ## Where the signed copy lives (storage decision)
 
 Zapier runs each step in its own cloud invocation, and nothing on disk survives between
 steps. Here "offline" means AirPrompter is unreachable from Zapier. These are the options
-that were checked, in `zapier-platform-core` 19.3.0 and `zapier-platform-cli` 19.3.0:
+that were checked, in `zapier-platform-core` 19.4.0 and `zapier-platform-cli` 19.4.0:
 
 | Option | Survives between steps? | Verdict |
 |---|---|---|
@@ -179,8 +184,8 @@ None of these steps have been run. They need the owner's Zapier account.
 
 1. Check that the SDK pin still carries the production root (`HOSTED_ROOTS.prod` in
    `sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`; every release since `1.0.0-rc.5` does), and that
-   production serves manifests at a protocol the pinned SDK speaks. Push only once the app pins SDK 0.4.8 (`npm run push`
-   refuses before that).
+   production serves manifests at a protocol the pinned SDK speaks (protocol 0.4 for SDK 0.4.8). Prod first: push
+   only after AirPrompter's prod deploy serves the 0.4 line (until its next release it serves 4.7.0).
 2. `npx zapier-platform login`, then `npx zapier-platform register "AirPrompter Agents"`
    (once). This writes `.zapierapprc`, which is gitignored.
 3. `npm run push` (the build, then `zapier-platform push`; it refuses while the SDK pin is held,

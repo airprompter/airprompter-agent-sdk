@@ -17,7 +17,7 @@ import { SECTIONS, runHarness, vectorsDir } from "../harness.mjs";
 import { EXEMPTIONS, FIXTURES_DIR, FRAMEWORK_HOMES, FRAMEWORK_PACKAGES, REQUIRED_KINDS, VECTORS_DIR, coverageGaps, loadFixtures, matchRowSet, runSection, schemaErrors, shippedAdapters, subsetMatches } from "../frameworks/run.mjs";
 import { comparableLines } from "../frameworks/operations/sessionScenario.mjs";
 import { newSealer } from "../frameworks/release.mjs";
-import { heldPin, installedLineMismatch } from "../frameworks/heldPins.mjs";
+import { HELD_PINS, heldPin, installedLineMismatch } from "../frameworks/heldPins.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
@@ -442,8 +442,15 @@ test("pins come from the fixtures, one version per package and language; --frame
   }
 });
 
-test("an integration is held only while its pin is the held string, and a hold past 0.4.8 fails", () => {
+test("nothing is held while both integrations pin the current SDK (0.4.8)", () => {
+  assert.deepEqual(Object.keys(HELD_PINS), [], "HELD_PINS is empty until a new line (0.7) leaves an integration behind");
+  for (const framework of ["zapier", "n8n"]) assert.equal(heldPin(framework), null, `${framework} is not held`);
+});
+
+test("an integration is held only while its pin is the held string, and a hold past its release fails", () => {
   const root = mkdtempSync(join(tmpdir(), "held-pin-"));
+  // The hold the beta renumber stood on (HELD_PINS is empty now): the mechanism is checked with its own map.
+  const hold = { root, pins: { zapier: "1.0.0-rc.6" }, until: "0.4.8" };
   try {
     const write = (path, value) => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -451,16 +458,16 @@ test("an integration is held only while its pin is the held string, and a hold p
     };
     write("sdk-typescript/packages/sdk/package.json", { version: "0.4.8" });
     write("integrations/zapier/package.json", { dependencies: { "@airprompter/agent-sdk": "1.0.0-rc.6" } });
-    assert.match(heldPin("zapier", { root }), /^held: zapier pins SDK 1\.0\.0-rc\.6 \(an older line\), until it is bumped/);
-    assert.equal(heldPin("steps", { root }), null, "a framework not listed is never held");
+    assert.match(heldPin("zapier", hold), /^held: zapier pins SDK 1\.0\.0-rc\.6 \(an older line\), until it is bumped/);
+    assert.equal(heldPin("zapier", { root }), null, "the default map holds nothing");
+    assert.equal(heldPin("steps", hold), null, "a framework not listed is never held");
     write("integrations/zapier/package.json", { dependencies: { "@airprompter/agent-sdk": "0.4.8" } });
-    assert.equal(heldPin("zapier", { root }), null, "the bump ends the hold");
+    assert.equal(heldPin("zapier", hold), null, "the bump ends the hold");
     write("integrations/zapier/package.json", { dependencies: { "@airprompter/agent-sdk": "1.0.0-rc.6" } });
-    write("sdk-typescript/packages/sdk/package.json", { version: "0.4.9" });
     write("sdk-typescript/packages/sdk/package.json", { version: "0.4.8-rc.1" });
-    assert.ok(heldPin("zapier", { root }), "a candidate of the hold's own release holds too");
+    assert.ok(heldPin("zapier", hold), "a candidate of the hold's own release holds too");
     write("sdk-typescript/packages/sdk/package.json", { version: "0.4.9" });
-    assert.throws(() => heldPin("zapier", { root }), /still pins SDK 1\.0\.0-rc\.6 while this repository is SDK 0\.4\.9/);
+    assert.throws(() => heldPin("zapier", hold), /still pins SDK 1\.0\.0-rc\.6 while this repository is SDK 0\.4\.9/);
     // --refuse also refuses an installed SDK of another protocol line, listed or not.
     mkdirSync(join(root, "protocol"), { recursive: true });
     writeFileSync(join(root, "protocol", "VERSION"), "0.4.8\n");
@@ -470,7 +477,7 @@ test("an integration is held only while its pin is the held string, and a hold p
     assert.match(installedLineMismatch("n8n", { root }), /installed SDK speaks protocol 4\.6\.0, not this repository's line 0\.4/);
     writeFileSync(join(root, "integrations", "n8n", "node_modules", "@airprompter", "agent-sdk", "dist", "esm", "core", "protocol", "version.js"), 'export const PROTOCOL_VERSION = "0.4.9";\n');
     assert.equal(installedLineMismatch("n8n", { root }), null, "the same line");
-    assert.equal(heldPin("constructor", { root }), null, "an inherited name is never a listed one");
+    assert.equal(heldPin("constructor", hold), null, "an inherited name is never a listed one");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

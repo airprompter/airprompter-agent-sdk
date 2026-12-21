@@ -153,12 +153,15 @@ repository's build. Its fixtures name that SDK in `packages`, and
 `../test/frameworks.test.mjs` holds both to its package files. Its pins come
 from its own lockfile, so neither `pins.mjs` nor the weekly latest run reads
 them. While an integration's SDK pin is exactly the one `heldPins.mjs`
-lists (`1.0.0-rc.6`, the retired 4.x numbering, until SDK 0.4.8 is
+lists (an SDK of an older protocol line, until the new line's first SDK is
 published), every release sealed here would be refused, so the section holds
 that integration's fixtures ("held", with the reason; never passed, never
 failed) instead of running them, and its publish steps refuse. The bump (the
 integration's pin and its fixtures' `packages["@airprompter/agent-sdk"]`) ends
-the hold; a hold still standing once this repository's SDK is past 0.4.8 fails.
+the hold; a hold still standing once this repository's SDK is past
+`HELD_UNTIL_SDK` fails. Nothing is held now: both integrations pin 0.4.8 (they
+were held on `1.0.0-rc.6`, the retired 4.x numbering, until 0.4.8 was
+published).
 
 ### The Steps core's own vectors (AIR-2406)
 

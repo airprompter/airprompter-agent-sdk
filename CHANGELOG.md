@@ -20,7 +20,12 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 `~=0.4.0` range jumps from them to 0.4.8, which is breaking. The headings below
 0.4.8 keep the numbers they were released under.
 
-## Unreleased
+## 0.4.9 — 2026-12-21 (protocol 0.4.8)
+
+An additive release: it still speaks protocol 0.4.8, so 0.4.8 and 0.4.9 hosts read the same releases and the same
+stores, in either order. New is the LangChain `ownPrompt` / `own_prompt` option. The five npm packages, the five Python
+distributions and the CLI are 0.4.9, in lockstep; the CLI has no change of its own. Install it pinned:
+`npm install --save-exact @airprompter/agent-sdk@0.4.9`, `pip install "airprompter-agent==0.4.9"`.
 
 ### LangChain: `ownPrompt` / `own_prompt` keeps what middleware before it adds to the system message
 

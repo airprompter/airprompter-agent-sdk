@@ -9,7 +9,7 @@ so Python and TypeScript share one namespace.
 ## Install
 
 ```bash
-pip install "airprompter-agent==0.4.8" "airprompter-datastore-redis==0.4.8" redis
+pip install "airprompter-agent==0.4.9" "airprompter-datastore-redis==0.4.9" redis
 ```
 
 It depends on `airprompter-agent` (exactly this version on a 0.x version or a

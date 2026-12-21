@@ -17,7 +17,7 @@ content-free measurements.
 Nothing in AirPrompter can open a connection to you, read your end-user
 content, or make bytes live on a locked runtime.
 
-> Status: beta, numbered 0.x. **protocol 0.4.8** (`protocol/v0.4.8`) and **SDK 0.4.8**; a breaking change takes a new
+> Status: beta, numbered 0.x. **protocol 0.4.8** (`protocol/v0.4.8`) and **SDK 0.4.9**; a breaking change takes a new
 > 0.MINOR line ([docs/stability.md](docs/stability.md)).
 > One SDK release publishes five lockstep npm packages and five lockstep
 > PyPI distributions through the repository release workflow.

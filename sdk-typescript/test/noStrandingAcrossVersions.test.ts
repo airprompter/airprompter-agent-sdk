@@ -8,13 +8,12 @@
  * - A host upgraded from the earlier SDK, or rolled back to it, while AirPrompter is unreachable keeps serving what it
  *   verified from its store.
  *
- * Not run on 0.4.8, the first release of the 0.4 line (the beta renumber; protocol 4.Y.0 is now 0.4.Y): no published
- * SDK reads the 0.4 line before it. The 1.0.0-rc.* builds it supersedes read only the retired 4.x numbering, so they
- * refuse every 0.4 release and cannot stand in. The skip expires on its own: while `PREVIOUS` is null the file asserts
- * that this SDK is 0.4.8, so the first release after it fails here until the dev dependency
- * `"agent-sdk-previous": "npm:@airprompter/agent-sdk@0.4.8"` is added and `PREVIOUS` names it. The earlier SDK must be
- * on this SDK's protocol line at the same or an earlier protocol patch (an SDK-only fix speaks the protocol it shipped
- * with, so equal is allowed).
+ * `PREVIOUS` is the dev dependency `"agent-sdk-previous": "npm:@airprompter/agent-sdk@0.4.8"`: 0.4.8 is the first release
+ * of the 0.4 line, so the oldest one a 0.4 host can run. The earlier SDK must be on this SDK's protocol line at the same
+ * or an earlier protocol patch (an SDK-only fix speaks the protocol it shipped with, so equal is allowed). The first
+ * release of a new line has no earlier SDK to name (0.4.8 had none): there `PREVIOUS` is null, and the file asserts that
+ * this SDK is that first release, so the one after it fails here until the dependency names it (CONTRIBUTING.md ›
+ * Opening a new line).
  *
  * The vector's own patch cases (a later and an earlier patch) hold the same rule in both languages on every SDK.
  */
@@ -44,8 +43,8 @@ type Ops = (sdk: { agent: unknown; plane: unknown; core: unknown; sync: unknown;
 const vector = JSON.parse(readFileSync(new URL("../../protocol/vectors/no-stranding.json", import.meta.url), "utf8")) as { slot: string; cases: Case[] };
 const { noStrandingOps } = (await import(new URL("../../conformance/adapters/no-stranding.mjs", import.meta.url).href)) as { noStrandingOps: Ops };
 
-/** The earlier SDK's dev dependency name, or null while no published SDK speaks an earlier patch of this line. */
-const PREVIOUS: string | null = null;
+/** The earlier SDK's dev dependency name, or null on the first release of a line, when no published SDK speaks it. */
+const PREVIOUS: string | null = "agent-sdk-previous";
 
 const patchOf = (version: string) => Number(version.split(".")[2]);
 

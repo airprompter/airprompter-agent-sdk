@@ -10,7 +10,7 @@ TypeScript share it.
 ## Install
 
 ```bash
-pip install "airprompter-agent==0.4.8" "airprompter-datastore-postgres==0.4.8" "psycopg[binary]"
+pip install "airprompter-agent==0.4.9" "airprompter-datastore-postgres==0.4.9" "psycopg[binary]"
 ```
 
 It depends on `airprompter-agent` (exactly this version on a 0.x version or a

@@ -188,4 +188,4 @@ writes:
 | A version from 1.0.0 on, e.g. `1.0.0` | `^1.0.0` (Python `airprompter-agent>=1.0.0,<2`) | 1.0.0 and every later 1.x SDK, never a candidate |
 
 So every release installs as a set:
-`npm install --save-exact @airprompter/agent-sdk@0.4.8 @airprompter/datastore-s3@0.4.8`.
+`npm install --save-exact @airprompter/agent-sdk@0.4.9 @airprompter/datastore-s3@0.4.9`.

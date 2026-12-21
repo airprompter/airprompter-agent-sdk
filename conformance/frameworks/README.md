@@ -159,7 +159,7 @@ that integration's fixtures ("held", with the reason; never passed, never
 failed) instead of running them, and its publish steps refuse. The bump (the
 integration's pin and its fixtures' `packages["@airprompter/agent-sdk"]`) ends
 the hold; a hold still standing once this repository's SDK is past
-`HELD_UNTIL_SDK` fails. Nothing is held now: both integrations pin 0.4.8 (they
+`HELD_UNTIL_SDK` fails. Nothing is held now: both integrations pin 0.4.9 (they
 were held on `1.0.0-rc.6`, the retired 4.x numbering, until 0.4.8 was
 published).
 

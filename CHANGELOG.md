@@ -22,6 +22,13 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### Zapier and n8n move to SDK 0.4.9
+
+- **`@airprompter/zapier` and `n8n-nodes-airprompter` pin `@airprompter/agent-sdk` 0.4.9** (was 0.4.8), exactly, from npm.
+  No code change: both typecheck and pass their tests and framework fixtures as they were.
+- **`n8n-nodes-airprompter` is 0.2.1** ([its changelog](integrations/n8n/CHANGELOG.md)). It replaces 0.2.0, which was
+  tagged but never reached npm. The Zapier app keeps 0.1.0, which is private.
+
 ## 0.4.9 — 2026-12-21 (protocol 0.4.8)
 
 Fixes lost telemetry, and adds the LangChain `ownPrompt` / `own_prompt` option. It still speaks protocol 0.4.8, so 0.4.8
@@ -34,8 +41,8 @@ of the same minute (› Fixed, below); runs lost that way cannot be recovered. N
 The five npm packages, the five Python distributions and the CLI are 0.4.9, in lockstep. The CLI's only
 change is the uploader fix below, for `airprompter daemon`.
 Install it pinned:
-`npm install --save-exact @airprompter/agent-sdk@0.4.9`, `pip install "airprompter-agent==0.4.9"`. On PyPI an unpinned
-install still gets 0.5.0, an older release, until it is yanked.
+`npm install --save-exact @airprompter/agent-sdk@0.4.9`, `pip install "airprompter-agent==0.4.9"`. The older PyPI
+releases, 0.5.0 included, were yanked on 2026-12-21.
 
 ### Fixed: telemetry lost when two segments closed in one minute (TypeScript and Python)
 

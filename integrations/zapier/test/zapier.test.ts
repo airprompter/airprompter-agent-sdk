@@ -22,7 +22,7 @@ import { DEV_API_KEY, SCOPE, abRelease, startRegistry, type Registry } from "../
  * the held one (`conformance/frameworks/heldPins.mjs`: an SDK of an older protocol line, until the new line's first
  * release is published), it refuses every release the registry serves, so the tests that need one are held (skipped
  * with the reason); the bump ends the hold, and a hold past `HELD_UNTIL_SDK` fails here. Nothing is held while the app
- * pins 0.4.8.
+ * pins the current line (0.4).
  */
 const HELD = heldPin("zapier") ?? false;
 if (HELD) console.warn(HELD);

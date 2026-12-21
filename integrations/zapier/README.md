@@ -7,7 +7,7 @@ prompt version and records content-free counts. No model runs on AirPrompter.
 The app is a thin client of [`@airprompter/agent-sdk`](../../sdk-typescript/). Every
 step starts a fresh agent in `on_invoke` mode over a signed copy kept on the Zapier side.
 
-> **Built on `@airprompter/agent-sdk` 0.4.8** (protocol 0.4.8, beta), pinned exactly. The app needs Node.js 22 or
+> **Built on `@airprompter/agent-sdk` 0.4.9** (protocol 0.4.8, beta), pinned exactly. The app needs Node.js 22 or
 > later, as the SDK does. The `1.0.0-rc.N` releases named below came before 0.4.8 (the beta renumber); 0.4.8
 > includes everything they fixed.
 
@@ -184,7 +184,7 @@ These steps need the owner's Zapier account. The app is registered, and 0.1.0 is
 
 1. Check that the SDK pin still carries the production root (`HOSTED_ROOTS.prod` in
    `sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`; every release since `1.0.0-rc.5` does), and that
-   production serves manifests at a protocol the pinned SDK speaks (protocol 0.4 for SDK 0.4.8). Production serves
+   production serves manifests at a protocol the pinned SDK speaks (protocol 0.4 for SDK 0.4.9). Production serves
    protocol 0.4.8.
 2. `npx zapier-platform login`, then `npx zapier-platform register "AirPrompter Agents"`
    (once). This writes `.zapierapprc`, which is gitignored.

@@ -608,7 +608,7 @@ test("ownPrompt may be the SystemMessage given to createAgent; a value that is n
   const own = new SystemMessage("The caller's own prompt.");
   await createAgent({ model: chatModel(fetch), tools: [], systemPrompt: own, middleware: [adding("OUTER-NOTE"), airprompter(ap, { slots: TAG, ownPrompt: own })] }).invoke(ask());
   assert.deepEqual(requests[0]!.system, ["Approved text.OUTER-NOTE"]);
-  for (const bad of [42, null, { triage: 7 }, ["text"], { role: "system", content: "Own." }, { type: "system", content: "Own." }]) assert.throws(() => airprompter(ap, { slots: TAG, ownPrompt: bad as never }), TypeError, JSON.stringify(bad));
+  for (const bad of [42, null, { triage: 7 }, ["text"], { role: "system", content: "Own." }, { type: "system", content: "Own." }, { type: "text", text: "Own." }, { ...own }]) assert.throws(() => airprompter(ap, { slots: TAG, ownPrompt: bad as never }), TypeError, JSON.stringify(bad));
   assert.equal(events.filter((event) => event.event === "adapter_own_prompt_not_found").length, 0);
   await rows();
 });

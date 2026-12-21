@@ -131,8 +131,8 @@ def _id_field(model: Any) -> Optional[str]:
 def _own_prompt_of(value: Any) -> Any:
     """An adapter's ``own_prompt`` option, read once at construction: None, the text of a string or of a message
     (LangChain's ``SystemMessage``, by its ``text``), or a map of those by agent name keyed like ``slots`` (``"default"``
-    for the rest). Anything else raises TypeError there, so it never fails an approved call. A plain message (a dict with
-    ``content`` and ``role`` or ``type``) raises too: it would otherwise read as a map of agents by those names."""
+    for the rest). Anything else raises TypeError there, so it never fails an approved call. A plain message or text
+    block (a dict with ``role`` or ``type`` beside ``content`` or ``text``) raises too, or it would read as a map of agents."""
 
     def text_of(item: Any) -> str:
         text = item if isinstance(item, str) else getattr(item, "text", None)
@@ -142,7 +142,7 @@ def _own_prompt_of(value: Any) -> Any:
 
     if value is None:
         return None
-    a_map = isinstance(value, Mapping) and not ("content" in value and ("role" in value or "type" in value))
+    a_map = isinstance(value, Mapping) and not (("role" in value or "type" in value) and ("content" in value or "text" in value))
     return {name: text_of(item) for name, item in value.items()} if a_map else text_of(value)
 
 

@@ -240,8 +240,8 @@ requires a node published from GitHub Actions with provenance.
 
 **Order for 0.2.1** (the first release on SDK 0.4.x to reach npm):
 
-1. Check the trusted publisher on npmjs.com first (below). The 0.2.0 run stopped there: npm answered 404 at the
-   publish, so 0.2.0 is tagged but was never published. Do not re-run it; 0.2.1 replaces it.
+1. Check the trusted publisher on npmjs.com first (below). The 0.2.0 run failed at the publish with npm's 404,
+   which can mean npm does not accept the publisher, so 0.2.0 is tagged but was never published. Do not re-run it; 0.2.1 replaces it.
 2. Tag `n8n/v0.2.1` on the merged commit on `main` while `protocol/VERSION` there is still 0.4.8.
 3. Tagging on a later day than the `## 0.2.1 — <date>` heading in [`CHANGELOG.md`](CHANGELOG.md)? Re-date it first.
 4. After the publish: `npm deprecate n8n-nodes-airprompter@0.1.0 "<message>"`.

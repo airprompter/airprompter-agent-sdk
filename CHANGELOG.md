@@ -25,7 +25,8 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 ### Zapier and n8n move to SDK 0.4.9
 
 - **`@airprompter/zapier` and `n8n-nodes-airprompter` pin `@airprompter/agent-sdk` 0.4.9** (was 0.4.8), exactly, from npm.
-  No code change: both typecheck and pass their tests and framework fixtures as they were.
+  No app code change: both typecheck and pass their tests and framework fixtures, where only the SDK version they name
+  changes.
 - **`n8n-nodes-airprompter` is 0.2.1** ([its changelog](integrations/n8n/CHANGELOG.md)). It replaces 0.2.0, which was
   tagged but never reached npm. The Zapier app keeps 0.1.0, which is private.
 
@@ -87,7 +88,8 @@ releases, 0.5.0 included, were yanked on 2026-12-21.
   registry tests run, and `heldPins.mjs --refuse` passes for both. The mechanism stays for the next line (0.7);
   `heldPin` takes `pins` and `until` options so its test checks it with a map of its own.
 - **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), tagged
-  `n8n/v0.2.0` but not on npm yet: npm still serves 0.1.0, which cannot read 0.4 releases. The Zapier app keeps 0.1.0.
+  `n8n/v0.2.0` but never published; 0.2.1 replaces it (› Unreleased). npm serves 0.1.0 until then, which cannot read
+  0.4 releases. The Zapier app keeps 0.1.0.
 
 ### Zapier: connection checks and zapier-platform-core 19.4.0
 

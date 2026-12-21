@@ -26,6 +26,7 @@ from airprompter_agent.telemetry.spool.writer import (
     DirectorySink,
     MemorySink,
     Observation,
+    SegmentNames,
     SegmentPlanner,
     SpoolWriter,
     WriterIdentity,
@@ -492,6 +493,71 @@ def test_on_disk_rotation_at_1mib(tmp_path):
         assert os.path.getsize(os.path.join(directory, name)) <= SEGMENT_MAX_BYTES, name
     assert os.path.getsize(os.path.join(directory, names[0])) == per_segment * line_bytes
     assert os.path.getsize(os.path.join(directory, names[2])) == line_bytes
+
+
+def test_a_segment_name_is_never_used_twice(tmp_path):
+    """Though the first file is gone, the folder changed or the clock stepped back."""
+    first_dir, moved = tmp_path / "a", tmp_path / "b"
+    sink = DirectorySink(str(first_dir), "i-testinstance")
+    taken: list[str] = []
+
+    def close_and_send(at):
+        """Close one segment, then take it away, as an uploader does once it is acknowledged."""
+        sink.append({"type": "refusal", "v": 1, "at": iso_ms(at), "instanceId": "i-testinstance", "reason": "disabled", "generation": 1, "tag": None}, at)
+        sink.flush(at)
+        for name in sink.closed_segments():
+            taken.append(name)
+            os.unlink(os.path.join(sink.dir, name))
+
+    close_and_send(T0)
+    close_and_send(T0 + 1)
+    sink.move_to(str(moved), T0 + 2)
+    close_and_send(T0 + 2)
+    close_and_send(T0 + 60_000)
+    close_and_send(T0 + 3)  # the clock stepped back a minute
+    first, following = epoch_minute(T0), epoch_minute(T0 + 60_000)
+    assert taken == [segment_name("i-testinstance", first, 0), segment_name("i-testinstance", first, 1), segment_name("i-testinstance", first, 2), segment_name("i-testinstance", following, 0), segment_name("i-testinstance", first, 3)]
+
+
+def test_a_writer_and_an_uploader_under_one_instance_id_share_their_names(tmp_path):
+    """A dropped row never replaces a segment already sent, nor the reverse."""
+    directory = str(tmp_path)
+    shipped: list[tuple[str, str]] = []
+
+    class Taking:
+        kind = "taking"
+
+        def ship(self, segment: UploadSegment) -> UploadOutcome:
+            shipped.append((segment.segment, segment.rows[0]["type"]))
+            return UploadOutcome("ok")
+
+    sink = DirectorySink(directory, "i-testinstance")
+    size = len(json.dumps(BASE_ROW, separators=(",", ":"))) + 1
+    uploader = SpoolUploader(directory=directory, instance_id="i-testinstance", segment_names=sink.segment_names, sink=Taking(), now_ms=lambda: T0, budget_bytes=size * 2)
+
+    def write():
+        sink.append(BASE_ROW, T0)
+        sink.flush(T0)
+
+    write()
+    uploader.run_once()
+    for n in range(3):  # over budget
+        with open(os.path.join(directory, segment_name("i-otherinstance", epoch_minute(T0) - 1, n)), "w", encoding="utf-8") as f:
+            f.write(json.dumps({**BASE_ROW, "instanceId": "i-otherinstance"}, separators=(",", ":")) + "\n")
+    uploader.run_once()  # evicts, and writes its own dropped row
+    write()
+    uploader.run_once()
+    own = [s for s in shipped if "i-testinstance" in s[0]]
+    assert own == [(segment_name("i-testinstance", epoch_minute(T0), n), kind) for n, kind in enumerate(["window", "dropped", "window"])]
+
+
+def test_a_clock_stepping_back_past_every_minute_remembered_gets_no_name_twice():
+    names = SegmentNames("i-testinstance")
+    first = epoch_minute(T0)
+    taken = [names.take(minute)[0] for minute in range(first, first + 200) for _ in range(2)]
+    taken += [names.take(minute)[0] for minute in range(first - 5, first + 205)]
+    assert len(set(taken)) == len(taken)
+    assert names.take(first + 1000)[0] == segment_name("i-testinstance", first + 1000, 0), "a new minute still starts at 0"
 
 
 def test_crashed_writer_segment_recovered_by_same_instance(tmp_path):

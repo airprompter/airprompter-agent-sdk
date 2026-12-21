@@ -14,7 +14,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { normalizeFeedback } from "../packages/sdk/src/core/telemetry/feedback.js";
-import { DirectorySink, LATENCY_BUCKET_EDGES_MS, MemorySink, SEGMENT_MAX_BYTES, SegmentPlanner, SpoolWriter, epochMinute, latencyBucketIndex, minuteOf, segmentName, type StepRow, type Observation, type SpoolRow, type WindowRow } from "../packages/sdk/src/telemetry/spool/writer.js";
+import { DirectorySink, LATENCY_BUCKET_EDGES_MS, MemorySink, SEGMENT_MAX_BYTES, SegmentNames, SegmentPlanner, SpoolWriter, epochMinute, latencyBucketIndex, minuteOf, segmentName, type StepRow, type Observation, type SpoolRow, type WindowRow } from "../packages/sdk/src/telemetry/spool/writer.js";
 
 const vector = (name: string) => JSON.parse(readFileSync(new URL(`../../protocol/vectors/${name}`, import.meta.url), "utf8"));
 const stable = (value: unknown): unknown => (Array.isArray(value) ? value.map(stable) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, stable((value as Record<string, unknown>)[k])])) : value);
@@ -171,6 +171,42 @@ test("on disk: rotation at 1 MiB inside one minute; n climbs; every segment stay
   assert.equal(statSync(join(dir, names[0]!)).size, perSegment * lineBytes);
   assert.equal(statSync(join(dir, names[2]!)).size, lineBytes);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("on disk: a segment name is never used twice, though the first file is gone, the folder changed or the clock stepped back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ap-spool-"));
+  const moved = mkdtempSync(join(tmpdir(), "ap-spool-"));
+  const sink = new DirectorySink(dir, "i-testinstance");
+  const taken: string[] = [];
+  /** Close one segment, then take it away, as an uploader does once it is acknowledged. */
+  const closeAndSend = (at: number) => {
+    sink.append({ type: "refusal", v: 1, at: new Date(at).toISOString(), instanceId: "i-testinstance", reason: "disabled", generation: 1, tag: null }, at);
+    sink.flush(at);
+    for (const name of sink.closedSegments()) {
+      taken.push(name);
+      rmSync(join(sink.dir, name));
+    }
+  };
+  closeAndSend(T0);
+  closeAndSend(T0 + 1);
+  sink.moveTo(moved, T0 + 2);
+  closeAndSend(T0 + 2);
+  closeAndSend(T0 + 60_000);
+  closeAndSend(T0 + 3); // the clock stepped back a minute
+  const [first, next] = [epochMinute(T0), epochMinute(T0 + 60_000)];
+  assert.deepEqual(taken, [segmentName("i-testinstance", first, 0), segmentName("i-testinstance", first, 1), segmentName("i-testinstance", first, 2), segmentName("i-testinstance", next, 0), segmentName("i-testinstance", first, 3)]);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(moved, { recursive: true, force: true });
+});
+
+test("segment names: a clock stepping back past every minute still remembered gets no name twice", () => {
+  const names = new SegmentNames("i-testinstance");
+  const taken: string[] = [];
+  const first = epochMinute(T0);
+  for (let minute = first; minute < first + 200; minute += 1) taken.push(names.take(minute).name, names.take(minute).name);
+  for (let minute = first - 5; minute < first + 205; minute += 1) taken.push(names.take(minute).name);
+  assert.equal(new Set(taken).size, taken.length);
+  assert.equal(names.take(first + 1000).name, segmentName("i-testinstance", first + 1000, 0), "a new minute still starts at 0");
 });
 
 test("on disk: a crashed writer's .open segment is closed by the same instance on its next start; another instance leaves it alone; an existing name is never appended to", () => {

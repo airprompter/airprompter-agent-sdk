@@ -16,7 +16,7 @@
  * ```
  */
 
-export { SpoolWriter, DirectorySink, MemorySink, SegmentPlanner, segmentName, SEGMENT_MAX_BYTES, HOST_SPOOL_BUDGET_BYTES, SERVERLESS_BUFFER_BYTES } from "./spool/writer.js";
+export { SpoolWriter, DirectorySink, MemorySink, SegmentNames, SegmentPlanner, segmentName, SEGMENT_MAX_BYTES, HOST_SPOOL_BUDGET_BYTES, SERVERLESS_BUFFER_BYTES } from "./spool/writer.js";
 export type { SpoolSink, SinkFaults, DirectorySinkOptions, SegmentManifestSource, OutcomeDimensions } from "./spool/writer.js";
 export { SPOOL_MANIFEST_FORMAT, DAEMON_DISCOVERY_FORMAT, MANIFEST_GRACE_MS, DAEMON_DISCOVERY_MAX_AGE_MS, DAEMON_DISCOVERY_REFRESH_MS, DAEMON_DISCOVERY_FILE, MANIFEST_SUFFIX, MANIFEST_NAME, manifestNameOf, segmentNameOfManifest, sha256Hex, writeSegmentManifest, readSegmentManifest, daemonDiscoveryPath, readDaemonDiscovery, writeDaemonDiscovery, removeDaemonDiscovery } from "./spool/manifest.js";
 export type { SegmentManifest, DaemonDiscovery, DiscoveryResult } from "./spool/manifest.js";

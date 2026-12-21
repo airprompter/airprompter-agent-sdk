@@ -45,6 +45,35 @@ export function segmentName(instanceId: string, minute: number, n: number): stri
   return `seg-${instanceId}-${minute}-${n}.ndjson`;
 }
 
+/** Minutes a `SegmentNames` keeps one by one, so it does not grow for the life of a process. */
+const REMEMBERED_MINUTES = 64;
+
+/**
+ * The names one instance has already given its segments. An acknowledged segment is deleted, so the folder cannot say a
+ * name was used, and the name is the object key: using it again replaces the first segment in the bucket and loses its
+ * rows. Everything in a process that writes segments under one instance id takes its names here.
+ */
+export class SegmentNames {
+  /** The next free `n`, by epoch minute. */
+  private readonly next = new Map<number, number>();
+  /** The minutes no longer kept one by one: up to `minute`, no `n` at or above `n` was given. */
+  private forgotten = { minute: -1, n: 0 };
+  constructor(readonly instanceId: string) {}
+
+  /** The first name at or after `n` in `minute` that was never taken here and that `onDisk` does not find. */
+  take(minute: number, n = 0, onDisk: (name: string) => boolean = () => false): { name: string; n: number } {
+    let free = Math.max(n, this.next.get(minute) ?? (minute <= this.forgotten.minute ? this.forgotten.n : 0));
+    while (onDisk(segmentName(this.instanceId, minute, free))) free += 1;
+    this.next.set(minute, free + 1);
+    if (this.next.size > REMEMBERED_MINUTES) {
+      const oldest = Math.min(...this.next.keys());
+      this.forgotten = { minute: Math.max(this.forgotten.minute, oldest), n: Math.max(this.forgotten.n, this.next.get(oldest)!) };
+      this.next.delete(oldest);
+    }
+    return { name: segmentName(this.instanceId, minute, free), n: free };
+  }
+}
+
 /** Which segment an appended line lands in: a new one on a new minute, or when the line would push past 1 MiB. Pure; `protocol/vectors/spool.json` pins it. */
 export class SegmentPlanner {
   openMinute: number | null = null;
@@ -164,6 +193,8 @@ export class DirectorySink implements SpoolSink {
   private fd: number | null = null;
   private openPath: string | null = null;
   private readonly planner: SegmentPlanner;
+  /** The names this writer has used: hand it to an uploader under the same instance id (`UploaderOptions.segmentNames`). */
+  readonly segmentNames: SegmentNames;
   private readonly fs: FsPort;
   readonly faults: SinkFaults = { pendingRows: 0, pendingBytes: 0, byCode: {}, last: null };
 
@@ -179,6 +210,7 @@ export class DirectorySink implements SpoolSink {
     this.fs = fs;
     this.currentDir = dir;
     this.planner = new SegmentPlanner(instanceId);
+    this.segmentNames = new SegmentNames(instanceId);
     this.openDir();
     this.recoverOpenSegments();
   }
@@ -257,12 +289,10 @@ export class DirectorySink implements SpoolSink {
     if (plan.rotated || this.fd === null) {
       this.flush(nowMs);
       const opened = this.guard("open_segment", () => {
-        // A name already on disk (a previous process of the same instance in the same minute) is skipped, never appended to.
-        let name = plan.segment;
-        while (this.fs.exists(join(this.dir, name)) || this.fs.exists(join(this.dir, `${name}.open`))) {
-          this.planner.n += 1;
-          name = segmentName(this.instanceId, this.planner.openMinute!, this.planner.n);
-        }
+        // A name already used is skipped, never appended to: on disk (a previous process of the same instance in the same
+        // minute), or closed earlier in this minute and since uploaded and deleted.
+        const { name, n } = this.segmentNames.take(this.planner.openMinute!, this.planner.n, (used) => this.fs.exists(join(this.dir, used)) || this.fs.exists(join(this.dir, `${used}.open`)));
+        this.planner.n = n;
         const openPath = join(this.dir, `${name}.open`);
         this.fd = this.fs.open(openPath, "a", 0o600);
         this.openPath = openPath;

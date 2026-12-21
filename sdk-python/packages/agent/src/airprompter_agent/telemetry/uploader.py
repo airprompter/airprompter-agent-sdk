@@ -48,7 +48,7 @@ from airprompter_agent.core import SLOT_TAG, STEP_STATUSES, WINDOW_STATUSES, utf
 from airprompter_agent.core import UploadOutcome, UploadSegment, UploadSink, sink_status
 from airprompter_agent.core import HttpRequest, Transport, require_transport, send_once
 from .spool.manifest import MANIFEST_GRACE_MS, MANIFEST_NAME, manifest_name_of, read_segment_manifest, segment_name_of_manifest, sha256_hex
-from .spool.writer import HOST_SPOOL_BUDGET_BYTES, LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, epoch_minute, segment_name
+from .spool.writer import HOST_SPOOL_BUDGET_BYTES, LATENCY_BUCKET_EDGES_MS, SEGMENT_MAX_BYTES, SegmentNames, epoch_minute
 
 UPLOAD_BACKOFF_BASE_MS = 1000
 UPLOAD_BACKOFF_CAP_MS = 5 * 60 * 1000
@@ -571,12 +571,16 @@ class SpoolUploader:
         scope: Optional[Mapping[str, str]] = None,
         manifest_grace_ms: Optional[int] = None,
         on_pass: Optional[Callable[[PassResult], None]] = None,
+        segment_names: Optional[SegmentNames] = None,
     ):
         """``scope`` (``{"agentId", "target"}``, ``protocol/daemon.md``): a segment whose manifest names another pair is left
         alone for that pair's uploader. ``manifest_grace_ms``: how long a manifest-less segment waits for its writer to
         add one (60 s with a scope, 0 without); an orphan manifest is deleted after the same wait. ``grant_for`` may take
         ``(instance_id, report)`` — the writer's heartbeat report from its manifest, ``None`` without one. ``on_pass`` is called
-        after every pass with what it did; a raise from it is ignored."""
+        after every pass with what it did; a raise from it is ignored. ``segment_names``: the names a
+        writer under the same ``instance_id`` in this process has used: pass its ``DirectorySink.segment_names``, so neither
+        reuses the other's. Not needed under an id of its own."""
+        self._segment_names = segment_names if segment_names is not None else SegmentNames(instance_id)
         self._on_pass = on_pass
         self.dir = directory
         self._scope = dict(scope) if scope else None
@@ -728,11 +732,7 @@ class SpoolUploader:
         if evicted > 0:
             at = self._now()
             row = {"type": "dropped", "v": 1, "at": re.sub(r"\.\d{3}Z$", "Z", iso_ms(at)), "instanceId": self.instance_id, "segments": evicted, "bytes": evicted_bytes}
-            n = 0
-            name = segment_name(self.instance_id, epoch_minute(at), n)
-            while self._fs.exists(os.path.join(self.dir, name)) or self._fs.exists(os.path.join(self.dir, f"{name}.open")):
-                n += 1
-                name = segment_name(self.instance_id, epoch_minute(at), n)
+            name, _n = self._segment_names.take(epoch_minute(at), 0, lambda used: self._fs.exists(os.path.join(self.dir, used)) or self._fs.exists(os.path.join(self.dir, f"{used}.open")))
             self._guard("write_dropped_row", lambda: self._fs.write_file(os.path.join(self.dir, name), (json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8"), 0o600))
             # Written whole by this uploader: no writer will add a manifest, so it waits for no grace.
             self._first_seen[name] = -math.inf

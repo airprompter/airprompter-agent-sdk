@@ -18,11 +18,11 @@ from .spool.writer import (
     DirectorySink,
     MemorySink,
     Observation,
+    SegmentNames,
     SpoolSink,
     SpoolWriter,
     WriterIdentity,
     epoch_minute,
-    segment_name,
 )
 from .spool.manifest import read_daemon_discovery
 from .uploader import (
@@ -46,6 +46,7 @@ __all__ = [
     "PassResult",
     "SEGMENT_MAX_BYTES",
     "SERVERLESS_BUFFER_BYTES",
+    "SegmentNames",
     "SpoolSink",
     "SpoolUploader",
     "SpoolWriter",
@@ -61,5 +62,4 @@ _FOR_THE_LAYERS_ABOVE = (
     epoch_minute,
     post_segment,
     read_daemon_discovery,
-    segment_name,
 )

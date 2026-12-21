@@ -27,11 +27,12 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 Fixes lost telemetry, and adds the LangChain `ownPrompt` / `own_prompt` option. It still speaks protocol 0.4.8, so 0.4.8
 and 0.4.9 hosts read the same releases and the same stores, and can run side by side.
 
-**Who should upgrade:** every 0.4.8 host. Until a host is upgraded it can replace one telemetry segment with the next one
+**Who should upgrade:** every 0.4.8 host, first those that write a spool folder (the default outside serverless). Until a host is upgraded it can replace one telemetry segment with the next one
 of the same minute (› Fixed, below); runs lost that way cannot be recovered. No code change is needed, unless you wire
 `DirectorySink` and `SpoolUploader` yourself.
 
-The five npm packages, the five Python distributions and the CLI are 0.4.9, in lockstep; the CLI has no change of its own.
+The five npm packages, the five Python distributions and the CLI are 0.4.9, in lockstep. The CLI's only
+change is the uploader fix below, for `airprompter daemon`.
 Install it pinned:
 `npm install --save-exact @airprompter/agent-sdk@0.4.9`, `pip install "airprompter-agent==0.4.9"`. On PyPI an unpinned
 install still gets 0.5.0, an older release, until it is yanked.
@@ -45,7 +46,8 @@ install still gets 0.5.0, an older release, until it is yanked.
   the names it used, across a change of spool folder and a clock that steps back.
 - **The uploader's own `dropped` rows** (spool over budget) take their names from the same memory in an agent's process, so
   neither replaces the other. If you wire `DirectorySink` and `SpoolUploader` yourself under one instance id, pass the
-  sink's names on: `segmentNames: sink.segmentNames` (`segment_names=sink.segment_names`), a new optional option.
+  sink's names on: `segmentNames: sink.segmentNames` (`segment_names=sink.segment_names`), a new option (type
+  `SegmentNames`).
 - **A serverless flush** no longer reuses a name when the clock steps back into a minute it already flushed.
 - No row or wire change. Runs already replaced cannot be recovered.
 
@@ -60,12 +62,12 @@ install still gets 0.5.0, an older release, until it is yanked.
 - **Only the approved text is reviewed in AirPrompter.** Text kept around it is not, your own included.
 - **The prompt must appear exactly once, inside one text block.** Otherwise the whole message is replaced, as without the
   option, and the new `adapter_own_prompt_not_found` event is logged once per slot and reason, with `reason` `blank`,
-  `not_found` or `ambiguous`. A `SystemMessage` with several text blocks is never matched; give the prompt as one.
+  `not_found` or `ambiguous`. A `SystemMessage` with several text blocks is never matched; give the prompt as one block.
 - **Several agents on one middleware** take a map keyed like `slots`; an agent the map does not name is as unset. A value
   that is not text fails at construction.
 - The block the prompt sat in keeps its own fields (`cache_control`), and the message handed on is built fresh, with no
   copy of the `ownPrompt` text.
-- For adapter authors, `frameworks/contract` (outside the stability promise) also exports `swapOwnPrompt` and its
+- For adapter authors, TypeScript's `frameworks/contract` (outside the stability promise) also exports `swapOwnPrompt` and its
   `OwnPromptMiss` type.
 
 ### Zapier and n8n move to SDK 0.4.8
@@ -105,7 +107,7 @@ The first release under the beta numbering (› Numbering, above): it supersedes
 
 ### Beta renumber: 0.4.8, and readers of the protocol's 0.4 line only
 
-- **The 0.4 promise starts at 0.4.8.** 0.4.0 and 0.4.1 (October 2026) predate it and are deprecated; a `^0.4.0` or `~=0.4.0` range jumps from them to 0.4.8, which is breaking. Pin 0.4.8 exactly.
+- **The 0.4 promise starts at 0.4.8.** 0.4.0 and 0.4.1 (October 2026) predate it and are superseded; a `^0.4.0` or `~=0.4.0` range jumps from them to 0.4.8, which is breaking. Pin 0.4.8 exactly.
 - **Every package is 0.4.8**: the five npm packages, the five Python distributions and the CLI, in lockstep, published to npm's `latest` and to PyPI. PyPI's default stays 0.5.0 until the older releases are yanked (CONTRIBUTING.md › Releasing), so install it pinned: `npm install --save-exact @airprompter/agent-sdk@0.4.8`, `pip install "airprompter-agent==0.4.8"`. The satellites pin the SDK exactly while the version is 0.x (`version-lockstep` on both sides, which also refuses a burned number in every mode and checks that README.md's status line names the protocol in `protocol/VERSION`; CI now runs the npm side's check too), and the Python classifier is `Development Status :: 4 - Beta`. [`docs/stability.md`](docs/stability.md) states the 0.x promise: `0.MINOR` is the breaking line, and a patch adds or fixes.
 - **Breaking: a host reads protocol 0.4.x only**, with no compatibility path (owner, 2026-12-07). `verifyManifest` / `verify_manifest` refuse every 4.x release, and 0.3.x and 0.5.x, `protocol_unsupported`; any 0.4.x loads. A release sealed under the retired 4.x numbering is resealed (AirPrompter re-seals each environment's release after the cut); an rc.* host refuses every 0.4 release. `SUPPORTED_PROTOCOL_MAJORS` is now `SUPPORTED_PROTOCOL_LINES` (`{"0.4"}`, derived from `PROTOCOL_VERSION`) in both SDKs (Python `airprompter_agent.core.protocol`; TypeScript `core/protocol/trust.ts`, beside `protocolLine`), none of them on a promised specifier. A release refused at the line check logs `protocol` and `reads` beside the reason (`sync_refused`, `vendored_bundle_refused`, `applied_bundle_refused`, `datastore_refused`, `datastore_rollback_refused`) and a message by direction: an older 0.x line asks you to promote it again in AirPrompter, a newer line (or a major of 5 or more) to upgrade the SDK, and a major of 1 to 4 (the retired numbering, or a future major) names both remedies; a malformed or missing protocol is never echoed and asks you to contact AirPrompter support. The sync loop's `onRefusal` / `on_refusal` takes that as an optional third argument, `detail` (additive: TypeScript passes it positionally; Python passes `detail=` by keyword only to a callback with a `detail` parameter or `**kwargs`, and calls any other with two), and Python's `sync_once` result carries `detail` as TypeScript's does.
 - **`@airprompter/protocol-conformance` 0.2.0 certifies protocol 0.4** (0.1.0 checked the retired 4.x numbering); it keeps its own version.

@@ -12,7 +12,7 @@ entry here. The SDK it is built on has its own [changelog](../../CHANGELOG.md). 
 - **Built on `@airprompter/agent-sdk` 0.4.8** (was 1.0.0-rc.6), pinned exactly, from npm. 0.4.8 is the first SDK
   release under the beta numbering and speaks protocol 0.4.8; rc.6 spoke protocol 4.5.0, the retired 4.x numbering,
   so 0.1.0 refuses (`protocol_unsupported`) every release from a deployment that serves the 0.4 protocol line.
-  AirPrompter's hosted production still serves 4.7.0 until its next release. **Breaking:** the node reads protocol
+  AirPrompter's hosted production serves protocol 0.4.8. **Breaking:** the node reads protocol
   0.4 releases only; a release sealed under the 4.x numbering is refused until AirPrompter reseals it. Upgrade from
   0.1.0.
 - From the SDK (rc.7 through 0.4.8): a node that starts from its stored copy keeps serving that release for up to 60

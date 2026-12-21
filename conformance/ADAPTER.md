@@ -6,10 +6,13 @@ twenty-one operations, JSON in, JSON out. The harness owns the vectors and
 the verdicts; the adapter owns only the answers.
 
 ```sh
-npx airprompter-conformance --adapter ./my-sdk-adapter.mjs
-npx airprompter-conformance --adapter-command "python3 adapter.py"
-npx airprompter-conformance --adapter-command "./my-sdk-adapter" --only trust-manifest,otel
+npx --package @airprompter/protocol-conformance airprompter-conformance --adapter ./my-sdk-adapter.mjs
+npx --package @airprompter/protocol-conformance airprompter-conformance --adapter-command "python3 adapter.py"
+npx --package @airprompter/protocol-conformance airprompter-conformance --adapter-command "./my-sdk-adapter" --only trust-manifest,otel
 ```
+
+0.2.0, which certifies protocol 0.4, is not on npm yet: until it is, run
+`node conformance/harness.mjs` from this repository instead of `npx`.
 
 Exit `0` only when every section that ran passed and none was skipped;
 `--allow-skips` accepts a partial adapter (a section skipped is reported,

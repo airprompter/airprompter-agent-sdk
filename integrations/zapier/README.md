@@ -180,7 +180,7 @@ npm run validate                                         # zapier-platform valid
 
 ## Push to your Zapier account (owner)
 
-None of these steps have been run. They need the owner's Zapier account.
+These steps need the owner's Zapier account. The app is registered, and 0.1.0 is pushed (private).
 
 1. Check that the SDK pin still carries the production root (`HOSTED_ROOTS.prod` in
    `sdk-typescript/packages/sdk/src/core/protocol/hostedRoots.ts`; every release since `1.0.0-rc.5` does), and that

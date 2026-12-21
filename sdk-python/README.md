@@ -625,7 +625,8 @@ middleware, joins the run; it never ends it.
     rest of a prompt you build from parts) stays beside the approved text. Text kept from outside the `own_prompt`
     text is not reviewed in AirPrompter: what a middleware or the harness adds, and any text of your own beyond
     `own_prompt`, reaches the model as it is.
-  - The swap happens only when the `own_prompt` text appears exactly once across the message's text blocks. Blank,
+  - The swap happens only when the `own_prompt` text appears exactly once across the message's text blocks, whole inside
+    one of them. A `SystemMessage` with several text blocks is never matched, so give the prompt as one block. Blank,
     missing (a middleware rewrote it, or your copy drifted) or there more than once, the whole message is replaced as
     without the option, and `adapter_own_prompt_not_found` is logged once per slot and reason, with `reason` `blank`,
     `not_found` or `ambiguous`. The `own_prompt` text never runs beside the approved one.

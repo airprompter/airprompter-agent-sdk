@@ -240,8 +240,8 @@ requires a node published from GitHub Actions with provenance.
 
 **Order for 0.2.0** (the move to SDK 0.4.8):
 
-1. Hosted AirPrompter serves the 0.4 protocol line first: its prod deploy goes out before the publish (until then
-   prod serves 4.7.0, which 0.2.0 refuses).
+1. Hosted AirPrompter serves the 0.4 protocol line first: its prod deploy goes out before the publish. Done:
+   production serves protocol 0.4.8.
 2. Tag `n8n/v0.2.0` on the merged commit on `main` while `protocol/VERSION` there is still 0.4.8.
 3. Tagging on a later day than the `## 0.2.0 — <date>` heading in [`CHANGELOG.md`](CHANGELOG.md)? Re-date it first.
 4. After the publish: `npm deprecate n8n-nodes-airprompter@0.1.0 "<message>"`.

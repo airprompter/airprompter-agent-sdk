@@ -17,7 +17,7 @@ both, and the next breaking line for both is 0.7. A host reads one protocol
 line, `0.4`.
 
 The 0.4 promise starts at 0.4.8. 0.4.0 and 0.4.1 (October 2026) predate it and
-are deprecated; a `^0.4.0` (npm) or `~=0.4.0` (Python) range jumps from them to
+are superseded; a `^0.4.0` (npm) or `~=0.4.0` (Python) range jumps from them to
 0.4.8, which is breaking. Pin 0.4.8 or later exactly.
 
 The pinned lists are the promise, name by name. Each list is one name per

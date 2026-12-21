@@ -12,7 +12,8 @@ npx airprompter-conformance --adapter-command "python3 adapter.py"
 
 `@airprompter/protocol-conformance` 0.2.0 certifies protocol 0.4 (the beta
 renumber; 0.1.0 checked the retired 4.x numbering): an adapter passes only if it
-reads the 0.4 line and refuses every other.
+reads the 0.4 line and refuses every other. Until 0.2.0 is on npm, `npx` gets
+0.1.0; run the kit from this repository instead.
 
 The adapter contract is [`ADAPTER.md`](ADAPTER.md); `adapters/reference.mjs`
 is the yardstick, `adapters/agent-sdk.mjs` the TypeScript packages,

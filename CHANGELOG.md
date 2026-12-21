@@ -16,9 +16,11 @@ still speaking the older protocol. 0.4.8 supersedes every `1.0.0-rc.*` release.
 0.5 and 0.6 are spent for both (the SDK published 0.5.0 and 0.6.0 earlier), so
 the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 0.4.Y. The 0.4 promise starts at 0.4.8: the 0.4.0 and 0.4.1 below (October
-2026, protocol 1.1.x) predate it and are deprecated, and a `^0.4.0` or
+2026, protocol 1.1.x) predate it and are superseded, and a `^0.4.0` or
 `~=0.4.0` range jumps from them to 0.4.8, which is breaking. The headings below
 0.4.8 keep the numbers they were released under.
+
+## Unreleased
 
 ## 0.4.9 — 2026-12-21 (protocol 0.4.8)
 
@@ -31,7 +33,8 @@ of the same minute (› Fixed, below); runs lost that way cannot be recovered. N
 
 The five npm packages, the five Python distributions and the CLI are 0.4.9, in lockstep; the CLI has no change of its own.
 Install it pinned:
-`npm install --save-exact @airprompter/agent-sdk@0.4.9`, `pip install "airprompter-agent==0.4.9"`.
+`npm install --save-exact @airprompter/agent-sdk@0.4.9`, `pip install "airprompter-agent==0.4.9"`. On PyPI an unpinned
+install still gets 0.5.0, an older release, until it is yanked.
 
 ### Fixed: telemetry lost when two segments closed in one minute (TypeScript and Python)
 
@@ -48,33 +51,34 @@ Install it pinned:
 
 ### LangChain: `ownPrompt` / `own_prompt` keeps what middleware before it adds to the system message
 
-Until now the LangChain middleware, in both SDKs, replaced the whole system message it received with the approved text.
-That also dropped what a middleware listed before it had added. In LangSmith Managed Agents (managed-deepagents 0.11.0),
-that is the Slack file-transfer block, which tells the model to treat file contents as data, not instructions. LangChain
-hands a middleware only the message as it stands, never the agent's own prompt, so the fix is an option. With
-`airprompter(ap, { slots, ownPrompt })` (Python `own_prompt=`), the `ownPrompt` text is the only text replaced. Pass
-the whole prompt given to the agent: the `systemPrompt` string or `SystemMessage` given to `createAgent`, or in Managed
-Agents the text of `instructions.md`, which stays deployed. Several agents on one middleware take a map keyed like
-`slots`; an agent the map does not name is as unset. A value that is not text fails at construction. The swap happens
-only when that text appears exactly once across the message's text blocks. Every other block and character reaches the
-model as received, and the block keeps its own fields (`cache_control`); the message handed on is built fresh, so no
-trace carries the caller's prompt. Kept text is not reviewed in AirPrompter, including any text of the caller's own
-beyond `ownPrompt`. If the text is blank, missing or there more than once, the whole message is replaced as before, and
-the new `adapter_own_prompt_not_found` event is logged once per slot and reason, with `reason` (`blank`, `not_found`,
-`ambiguous`). Without the option nothing changes.
+- **By default nothing changes:** the approved text replaces the whole system message the LangChain middleware receives,
+  including what a middleware listed before it added. In LangSmith Managed Agents (managed-deepagents 0.11.0) that drops
+  the Slack file-transfer block, which tells the model to treat file contents as data, not instructions.
+- **With `airprompter(ap, { slots, ownPrompt })` (Python `own_prompt=`) only your own prompt is replaced.** Everything
+  around it reaches the model as received. Pass the whole prompt you give the agent: the `systemPrompt` string or
+  `SystemMessage` given to `createAgent`, or in Managed Agents the text of `instructions.md`, which stays deployed.
+- **Only the approved text is reviewed in AirPrompter.** Text kept around it is not, your own included.
+- **The prompt must appear exactly once, inside one text block.** Otherwise the whole message is replaced, as without the
+  option, and the new `adapter_own_prompt_not_found` event is logged once per slot and reason, with `reason` `blank`,
+  `not_found` or `ambiguous`. A `SystemMessage` with several text blocks is never matched; give the prompt as one.
+- **Several agents on one middleware** take a map keyed like `slots`; an agent the map does not name is as unset. A value
+  that is not text fails at construction.
+- The block the prompt sat in keeps its own fields (`cache_control`), and the message handed on is built fresh, with no
+  copy of the `ownPrompt` text.
+- For adapter authors, `frameworks/contract` (outside the stability promise) also exports `swapOwnPrompt` and its
+  `OwnPromptMiss` type.
 
 ### Zapier and n8n move to SDK 0.4.8
 
 - **`@airprompter/zapier` and `n8n-nodes-airprompter` pin `@airprompter/agent-sdk` 0.4.8** (was 1.0.0-rc.6), exactly,
   from npm. rc.6 spoke protocol 4.5.0, the retired numbering, so it refuses (`protocol_unsupported`) every release
-  from a deployment that serves the 0.4 protocol line (AirPrompter's hosted production still serves 4.7.0 until its
-  next release); on 0.4.8 both read protocol 0.4 releases. No code change was needed: both typecheck and pass their tests on 0.4.8.
+  from a deployment that serves the 0.4 protocol line, as AirPrompter's hosted production now does; on 0.4.8 both read protocol 0.4 releases. No code change was needed: both typecheck and pass their tests on 0.4.8.
 - **Nothing is held:** `HELD_PINS` in `conformance/frameworks/heldPins.mjs` is empty, so the conformance harness runs
   the ten Zapier and n8n fixtures again (they name SDK 0.4.8 in `packages`, and pass unchanged), Zapier's
   registry tests run, and `heldPins.mjs --refuse` passes for both. The mechanism stays for the next line (0.7);
   `heldPin` takes `pins` and `until` options so its test checks it with a map of its own.
-- **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), released by the tag
-  `n8n/v0.2.0`. The Zapier app keeps 0.1.0 (never pushed).
+- **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), tagged
+  `n8n/v0.2.0` but not on npm yet: npm still serves 0.1.0, which cannot read 0.4 releases. The Zapier app keeps 0.1.0.
 
 ### Zapier: connection checks and zapier-platform-core 19.4.0
 

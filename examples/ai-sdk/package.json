@@ -13,14 +13,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/openai": "4.0.125",
+    "@ai-sdk/openai": "4.0.142",
     "@airprompter/agent-sdk": "0.4.9",
-    "ai": "7.0.183",
+    "ai": "7.1.16",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "tsx": "4.23.15",
-    "typescript": "7.0.2"
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
   }
 }

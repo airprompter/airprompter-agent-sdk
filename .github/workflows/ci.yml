@@ -134,7 +134,7 @@ jobs:
       - run: npm install -g npm@11.21.2
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: sdk-typescript
-      # Five packages in lockstep. Build the SDK, then the satellites — the
+      # Seven packages in lockstep. Build the SDK, then the satellites — the
       # two-copies vector loads the built dist beside the source — then the
       # whole tree as one program, the import direction, the suites, and the
       # size budgets.
@@ -234,7 +234,7 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: sdk-typescript
-      # Five distributions in lockstep, installed editable; the import direction is linted.
+      # Seven distributions in lockstep, installed editable; the import direction is linted.
       - run: python tools/install_dev.py pyflakes build
         working-directory: sdk-python
       - run: python -m pyflakes packages/*/src tests tools
@@ -263,7 +263,7 @@ jobs:
         working-directory: conformance
 
   datastore-adapters:
-    # T40: the three adapters against live backends — Postgres and Redis as
+    # T40: three of the five adapters against live backends (Azure Blob and Cloud Storage have the job below) — Postgres and Redis as
     # service containers, S3 through moto's server (which enforces If-None-Match
     # and If-Match) — in both languages, plus the cross-language test: rows the
     # TypeScript adapter wrote hydrate a Python runtime through the Python one.
@@ -315,6 +315,54 @@ jobs:
         working-directory: sdk-typescript
       - name: Python adapters and the cross-language datastore test against the live backends (none skipped)
         run: python -m pytest tests/test_datastore_adapters.py tests/test_interop.py -rs 2>&1 | tee /tmp/py-adapters.log && ! grep -q SKIPPED /tmp/py-adapters.log
+        working-directory: sdk-python
+
+  datastore-object-stores:
+    # The Azure Blob and Cloud Storage adapters through the real client libraries, in both languages: Azure Blob
+    # against Azurite, Cloud Storage against Google's storage-testbench. Each test runs the KvStore contract suite and a
+    # pull, hydrate and roll back. Emulators, not the live services. The package jobs skip these suites; here a skip is
+    # a failure.
+    name: Datastore adapters (Azurite, Cloud Storage testbench)
+    needs: packages
+    if: needs.packages.outputs.typescript == 'true' && needs.packages.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Azurite's public development account and key: not a secret.
+      AIRPROMPTER_TEST_AZURE_BLOB_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
+      AIRPROMPTER_TEST_GCS_ENDPOINT: http://127.0.0.1:9123
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: sdk-typescript
+      - run: python tools/install_dev.py "azure-storage-blob>=12.1.0" "google-cloud-storage>=2.10.0"
+        working-directory: sdk-python
+      - name: Start Azurite (Azure Blob emulator)
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix /tmp/azurite azurite@3.38.0
+          nohup /tmp/azurite/node_modules/.bin/azurite-blob --blobHost 127.0.0.1 --blobPort 10000 --inMemoryPersistence --silent --skipApiVersionCheck >/tmp/azurite.log 2>&1 &
+          for i in $(seq 1 30); do nc -z 127.0.0.1 10000 && exit 0; sleep 1; done
+          cat /tmp/azurite.log; exit 1
+      - name: Start the Cloud Storage testbench
+        run: |
+          python -m venv /tmp/testbench
+          /tmp/testbench/bin/pip install --quiet "git+https://github.com/googleapis/storage-testbench@v0.45.0"
+          cd /tmp && nohup /tmp/testbench/bin/python -m gunicorn --bind 127.0.0.1:9123 --worker-class sync --threads 10 "testbench:run()" >/tmp/testbench.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:9123/ >/dev/null && exit 0; sleep 1; done
+          cat /tmp/testbench.log; exit 1
+      - name: TypeScript adapters through the real client libraries (none skipped)
+        shell: bash # pipefail: a failing run fails the step, not only a skip
+        run: node --import tsx --test test/datastoreObjectStoresLive.test.ts 2>&1 | tee /tmp/ts-object-stores.log && grep -q "^# skipped 0$" /tmp/ts-object-stores.log && grep -q "^# fail 0$" /tmp/ts-object-stores.log
+        working-directory: sdk-typescript
+      - name: Python adapters through the real client libraries (none skipped)
+        shell: bash # pipefail: a failing test fails the step, not only a skip
+        run: python -m pytest tests/test_datastore_live.py -rs 2>&1 | tee /tmp/py-object-stores.log && ! grep -q SKIPPED /tmp/py-object-stores.log
         working-directory: sdk-python
 
   cli:

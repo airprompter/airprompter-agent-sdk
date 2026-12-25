@@ -30,7 +30,7 @@ line in a test, so a change to the promise is a reviewed diff:
 
 ## The promised names
 
-TypeScript, one package and four beside it, each on the same version:
+TypeScript, one package and six beside it, each on the same version:
 
 | Specifier | What it is for |
 |---|---|
@@ -49,8 +49,10 @@ TypeScript, one package and four beside it, each on the same version:
 | `@airprompter/datastore-s3` | A `KvStore` over S3. |
 | `@airprompter/datastore-postgres` | A `KvStore` over Postgres. |
 | `@airprompter/datastore-redis` | A `KvStore` over Redis. |
+| `@airprompter/datastore-azure-blob` | A `KvStore` over Azure Blob Storage. |
+| `@airprompter/datastore-gcs` | A `KvStore` over Google Cloud Storage. |
 
-Python, one distribution and four beside it, each on the same version. A
+Python, one distribution and six beside it, each on the same version. A
 module's promise is its `__all__`; a layer's package carries other names as
 attributes, for the layers above it, and they are not public. The names
 differ where the languages do (`snake_case`, classes where TypeScript has
@@ -73,6 +75,8 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_datastore_s3` | A `KvStore` over S3. |
 | `airprompter_datastore_postgres` | A `KvStore` over Postgres. |
 | `airprompter_datastore_redis` | A `KvStore` over Redis. |
+| `airprompter_datastore_azure_blob` | A `KvStore` over Azure Blob Storage. |
+| `airprompter_datastore_gcs` | A `KvStore` over Google Cloud Storage. |
 
 What the promise covers, for every name on those lists:
 

@@ -28,7 +28,7 @@
  *     only; one set globally binds every region without one of its own.
  *
  * Most applications never implement `ReleaseDatastore` themselves: `kvReleaseDatastore(kv)` implements it over a
- * `KvStore` (four operations; `@airprompter/datastore-s3`, `-postgres` and `-redis` ship three) in the shared format
+ * `KvStore` (four operations; `@airprompter/datastore-s3`, `-postgres`, `-redis`, `-azure-blob` and `-gcs` ship five) in the shared format
  * of `protocol/datastore-format.md`, so a Python puller and a TypeScript runtime read each other's rows. Implement
  * the interface directly only for a schema of your own (real columns to query the rollout by).
  *

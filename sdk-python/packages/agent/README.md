@@ -34,8 +34,8 @@ The parts are subpackages: `airprompter_agent.core` (the protocol with no I/O),
 `[openai]`, `[anthropic]`, `[litellm]`.
 
 Separate distributions exist only for dependency footprint and pin this one to
-the same version: `airprompter-agent-otel`, `airprompter-datastore-s3`, `-postgres`
-and `-redis`. The full README and the parity matrix are in
+the same version: `airprompter-agent-otel`, `airprompter-datastore-s3`, `-postgres`,
+`-redis`, `-azure-blob` and `-gcs`. The full README and the parity matrix are in
 [`sdk-python/README.md`](https://github.com/airprompter/airprompter-agent-sdk/tree/main/sdk-python);
 the protocol is in [`protocol/`](https://github.com/airprompter/airprompter-agent-sdk/tree/main/protocol).
 BSD-3-Clause.

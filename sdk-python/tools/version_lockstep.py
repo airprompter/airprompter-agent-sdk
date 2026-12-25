@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "packages"
-PACKAGES = ["agent", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"]
+PACKAGES = ["agent", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"]
 DOCS = [ROOT.parent / "README.md", *(ROOT / name / "README.md" for name in PACKAGES)]
 EXAMPLES = sorted((ROOT.parent.parent / "examples").glob("*/pyproject.toml"))
 VERSION_LINE = re.compile(r'^version = "([^"]+)"$', re.M)

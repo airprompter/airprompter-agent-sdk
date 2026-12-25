@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { writeVersions } from "./build.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
-const PACKAGES = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"];
+const PACKAGES = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"];
 const PINNED_FIELDS = ["dependencies", "peerDependencies", "devDependencies"];
 const args = process.argv.slice(2);
 const set = args.includes("--set") ? args[args.indexOf("--set") + 1] : null;

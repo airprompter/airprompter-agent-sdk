@@ -6,7 +6,7 @@
  * asked for: `kvReleaseDatastore` orders its writes instead
  * (`protocol/datastore-format.md`). An adapter for S3, GCS, DynamoDB, Redis,
  * etcd or a SQL table is a few dozen lines; `@airprompter/datastore-s3`,
- * `-postgres` and `-redis` ship three. `checkKvStore` is the suite an
+ * `-postgres`, `-redis`, `-azure-blob` and `-gcs` ship five. `checkKvStore` is the suite an
  * adapter runs against a live backend to show it keeps the contract.
  *
  * @example

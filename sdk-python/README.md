@@ -54,7 +54,7 @@ copy:
 | Distribution | Use it when |
 | --- | --- |
 | `airprompter-agent-otel` | Your OpenTelemetry collector takes the windows instead of AirPrompter: `airprompter_agent_otel.exporter` (`OtlpUploadSink`, `spool_rows_to_otlp`), no grant, no Agent key. |
-| `airprompter-datastore-s3`, `-postgres`, `-redis` | Your own datastore carries releases to your runtimes. |
+| `airprompter-datastore-s3`, `-postgres`, `-redis`, `-azure-blob`, `-gcs` | Your own datastore carries releases to your runtimes. |
 
 The direction is fixed and linted (`tools/lint_imports.py`): `core` imports
 nothing of ours; `sync`, `runtime` and `telemetry` import `core` and never each
@@ -76,7 +76,7 @@ if outcome.ok:
     r = runtime.render(outcome.slot, {"team": "Billing", "ticket": ticket_text})  # Rendered(text, model, version_id, arm, generation, run_ref, tag)
 ```
 
-Development: `python tools/install_dev.py` installs the five distributions
+Development: `python tools/install_dev.py` installs the seven distributions
 editable; `python tools/build_all.py` builds every sdist and wheel into one
 `dist/`; `python tools/version_lockstep.py --set X.Y.Z` bumps them together.
 
@@ -329,8 +329,9 @@ model = prompt.by_segment({
    `skip_pointer=True` is the "check now" a nudge or an operator uses
    ([docs/change-notification.md](../docs/change-notification.md)).
    Or hand the SDK your datastore and skip the glue:
-   `kv_release_datastore(kv)` over an S3 bucket, a Postgres table or a Redis
-   (`airprompter-datastore-s3`, `-postgres`, `-redis`; any other backend is
+   `kv_release_datastore(kv)` over an S3 bucket, a Postgres table, a Redis,
+   an Azure Blob Storage container or a Google Cloud Storage bucket
+   (`airprompter-datastore-s3`, `-postgres`, `-redis`, `-azure-blob`, `-gcs`; any other backend is
    a four-method `KvStore` that `check_kv_store` proves), run
    `pull_to_datastore(datastore=, region=, …)` in the puller, and start
    each runtime with `datastore={"store": …, "region": …, "poll_seconds": …}`

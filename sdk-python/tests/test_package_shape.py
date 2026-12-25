@@ -40,7 +40,7 @@ HERE = os.path.dirname(__file__)
 SDK_PY = os.path.abspath(os.path.join(HERE, ".."))
 SCOPE = {"organizationId": "org_1", "agentId": "agt_split", "target": "prod"}
 NOW = "2026-09-13T00:00:00Z"
-SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"]
+SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"]
 PACKAGES = ["agent", *SATELLITES]
 SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
 #: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions, plus AIR-2683's segment reads on the prompt handle. A change that grows it moves this on purpose.
@@ -331,6 +331,14 @@ PROMISE = {
         "RedisKvStore",
         "redis_kv_store",
     ],
+    "airprompter_datastore_azure_blob": [
+        "AzureBlobKvStore",
+        "azure_blob_kv_store",
+    ],
+    "airprompter_datastore_gcs": [
+        "GcsKvStore",
+        "gcs_kv_store",
+    ],
 }
 
 
@@ -359,7 +367,7 @@ def test_direction_is_pinned_and_a_planted_upward_or_deep_import_fails_the_lint(
     clean = lint("--json")
     assert clean.returncode == 0, clean.stderr
     edges = json.loads(clean.stdout[: clean.stdout.rindex("}") + 1])["edges"]
-    assert edges == ["agent-otel→core", "agent→core", "agent→runtime", "agent→sync", "agent→telemetry", "datastore-postgres→sync", "datastore-redis→sync", "datastore-s3→sync", "frameworks→core", "frameworks→runtime", "runtime→core", "sync→core", "telemetry→core"]
+    assert edges == ["agent-otel→core", "agent→core", "agent→runtime", "agent→sync", "agent→telemetry", "datastore-azure-blob→sync", "datastore-gcs→sync", "datastore-postgres→sync", "datastore-redis→sync", "datastore-s3→sync", "frameworks→core", "frameworks→runtime", "runtime→core", "sync→core", "telemetry→core"]
     upward = planted(os.path.join(SRC, "telemetry", "_lint_probe.py"), "from airprompter_agent.sync import SlotStore\nPROBE = SlotStore\n")
     assert upward.returncode == 1
     assert "telemetry (layer 1) may not import sync (layer 1)" in upward.stderr
@@ -490,8 +498,8 @@ def test_one_version_and_sdk_version_is_it_and_satellites_pin_the_agent_exactly(
         deps = text.split("dependencies = [", 1)[1].split("]", 1)[0]
         ours = [line.strip().strip('",') for line in deps.splitlines() if "airprompter" in line]
         assert ours == [f"airprompter-agent{lockstep_pin(version)}"], f"{name} pins the agent (exactly on a candidate, to the major after), so one copy resolves"
-    # The datastore adapters never require a database client.
-    for name in ("datastore-s3", "datastore-postgres", "datastore-redis"):
+    # The datastore adapters never require a database or storage client.
+    for name in ("datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"):
         deps = pyproject(name).split("dependencies = [", 1)[1].split("]", 1)[0]
         assert [line.strip().strip('",') for line in deps.splitlines() if line.strip()] == [f"airprompter-agent{lockstep_pin(version)}"], f"{name} depends on the agent alone"
 
@@ -510,7 +518,7 @@ def test_each_distribution_ships_one_top_level_package():
     spec = importlib.util.spec_from_file_location("build_all", os.path.join(SDK_PY, "tools", "build_all.py"))
     build_all = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build_all)
-    assert build_all.WHEEL_TOP_LEVEL == {"agent": "airprompter_agent", "agent-otel": "airprompter_agent_otel", "datastore-s3": "airprompter_datastore_s3", "datastore-postgres": "airprompter_datastore_postgres", "datastore-redis": "airprompter_datastore_redis"}
+    assert build_all.WHEEL_TOP_LEVEL == {"agent": "airprompter_agent", "agent-otel": "airprompter_agent_otel", "datastore-s3": "airprompter_datastore_s3", "datastore-postgres": "airprompter_datastore_postgres", "datastore-redis": "airprompter_datastore_redis", "datastore-azure-blob": "airprompter_datastore_azure_blob", "datastore-gcs": "airprompter_datastore_gcs"}
     assert set(build_all.WHEEL_TOP_LEVEL) == set(PACKAGES), "build_all checks every distribution's wheel"
     for name, top_level in build_all.WHEEL_TOP_LEVEL.items():
         assert f'packages = ["src/{top_level}"]' in pyproject(name), f"{name} ships {top_level} and nothing else"
@@ -666,7 +674,7 @@ def test_the_root_is_lazy_so_a_layer_or_a_datastore_never_loads_the_agent():
 
 def test_each_distribution_ships_py_typed():
     # The annotations are part of the promise only if type checkers read them (PEP 561).
-    for name, top_level in (("agent", "airprompter_agent"), ("agent-otel", "airprompter_agent_otel"), ("datastore-s3", "airprompter_datastore_s3"), ("datastore-postgres", "airprompter_datastore_postgres"), ("datastore-redis", "airprompter_datastore_redis")):
+    for name, top_level in (("agent", "airprompter_agent"), ("agent-otel", "airprompter_agent_otel"), ("datastore-s3", "airprompter_datastore_s3"), ("datastore-postgres", "airprompter_datastore_postgres"), ("datastore-redis", "airprompter_datastore_redis"), ("datastore-azure-blob", "airprompter_datastore_azure_blob"), ("datastore-gcs", "airprompter_datastore_gcs")):
         assert os.path.isfile(os.path.join(SDK_PY, "packages", name, "src", top_level, "py.typed")), f"{name} ships py.typed"
 
 

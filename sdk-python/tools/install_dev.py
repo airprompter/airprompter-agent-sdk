@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Install the five distributions editable, plus the test extras and ``jsonschema`` (the protocol schema tests validate
+"""Install the seven distributions editable, plus the test extras and ``jsonschema`` (the protocol schema tests validate
 with it): one command for a contributor or CI.
 
 Usage::
 
-    $ python tools/install_dev.py                  # the five packages, editable, with the test extras
+    $ python tools/install_dev.py                  # the seven packages, editable, with the test extras
     $ python tools/install_dev.py pyflakes build   # plus anything else pip should install
 """
 
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ORDER = ["agent", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"]
+ORDER = ["agent", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"]
 DEFAULT_EXTRAS = ["jsonschema"]
 
 

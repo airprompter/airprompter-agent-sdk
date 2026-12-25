@@ -37,8 +37,10 @@ import { MemorySink, SpoolWriter } from "../packages/sdk/src/telemetry/spool/wri
 
 const root = process.cwd();
 const scope = { organizationId: "org_1", agentId: "agt_split", target: "prod" as const };
-const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"] as const;
+const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"] as const;
 const PACKAGES = ["sdk", ...SATELLITES] as const;
+/** The one client library a satellite peers on (its types, or its commands); the others take the caller's client by shape. */
+const CLIENT_PEERS: Partial<Record<(typeof SATELLITES)[number], string[]>> = { "datastore-s3": ["@aws-sdk/client-s3"], "datastore-azure-blob": ["@azure/storage-blob"], "datastore-gcs": ["@google-cloud/storage"] };
 const SUBPATHS = [".", "./core", "./sync", "./runtime", "./telemetry", "./testing", "./frameworks/contract", "./frameworks/openai", "./frameworks/anthropic", "./frameworks/ai-sdk", "./frameworks/openai-agents", "./frameworks/langchain", "./frameworks/langgraph", "./frameworks/mastra", "./frameworks/steps"];
 /** Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this number on purpose. */
 const AGENT_TS_LINES = 3152;
@@ -68,7 +70,7 @@ test("the direction is core → sync, runtime, telemetry → agent, frameworks �
   const clean = lint(["--json"]);
   assert.equal(clean.status, 0, clean.stderr);
   const { edges } = JSON.parse(clean.stdout.slice(0, clean.stdout.lastIndexOf("}") + 1)) as { edges: string[] };
-  assert.deepEqual(edges, ["agent-otel→core", "agent→core", "agent→runtime", "agent→sync", "agent→telemetry", "cli→agent", "cli→agent-otel", "cli→core", "cli→sync", "cli→telemetry", "datastore-postgres→sync", "datastore-redis→sync", "datastore-s3→sync", "frameworks→core", "frameworks→runtime", "n8n→steps", "runtime→core", "steps→agent", "steps→core", "steps→sync", "sync→core", "telemetry→core", "zapier→steps"], "the middle layers never import each other; core imports nothing of ours; the exporter uses core alone and the datastores sync alone; Steps drives the agent and the integrations reach the SDK only through Steps");
+  assert.deepEqual(edges, ["agent-otel→core", "agent→core", "agent→runtime", "agent→sync", "agent→telemetry", "cli→agent", "cli→agent-otel", "cli→core", "cli→sync", "cli→telemetry", "datastore-azure-blob→sync", "datastore-gcs→sync", "datastore-postgres→sync", "datastore-redis→sync", "datastore-s3→sync", "frameworks→core", "frameworks→runtime", "n8n→steps", "runtime→core", "steps→agent", "steps→core", "steps→sync", "sync→core", "telemetry→core", "zapier→steps"], "the middle layers never import each other; core imports nothing of ours; the exporter uses core alone and the datastores sync alone; Steps drives the agent and the integrations reach the SDK only through Steps");
   const src = join(root, "packages", "sdk", "src");
   const upward = planted(join(src, "telemetry", "_lintProbe.ts"), 'import { SlotStore } from "../sync/index.js";\nexport const probe = typeof SlotStore;\n');
   assert.equal(upward.status, 1, "a sideways import is refused");
@@ -335,11 +337,11 @@ test("every package carries one version and SDK_VERSION is it; satellites peer o
     const exact = version.includes("-") || version.startsWith("0.");
     assert.equal(manifest.peerDependencies?.["@airprompter/agent-sdk"], exact ? version : `^${version}`, `${name} peers on the SDK: exactly on a candidate or a 0.x version, from the version on after 1.0.0 (a 1.1.0 SDK beside a 1.0.0 datastore)`);
     assert.equal(manifest.devDependencies?.["@airprompter/agent-sdk"], version, `${name} builds against the workspace SDK`);
-    assert.deepEqual(Object.keys(manifest.peerDependencies ?? {}).sort(), name === "datastore-s3" ? ["@airprompter/agent-sdk", "@aws-sdk/client-s3"] : ["@airprompter/agent-sdk"], `${name}: the client library is the application's`);
+    assert.deepEqual(Object.keys(manifest.peerDependencies ?? {}).sort(), ["@airprompter/agent-sdk", ...(CLIENT_PEERS[name] ?? [])].sort(), `${name}: the client library is the application's`);
   }
   ensureBuilt();
   const sizes = JSON.parse(execFileSync(process.execPath, [join(root, "scripts", "size-budget.mjs"), "--json"], { encoding: "utf8" })) as Record<string, { bytes: number; budget: number }>;
-  assert.deepEqual(Object.keys(sizes).sort(), ["agent-otel", "datastore-postgres", "datastore-redis", "datastore-s3", "sdk", "sdk/core", "sdk/frameworks/ai-sdk", "sdk/frameworks/anthropic", "sdk/frameworks/contract", "sdk/frameworks/langchain", "sdk/frameworks/langgraph", "sdk/frameworks/mastra", "sdk/frameworks/openai", "sdk/frameworks/openai-agents", "sdk/frameworks/steps", "sdk/runtime", "sdk/sync", "sdk/telemetry", "sdk/testing"]);
+  assert.deepEqual(Object.keys(sizes).sort(), ["agent-otel", "datastore-azure-blob", "datastore-gcs", "datastore-postgres", "datastore-redis", "datastore-s3", "sdk", "sdk/core", "sdk/frameworks/ai-sdk", "sdk/frameworks/anthropic", "sdk/frameworks/contract", "sdk/frameworks/langchain", "sdk/frameworks/langgraph", "sdk/frameworks/mastra", "sdk/frameworks/openai", "sdk/frameworks/openai-agents", "sdk/frameworks/steps", "sdk/runtime", "sdk/sync", "sdk/telemetry", "sdk/testing"]);
   for (const [name, { bytes, budget }] of Object.entries(sizes)) {
     assert.ok(bytes > 0, `${name} built`);
     assert.ok(bytes <= budget, `${name}: ${bytes} bytes over its ${budget}-byte budget`);

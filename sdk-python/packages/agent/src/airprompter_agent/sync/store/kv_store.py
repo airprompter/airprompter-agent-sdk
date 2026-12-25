@@ -2,7 +2,7 @@
 already has — ``get`` (the value and an opaque version), a CONDITIONAL ``put`` (``if_absent=True``, or
 ``if_version=`` the version last read), ``list`` by prefix, and ``delete``. No transaction is ever asked for:
 ``kv_release_datastore`` orders its writes instead (``protocol/datastore-format.md``). ``airprompter-datastore-s3``,
-``-postgres`` and ``-redis`` ship three adapters; ``check_kv_store`` is the suite an adapter runs against a live
+``-postgres``, ``-redis``, ``-azure-blob`` and ``-gcs`` ship five adapters; ``check_kv_store`` is the suite an adapter runs against a live
 backend to show it keeps the contract. The same contract as ``kvStore.ts``.
 
 Example::

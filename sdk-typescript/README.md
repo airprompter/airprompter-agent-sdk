@@ -53,7 +53,7 @@ never holds a second copy:
 | Package | Use it when |
 | --- | --- |
 | `@airprompter/agent-otel/exporter` | Your OpenTelemetry collector takes the windows instead of AirPrompter (`otlpUploadSink`, `spoolRowsToOtlp`): OTLP/HTTP metrics, no grant, no Agent key. Renamed from the earlier OpenTelemetry package. |
-| `@airprompter/datastore-s3`, `-postgres`, `-redis` | Your own datastore carries releases to your runtimes ([docs/datastore.md](../docs/datastore.md)). |
+| `@airprompter/datastore-s3`, `-postgres`, `-redis`, `-azure-blob`, `-gcs` | Your own datastore carries releases to your runtimes ([docs/datastore.md](../docs/datastore.md)). |
 
 The direction is fixed and linted: `core` imports nothing of ours; `sync`,
 `runtime` and `telemetry` import `core` and never each other; `agent.ts` and
@@ -192,8 +192,9 @@ variable the slot did not declare throws.
    `skipPointer: true` is the "check now" a nudge or an operator uses
    ([docs/change-notification.md](../docs/change-notification.md)).
    Or hand the SDK your datastore and skip the glue:
-   `kvReleaseDatastore(kv)` over an S3 bucket, a Postgres table or a Redis
-   (`@airprompter/datastore-s3`, `-postgres`, `-redis`; any other backend is
+   `kvReleaseDatastore(kv)` over an S3 bucket, a Postgres table, a Redis, an
+   Azure Blob container or a Cloud Storage bucket
+   (`@airprompter/datastore-s3`, `-postgres`, `-redis`, `-azure-blob`, `-gcs`; any other backend is
    a four-method `KvStore` that `checkKvStore` proves), run
    `pullToDatastore({ datastore, region, … })` in the puller, and start
    each runtime with `datastore: { store, region, pollSeconds? }` — it
@@ -807,7 +808,7 @@ the rule on every source file, the CLI's included.
 ## Building
 
 ```
-npm ci                 # the workspace: the SDK, agent-otel and the three datastores, linked
+npm ci                 # the workspace: the SDK, agent-otel and the five datastores, linked
 npm run build          # the SDK, then the satellites: dist/esm + dist/cjs
 npm run typecheck      # the whole tree as one program (subpaths resolve to source)
 npm test               # lint-imports, then node:test over test/**

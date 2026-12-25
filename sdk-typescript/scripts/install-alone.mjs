@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const run = (args, cwd) => execFileSync(npm, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], shell: process.platform === "win32" });
-const PACKAGES = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"];
+const PACKAGES = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"];
 
 /** Each subpath's own surface: one named export per job it does, so an empty barrel fails. */
 const SDK_SUBPATHS = {
@@ -62,6 +62,8 @@ const SATELLITES = {
   "datastore-s3": { spec: "@airprompter/datastore-s3", names: ["s3KvStore"] },
   "datastore-postgres": { spec: "@airprompter/datastore-postgres", names: ["postgresKvStore", "postgresKvSchema"] },
   "datastore-redis": { spec: "@airprompter/datastore-redis", names: ["redisKvStore", "fromNodeRedis", "fromIoRedis"] },
+  "datastore-azure-blob": { spec: "@airprompter/datastore-azure-blob", names: ["azureBlobKvStore"] },
+  "datastore-gcs": { spec: "@airprompter/datastore-gcs", names: ["gcsKvStore"] },
 };
 
 const esmCheck = (spec, names) => `import { ${names.join(", ")} } from ${JSON.stringify(spec)};\nif (![${names.join(", ")}].every((f) => typeof f === "function")) throw new Error(${JSON.stringify(`${spec} surface`)});\n`;

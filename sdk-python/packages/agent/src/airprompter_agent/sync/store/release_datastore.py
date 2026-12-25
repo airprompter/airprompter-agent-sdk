@@ -16,7 +16,8 @@ serves them; one with none reads the global rows (``region=None``). A rollback s
 only; one set globally binds every region without one of its own. The same rules as ``releaseDatastore.ts``.
 
 Most applications never implement ``ReleaseDatastore`` themselves: ``kv_release_datastore(kv)`` implements it over a
-``KvStore`` (four operations; ``airprompter-datastore-s3``, ``-postgres`` and ``-redis`` ship three) in the shared
+``KvStore`` (four operations; ``airprompter-datastore-s3``, ``-postgres``, ``-redis``, ``-azure-blob`` and ``-gcs`` ship
+five) in the shared
 format of ``protocol/datastore-format.md``, so a Python puller and a TypeScript runtime read each other's rows.
 
 Example::

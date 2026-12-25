@@ -54,7 +54,7 @@ const LAYER = { core: 0, sync: 1, runtime: 1, telemetry: 1, agent: 2, frameworks
 /** A layer's one barrel, relative to packages/sdk/src without the extension. */
 const barrelOf = (layer) => (layer === "agent" ? "index" : layer === "steps" ? "frameworks/steps/index" : `${layer}/index`);
 const STEPS_SPEC = "@airprompter/agent-sdk/frameworks/steps";
-const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"];
+const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"];
 const SUBPATH = /^@airprompter\/agent-sdk\/(core|sync|runtime|telemetry)$/;
 /** Rule 1: each adapter's own packages. An adapter ticket adds its entry; `*` matches one scoped name. */
 const ADAPTERS = {

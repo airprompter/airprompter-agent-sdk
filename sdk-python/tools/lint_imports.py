@@ -47,7 +47,7 @@ from pathlib import Path
 ROOT = Path(os.environ["AIRPROMPTER_LINT_PACKAGES"]) if os.environ.get("AIRPROMPTER_LINT_PACKAGES") else Path(__file__).resolve().parent.parent / "packages"
 PACKAGE = "airprompter_agent"
 LAYERS = {"core": 0, "sync": 1, "runtime": 1, "telemetry": 1, "agent": 2, "frameworks": 2}
-SATELLITES = {"agent-otel": "airprompter_agent_otel", "datastore-s3": "airprompter_datastore_s3", "datastore-postgres": "airprompter_datastore_postgres", "datastore-redis": "airprompter_datastore_redis"}
+SATELLITES = {"agent-otel": "airprompter_agent_otel", "datastore-s3": "airprompter_datastore_s3", "datastore-postgres": "airprompter_datastore_postgres", "datastore-redis": "airprompter_datastore_redis", "datastore-azure-blob": "airprompter_datastore_azure_blob", "datastore-gcs": "airprompter_datastore_gcs"}
 OURS = {PACKAGE, *SATELLITES.values()}
 ALLOWED_INTERNAL = {"airprompter_agent.core._util"}
 #: Rule 1: each adapter's own packages. An adapter ticket adds its entry.

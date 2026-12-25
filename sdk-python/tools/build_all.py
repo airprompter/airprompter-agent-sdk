@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build every distribution (sdist + wheel) into one ``dist/`` in dependency order: the agent, then the OpenTelemetry
-package and the three datastore adapters. The release workflow publishes that directory in one trusted-publishing step.
+package and the five datastore adapters. The release workflow publishes that directory in one trusted-publishing step.
 ``protocol/VERSION``, the only hand-edited protocol version, is written into ``core/protocol/_version.py`` first.
 
 A build is then proved the way a customer meets it: a clean venv installs the agent's wheel alone and imports every
@@ -10,7 +10,7 @@ carry exactly its one top-level package.
 
 Usage::
 
-    $ python tools/build_all.py        # from sdk-python/; dist/ holds ten files afterwards
+    $ python tools/build_all.py        # from sdk-python/; dist/ holds fourteen files afterwards
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ORDER = ["agent", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"]
+ORDER = ["agent", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"]
 VERSION_SOURCE = ROOT.parent / "protocol" / "VERSION"
 VERSION_MODULE = ROOT / "packages" / "agent" / "src" / "airprompter_agent" / "core" / "protocol" / "_version.py"
 VERSION_TEMPLATE = '''"""The protocol this SDK speaks. ``tools/build_all.py`` writes this file from ``protocol/VERSION``, the only
@@ -42,7 +42,7 @@ PROTOCOL_VERSION = "{version}"
 
 
 #: What each distribution's wheel holds at its top level, besides its dist-info.
-WHEEL_TOP_LEVEL = {"agent": "airprompter_agent", "agent-otel": "airprompter_agent_otel", "datastore-s3": "airprompter_datastore_s3", "datastore-postgres": "airprompter_datastore_postgres", "datastore-redis": "airprompter_datastore_redis"}
+WHEEL_TOP_LEVEL = {"agent": "airprompter_agent", "agent-otel": "airprompter_agent_otel", "datastore-s3": "airprompter_datastore_s3", "datastore-postgres": "airprompter_datastore_postgres", "datastore-redis": "airprompter_datastore_redis", "datastore-azure-blob": "airprompter_datastore_azure_blob", "datastore-gcs": "airprompter_datastore_gcs"}
 ALONE_CHECK = """
 import importlib, importlib.util
 for module, name in (("airprompter_agent", "AirPrompterAgent"), ("airprompter_agent.core", "verify_manifest"), ("airprompter_agent.testing", "MemoryFs"), ("airprompter_agent.sync", "SlotStore"), ("airprompter_agent.runtime", "ReleaseResolver"), ("airprompter_agent.telemetry", "SpoolWriter")):
@@ -52,7 +52,7 @@ assert importlib.util.find_spec("airprompter_agent_otel") is None, "the agent's 
 """
 TOGETHER_CHECK = """
 import importlib, importlib.metadata
-for module in ("airprompter_agent_otel.exporter", "airprompter_datastore_s3", "airprompter_datastore_postgres", "airprompter_datastore_redis"):
+for module in ("airprompter_agent_otel.exporter", "airprompter_datastore_s3", "airprompter_datastore_postgres", "airprompter_datastore_redis", "airprompter_datastore_azure_blob", "airprompter_datastore_gcs"):
     importlib.import_module(module)
 copies = [d.version for d in importlib.metadata.distributions() if d.name == "airprompter-agent"]
 assert len(copies) == 1, f"{len(copies)} copies of airprompter-agent: {copies}"

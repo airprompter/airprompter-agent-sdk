@@ -2,7 +2,7 @@
   "name": "@airprompter/agent-sdk-workspace",
   "version": "0.4.9",
   "private": true,
-  "description": "Workspace for the AirPrompter agent SDK: @airprompter/agent-sdk, @airprompter/agent-otel and the three @airprompter/datastore-* adapters. One version, released in lockstep.",
+  "description": "Workspace for the AirPrompter agent SDK: @airprompter/agent-sdk, @airprompter/agent-otel and the five @airprompter/datastore-* adapters. One version, released in lockstep.",
   "license": "BSD-3-Clause",
   "type": "module",
   "engines": {
@@ -23,6 +23,8 @@
   "devDependencies": {
     "@anthropic-ai/sdk": "1.14.0",
     "@aws-sdk/client-s3": "^3.1178.0",
+    "@azure/storage-blob": "^12.34.0",
+    "@google-cloud/storage": "^9.1.0",
     "@langchain/anthropic": "1.6.6",
     "@langchain/core": "1.5.1",
     "@langchain/langgraph": "1.7.5",
@@ -37,6 +39,7 @@
     "ai-v6": "npm:ai@6.0.339",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
+    "google-auth-library": "^11.4.1",
     "ioredis": "^6.1.0",
     "langchain": "1.6.8",
     "openai": "7.65.0",

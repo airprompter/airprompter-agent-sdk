@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
-export const BUILD_ORDER = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"];
+export const BUILD_ORDER = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"];
 // typescript's own bin by path, as install-alone does: the typescript-api alias (the 5.9 compiler API the lint and
 // surface tests read source with) installs a `tsc` too, and .bin/tsc may be either.
 const tsc = join(root, "node_modules", "typescript", "bin", "tsc");

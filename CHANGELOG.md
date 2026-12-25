@@ -1,6 +1,6 @@
 # Changelog
 
-The SDKs and the CLI, by version. The five npm packages and the five Python
+The SDKs and the CLI, by version. The seven npm packages and the seven Python
 distributions move in lockstep: one version number, released together by
 tag (`sdk-typescript/vX.Y.Z`, `sdk-python/vX.Y.Z`). The wire protocol has
 its own version and its own [changelog](protocol/CHANGELOG.md); each SDK
@@ -21,6 +21,29 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 0.4.8 keep the numbers they were released under.
 
 ## Unreleased
+
+### Azure Blob Storage and Google Cloud Storage datastores
+
+- **Two new optional adapters, in both languages**, for keeping sealed releases in your own store
+  ([docs/datastore.md](docs/datastore.md)). Like the S3 one, each bundles no client library and takes your own configured
+  client:
+  - `@airprompter/datastore-azure-blob` → `azureBlobKvStore({ containerClient })`, and `airprompter-datastore-azure-blob`
+    → `azure_blob_kv_store(container_client=)`. The version is the blob's ETag; writes use `If-None-Match: *` and
+    `If-Match`.
+  - `@airprompter/datastore-gcs` → `gcsKvStore({ bucket })`, and `airprompter-datastore-gcs` → `gcs_kv_store(bucket=)`.
+    The version is the object's generation; writes use `ifGenerationMatch`.
+- Object names match across the two languages, so a Python puller and a TypeScript runtime share a container or a
+  bucket. A container that does not exist is an error, never an empty store; so is a
+  bucket, as far as Cloud Storage's answer says so (it gives a missing bucket and a missing object the same status, so
+  the adapter goes by the message).
+- Checked with `checkKvStore` / `check_kv_store` through the real client libraries, in both languages and in CI: Azure
+  Blob against the Azurite emulator, Cloud Storage against Google's storage-testbench. Neither has been run against
+  the live service.
+- The Python Cloud Storage adapter refuses a value over 8 MiB, where its client library would switch to a resumable
+  upload.
+- One release now publishes seven npm packages and seven PyPI distributions. The two new names on each registry need
+  setting up before the first tag that includes them: on PyPI a pending trusted publisher; on npm a first version
+  published by hand, then its trusted publisher (the steps are at the top of `.github/workflows/release.yml`).
 
 - **LangChain `ownPrompt` / `own_prompt` refuses a plain message object.** `{ role: "system", content: "…" }` was read as a
   map of agents named `role` and `content`, so the option did nothing and nothing was logged. It now fails at

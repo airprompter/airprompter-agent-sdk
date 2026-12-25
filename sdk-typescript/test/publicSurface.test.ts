@@ -21,7 +21,7 @@ import ts from "typescript-api";
 const root = process.cwd();
 const sdk = join(root, "packages", "sdk");
 type Entry = { import: { types: string; default: string }; require: { types: string; default: string } };
-const PACKAGES = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"];
+const PACKAGES = ["sdk", "agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"];
 const manifests = Object.fromEntries(PACKAGES.map((dir) => [dir, JSON.parse(readFileSync(join(root, "packages", dir, "package.json"), "utf8")) as { name: string; exports: Record<string, Entry> }]));
 
 /** Every specifier the published packages answer to, with the package directory and the exports-map entry behind it. */
@@ -490,6 +490,22 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
     types: [
       "RedisCommand",
       "RedisKvStoreOptions",
+    ],
+  },
+  "@airprompter/datastore-azure-blob": {
+    values: [
+      "azureBlobKvStore",
+    ],
+    types: [
+      "AzureBlobKvStoreOptions",
+    ],
+  },
+  "@airprompter/datastore-gcs": {
+    values: [
+      "gcsKvStore",
+    ],
+    types: [
+      "GcsKvStoreOptions",
     ],
   },
 };

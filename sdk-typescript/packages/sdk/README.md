@@ -45,7 +45,7 @@ Everything else is a subpath, and a subpath you do not import is not loaded:
 
 Separate packages exist only for dependency footprint and take this one as a
 peer at the same version: `@airprompter/agent-otel`, `@airprompter/datastore-s3`,
-`-postgres` and `-redis`. The full README and the module map are in
+`-postgres`, `-redis`, `-azure-blob` and `-gcs`. The full README and the module map are in
 [`sdk-typescript/README.md`](https://github.com/airprompter/airprompter-agent-sdk/tree/main/sdk-typescript);
 the protocol is in [`protocol/`](https://github.com/airprompter/airprompter-agent-sdk/tree/main/protocol).
 BSD-3-Clause.

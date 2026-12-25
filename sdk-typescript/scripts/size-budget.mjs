@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
-const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis"];
+const SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"];
 
 /** Which subpath a built file belongs to: its top directory, the test kit apart from core, the rest of the root at `.`. */
 function subpathOf(rel) {

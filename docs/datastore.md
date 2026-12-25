@@ -1,7 +1,8 @@
 # Your datastore carries the release
 
 The fleet pattern without glue code: hand the SDK a datastore you already
-run — an S3 bucket, a Postgres table, a Redis, a directory — and the puller
+run — an S3 bucket, an Azure Blob container, a Cloud Storage bucket, a
+Postgres table, a Redis, a directory — and the puller
 writes every sealed release into it while every runtime **hydrates** from
 it: the release, its dial-up percentages and ramp, the fleet's rollback, and
 the region. The SDK opens no connection of its own; the client is yours.
@@ -31,14 +32,17 @@ Two layers, so any datastore can join:
 | S3 (and MinIO, R2) | `@airprompter/datastore-s3` → `s3KvStore({ client, bucket })` | `airprompter-datastore-s3` → `s3_kv_store(client=, bucket=)` | `If-None-Match: *`, `If-Match: <ETag>` |
 | PostgreSQL 11+ | `@airprompter/datastore-postgres` → `postgresKvStore({ client })` | `airprompter-datastore-postgres` → `postgres_kv_store(connection=)` | `INSERT … ON CONFLICT DO NOTHING`, `UPDATE … WHERE version = $n` |
 | Redis 6.2+ / Valkey | `@airprompter/datastore-redis` → `redisKvStore({ command })` | `airprompter-datastore-redis` → `redis_kv_store(client=)` | one Lua `EVAL` per write |
+| Azure Blob Storage | `@airprompter/datastore-azure-blob` → `azureBlobKvStore({ containerClient })` | `airprompter-datastore-azure-blob` → `azure_blob_kv_store(container_client=)` | `If-None-Match: *`, `If-Match: <ETag>` |
+| Google Cloud Storage | `@airprompter/datastore-gcs` → `gcsKvStore({ bucket })` | `airprompter-datastore-gcs` → `gcs_kv_store(bucket=)` | `ifGenerationMatch=0`, `ifGenerationMatch=<generation>` |
 | A directory | `fsKvStore(dir)` (in `@airprompter/agent-sdk/sync`) | `FileKvStore(dir)` | single writer per directory |
 | Tests | `MemoryKvStore`, `MemoryReleaseDatastore` | the same names | — |
 
 The adapters bundle no client library: pass the `S3Client`, `pg.Pool`,
-`redis` / `ioredis` client (TypeScript) or boto3, psycopg / psycopg2, redis-py
-client (Python) you already configure.
+`redis` / `ioredis` client, `ContainerClient`, `Bucket` (TypeScript) or boto3, psycopg / psycopg2, redis-py
+client, `ContainerClient`, `Bucket` (Python) you already configure. The container or bucket must already exist.
+In Python, a Cloud Storage value is at most 8 MiB (past that its client would not write in one request).
 
-**Another backend** (DynamoDB, GCS, etcd, Consul, MySQL…) is a `KvStore` of a
+**Another backend** (DynamoDB, etcd, Consul, MySQL…) is a `KvStore` of a
 few dozen lines. Prove it with the suite this repository runs against every
 adapter: `await checkKvStore(kv)` / `check_kv_store(kv)` → `{ ok, failures }`.
 It checks conditional writes, exact prefix listing (no `%`, `_`, `*`, `?` or

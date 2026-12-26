@@ -625,7 +625,7 @@ test("a run split on a reader without run_split: the host sits the experiment ou
   set.delete("run_split");
   try {
     const ap = await start(plane, tempDir(), { runRefSecret: "s" });
-    assert.equal(ap.heartbeatBody().capabilities.includes("run_split"), false, "the heartbeat tells the service this host cannot split by run");
+    assert.equal((ap.heartbeatBody().capabilities as string[]).includes("run_split"), false, "the heartbeat tells the service this host cannot split by run");
     for (let i = 0; i < 40; i += 1) {
       const rendered = ap.prompt("support.reply", { subject: `u${i}` }).render({});
       assert.deepEqual([rendered.text, rendered.arm], ["Base", "none"], `u${i}`);
@@ -646,7 +646,7 @@ test("a run split outside a run never hashes the subject: one subject's renders 
   const plane = new FakeControlPlane(scope);
   runSplit(plane);
   const ap = await start(plane, tempDir());
-  assert.equal(ap.heartbeatBody().capabilities.includes("run_split"), true);
+  assert.equal((ap.heartbeatBody().capabilities as string[]).includes("run_split"), true);
   const texts = new Set<string>();
   for (let i = 0; i < 40; i += 1) {
     const handle = ap.prompt("support.reply", { subject: "user-42" });

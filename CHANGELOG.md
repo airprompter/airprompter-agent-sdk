@@ -22,6 +22,23 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### A/B tests split by run
+
+- **A third split kind, `subjectKey: "run"`, in both languages** (protocol [changelog](protocol/CHANGELOG.md),
+  [`assignment-hash.md`](protocol/assignment-hash.md) › Split by run). Under it the SDK hashes the run's
+  `conversationId` (Python `conversation_id`), else its run id, and never the `subject`: two runs of one customer land
+  on arms independently, and runs that name one conversation stay on one version. A run still keeps the version it
+  started on. A run reopened from its reference (after the idle sweep, a restart, or on another host) takes the bucket
+  the reference recorded for each slot, so it keeps its arm whether or not the resume names the conversation. Outside a
+  run, `ap.prompt` takes a fresh arm per call (one per `prompt()` handle). Tests split by `"request"` or `"instance"`
+  behave exactly as before.
+- **A new capability on the heartbeat, `run_split`.** It is advisory: no manifest asks for it. An SDK without it
+  (0.4.9 and older, and the Zapier and n8n integrations until they move to this release) sits a test split by run out:
+  base text, arm `none`, no evidence.
+- **Public shape:** `ReleaseResolver.resolve` takes an optional fourth argument, `split` (`RunSplit`, exported from
+  `@airprompter/agent-sdk/runtime` and `airprompter_agent.runtime`): `{ value, bucket? }`, read only by a test split by
+  run. Existing calls are unchanged. The `Experiment` type's `subjectKey` gains `"run"`.
+
 ### Azure Blob Storage and Google Cloud Storage datastores
 
 - **Two new optional adapters, in both languages**, for keeping sealed releases in your own store

@@ -198,6 +198,20 @@ called, once (`release(error_class=...)` when the work failed). A hold is not
 a scope: the sweep still ends a run nothing records on, and a release after
 that does nothing.
 
+**Which arm.** An A/B test is split one of two ways, chosen in AirPrompter.
+Split by customer, `subject` decides the arm, so one customer stays on one
+version for the whole test (with no subject, `conversation_id`, then the run's
+own id). Split by run, `subject` is not used: each run gets its own arm from
+the approved weights, so a customer gets a 50% version half the time like
+everyone else, and runs that name one `conversation_id` stay on one version.
+Either way a run keeps the version it started on, and a run resumed from its
+reference keeps its arm (under a split by run the reference records it; pass
+the same `conversation_id` on every open for a slot the run had not reached
+yet). Outside a run, `ap.prompt` under a test split by run takes a fresh arm
+per call. An SDK older than this one serves the base version for a test split
+by run and counts in neither arm; the heartbeat's `capabilities` lists
+`run_split` from this release on.
+
 A release may give a slot **variant rules** (protocol 0.4.4): "runs tagged
 `plan in [enterprise, business]` get version 7, everyone else the released
 version". They are signed into the release and read here, against tags your
@@ -640,7 +654,8 @@ middleware, joins the run; it never ends it.
     the lead's system prompt byte for byte (its own instructions travel with the task), so with the lead's
     `own_prompt` it swaps cleanly. Any other subagent gets none of it: give it its own `airprompter(...)`.
 - **The run's input** comes from `context["airprompter"]` (`subject`, `tags`, `variables`; LangChain's `thread_id`
-  stands in for the subject's conversation). `input=lambda context, state: RunInput(...)` replaces it; it is read again
+  stands in for the subject's conversation, and decides the arm under a test split by run, whatever the subject).
+  `input=lambda context, state: RunInput(...)` replaces it; it is read again
   before each model call, so a tag a classifier step wrote to graph state reaches a later slot's variant rule.
 - **The model:** the release's model wins, built from yours where it can keep your key and endpoint (the same
   provider, or your own gateway); another provider's model is built with `init_chat_model`, keyed from that provider's

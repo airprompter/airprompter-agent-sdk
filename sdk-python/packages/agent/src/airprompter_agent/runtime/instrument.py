@@ -49,7 +49,7 @@ from .events import ADAPTER_EVENTS
 from .inference import accepted_without, apply_inference
 from .observe import classify_error
 from .proxy import ClientMethod, Pending, is_async, proxy_client, tap_result
-from .run import AgentRuntime, Approved, RunSession
+from .run import AgentRuntime, Approved, RunInput, RunSession
 
 #: The adapter's placement: instructions in the system position, the model and the settings, on a copy.
 #: ``instrument_client`` hands it a placement with empty settings and puts them on itself with ``apply_inference``, which
@@ -135,12 +135,14 @@ def _model_of(params: Any) -> Optional[str]:
     return model if isinstance(model, str) else None
 
 
-def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None, refuses: Optional[Refuses] = None, one_sampling: Optional[Callable[[str], bool]] = None, measured: Optional[Callable[[dict], dict]] = None) -> Any:
+def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, methods: Sequence[ClientMethod], apply: ApplyPlacement, slot: Optional[str] = None, model_for: Optional[Callable[[str, Optional[str]], Optional[str]]] = None, now: Optional[Callable[[], float]] = None, refuses: Optional[Refuses] = None, one_sampling: Optional[Callable[[str], bool]] = None, measured: Optional[Callable[[dict], dict]] = None, conversation_of: Optional[Callable[[Mapping[str, Any]], Optional[str]]] = None) -> Any:
     """``client`` with its model calls placed and measured per the table above. ``one_sampling(model)``: whether a model
     takes one sampling parameter on this client's request shape (``apply_inference``), asked of the release's id and the
     id sent. ``measured(kwargs)``: the keyword arguments of a call this client measures (placed, or observed in scope),
     as they go out (LiteLLM drops its callback's marker, so the call is not counted twice); one that raises declines
-    the slot, or in scope mode sends the call as written, unobserved. Instrumenting twice is once: the first slot stays."""
+    the slot, or in scope mode sends the call as written, unobserved. ``conversation_of(kwargs)``: the conversation a call's
+    own parameters name, where the provider has one (OpenAI Responses ``conversation``); it names a run this call opens,
+    and is never logged. Instrumenting twice is once: the first slot stays."""
     if callable(getattr(client, "open_run", None)) and not callable(getattr(ap, "open_run", None)):  # rc.8 took the client first
         raise TypeError("instrument(ap, client, slot=...): the AirPrompter agent is the first argument, the client the second")
     said: set[tuple[Any, ...]] = set()
@@ -254,12 +256,16 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
             return None
         return placed_kwargs(run, placement, method, original, kwargs, name)
 
+    def opening(kwargs: Mapping[str, Any]) -> Optional[RunInput]:
+        conversation = conversation_of(kwargs) if conversation_of is not None else None
+        return RunInput(conversation_id=conversation) if isinstance(conversation, str) else None
+
     def slot_call(method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Any:
         if is_async(original):
             # The run is found when the coroutine runs, so one created and never awaited opens nothing.
             return _async_slot_call(method, original, args, kwargs, name)
         try:
-            run, owned = acquire_run(ap)
+            run, owned = acquire_run(ap, opening(kwargs))
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["placement_failed"], slot=slot, method=name, reason=str(error))
             return original(*args, **kwargs)
@@ -274,7 +280,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
 
     async def _async_slot_call(method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Any:
         try:
-            run, owned = acquire_run(ap)
+            run, owned = acquire_run(ap, opening(kwargs))
         except Exception as error:  # noqa: BLE001
             log(ADAPTER_EVENTS["placement_failed"], slot=slot, method=name, reason=str(error))
             return await original(*args, **kwargs)

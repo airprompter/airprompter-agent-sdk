@@ -29,7 +29,7 @@ import threading
 import weakref
 from typing import Any, AsyncIterator, Callable, Iterator, Mapping, Optional, Union
 
-from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunSession, _id_field, acquire_run, begin_measure, choose_model, settings_for
+from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, acquire_run, begin_measure, choose_model, settings_for
 
 try:
     from langchain_core.language_models.chat_models import BaseChatModel
@@ -131,7 +131,9 @@ class AirPrompterChatModel(BaseChatModel):
         return AirPrompterChatModel(self._shared, (list(tools), {**({"tool_choice": tool_choice} if tool_choice is not None else {}), **kwargs}))
 
     def _begin(self) -> tuple[RunSession, bool, Optional[str], Optional[str]]:
-        acquired = acquire_run(self._shared.ap)
+        # The graph's thread (configurable.thread_id) names the conversation of a run this model opens itself; never logged.
+        thread = ((var_child_runnable_config.get() or {}).get("configurable") or {}).get("thread_id")
+        acquired = acquire_run(self._shared.ap, RunInput(conversation_id=thread) if isinstance(thread, str) else None)
         if acquired.owned:
             self._shared.once("scope", "run_scope_missing", method="invoke")
         step = _node()

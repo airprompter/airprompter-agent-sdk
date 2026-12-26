@@ -61,6 +61,14 @@ OPENAI_METHODS = (
 )
 
 
+def _conversation_of(params: Mapping[str, Any]) -> Optional[str]:
+    """The stored conversation a Responses call names (``conversation``: its id, or ``{"id": ...}``) names a run that
+    call opens. Chat Completions has none."""
+    conversation = params.get("conversation")
+    named = conversation if isinstance(conversation, str) else read_field(conversation, "id")
+    return named if isinstance(named, str) else None
+
+
 def apply_placement(params: Mapping[str, Any], placement: Approved, kind: str = "chat") -> dict[str, Any]:
     """A copy of ``params`` with the approved instructions in the system position, the placement's model and its sealed
     settings. Chat Completions replaces a leading ``system`` or ``developer`` message or prepends one; Responses sets
@@ -75,7 +83,7 @@ def instrument(ap: InstrumentRuntime, client: Any, *, slot: Optional[str] = None
     """``client`` with its model calls placed and measured. ``model_for(release_model_id, caller_model)`` maps the
     release's id onto the one this client sends (an Azure deployment, a gateway alias); None declines. ``now`` is the agent's clock for latencies.
     Instrumenting twice is once: the first slot stays."""
-    return instrument_client(client, ap, adapter="openai", methods=OPENAI_METHODS, apply=apply_placement, slot=slot, model_for=model_for, now=now)
+    return instrument_client(client, ap, adapter="openai", methods=OPENAI_METHODS, apply=apply_placement, slot=slot, model_for=model_for, now=now, conversation_of=_conversation_of)
 
 
 __all__ = [

@@ -220,6 +220,27 @@ def test_no_slot_no_scope_is_untouched_and_in_a_scope_the_release_model_gets_the
     assert len([e for e in events if e.get("event") == ADAPTER_EVENTS["model_unresolved"]]) == 1
 
 
+def test_a_responses_call_that_opens_its_own_run_names_it_by_the_stored_conversation_and_a_callers_run_is_joined_as_it_is(state_dir):
+    ap, _rows = start_agent(state_dir, support)
+    opened: list = []
+    real = ap.open_run
+
+    def open_run(*args, **kwargs):
+        opened.append(args[0].conversation_id if args else None)
+        return real(*args, **kwargs)
+
+    ap.open_run = open_run
+    openai = instrument_openai(ap, FakeOpenAI(), slot="support.triage")
+    openai.responses.create(model="gpt-5", input="hi", conversation="conv_7")
+    openai.responses.create(model="gpt-5", input="hi", conversation={"id": "conv_8"})
+    openai.responses.create(model="gpt-5", input="hi", conversation=7)
+    openai.chat.completions.create(model="gpt-5", messages=[{"role": "user", "content": "hi"}])
+    assert opened == ["conv_7", "conv_8", None, None]
+    with ap.run():
+        openai.responses.create(model="gpt-5", input="hi", conversation="conv_9")
+    assert "conv_9" not in opened, "the caller's run keeps the conversation the caller gave it"
+
+
 def test_responses_take_the_instructions(state_dir):
     ap, rows = start_agent(state_dir, support)
     client = FakeOpenAI()

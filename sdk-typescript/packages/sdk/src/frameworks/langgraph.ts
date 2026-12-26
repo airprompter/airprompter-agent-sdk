@@ -41,7 +41,7 @@ import { RunnableLambda, type Runnable, type RunnableConfig } from "@langchain/c
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { concat } from "@langchain/core/utils/stream";
 
-import { ADAPTER_EVENTS, acquireRun, beginMeasure, chooseModel, measureCall, settingsFor, type AgentRuntime, type ApprovedPlacement, type ModelResolver, type RunSession, type SettingsKeys, type SlotInference } from "./contract.js";
+import { ADAPTER_EVENTS, acquireRun, beginMeasure, chooseModel, measureCall, settingsFor, type AgentRuntime, type ApprovedPlacement, type ModelResolver, type RunInput, type RunSession, type SettingsKeys, type SlotInference } from "./contract.js";
 
 export interface AirPrompterChatModelOptions {
   /** One slot for every node, or a map from node name to slot (`default` for the rest). An unmapped node passes through. */
@@ -73,6 +73,11 @@ const idOf = (model: Model): string | undefined => model.model ?? model.modelNam
 const nodeOf = (config?: RunnableConfig): string | undefined => {
   const name = (config ?? AsyncLocalStorageProviderSingleton.getRunnableConfig())?.metadata?.langgraph_node;
   return typeof name === "string" ? name : undefined;
+};
+/** The graph's thread (`configurable.thread_id`) names the conversation of a run this model opens itself; never logged. */
+const threadOf = (config?: RunnableConfig): RunInput => {
+  const id = (config ?? AsyncLocalStorageProviderSingleton.getRunnableConfig())?.configurable?.thread_id;
+  return typeof id === "string" ? { conversationId: id } : {};
 };
 
 /** The same model with constructor-only settings applied: a string-built one keeps its fields in `_defaultConfig`. */
@@ -149,9 +154,9 @@ export class AirPrompterChatModel extends BaseChatModel {
   }
 
   /** The run, the slot and the placed model for this call; `placed` absent is a passthrough. */
-  private async prepare(input: BaseMessage[], step: string | undefined): Promise<Prepared> {
+  private async prepare(input: BaseMessage[], step: string | undefined, config?: RunnableConfig): Promise<Prepared> {
     const { shared } = this;
-    const { run, owned } = acquireRun(shared.ap);
+    const { run, owned } = acquireRun(shared.ap, threadOf(config));
     if (owned && !shared.saidScope) (shared.saidScope = true), this.log("run_scope_missing", { method: "invoke" });
     const slot = run.slotFor(shared.slots, step);
     if (slot === undefined) return { run, owned };
@@ -263,7 +268,7 @@ export class AirPrompterChatModel extends BaseChatModel {
     const includeRaw = config?.includeRaw === true;
     return RunnableLambda.from(async (input: BaseLanguageModelInput, runConfig?: RunnableConfig) => {
       const messages = toMessages(input);
-      const prepared = await this.prepare(messages, nodeOf(runConfig));
+      const prepared = await this.prepare(messages, nodeOf(runConfig), runConfig);
       if (!prepared.placed) {
         try {
           return await this.shared.base.withStructuredOutput(schema, config).invoke(messages, runConfig);

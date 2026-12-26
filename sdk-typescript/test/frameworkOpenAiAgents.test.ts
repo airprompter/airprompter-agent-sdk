@@ -299,6 +299,25 @@ test("no ap.run: each call is a one-call run, said once", async () => {
   assert.equal(events.filter((e) => e.event === "run_scope_missing").length, 1);
 });
 
+test("a run opened here is named by the Runner's conversationId; a run the caller opened is joined as it is", async () => {
+  const { ap, events, all } = await fixture((plane) => [plane.slot({ tag: "support", text: "Approved.", model: "gpt-a", variables: [] })]);
+  const opened: Array<{ conversationId?: string }> = [];
+  const openRun = ap.openRun.bind(ap);
+  ap.openRun = ((input = {}) => (opened.push(input), openRun(input))) as typeof ap.openRun;
+  const { provider } = scripted([{ text: "ok" }]);
+  const governed = governAgent(ap, new Agent({ name: "a", instructions: "x", model: "gpt-a" }), { slots: "support", modelProvider: provider });
+  const runner = new Runner({ modelProvider: provider });
+  await runner.run(governed, "hi", { conversationId: "conv_7" });
+  const stream = await runner.run(governed, "hi", { conversationId: "conv_7", stream: true });
+  await stream.completed;
+  await runner.run(governed, "hi"); // no stored conversation: the run opens unnamed
+  assert.deepEqual(opened, [{ conversationId: "conv_7" }, { conversationId: "conv_7" }, {}]);
+  // The caller's own run, with the conversation it named, is joined: the Runner's id names nothing.
+  await ap.run({ conversationId: "mine" }, () => runner.run(governed, "hi", { conversationId: "conv_7" }));
+  assert.equal(opened.filter((input) => input.conversationId === "conv_7").length, 2);
+  assert.equal(JSON.stringify([events, await all()]).includes("conv_7"), false, "the id is never logged or written to a row");
+});
+
 test("approvals: an interrupted run stays open, and the resume from a saved RunState is the same run", async () => {
   const { ap, rows } = await fixture((plane) => [plane.slot({ tag: "support", text: "Approved.", model: "gpt-a", variables: [] })]);
   const { seen, provider } = scripted([{ tools: ["refund"] }, { text: "refunded" }]);

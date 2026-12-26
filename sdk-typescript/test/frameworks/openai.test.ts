@@ -120,6 +120,25 @@ test("a stream consumed inside ap.run is measured to its end; a .stream() helper
   assert.deepEqual([out[0]!.status, out[0]!.errorClass, out[0]!.tokens, out[0]!.checks], ["error", "truncated", { input: 100, cachedInput: 20, output: 30 }, { passed: 0, failed: 1 }]);
 });
 
+test("Responses: a call that opens its own run names it by the request's stored conversation; Chat Completions has none, and a caller's run is joined as it is", async () => {
+  const { ap } = await startAgent(supportSlots);
+  const opened: Array<Record<string, unknown>> = [];
+  const openRun = ap.openRun.bind(ap);
+  ap.openRun = ((input) => {
+    opened.push({ ...(input ?? {}) });
+    return openRun(input);
+  }) as typeof ap.openRun;
+  const openai = instrument(ap, new FakeOpenAI(), { slot: "support.triage" });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: "conv_7" });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: { id: "conv_8" } });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: 7 });
+  await openai.chat.completions.create({ model: "gpt-5", messages: [{ role: "user", content: "hi" }] });
+  assert.deepEqual(opened, [{ conversationId: "conv_7" }, { conversationId: "conv_8" }, {}, {}]);
+  await ap.run({}, () => openai.responses.create({ model: "gpt-5", input: "hi", conversation: "conv_9" }));
+  assert.equal(JSON.stringify(opened).includes("conv_9"), false, "the caller's run keeps the conversation the caller gave it");
+  await ap.stop();
+});
+
 test("Responses: the instructions field carries the approved text", async () => {
   const { ap, rows } = await startAgent(supportSlots);
   const client = new FakeOpenAI();

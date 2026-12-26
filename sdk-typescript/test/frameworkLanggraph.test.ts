@@ -149,6 +149,29 @@ test("no ap.run: each model call is a one-call run, logged once", async () => {
   assert.equal(events.filter((event) => event.event === "run_scope_missing").length, 1);
 });
 
+test("a run the model opens is named by the graph's thread_id; a run the caller opened is joined as it is", async () => {
+  const { ap, events, rows } = await host();
+  const opened: Array<{ conversationId?: string }> = [];
+  const openRun = ap.openRun.bind(ap);
+  ap.openRun = ((input = {}) => (opened.push(input), openRun(input))) as typeof ap.openRun;
+  const model = airprompterChatModel(ap, chat(provider([{ content: '{"answer":"a"}' }]).fetch), { slots: TAG });
+  const graph = twoNodeGraph(model as never);
+  const ask = { messages: [new HumanMessage("hi")] };
+  const thread = { configurable: { thread_id: "thread-7" } };
+  await graph.invoke(ask, thread);
+  for await (const _ of await graph.stream(ask, { ...thread, streamMode: "messages" })) void _;
+  await model.withStructuredOutput(z.object({ answer: z.string() }), { method: "jsonSchema" }).invoke([new HumanMessage("hi")], thread);
+  assert.deepEqual(opened, Array.from({ length: 5 }, () => ({ conversationId: "thread-7" })));
+  // No thread, or one that is not a string: the run opens unnamed.
+  await graph.invoke(ask);
+  await graph.invoke(ask, { configurable: { thread_id: 7 } });
+  assert.deepEqual(opened.slice(5), [{}, {}, {}, {}]);
+  // The caller's own run, with the conversation it named, is joined: the thread id names nothing.
+  await ap.run({ conversationId: "mine" }, () => graph.invoke(ask, thread));
+  assert.equal(opened.filter((input) => input.conversationId === "thread-7").length, 5);
+  assert.equal(JSON.stringify([events, await rows()]).includes("thread-7"), false, "the id is never logged or written to a row");
+});
+
 test("tools: a failed tool counts as an error, and a retried call does not count the same tool twice", async () => {
   const { ap, rows } = await host();
   const model = airprompterChatModel(ap, chat(provider([{ content: "one" }, { content: "two" }]).fetch), { slots: TAG });

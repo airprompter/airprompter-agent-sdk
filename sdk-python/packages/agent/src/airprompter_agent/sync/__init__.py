@@ -39,7 +39,7 @@ from .store.release_datastore import (
 )
 from .store.payload_crypto import PayloadDecryptError
 from .store.slot_store import LoadedSlot, SlotStore, StoreError, StoreHooks
-from .sync.edge_poll import EdgePoll, HoldOrder, header_word, pointer_word, read_edge
+from .sync.edge_poll import FALLBACK_MS, EdgePoll, HoldOrder, header_word, pointer_word, read_edge
 from .sync.loop import SyncPassOutput, jittered_delay_ms, must_reload, sync_once
 from .sync.pull_bundle import PullBundleResult, PullEdgeState, next_pull_delay_ms, pull_bundle
 from .sync.pull_to_datastore import PullToDatastoreResult, pull_to_datastore
@@ -98,6 +98,7 @@ __all__ = [
 _FOR_THE_LAYERS_ABOVE = (
     DatastoreRecordError,
     EdgePoll,
+    FALLBACK_MS,
     HoldOrder,
     HydrationPlan,
     datastore_keys,

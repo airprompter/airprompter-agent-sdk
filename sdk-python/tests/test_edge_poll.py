@@ -2,9 +2,12 @@
 (``edge-poll.json``), a fleet's API load when the CDN fails, then a real agent whose heartbeat names the pointer."""
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import random
+import threading
+import time
 from urllib.parse import urlsplit
 
 import pytest
@@ -113,6 +116,8 @@ class Rig:
         self.down: list[str] = []
         #: What the manifest API answers instead of the manifest.
         self.manifest_status = None
+        #: Runs once while the next manifest answer is on its way.
+        self.during = None
         inner = self.inner = self.plane.transport()
 
         def transport(request: HttpRequest) -> HttpResponse:
@@ -123,7 +128,11 @@ class Rig:
                 return HttpResponse(self.manifest_status, {})
             if urlsplit(request.url).hostname == "edge.test" and self.edge_answer is not None:
                 return self.edge_answer(request)
-            return inner(request)
+            response = inner(request)
+            if self.during and request.url.endswith("/manifest"):
+                during, self.during = self.during, None
+                during()
+            return response
 
         self._start = lambda: AirPrompterAgent.start(
             organization_id="org_1", agent_id="agt_edge", target="prod", api_key=self.plane.api_key, base_url="https://api.test", state_dir=str(state_dir),
@@ -139,13 +148,17 @@ class Rig:
         self.ap._heartbeat_timer.cancel()
         self.ap.heartbeat_now()
 
-    def poll(self, times=1):
+    def sync(self, times=1):
+        """The same of ``sync_now``, as an invocation makes it."""
+        return self.poll(times, self.ap.sync_now)
+
+    def poll(self, times=1, tick=None):
         """The paths each poll asked for, by host."""
         seen = []
         for _ in range(times):
             self.clock += 30_000
             before = len(self.requests)
-            self.ap._poll()
+            (tick or self.ap._poll)()
             seen.append([f"{urlsplit(r.url).hostname}:{urlsplit(r.url).path.rsplit('/', 1)[-1]}" for r in self.requests[before:] if not r.url.endswith("/heartbeat")])
         return seen
 
@@ -494,3 +507,165 @@ def test_an_on_invoke_host_stays_on_the_origin(rig):
     before = len(r.requests)
     r.ap.invoke(lambda: None)
     assert not any("edge.test" in q.url for q in r.requests[before:])
+
+
+ON_INVOKE_MINE = {"mode": "on_invoke", "edge_pointer_url": EDGE}
+# A sync with a URL of your own reads the root document, then the pointer, and the manifest only when it moved.
+QUIET, MOVED = [ORIGIN[0], *POINTER], [ORIGIN[0], *POINTER, ORIGIN[1]]
+
+
+def test_an_on_invoke_host_with_its_own_url_asks_the_api_until_its_failures_end(rig):
+    r = rig(**ON_INVOKE_MINE)
+    assert r.sync(2) == [QUIET] * 2
+    r.freeze()
+    r.manifest_status = 503
+    assert r.sync(3) == [MOVED, ORIGIN, ORIGIN], "the pointer's 304 never hides the pass that failed"
+    assert r.reasons() == ["sync_failing"]
+    r.manifest_status = None
+    assert r.sync() == [ORIGIN]
+    assert r.reasons() == [] and r.frozen()
+    assert r.sync(2) == [QUIET] * 2
+
+
+def test_an_on_invoke_host_with_its_own_url_asks_the_api_about_a_heartbeat_403_at_most_every_five_minutes(rig):
+    r = rig(refusal={"status": 403, "code": "scope_missing"}, **ON_INVOKE_MINE)
+    asked = []
+    for _ in range(20):
+        asked += r.sync()
+        r.ap.heartbeat_now()
+    assert [i for i, paths in enumerate(asked) if paths == ORIGIN] == [0, 10], "one question each five minutes"
+    assert r.reasons() == []
+    r.manifest_status = 403
+    r.sync(10)
+    assert sorted(r.reasons()) == ["heartbeat_refused", "sync_failing"]
+    r.manifest_status = None
+    r.sync()
+    assert r.reasons() == []
+
+
+@pytest.mark.parametrize("status", [503, 409, 401])
+def test_a_manifest_that_fails_after_a_heartbeat_named_a_new_generation_is_retried_with_the_backoff(rig, status):
+    r = rig()
+    r.poll()
+    r.plane.pinned_pointer = 1
+    r.freeze()
+    r.manifest_status = status
+    r.ap.heartbeat_now()
+    assert [i for i, paths in enumerate(r.poll(20)) if ORIGIN[1] in paths] == [0, 1, 3, 7, 15], "at once, then after 30 seconds, 1, 2 and 4 minutes"
+    r.ap.heartbeat_now()
+    assert r.logged("pointer_behind") == 1
+    r.manifest_status = None
+    assert r.poll() == [POINTER]
+    r.ap.heartbeat_now()
+    assert r.frozen(), "the first heartbeat the API answers lands it, whatever the backoff"
+    r.poll(12)
+    assert r.ap.healthz()["reasons"] == []
+
+
+@pytest.mark.parametrize("mine", [False, True], ids=["resident", "on_invoke with its own URL"])
+def test_a_heartbeat_403_while_a_pass_is_in_flight_still_sends_the_next_one_to_the_api(rig, mine):
+    r = rig(**(ON_INVOKE_MINE if mine else {}))
+    tick = r.sync if mine else r.poll
+    tick()
+    r.freeze()
+    r.plane.heartbeat_refusal = {"status": 403, "code": "target_mismatch"}
+    r.during = r.ap.heartbeat_now
+    assert ORIGIN[1] in tick()[0]
+    assert r.during is None
+    r.manifest_status = 403
+    assert tick()[0][-2:] == ORIGIN, "that pass was asked before the refusal, so it did not settle it"
+    assert r.reasons() == ["heartbeat_refused"]
+
+
+def test_a_generation_named_while_a_pass_is_in_flight_is_fetched_after_it(rig):
+    r = rig()
+    r.poll()
+    r.plane.pinned_pointer = 1
+    r.clock += 1_800_000
+    beats = []
+
+    def beat():
+        r.freeze()
+        beats.append(threading.Thread(target=r.ap.heartbeat_now))
+        beats[0].start()
+        deadline = time.monotonic() + 5
+        while not r.logged("pointer_behind") and time.monotonic() < deadline:
+            time.sleep(0.001)
+
+    r.during = beat
+    r.poll()
+    beats[0].join(5)
+    assert r.logged("pointer_behind") == 1
+    r.poll()
+    assert r.frozen()
+
+
+# Every way a host runs, through an API outage: the passes it may make in an hour of ticks, one each 30 seconds
+# (docs/change-notification.md › A resident host), and what makes the mode. An accepted heartbeat that names a generation
+# this host lacks adds a pass of its own (once, on a host that polls no pointer).
+SPACED, BEATS, EVERY_TICK = 20, 12, 120
+MODES = {
+    "resident, the server's pointer": (SPACED, {}),
+    "resident, its own URL": (SPACED + BEATS, {"edge_pointer_url": EDGE, "promoted": True}),
+    "resident, the pointer turned off": (EVERY_TICK, {"edge_pointer_url": False}),
+    "resident, no pointer named": (EVERY_TICK, {"edge_url": None, "header": None}),
+    "resident, the CDN stopped answering": (SPACED, {"cdn": "stopped"}),
+    "resident, the CDN never answered": (EVERY_TICK, {"cdn": "never"}),
+    "resident, CDN locations that disagree": (SPACED + BEATS, {"cdn": "split", "promoted": True}),
+    "resident, heartbeats refused": (SPACED, {"refusal": {"status": 403, "code": "scope_missing"}, "edge_pointer_url": EDGE, "promoted": True}),
+    "resident, heartbeats not answered": (SPACED, {"silent": True}),
+    "resident, heartbeats name a newer generation": (SPACED + BEATS, {"promoted": True, "pinned": True}),
+    "resident, a stored release to fetch again": (SPACED, {"unloaded": True}),
+    "resident, a forced sync each tick": (EVERY_TICK, {"forced": True}),
+    "on_invoke, no pointer": (EVERY_TICK, {"mode": "on_invoke", "forced": True}),
+    "on_invoke, its own URL": (EVERY_TICK + 1, {**ON_INVOKE_MINE, "forced": True, "promoted": True}),
+    "on_invoke, its own URL, heartbeats refused": (EVERY_TICK, {**ON_INVOKE_MINE, "forced": True, "promoted": True, "refusal": {"status": 403, "code": "scope_missing"}}),
+}
+
+
+@pytest.mark.parametrize("ticks", [1, 10, 120])
+@pytest.mark.parametrize("mode", MODES)
+def test_every_mode_stays_under_its_bound_in_an_outage_and_is_ok_at_the_first_answer(rig, mode, ticks):
+    bound, options = MODES[mode]
+    options = dict(options)
+    cdn, silent, promoted, pinned, unloaded, forced = (options.pop(name, None) for name in ("cdn", "silent", "promoted", "pinned", "unloaded", "forced"))
+    r = rig(**options)
+    tick = r.sync if forced else r.poll
+
+    def broken(_request):
+        raise TimeoutError("connect timeout")
+
+    if cdn == "never":
+        r.edge_answer = broken
+    tick(2)
+    if cdn == "stopped":
+        r.edge_answer = broken
+    if pinned:
+        r.plane.pinned_pointer = 1
+    if promoted:
+        r.plane.promote([r.slot])
+    if cdn == "split":
+        answers = itertools.count(1)
+        r.edge_answer = lambda _request: HttpResponse(200, {}, json.dumps({"generation": 1 + next(answers) % 2}).encode())
+    r.manifest_status = 503
+    r.down = ["/heartbeat"] if silent else []
+    for _ in range(3):
+        r.ap.sync_now()
+    if unloaded:
+        r.ap._active = None
+    before = len(r.requests)
+    for i in range(ticks):
+        tick()
+        if i % 10 == 9:
+            r.ap.heartbeat_now()
+    asked = [urlsplit(q.url).path.rsplit("/", 1)[-1] for q in r.requests[before:] if q.url.startswith("https://api.test")]
+    assert asked.count("manifest") <= bound and asked.count("root.json") <= bound, asked.count("manifest")
+    assert "sync_failing" in r.reasons()
+    r.manifest_status, r.down, before = None, [], len(r.requests)
+    r.ap.heartbeat_now()
+    for _ in range(11):
+        if any(q.url.endswith("/manifest") for q in r.requests[before:]):
+            break
+        tick()
+    assert len([q for q in r.requests[before:] if q.url.endswith("/manifest")]) == 1, "within the five minutes of the longest backoff"
+    assert r.reasons() == []

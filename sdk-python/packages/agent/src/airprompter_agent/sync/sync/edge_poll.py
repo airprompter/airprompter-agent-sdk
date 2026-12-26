@@ -144,6 +144,8 @@ class EdgePoll:
         self._poll_ms = poll_seconds * 1000
         self._rand = rand
         self._named = 0
+        #: The newest generation the pointer sent this host to the origin for.
+        self._tried = 0
         self._probe_ms = 0.0
         self._probe_delay = 0.0
         self._due_ms: Optional[float] = None
@@ -171,7 +173,8 @@ class EdgePoll:
     def plan(self, now: float, read: Optional[EdgeRead], *, seen: int, lease_seconds: float, failures: bool = False) -> str:
         """``quiet``: the pointer names nothing newer. ``wait``: it cannot answer and the origin is not due. ``origin``: a pass
         now; ``origin_no_root``: a pass that leaves the root document out (a spaced fallback). ``seen`` is the newest generation held;
-        ``failures``, that the API's last pass failed, whoever made it: only its answer ends that, so it is asked until it does."""
+        ``failures``, that the API's last pass failed, whoever made it, or that a heartbeat named a generation the pointer has not
+        shown: only the API's answer ends that, so it is asked until it does."""
         if self._due_ms is None:
             # Anywhere in the first window: a fleet started together must not refresh together.
             self._due_ms = self._root_due_ms = now + self._rand() * self._refresh_ms(lease_seconds)
@@ -187,7 +190,12 @@ class EdgePoll:
                 self.holds, self.document = read.holds, read.document
                 self.etag = read.etag if read.generation <= seen else None
                 if read.generation > max(seen, self._named):
-                    self._retries, self._due_ms = 0, now
+                    # A lagging location names it again and again: only a generation not tried yet ends a backoff.
+                    if read.generation > self._tried:
+                        self._retries = 0
+                    if self._retries == 0:
+                        self._due_ms = now
+                    self._tried = max(self._tried, read.generation)
                 self._named = read.generation
         if self._asking and now >= self._ask_ms:
             self._asking = False

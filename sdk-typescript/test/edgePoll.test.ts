@@ -113,18 +113,23 @@ async function rig(t: TestContext, options: { edgeUrl?: string | null; header?: 
     down: [] as string[],
     /** What the manifest API answers instead of the manifest. */
     manifestStatus: null as number | null,
+    /** Runs once while the next manifest answer is on its way. */
+    during: null as (() => Promise<unknown>) | null,
     ap: null as unknown as AirPrompterAgent,
     /** The paths each poll asked for, by host. The agent's own timers are off: each tick is made by hand. */
-    async poll(times = 1): Promise<string[][]> {
+    async poll(times = 1, tick = () => (r.ap as unknown as { poll(): Promise<void> }).poll()): Promise<string[][]> {
       const seen: string[][] = [];
       for (let i = 0; i < times; i += 1) {
         r.clock += 30_000;
         const before = requests.length;
-        await (r.ap as unknown as { poll(): Promise<void> }).poll();
+        await tick();
         seen.push(requests.slice(before).map(({ url }) => new URL(url)).filter((url) => !url.pathname.endsWith("/heartbeat")).map((url) => `${url.hostname}:${url.pathname.split("/").at(-1)}`));
       }
       return seen;
     },
+    /** The same of `syncNow`, as an invocation makes it. */
+    sync: (times = 1): Promise<string[][]> => r.poll(times, () => r.ap.syncNow()),
+    promote: () => void plane.promote([slot]),
     hold: (atStepIndex: number) => plane.setHolds([{ experimentId: "exp_a", atStepIndex }]),
     step: () => r.ap.status().ramps[0]!.step,
     /** The CDN keeps answering with the pointer as it is now. */
@@ -150,7 +155,14 @@ async function rig(t: TestContext, options: { edgeUrl?: string | null; header?: 
       requests.push({ url, init });
       if (r.down.some((path) => url.endsWith(path))) throw new Error("connect ECONNREFUSED");
       if (r.manifestStatus && url.endsWith("/manifest")) return { status: r.manifestStatus, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "{}" };
-      return new URL(url).hostname === "edge.test" && r.edgeAnswer ? r.edgeAnswer(url, init) : inner(url, init);
+      if (new URL(url).hostname === "edge.test" && r.edgeAnswer) return r.edgeAnswer(url, init);
+      const response = await inner(url, init);
+      const during = r.during;
+      if (during && url.endsWith("/manifest")) {
+        r.during = null;
+        await during();
+      }
+      return response;
     },
     now: () => r.clock, random: () => 0.5, telemetry: { sink: "memory" }, logger: (e) => events.push(e),
   });
@@ -481,3 +493,158 @@ test("an on_invoke host stays on the origin", async (t) => {
   await r.ap.invoke(async () => undefined);
   assert.ok(!r.requests.slice(before).some(({ url }) => url.includes("edge.test")));
 });
+
+const ON_INVOKE_MINE = { mode: "on_invoke", edgePointerUrl: EDGE } as const;
+// A sync with a URL of your own reads the root document, then the pointer, and the manifest only when it moved.
+const QUIET = [ORIGIN[0]!, ...POINTER];
+const MOVED = [ORIGIN[0]!, ...POINTER, ORIGIN[1]!];
+const manifests = (polls: string[][]) => polls.flatMap((paths, i) => (paths.includes(ORIGIN[1]!) ? [i] : []));
+
+test("an on_invoke host with its own URL asks the API until its failures end", async (t) => {
+  const r = await rig(t, { sync: ON_INVOKE_MINE });
+  assert.deepEqual(await r.sync(2), [QUIET, QUIET]);
+  r.freeze();
+  r.manifestStatus = 503;
+  assert.deepEqual(await r.sync(3), [MOVED, ORIGIN, ORIGIN], "the pointer's 304 never hides the pass that failed");
+  assert.deepEqual(r.ap.healthz().reasons, ["sync_failing"]);
+  r.manifestStatus = null;
+  assert.deepEqual(await r.sync(), [ORIGIN]);
+  assert.deepEqual(r.ap.healthz().reasons, []);
+  r.frozen();
+  assert.deepEqual(await r.sync(2), [QUIET, QUIET]);
+});
+
+test("an on_invoke host with its own URL asks the API about a heartbeat 403 at most every five minutes", async (t) => {
+  const r = await rig(t, { refusal: { status: 403, code: "scope_missing" }, sync: ON_INVOKE_MINE });
+  const asked: string[][] = [];
+  for (let i = 0; i < 20; i += 1) {
+    asked.push(...(await r.sync()));
+    await r.ap.heartbeatNow();
+  }
+  assert.deepEqual(manifests(asked), [0, 10], "one question each five minutes");
+  assert.deepEqual(r.ap.healthz().reasons, []);
+  r.manifestStatus = 403;
+  await r.sync(10);
+  assert.deepEqual([...r.ap.healthz().reasons].sort(), ["heartbeat_refused", "sync_failing"]);
+  r.manifestStatus = null;
+  await r.sync();
+  assert.deepEqual(r.ap.healthz().reasons, []);
+});
+
+for (const status of [503, 409, 401]) {
+  test(`a manifest that fails after a heartbeat named a new generation is retried with the backoff (${status})`, async (t) => {
+    const r = await rig(t);
+    await r.poll();
+    r.plane.pinnedPointer = { generation: 1 };
+    r.freeze();
+    r.manifestStatus = status;
+    await r.heartbeat();
+    assert.deepEqual(manifests(await r.poll(20)), [0, 1, 3, 7, 15], "at once, then after 30 seconds, 1, 2 and 4 minutes");
+    await r.heartbeat();
+    assert.equal(r.logged("pointer_behind"), 1);
+    r.manifestStatus = null;
+    assert.deepEqual(await r.poll(), [POINTER]);
+    await r.heartbeat();
+    r.frozen(); // the first heartbeat the API answers lands it, whatever the backoff
+    await r.poll(12);
+    assert.deepEqual(r.ap.healthz().reasons, []);
+  });
+}
+
+for (const [whose, sync] of [["resident", {}], ["on_invoke with its own URL", ON_INVOKE_MINE]] as const) {
+  test(`a heartbeat 403 while a pass is in flight still sends the next one to the API (${whose})`, async (t) => {
+    const r = await rig(t, { sync });
+    const tick = whose === "resident" ? () => r.poll() : () => r.sync();
+    await tick();
+    r.freeze();
+    r.plane.heartbeatRefusal = { status: 403, code: "target_mismatch" };
+    r.during = () => r.ap.heartbeatNow();
+    assert.equal(manifests(await tick()).length, 1);
+    assert.equal(r.during, null);
+    r.manifestStatus = 403;
+    assert.deepEqual((await tick())[0]!.slice(-2), ORIGIN, "that pass was asked before the refusal, so it did not settle it");
+    assert.deepEqual(r.ap.healthz().reasons, ["heartbeat_refused"]);
+  });
+}
+
+test("a generation named while a pass is in flight is fetched after it", async (t) => {
+  const r = await rig(t);
+  await r.poll();
+  r.plane.pinnedPointer = { generation: 1 };
+  r.clock += 1_800_000;
+  r.during = async () => {
+    r.freeze();
+    await r.ap.heartbeatNow();
+  };
+  await r.poll();
+  assert.equal(r.logged("pointer_behind"), 1);
+  await r.poll();
+  r.frozen();
+});
+
+// Every way a host runs, through an API outage: the passes it may make in an hour of ticks, one each 30 seconds
+// (docs/change-notification.md › A resident host), and what makes the mode. An accepted heartbeat that names a generation
+// this host lacks adds a pass of its own (once, on a host that polls no pointer).
+const SPACED = 20;
+const BEATS = 12;
+const EVERY_TICK = 120;
+const REFUSED = { status: 403, code: "scope_missing" };
+type Mode = { bound: number; cdn?: "stopped" | "never" | "split"; silent?: true; promoted?: true; pinned?: true; unloaded?: true; forced?: true } & NonNullable<Parameters<typeof rig>[1]>;
+const MODES: Record<string, Mode> = {
+  "resident, the server's pointer": { bound: SPACED },
+  "resident, its own URL": { bound: SPACED + BEATS, sync: { edgePointerUrl: EDGE }, promoted: true },
+  "resident, the pointer turned off": { bound: EVERY_TICK, sync: { edgePointerUrl: false } },
+  "resident, no pointer named": { bound: EVERY_TICK, edgeUrl: null, header: null },
+  "resident, the CDN stopped answering": { bound: SPACED, cdn: "stopped" },
+  "resident, the CDN never answered": { bound: EVERY_TICK, cdn: "never" },
+  "resident, CDN locations that disagree": { bound: SPACED + BEATS, cdn: "split", promoted: true },
+  "resident, heartbeats refused": { bound: SPACED, refusal: REFUSED, sync: { edgePointerUrl: EDGE }, promoted: true },
+  "resident, heartbeats not answered": { bound: SPACED, silent: true },
+  "resident, heartbeats name a newer generation": { bound: SPACED + BEATS, promoted: true, pinned: true },
+  "resident, a stored release to fetch again": { bound: SPACED, unloaded: true },
+  "resident, a forced sync each tick": { bound: EVERY_TICK, forced: true },
+  "on_invoke, no pointer": { bound: EVERY_TICK, sync: { mode: "on_invoke" }, forced: true },
+  "on_invoke, its own URL": { bound: EVERY_TICK + 1, sync: ON_INVOKE_MINE, forced: true, promoted: true },
+  "on_invoke, its own URL, heartbeats refused": { bound: EVERY_TICK, sync: ON_INVOKE_MINE, forced: true, promoted: true, refusal: REFUSED },
+};
+
+for (const [name, mode] of Object.entries(MODES)) {
+  for (const ticks of [1, 10, 120]) {
+    test(`an outage of ${ticks} ticks stays under the bound, and the first answer is ok: ${name}`, async (t) => {
+      const r = await rig(t, mode);
+      const tick = () => (mode.forced ? r.sync() : r.poll());
+      const broken = async () => {
+        throw new Error("connect timeout");
+      };
+      if (mode.cdn === "never") r.edgeAnswer = broken;
+      await tick();
+      await tick();
+      if (mode.cdn === "stopped") r.edgeAnswer = broken;
+      if (mode.pinned) r.plane.pinnedPointer = { generation: 1 };
+      if (mode.promoted) r.promote();
+      if (mode.cdn === "split") {
+        let answers = 0;
+        r.edgeAnswer = async () => ({ status: 200, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => JSON.stringify({ generation: 1 + ((answers += 1) % 2) }) });
+      }
+      r.manifestStatus = 503;
+      if (mode.silent) r.down = ["/heartbeat"];
+      for (let i = 0; i < 3; i += 1) await r.ap.syncNow();
+      if (mode.unloaded) (r.ap as unknown as { active: null }).active = null;
+      const count = (path: string, from: number) => r.requests.slice(from).filter(({ url }) => url.startsWith("https://api.test") && url.endsWith(path)).length;
+      let before = r.requests.length;
+      for (let i = 0; i < ticks; i += 1) {
+        await tick();
+        if (i % 10 === 9) await r.heartbeat();
+      }
+      for (const path of ["/manifest", "/root.json"]) assert.ok(count(path, before) <= mode.bound, `${path}: ${count(path, before)}`);
+      assert.ok(r.ap.healthz().reasons.includes("sync_failing"), "the outage shows");
+      r.manifestStatus = null;
+      r.down = [];
+      before = r.requests.length;
+      await r.heartbeat();
+      for (let i = 0; i < 11 && count("/manifest", before) === 0; i += 1) await tick();
+      assert.equal(count("/manifest", before), 1, "within the five minutes of the longest backoff");
+      assert.deepEqual(r.ap.healthz().reasons, []);
+    });
+  }
+}

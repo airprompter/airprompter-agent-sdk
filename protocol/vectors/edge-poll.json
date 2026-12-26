@@ -1,5 +1,5 @@
 {
- "description": "When a resident poll reads the edge pointer and when it goes to the API (sdk: EdgePoll). `random` is constant, so every jitter is known. Each step is one poll at `at` ms: `read` is what the pointer answered (null: this poll must not read it), `seen` the newest generation held, `ask` (when true) something only the API can settle came up just before this poll, `failures` (when true) the API's last pass failed, whoever made it, `plan` the expected decision (quiet, wait: no API request; origin: root document and manifest; origin_no_root: manifest only), `etag` (when present) what the next read must send, `after` how the origin pass ended. `holds` (HoldOrder): each step is an API answer that carried holds (`origin`), a pointer document read with its holds (`pointer`; the same letter is the same document), with whether they count (`take`) and whether the API must be asked (`ask`), or a new pointer URL (`moved`). `heartbeats`: what an answer says about the pointer. `headers`: the same of a manifest answer's `x-agent-edge-pointer-url`; `named`: an earlier answer carried one.",
+ "description": "When a resident poll reads the edge pointer and when it goes to the API (sdk: EdgePoll). `random` is constant, so every jitter is known. Each step is one poll at `at` ms: `read` is what the pointer answered (null: this poll must not read it), `seen` the newest generation held, `ask` (when true) something only the API can settle came up just before this poll, `failures` (when true) the API's last pass failed, whoever made it, or a heartbeat named a generation the pointer has not shown, `plan` the expected decision (quiet, wait: no API request; origin: root document and manifest; origin_no_root: manifest only), `etag` (when present) what the next read must send, `after` how the origin pass ended. `holds` (HoldOrder): each step is an API answer that carried holds (`origin`), a pointer document read with its holds (`pointer`; the same letter is the same document), with whether they count (`take`) and whether the API must be asked (`ask`), or a new pointer URL (`moved`). `heartbeats`: what an answer says about the pointer. `headers`: the same of a manifest answer's `x-agent-edge-pointer-url`; `named`: an earlier answer carried one.",
  "cases": [
   {
    "name": "idle: no API request until the refresh, then one pass, then quiet again",
@@ -207,6 +207,21 @@
     {"at":60000,"failures":true,"read":null,"seen":1,"plan":"origin_no_root","after":{"answered":false,"seen":1}},
     {"at":86999,"failures":true,"read":null,"seen":1,"plan":"wait"},
     {"at":87000,"failures":true,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}}
+   ]
+  },
+  {
+   "name": "CDN locations that disagree: a generation already tried does not end a backoff, a newer one does",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":27000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":54000,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":60000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"wait"},
+    {"at":81000,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":111000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":112000,"read":{"status":"ok","generation":3,"etag":"\"c\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":3}}
    ]
   }
  ],

@@ -66,7 +66,7 @@ from airprompter_agent.sync import required_models_missing
 from airprompter_agent.telemetry import GrantDecision, SpoolUploader, UploadGrant, post_segment
 from airprompter_agent.core import SyncClient
 from airprompter_agent.core import HttpRequest, Transport, require_transport, send_once
-from airprompter_agent.sync import EdgePoll, HoldOrder, header_word, jittered_delay_ms, must_reload, pointer_word, read_edge, sync_once
+from airprompter_agent.sync import FALLBACK_MS, EdgePoll, HoldOrder, header_word, jittered_delay_ms, must_reload, pointer_word, read_edge, sync_once
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
 from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_list, rubric_from_prompt
@@ -688,15 +688,18 @@ class AirPrompterAgent:
         self._staged_manifest: Optional[Mapping[str, Any]] = None
         self._last_golden: Optional[dict[str, Any]] = None
         self._last_contact_ms: Optional[float] = None
-        #: S3: the heartbeat named a generation the pointer has not shown; the next pass goes to the signed manifest.
-        self._pointer_behind = False
+        #: S3: the newest generation a heartbeat named that this host does not hold (0: none); the next pass goes to the signed manifest.
+        self._pointer_behind = 0
         #: The pointer the resident timer polls (``sync.edge_pointer_url``, else the heartbeat's); None: every poll is the origin's.
         self._edge: Optional[EdgePoll] = None
         self._pointer_url_refused = False
         #: Whether the pointer's rollout holds may count beside the API's.
         self._hold_order = HoldOrder()
-        #: Something only the API can settle: the next pass goes there.
-        self._ask_origin = False
+        #: Questions only the API can settle, counted: while more were raised than settled, the next pass goes there.
+        self._asks = 0
+        self._asks_settled = 0
+        #: ``sync_now`` with a pointer URL of your own goes past it for a question at most once in ``FALLBACK_MS`` (``EdgePoll`` spaces the polls).
+        self._ask_again_ms = 0.0
         self._heartbeat_failures = 0
         self._heartbeat_key_refused = False
         #: The last heartbeat got a 403.
@@ -1768,17 +1771,18 @@ class AirPrompterAgent:
             if self._heartbeat_failures > 0 or self._heartbeat_forbidden:
                 self._take_pointer_url(word, url)
 
+    def _held_generation(self) -> int:
+        staged = self._staged_manifest
+        return max(self._active.generation if self._active else 0, staged["payload"]["generation"] if staged else 0, self._store.state.get("generation", 0) if self._store else 0)
+
     def _seen_generation(self) -> int:
         """The newest generation this host holds or set aside on purpose."""
-        state = self._store.state if self._store else {}
-        staged = self._staged_manifest
-        return max(self._active.generation if self._active else 0, staged["payload"]["generation"] if staged else 0, state.get("generation", 0), state.get("heldBackBelow") or 0)
+        return max(self._held_generation(), (self._store.state.get("heldBackBelow") if self._store else 0) or 0)
 
     def _poll(self) -> None:
         """The resident timer's tick: the edge pointer when there is one, and the origin only when ``EdgePoll`` says so."""
         edge, client, store = self._edge, self._client, self._store
-        # The heartbeat said the pointer lags, or the held generation must be fetched again: no pointer can answer that.
-        if edge is None or client is None or store is None or self._pointer_behind or must_reload(store, self._active, self._stranded_tried):
+        if edge is None or client is None or store is None:
             self._sync(None)
             return
         now = self._now_ms()
@@ -1793,10 +1797,13 @@ class AirPrompterAgent:
             said = read if read.status == "ok" else edge
             self._take_pointer_holds(said.document, said.holds, self._now_ms())
         with self._lock:
-            if self._ask_origin:
+            if self._asks > self._asks_settled:
                 edge.ask()
-            self._ask_origin = False
-        plan = edge.plan(self._now_ms(), read, seen=self._seen_generation(), lease_seconds=lease, failures=self._consecutive_sync_failures > 0)
+            self._asks_settled = self._asks
+        # The heartbeat said the pointer lags, or the held generation must be fetched again: no pointer can answer that, so the
+        # API is asked now, and with the same backoff as any failed pass when it does not answer.
+        must = self._pointer_behind > 0 or must_reload(store, self._active, self._stranded_tried)
+        plan = edge.plan(self._now_ms(), read, seen=self._seen_generation(), lease_seconds=lease, failures=must or self._consecutive_sync_failures > 0)
         if edge.failing != failing:
             self._log({"event": "edge_pointer_unavailable" if edge.failing else "edge_pointer_restored"})
         if plan in ("quiet", "wait"):
@@ -1806,7 +1813,7 @@ class AirPrompterAgent:
                 self._check_grace()
             return
         # This call's own pass: another thread's may have ended since.
-        outcome = self._sync(None, root=plan == "origin")
+        outcome = self._sync(None, root=must or plan == "origin")
         if outcome is not None:
             edge.done(self._now_ms(), plan=plan, answered=outcome not in ("refused", "unavailable"), seen=self._seen_generation(), lease_seconds=lease)
 
@@ -1819,7 +1826,8 @@ class AirPrompterAgent:
 
     def sync_now(self) -> None:
         """One sync pass now. It reads the origin, never the pointer the heartbeat named, so it sees the newest release (a
-        URL you set in ``sync.edge_pointer_url`` is read first). on_invoke hosts call it from ``invoke``. Never raises."""
+        URL you set in ``sync.edge_pointer_url`` is read first, unless the API's last pass failed or a heartbeat left it a
+        question). on_invoke hosts call it from ``invoke``. Never raises."""
         self._sync(self._sync_options.edge_pointer_url or None)
 
     def _sync(self, pointer_url: Optional[str], *, root: bool = True) -> Optional[str]:
@@ -1831,6 +1839,18 @@ class AirPrompterAgent:
             return None
         with self._sync_lock:
             root_url = self._root_url if root else None
+            with self._lock:
+                # What this pass can settle: what was raised before it asked the API. A heartbeat's word that comes later stands.
+                behind, asks, now = self._pointer_behind, self._asks, self._now_ms()
+                asked = asks > self._asks_settled and now >= self._ask_again_ms
+                if asked and pointer_url:
+                    self._ask_again_ms = now + FALLBACK_MS
+
+            def on_pointer_holds(document: str, holds: Optional[list[RolloutHold]], read_at_ms: float) -> None:
+                nonlocal asks
+                with self._lock:
+                    self._take_pointer_holds(document, holds, read_at_ms)
+                    asks = self._asks
 
             def on_refusal(reason: str, generation: Optional[int], detail: Optional[dict[str, Any]] = None) -> None:
                 # Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
@@ -1876,9 +1896,10 @@ class AirPrompterAgent:
                 edge_holds=self._edge_holds,
                 edge_document=self._edge_document,
                 on_holds=on_origin_holds,
-                on_pointer_holds=self._take_pointer_holds,
+                on_pointer_holds=on_pointer_holds,
                 on_pointer_url=self._take_pointer_header,
-                skip_pointer=self._pointer_behind or self._ask_origin,
+                # Only the API's answer ends its failures, and there is no retry but the caller's: a quiet pointer would hide the recovery.
+                skip_pointer=behind > 0 or asked or self._consecutive_sync_failures > 0,
                 require_countersign=self._o.get("require_countersign"),
                 countersign_root=self._o.get("countersign_root"),
                 apply_policy=self._apply_policy,
@@ -1905,12 +1926,10 @@ class AirPrompterAgent:
                 self._settle_forbidden(result.outcome, result.reason)
                 if contact:
                     self._last_contact_ms = self._now_ms()
-                    self._ask_origin = False
+                    self._asks_settled = max(self._asks_settled, asks)
                     self._consecutive_sync_failures = 0
                 elif result.outcome != "pointer_unchanged":
                     self._consecutive_sync_failures += 1
-                if result.outcome not in ("pointer_unchanged", "unavailable"):
-                    self._pointer_behind = False
                 activated = result.outcome == "activated" and result.active is not None
                 if activated:
                     self._serve(result.active)
@@ -1918,6 +1937,9 @@ class AirPrompterAgent:
                     self._staged_manifest = None
                     self._last_refusal = None
                     self._unavailable_models = []
+                # The pass went to the origin (any outcome but the pointer's silence): the pointer is trusted again from here.
+                if result.outcome not in ("pointer_unchanged", "unavailable") and (self._pointer_behind == behind or self._held_generation() >= self._pointer_behind):
+                    self._pointer_behind = 0
             if activated:
                 self._emit_change()
             if result.outcome == "staged":
@@ -2272,7 +2294,7 @@ class AirPrompterAgent:
         """A read of the edge pointer's holds: counted unless the API's answer superseded it (``HoldOrder``)."""
         with self._lock:
             take, ask = self._hold_order.read_pointer(document, holds)
-            self._ask_origin = self._ask_origin or ask
+            self._asks += ask
             if take and holds is not None:
                 self._observe_holds(HoldObservation(holds=tuple(holds), read_at_ms=read_at_ms))
 
@@ -2410,15 +2432,13 @@ class AirPrompterAgent:
                         # S3: the heartbeat names the origin's generation; a pointer that shows less is behind.
                         latest = response.get("latestGeneration")
                         if isinstance(latest, int) and not isinstance(latest, bool) and latest >= 0:
-                            seen = max(
-                                self._active.generation if self._active else 0,
-                                self._staged_manifest["payload"]["generation"] if self._staged_manifest else 0,
-                                self._store.state.get("generation", 0) if self._store else 0,
-                            )
-                            if latest > seen and not self._pointer_behind:
-                                self._pointer_behind = True
-                                behind = True
+                            seen, known = self._held_generation(), self._pointer_behind == latest
+                            self._pointer_behind = latest if latest > seen else 0
+                            if self._pointer_behind and not known:
                                 self._log({"event": "pointer_behind", "latestGeneration": latest, "seen": seen})
+                            # At every heartbeat that says so, since a host that polls a pointer spaces its own retries; one
+                            # that does not asks at its next poll anyway.
+                            behind = self._pointer_behind > 0 and (not known or self._edge is not None)
                     self._log({"event": "heartbeat", "intervalSeconds": self._heartbeat_interval_seconds, "expiresAt": response.get("expiresAt")})
                     if behind:
                         # Go now: the origin has something the pointer has not shown (a freeze, a dial-down, a release).
@@ -2437,13 +2457,13 @@ class AirPrompterAgent:
     def _heartbeat_refused(self, http_status: Optional[int]) -> None:
         """A 401 is the key's end. A 403 may be the heartbeat's alone (a key without its scope, one live copy over the cap), so the
         manifest API decides (``_settle_forbidden``). No refusal names the newest generation, so on all but a dead key the next
-        poll asks the API: a stuck pointer hides a Freeze no longer than from a host whose heartbeats are accepted."""
+        pass asks the API: a stuck pointer hides a Freeze no longer than from a host whose heartbeats are accepted."""
         with self._lock:
             self._heartbeat_forbidden = http_status == 403
             self._heartbeat_failures = 0 if self._heartbeat_forbidden else self._heartbeat_failures + 1
             if not self._heartbeat_forbidden:
                 self._heartbeat_key_refused = http_status == 401
-            self._ask_origin = self._ask_origin or (self._edge is not None and http_status != 401)
+            self._asks += http_status != 401
 
     def _settle_forbidden(self, outcome: str, reason: Optional[str]) -> None:
         """What a pass says of the 403 the last heartbeat got: refused there too, the key is refused; answered, it is not."""
@@ -2452,11 +2472,11 @@ class AirPrompterAgent:
             self._heartbeat_key_refused = refused
 
     def _heartbeat_unanswered(self) -> None:
-        """No answer: an idle host polls the CDN, so its next poll asks the API whether it is down (``sync_failing`` at the third failed pass)."""
+        """No answer: an idle host reads the CDN, so its next pass asks the API whether it is down (``sync_failing`` at the third failed pass)."""
         with self._lock:
             self._heartbeat_failures, self._heartbeat_key_refused = self._heartbeat_failures + 1, False
             self._heartbeat_forbidden = False
-            self._ask_origin = self._ask_origin or self._edge is not None
+            self._asks += 1
 
     def _take_grant(self, response: Mapping[str, Any]) -> None:
         """T26: the heartbeat's answer carries the cadence and, on a host with a key, the upload grant or a hold."""

@@ -20,7 +20,7 @@
 import { parseRolloutHolds } from "../../core/index.js";
 import type { RolloutHold, SyncClient } from "../../core/index.js";
 
-const FALLBACK_MS = 300_000;
+export const FALLBACK_MS = 300_000;
 const REFRESH_MAX_MS = 3_600_000;
 const POINTER_URL = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?\/[A-Za-z0-9._~/%-]*$/;
 
@@ -131,6 +131,8 @@ export class EdgePoll {
   answered = false;
   private readonly pollMs: number;
   private named = 0;
+  /** The newest generation the pointer sent this host to the origin for. */
+  private tried = 0;
   private probeMs = 0;
   private probeDelay = 0;
   private dueMs: number | null = null;
@@ -166,7 +168,8 @@ export class EdgePoll {
   /**
    * `quiet`: the pointer names nothing newer. `wait`: it cannot answer and the origin is not due. `origin`: a pass now;
    * `origin_no_root`: a pass that leaves the root document out (a spaced fallback). `seen` is the newest generation held;
-   * `failures`, that the API's last pass failed, whoever made it: only its answer ends that, so it is asked until it does.
+   * `failures`, that the API's last pass failed, whoever made it, or that a heartbeat named a generation the pointer has
+   * not shown: only the API's answer ends that, so it is asked until it does.
    */
   plan(now: number, read: EdgeRead | null, { seen, leaseSeconds, failures = false }: { seen: number; leaseSeconds: number; failures?: boolean }): EdgePlan {
     // Anywhere in the first window: a fleet started together must not refresh together.
@@ -185,8 +188,10 @@ export class EdgePoll {
         this.document = read.document;
         this.etag = read.generation <= seen ? read.etag : null;
         if (read.generation > Math.max(seen, this.named)) {
-          this.retries = 0;
-          this.dueMs = now;
+          // A lagging location names it again and again: only a generation not tried yet ends a backoff.
+          if (read.generation > this.tried) this.retries = 0;
+          if (this.retries === 0) this.dueMs = now;
+          this.tried = Math.max(this.tried, read.generation);
         }
         this.named = read.generation;
       }

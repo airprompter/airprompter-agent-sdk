@@ -151,8 +151,10 @@ starts while a rollout holds a step adds one early refresh.
   up to 30 minutes at the defaults; `ap.syncNow()` / `ap.sync_now()` reads it
   at once (with a pointer URL you set yourself too).
 - **`ap.syncNow()` / `ap.sync_now()`** reads the API, never the pointer the
-  server named, so it sees the newest release. (A URL you set yourself is
-  read first, as before.)
+  server named, so it sees the newest release. A URL you set yourself is
+  read first, as before, unless the API's last pass failed, a heartbeat named
+  a newer generation, or a heartbeat was refused (other than a 401) or not
+  answered (that last one at most every 5 minutes).
 - **The API stops answering, or refuses the key.** A quiet pointer is no word
   from the API: it never clears `consecutiveSyncFailures` nor replaces the
   failed `lastSyncOutcome`. Only a pass the API answers does. `healthz` turns
@@ -173,10 +175,19 @@ starts while a rollout holds a step adds one early refresh.
   syncs and serves; it is missing from the fleet view.
 
   Failed passes are retried after 30 seconds, then 1, 2 and 4 minutes, then
-  every 5. That holds whichever pass failed: after a failed `syncNow()` /
-  `sync_now()`, or a pointer adopted while the API was down, the next poll
-  asks the API, so `sync_failing` ends with the first answer. A host with no pointer polls the API, so it says `sync_failing`
-  after three polls, about 90 seconds, as before.
+  every 5: at most 20 passes in the first hour of an outage and 15 in each
+  hour after it, of 2 requests each. That holds for every poll of a host whose
+  pointer has answered, whatever sent it to the API: a failed `syncNow()` /
+  `sync_now()`, a pointer adopted while the API was down, a generation the
+  heartbeat named, a stored release to fetch again. The first ask is at the
+  next poll. An accepted heartbeat that names a generation this host lacks
+  makes one more pass at once (about 12 an hour), so a Freeze lands with the
+  first heartbeat after the manifest API answers again. The timer of a host
+  with no pointer, or one it could never reach, asks at each poll, so it says
+  `sync_failing` after three polls, about 90 seconds, as before. A `syncNow()`
+  / `sync_now()` always makes its pass, and while the API's last one failed it
+  skips the pointer, a URL of your own too. So `sync_failing` ends with the
+  first answer on every host, `on_invoke` included.
 - **The CDN stops answering.** The host reads the manifest from the API at
   most every 5 minutes instead of at every poll, the first time at a random
   moment in those 5 minutes, so an outage does not move a fleet to the API
@@ -193,7 +204,8 @@ starts while a rollout holds a step adds one early refresh.
 - **`on_invoke` hosts stay on the API.** The sync before a handler is the
   only one sure to finish before the platform freezes the process, so a CDN
   that does not answer would delay the response, and a timer to space the
-  fallback does not exist there. A URL you set yourself is still used.
+  fallback does not exist there. A URL you set yourself is still used, with
+  the exceptions above.
 
 ## 3. Proposed: an optional nudge on a channel the customer owns
 

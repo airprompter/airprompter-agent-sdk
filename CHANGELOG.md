@@ -47,7 +47,12 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   `consecutiveFailures` / `consecutive_failures` and `keyRefused` / `key_refused`.
 - **A new root document alone** arrives with the next generation or the refresh (up to 30 minutes by default), not at the next
   poll.
-- `syncNow()` / `sync_now()` and `on_invoke` hosts are unchanged: they read the API unless you set a pointer URL.
+- **An API that fails is asked with a backoff** on a host whose pointer has answered: after 30 seconds, then 1, 2 and 4
+  minutes, then every 5, also when a heartbeat named the new generation. A Freeze still lands with the first heartbeat after
+  the API answers again.
+- `syncNow()` / `sync_now()` and `on_invoke` hosts read the API unless you set a pointer URL, as before. With one, they now
+  go past it while the API's last pass failed, or when a heartbeat was refused (not a 401) or not answered, so `healthz`
+  recovers with the API's first answer.
 - The pointer read (also in `pullBundle` / `pull_bundle` and `airprompter doctor`) follows no redirect and gives up after
   5 seconds. New log events: `edge_pointer_adopted`, `_unavailable`, `_restored`, `_withdrawn`, `_refused`
   ([docs/change-notification.md](docs/change-notification.md) › A resident host).

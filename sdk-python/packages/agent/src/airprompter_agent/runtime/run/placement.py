@@ -65,6 +65,7 @@ def entry_of(slot: str, resolved: ReleaseSlot, run_minute: Optional[str]) -> dic
         "bucket": resolved.bucket,
         "runMinute": getattr(resolved, "run_minute", None) or run_minute or "",
         **({"audienceIds": list(audience_ids)} if audience_ids is not None else {}),
+        **({"experimentId": resolved.experiment_id} if getattr(resolved, "experiment_id", None) else {}),
     }
 
 
@@ -77,7 +78,7 @@ class PlaceContext:
     values: Mapping[str, Any]
     #: A version the direct path already chose for this slot in this run.
     resolved: Optional[ReleaseSlot]
-    #: What a ``subjectKey: "run"`` experiment splits this run by: the run's own value, and the bucket its resume reference recorded for this slot.
+    #: What a ``subjectKey: "run"`` experiment splits this run by: the run's own value, and the entry its resume reference recorded for this slot.
     split: Optional[RunSplit] = None
 
 

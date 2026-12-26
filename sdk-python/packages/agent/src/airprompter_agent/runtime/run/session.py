@@ -171,8 +171,8 @@ class Session:
         #: What a ``subjectKey: "run"`` experiment hashes for this run (assignment-hash.md › Split by run): the conversation
         #: id named when the run opened, else the run id. Never the subject, and fixed like it: a resume of a live run keeps it.
         self.split_value: str = input.conversation_id if input.conversation_id is not None else run_id
-        #: The bucket per slot a verified resume reference recorded: it wins over hashing ``split_value`` again, on every host and hook.
-        self._recorded_buckets: dict[str, int] = {entry["tag"]: entry["bucket"] for entry in recorded if type(entry.get("bucket")) is int}
+        #: The entry per slot a verified resume reference recorded, for slots not yet pinned here: a run split reads it (``RunSplit.recorded``).
+        self._recorded: dict[str, Mapping[str, Any]] = {}
         self._lock = threading.RLock()
         #: Single flight: the future is stored before anything is filled, so concurrent calls render once.
         self._pins: dict[str, Future] = {}
@@ -191,6 +191,7 @@ class Session:
         self._late_tags: dict[str, str] = {}
         #: The merged tags each slot resolved on, read once at its first placement: a re-place reads them again, never newer ones.
         self._slot_tags: dict[str, Mapping[str, str]] = {}
+        self._take_recorded(recorded)
         self._opened_at = host.now()
         self._last_error_class: Optional[str] = None
         self._last_active_at = self._opened_at
@@ -433,13 +434,23 @@ class Session:
             ended_at = self._host.now() if self._open_scopes > 0 else self._last_active_at
         self._finish(status, ended_at)
 
-    def resumed(self, input: RunInput) -> None:
-        """A resume of a live run: its tags merge in, the subject and the run-split value stay, and a parked run carries on."""
+    def resumed(self, input: RunInput, recorded: Sequence[Mapping[str, Any]] = ()) -> None:
+        """A resume of a live run: its tags merge in, the subject and the run-split value stay, a parked run carries on,
+        and what the reference recorded on another host is taken for slots not yet pinned here."""
         with self._lock:
             self._parked = False
             self._touch()
         if input.tags:
             self.set_tags(input.tags)
+        self._take_recorded(recorded)
+
+    def _take_recorded(self, recorded: Sequence[Mapping[str, Any]]) -> None:
+        """The first reference to record a slot wins, and a slot this host already pinned keeps its own pin."""
+        with self._lock:
+            for entry in recorded:
+                tag = entry["tag"]
+                if tag not in self._recorded and tag not in self._pins and tag not in self._resolved:
+                    self._recorded[tag] = entry
 
     def enter(self) -> Callable[[], None]:
         """``with_run`` holds a scope open, so a long tool never looks idle to the sweep."""
@@ -475,7 +486,7 @@ class Session:
 
     def _split_for(self, slot: str) -> RunSplit:
         """What a ``subjectKey: "run"`` experiment on this slot splits this run by."""
-        return RunSplit(self.split_value, self._recorded_buckets.get(slot))
+        return RunSplit(self.split_value, self._input.conversation_id is not None, self._recorded.get(slot))
 
     def resolve_through(self, slot: str, resolve: Callable[[str, Mapping[str, str], RunSplit], ReleaseSlot], *, entry: bool) -> ReleaseSlot:
         """The version the direct path serves for a slot in this run: the pin, after rule 2, else what ``resolve``

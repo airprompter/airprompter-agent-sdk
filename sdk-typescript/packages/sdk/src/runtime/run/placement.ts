@@ -27,7 +27,7 @@ import type { Placement, UnavailableReason } from "./types.js";
  * pin carries neither.
  */
 export type Resolved = ReleaseSlot & {
-  audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
+  audienceIds?: readonly string[]; runMinute?: string; variantId?: string; experimentId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
   /** @internal */ segmentIndex?: SegmentIndex;
   /** @internal */ generation?: number;
 };
@@ -72,6 +72,7 @@ export function entryOf(slot: string, resolved: Resolved, runMinute: string): Ru
     bucket: resolved.bucket,
     runMinute: resolved.runMinute ?? runMinute,
     ...(resolved.audienceIds ? { audienceIds: resolved.audienceIds } : {}),
+    ...(resolved.experimentId ? { experimentId: resolved.experimentId } : {}),
   };
 }
 

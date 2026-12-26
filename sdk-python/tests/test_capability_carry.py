@@ -700,14 +700,15 @@ def test_a_run_split_outside_a_run_never_hashes_the_subject_one_subjects_renders
         ap.stop()
 
 
-def test_a_run_split_reopened_from_a_reference_takes_the_bucket_it_recorded_whatever_the_run_id_the_conversation_or_the_subject_hash_to(state_dir):
+def test_a_run_split_reopened_from_a_reference_takes_the_placement_it_recorded_under_the_same_experiment_whatever_the_run_id_the_conversation_or_the_subject_hash_to(state_dir):
     plane = FakeControlPlane(SCOPE)
     base, _candidate = _run_split(plane)
-    ap = start(plane, state_dir, run_ref_secret="s")
+    events: list = []
+    ap = start(plane, state_dir, run_ref_secret="s", logger=events.append)
     key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
 
-    def reopened(bucket, i):
-        entry = {"tag": "support.reply", "artifactId": base["artifactId"], "versionId": base["versionId"], "model": base["model"], "arm": "none" if bucket is None else "control", "bucket": bucket, "runMinute": "2026-09-12T14:03:00Z"}
+    def reopened(arm, bucket, experiment_id, i):
+        entry = {"tag": "support.reply", "artifactId": base["artifactId"], "versionId": base["versionId"], "model": base["model"], "arm": arm, "bucket": bucket, "runMinute": "2026-09-12T14:03:00Z", **({"experimentId": experiment_id} if experiment_id else {})}
         ref = mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], new_run_id(), (entry,)), key)
         run = ap.open_run(resume=ref, conversation_id=f"conversation-{i}", subject=f"user-{i}")
         placed = run.place("support.reply")
@@ -716,11 +717,76 @@ def test_a_run_split_reopened_from_a_reference_takes_the_bucket_it_recorded_what
 
     try:
         for i in range(20):
-            assert reopened(100, i) == "Base", f"bucket 100, run {i}"
-            assert reopened(9900, i) == "Candidate", f"bucket 9900, run {i}"
-        # No recorded bucket: the conversation named at this open is hashed (conversation-7 is control, conversation-1 candidate).
-        assert reopened(None, 7) == "Base"
-        assert reopened(None, 1) == "Candidate"
+            assert reopened("control", 100, "exp_1", i) == "Base", f"control, run {i}"
+            assert reopened("candidate", 9900, "exp_1", i) == "Candidate", f"candidate, run {i}"
+            # The recorded arm wins over its bucket: weights that moved since never move a run that already started.
+            assert reopened("control", 9900, "exp_1", i) == "Base", f"control past its share, run {i}"
+            assert reopened("candidate", 100, "exp_1", i) == "Candidate", f"candidate past its share, run {i}"
+            # An arm the experiment no longer has: the recorded bucket, read on the weights in force.
+            assert reopened("retired", 100, "exp_1", i) == "Base", f"retired arm, run {i}"
+            assert reopened("retired", 9900, "exp_1", i) == "Candidate", f"retired arm, run {i}"
+        # Another experiment's placement, or one naming no experiment (a request split wrote it), is never reused: the
+        # conversation named at this open is hashed (conversation-7 is control, conversation-1 candidate).
+        assert reopened("candidate", 9900, "exp_0", 7) == "Base"
+        assert reopened("control", 100, "exp_0", 1) == "Candidate"
+        assert reopened("control", 100, None, 1) == "Candidate"
+        # Sat out: arm none stays out under this experiment, and with no experiment named (a host without run_split wrote it).
+        assert reopened("none", None, "exp_1", 1) == "Base"
+        assert reopened("none", None, None, 1) == "Base"
+        assert reopened("none", None, "exp_0", 1) == "Candidate"
+        assert [event for event in events if event.get("event") == "run_split_unnamed"] == [], "every run here named its conversation"
+    finally:
+        ap.stop()
+
+
+def test_a_run_split_hashed_with_no_conversation_id_is_said_once_per_slot_with_ids_only_and_a_named_conversation_says_nothing(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    events: list = []
+    ap = start(plane, state_dir, logger=events.append)
+
+    def said():
+        return [event for event in events if event.get("event") == "run_split_unnamed"]
+
+    try:
+        named = ap.open_run(conversation_id="conversation-7", subject="user-42")
+        named.place("support.reply")
+        named.end()
+        assert said() == []
+        for _ in range(3):
+            run = ap.open_run(subject="user-42")
+            run.place("support.reply")
+            run.end()
+        ap.prompt("support.reply", subject="user-42").render({})  # outside a run: a fresh id per call, no conversation either
+        assert [(event["tag"], event["experimentId"]) for event in said()] == [("support.reply", "exp_1")]
+        assert "user-42" not in repr(events), "no subject in any line"
+    finally:
+        ap.stop()
+
+
+def test_resolve_through_still_calls_a_two_argument_resolve_written_before_the_run_split(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    ap = start(plane, state_dir)
+    try:
+        seen: list = []
+
+        def two(subject, tags):
+            seen.append((subject, tags))
+            return ap._resolve_slot("support.reply", subject, True, None)
+
+        def three(subject, tags, split):
+            seen.append(split)
+            return ap._resolve_slot("support.reply", subject, True, None, split)
+
+        resolved, run = ap._runs.resolve_through("support.reply", "user-1", None, two, entry=True)
+        assert run is None and resolved.arm in ("control", "candidate") and seen == [("user-1", None)]
+        with ap.run(conversation_id="conversation-7") as opened:
+            resolved, run = ap._runs.resolve_through("support.reply", "user-1", None, two, entry=True)
+            assert run is opened and len(seen) == 2 and seen[1][0] == "conversation-7"
+        with ap.run(conversation_id="conversation-7"):
+            resolved, _run = ap._runs.resolve_through("support.reply", "user-1", None, three, entry=True)
+            assert seen[2].value == "conversation-7" and seen[2].named is True and resolved.arm == "control"
     finally:
         ap.stop()
 

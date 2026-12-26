@@ -655,8 +655,8 @@ class AirPrompterAgent:
         self._edge_holds: Optional[list[RolloutHold]] = None
         #: 0.4.2: the step last computed per hold-gated experiment; outlives each resolver.
         self._ramp_steps: dict[str, int] = {}
-        #: 0.4.8: the ``(generation, tag)`` a ``variant_rules_overlap`` line was logged for.
-        self._variant_overlaps_logged = OnceLog()
+        #: Lines said once: ``variant_rules_overlap`` per ``(generation, tag)`` (0.4.8), and ``run_split_unnamed`` per slot (a run split hashed a run that named no conversation id; ids only).
+        self._once_logged = OnceLog()
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
@@ -2169,7 +2169,7 @@ class AirPrompterAgent:
             hold_observation=lambda: self._hold_observation,
             auto_advance=lambda: self._o.get("auto_advance") or "on",
             ramp_steps=self._ramp_steps,
-            on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag),
+            on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag), on_run_split_unnamed=lambda tag, experiment_id: self._once_logged.first(("run_split_unnamed", tag)) and self._log({"event": "run_split_unnamed", "tag": tag, "experimentId": experiment_id}),
         )
         # 0.4.8: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
         # activation from the block the resolver has read.
@@ -2953,7 +2953,7 @@ class AirPrompterAgent:
     def _log_variant_rules_overlap(self, generation: int, tag: str) -> None:
         """0.4.8: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
         distinct ``{tag, generation}``, not once per run (``OnceLog``, capped)."""
-        if self._variant_overlaps_logged.first((generation, tag)):
+        if self._once_logged.first((generation, tag)):
             self._log({"event": "variant_rules_overlap", "tag": tag, "generation": generation})
 
     def judge(self, run_ref: str, output: str, rubric: Union[Sequence[str], JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:

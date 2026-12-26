@@ -658,25 +658,60 @@ test("a run split outside a run never hashes the subject: one subject's renders 
   await ap.stop();
 });
 
-test("a run split reopened from a reference takes the bucket it recorded, whatever the run id, the conversation or the subject hash to", async () => {
+test("a run split reopened from a reference takes the placement it recorded under the same experiment, whatever the run id, the conversation or the subject hash to", async () => {
   const plane = new FakeControlPlane(scope);
   const { base } = runSplit(plane);
-  const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+  const events: Array<Record<string, unknown>> = [];
+  const ap = await start(plane, tempDir(), { runRefSecret: "s", logger: (event) => events.push(event) });
   const key = runRefKeyFrom("s", scope.agentId, scope.target);
-  const reopened = async (bucket: number | null, i: number) => {
-    const ref = mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: [{ tag: "support.reply", artifactId: base.artifactId, versionId: base.versionId, model: base.model, arm: bucket === null ? "none" : "control", bucket, runMinute: "2026-09-12T14:03:00Z" }] }, key);
+  const reopened = async (arm: string, bucket: number | null, experimentId: string | undefined, i: number) => {
+    const ref = mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: [{ tag: "support.reply", artifactId: base.artifactId, versionId: base.versionId, model: base.model, arm, bucket, runMinute: "2026-09-12T14:03:00Z", ...(experimentId ? { experimentId } : {}) }] }, key);
     const run = ap.openRun({ resume: ref, conversationId: `conversation-${i}`, subject: `user-${i}` });
     const placed = await run.place("support.reply");
     run.end();
     return placed.kind === "approved" ? placed.instructions : placed.reason;
   };
   for (let i = 0; i < 20; i += 1) {
-    assert.equal(await reopened(100, i), "Base", `bucket 100, run ${i}`);
-    assert.equal(await reopened(9900, i), "Candidate", `bucket 9900, run ${i}`);
+    assert.equal(await reopened("control", 100, "exp_1", i), "Base", `control, run ${i}`);
+    assert.equal(await reopened("candidate", 9900, "exp_1", i), "Candidate", `candidate, run ${i}`);
+    // The recorded arm wins over its bucket: weights that moved since never move a run that already started.
+    assert.equal(await reopened("control", 9900, "exp_1", i), "Base", `control past its share, run ${i}`);
+    assert.equal(await reopened("candidate", 100, "exp_1", i), "Candidate", `candidate past its share, run ${i}`);
+    // An arm the experiment no longer has: the recorded bucket, read on the weights in force.
+    assert.equal(await reopened("retired", 100, "exp_1", i), "Base", `retired arm, run ${i}`);
+    assert.equal(await reopened("retired", 9900, "exp_1", i), "Candidate", `retired arm, run ${i}`);
   }
-  // No recorded bucket: the conversation named at this open is hashed (conversation-7 is control, conversation-1 candidate).
-  assert.equal(await reopened(null, 7), "Base");
-  assert.equal(await reopened(null, 1), "Candidate");
+  // Another experiment's placement, or one naming no experiment (a request split wrote it), is never reused: the
+  // conversation named at this open is hashed (conversation-7 is control, conversation-1 candidate).
+  assert.equal(await reopened("candidate", 9900, "exp_0", 7), "Base");
+  assert.equal(await reopened("control", 100, "exp_0", 1), "Candidate");
+  assert.equal(await reopened("control", 100, undefined, 1), "Candidate");
+  // Sat out: arm none stays out under this experiment, and with no experiment named (a host without run_split wrote it).
+  assert.equal(await reopened("none", null, "exp_1", 1), "Base");
+  assert.equal(await reopened("none", null, undefined, 1), "Base");
+  assert.equal(await reopened("none", null, "exp_0", 1), "Candidate");
+  assert.equal(events.filter((event) => event.event === "run_split_unnamed").length, 0, "every run here named its conversation");
+  await ap.stop();
+});
+
+test("a run split hashed with no conversation id is said once per slot, with ids only; a named conversation says nothing", async () => {
+  const plane = new FakeControlPlane(scope);
+  runSplit(plane);
+  const events: Array<Record<string, unknown>> = [];
+  const ap = await start(plane, tempDir(), { logger: (event) => events.push(event) });
+  const said = () => events.filter((event) => event.event === "run_split_unnamed");
+  const named = ap.openRun({ conversationId: "conversation-7", subject: "user-42" });
+  await named.place("support.reply");
+  named.end();
+  assert.equal(said().length, 0);
+  for (let i = 0; i < 3; i += 1) {
+    const run = ap.openRun({ subject: "user-42" });
+    await run.place("support.reply");
+    run.end();
+  }
+  ap.prompt("support.reply", { subject: "user-42" }).render({}); // outside a run: a fresh id per call, no conversation either
+  assert.deepEqual(said().map(({ tag, experimentId }) => ({ tag, experimentId })), [{ tag: "support.reply", experimentId: "exp_1" }]);
+  assert.equal(JSON.stringify(events).includes("user-42"), false, "no subject in any line");
   await ap.stop();
 });
 

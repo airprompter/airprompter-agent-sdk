@@ -92,8 +92,8 @@ export class Session implements RunSession {
   readonly subject: string;
   /** What a `subjectKey: "run"` experiment hashes: the conversation id named at open, else the run id. Fixed, like the subject. */
   readonly splitValue: string;
-  /** The bucket per slot the verified resume reference recorded: it wins over hashing `splitValue` again. */
-  private readonly recordedBuckets = new Map<string, number>();
+  /** The entry per slot a verified resume reference recorded, for slots not yet pinned here: a run split reads it (`RunSplit.recorded`). */
+  private readonly recorded = new Map<string, RunRefEntry>();
   /** Single flight: the promise is stored before anything is awaited, so concurrent calls render once. */
   private readonly pins = new Map<string, Promise<SlotPin>>();
   /** The settled pin per slot. A decline or a disabled reduction replaces what `place` answers, not the row's version. */
@@ -131,7 +131,7 @@ export class Session implements RunSession {
   ) {
     this.subject = input.subject ?? input.conversationId ?? runId;
     this.splitValue = input.conversationId ?? runId;
-    for (const entry of recorded) if (typeof entry.bucket === "number") this.recordedBuckets.set(entry.tag, entry.bucket);
+    this.takeRecorded(recorded);
     this.openedAt = host.now();
     this.lastActiveAt = this.openedAt;
     if (input.tags) this.setTags(input.tags);
@@ -331,11 +331,17 @@ export class Session implements RunSession {
     this.finish(status, this.openScopes > 0 ? this.host.now() : this.lastActiveAt);
   }
 
-  /** A resume of a live run: its tags merge in, the subject stays, and a parked run carries on. */
-  resumed(input: RunInput): void {
+  /** A resume of a live run: its tags merge in, the subject stays, a parked run carries on, and what the reference recorded on another host is taken for slots not yet pinned here. */
+  resumed(input: RunInput, recorded: readonly RunRefEntry[] = []): void {
     this.parked = false;
     this.touch();
     if (input.tags) this.setTags(input.tags);
+    this.takeRecorded(recorded);
+  }
+
+  /** The first reference to record a slot wins, and a slot this host already pinned keeps its own pin. */
+  private takeRecorded(recorded: readonly RunRefEntry[]): void {
+    for (const entry of recorded) if (!this.recorded.has(entry.tag) && !this.pins.has(entry.tag) && !this.resolved.has(entry.tag)) this.recorded.set(entry.tag, entry);
   }
 
   /** `withRun` holds a scope open, so a long tool never looks idle to the sweep. */
@@ -396,8 +402,8 @@ export class Session implements RunSession {
   }
 
   private splitFor(slot: string): RunSplit {
-    const bucket = this.recordedBuckets.get(slot);
-    return bucket === undefined ? { value: this.splitValue } : { value: this.splitValue, bucket };
+    const recorded = this.recorded.get(slot);
+    return { value: this.splitValue, named: this.input.conversationId !== undefined, ...(recorded ? { recorded } : {}) };
   }
 
   /** An observation of a slot this run pinned folds in here, so one request counts once. False when it is not this run's. */

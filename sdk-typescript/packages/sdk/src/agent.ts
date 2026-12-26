@@ -642,8 +642,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private edgeHolds: RolloutHold[] | null = null;
   /** 0.4.2: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
-  /** 0.4.8: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
-  private readonly variantOverlapsLogged = new OnceLog();
+  /** Lines said once: `variant_rules_overlap` per `{ generation, tag }` (0.4.8), and `run_split_unnamed` per slot (a run split hashed a run that named no conversation id; ids only). */
+  private readonly onceLogged = new OnceLog();
   /** 0.4.2: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
   private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
@@ -2015,7 +2015,7 @@ export class AirPrompterAgent implements AgentRuntime {
       holdObservation: () => this.holdObservation,
       autoAdvance: () => this.autoAdvanceMode,
       rampSteps: this.rampSteps,
-      onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag),
+      onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag), onRunSplitUnnamed: (tag, experimentId) => this.onceLogged.first(["run_split_unnamed", tag]) && this.log({ event: "run_split_unnamed", tag, experimentId }),
     });
     // 0.4.8: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
     // activation from the block the resolver has read.
@@ -2356,7 +2356,7 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>, split?: RunSplit): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>, split?: RunSplit): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; experimentId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
     const resolver = this.resolver();
     const active = this.active!;
     const outcome = resolver.resolve(tag, subject, tags, split);
@@ -2366,7 +2366,7 @@ export class AirPrompterAgent implements AgentRuntime {
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
     this.guardLease();
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}), ...(outcome.segmentIndex ? { segmentIndex: outcome.segmentIndex } : {}), ...(outcome.generation !== undefined ? { generation: outcome.generation } : {}) };
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.experimentId ? { experimentId: outcome.experimentId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}), ...(outcome.segmentIndex ? { segmentIndex: outcome.segmentIndex } : {}), ...(outcome.generation !== undefined ? { generation: outcome.generation } : {}) };
   }
 
   /** Replace process tags locally. Registration remembers key names, never their values. */
@@ -2733,7 +2733,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * distinct `{ tag, generation }`, not once per run (`OnceLog`, capped).
    */
   private logVariantRulesOverlap(generation: number, tag: string): void {
-    if (this.variantOverlapsLogged.first([generation, tag])) this.log({ event: "variant_rules_overlap", tag, generation });
+    if (this.onceLogged.first([generation, tag])) this.log({ event: "variant_rules_overlap", tag, generation });
   }
 
   /**

@@ -26,7 +26,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { armForBucket, DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
+import { armForBucket, DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefEntry, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -91,6 +91,8 @@ export interface ResolverInput {
    * slot's own pin. The facade logs `variant_rules_overlap` once per distinct `{ tag, generation }`.
    */
   onVariantRulesOverlap?: (tag: string) => void;
+  /** Called when a run split hashes a run that named no conversation id. The facade logs `run_split_unnamed` once per slot. */
+  onRunSplitUnnamed?: (tag: string, experimentId: string) => void;
 }
 
 /**
@@ -104,17 +106,24 @@ export interface ResolverInput {
  * Both ride a served pin (never `cohort`), and are what `bySegment` reads through it.
  */
 export type ResolveOutcome = ({
-  ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
+  ok: true; audienceIds?: readonly string[]; runMinute?: string; variantId?: string;
+  /** The `subjectKey: "run"` experiment that placed the slot or sat it out; absent under every other kind. */
+  experimentId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
   /** @internal */ segmentIndex?: SegmentIndex;
   /** @internal */ generation?: number;
 } & ReleaseSlot) | { ok: false; reason: "disabled" | "no_slot"; tag: string | null };
 
 export { disabledFrom } from "../../core/index.js";
 
-/** What a `subjectKey: "run"` experiment splits by: the run's conversation id, else its run id; `bucket` is the one its resume reference recorded, which wins. */
+/**
+ * What a `subjectKey: "run"` experiment splits by: the run's conversation id, else its run id (`named`: a conversation
+ * id was named). `recorded` is the slot's entry in the run's resume reference: under the experiment that wrote it, its
+ * arm wins over hashing again (assignment-hash.md › Split by run).
+ */
 export interface RunSplit {
   value: string;
-  bucket?: number;
+  named?: boolean;
+  recorded?: Pick<RunRefEntry, "arm" | "bucket" | "experimentId">;
 }
 
 /** An absent subject is a fresh id per call: hashing the instance would split instances, not users. */
@@ -226,19 +235,35 @@ export class ReleaseResolver {
     if (variant.overlap) this.input.onVariantRulesOverlap?.(tag);
     if (variant.variantId !== DEFAULT_VARIANT && present(variant.pin)) return { ok: true, slot: variant.pin, arm: "none", bucket: null, variantId: variant.variantId, ...(variant.servedSegments ? { servedSegments: variant.servedSegments } : {}), ...cohort, ...this.placing };
     if (this.frozen(tag, tags)) return { ok: false, reason: "disabled", tag };
-    // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
-    if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
-    if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
     // "run": the run's own value, never the subject, so one customer's runs land on arms independently.
-    const byRun = experiment.subjectKey === "run";
+    const byRun = experiment?.subjectKey === "run";
+    // A run split names its experiment beside the placement, a sat-out one too, so a resume can tell whose it is.
+    const none: ResolveOutcome = { ok: true, slot, arm: "none", bucket: null, ...(byRun ? { experimentId: experiment!.experimentId } : {}), ...cohort, ...this.placing };
+    // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
+    if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return none;
+    // What the run's reference recorded counts under a run split only, and only as this experiment's placement. A
+    // sat-out entry naming no experiment (a host without `run_split` wrote it) counts too: that run stays out.
+    const recorded = byRun ? split?.recorded : undefined;
+    const own = recorded !== undefined && (recorded.experimentId === experiment!.experimentId || (recorded.experimentId === undefined && recorded.arm === "none"));
+    if (own && recorded.arm === "none") return none;
+    const kept = own && recorded.bucket !== null ? { arm: recorded.arm, bucket: recorded.bucket } : undefined;
+    // A run that already started keeps its place: the audience is read at its first placement only.
+    if (!experiment || (!kept && experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return none;
     const subjectValue = experiment.subjectKey === "instance" ? this.input.instanceId : byRun ? split?.value ?? newSubject() : subject ?? newSubject();
     const arms = this.arms(experiment);
     if (!arms) return { ok: false, reason: "disabled", tag };
-    // A resumed run's recorded bucket wins over hashing again.
-    const assigned = byRun && split?.bucket !== undefined ? { arm: armForBucket(split.bucket, arms), bucket: split.bucket } : assignArm({ salt: experiment.salt, subject: subjectValue, arms });
+    let assigned: { arm: ExperimentArm; bucket: number };
+    if (kept) {
+      // The recorded arm while it exists and is not disabled, so new weights never move a run that started; else its bucket on the weights in force.
+      const off = disabledArmsFor(this.disabled(), experiment.experimentId);
+      assigned = { arm: arms.find((arm) => arm.arm === kept.arm && !off.has(arm.arm)) ?? armForBucket(kept.bucket, arms), bucket: kept.bucket };
+    } else {
+      if (byRun && !split?.named) this.input.onRunSplitUnnamed?.(tag, experiment.experimentId);
+      assigned = assignArm({ salt: experiment.salt, subject: subjectValue, arms });
+    }
     const override = assigned.arm.overrides.find((entry) => entry.tag === tag);
     if (override) slot = override;
-    return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...cohort, ...this.placing };
+    return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...(byRun ? { experimentId: experiment.experimentId } : {}), ...cohort, ...this.placing };
   }
 
   /**
@@ -266,13 +291,14 @@ export class ReleaseResolver {
   }
 
   /** Render a resolved prompt. `fenced` can tighten declared trust; `text` avoids decoding a payload twice. */
-  render(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string;variantId?: string}, values: Record<string, string | number | boolean | null | undefined> = {}, options: { fenced?: ReadonlySet<string>; text?: string } = {}): Rendered {
+  render(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string;variantId?: string;experimentId?: string}, values: Record<string, string | number | boolean | null | undefined> = {}, options: { fenced?: ReadonlySet<string>; text?: string } = {}): Rendered {
     const { slot, arm, bucket } = resolved;
     const generation = this.input.release.generation;
     if (resolved.audienceIds && !resolved.runMinute) throw new Error("audience_cohort_invalid");
     const cohort = {runMinute: resolved.runMinute ?? minuteOf(this.input.nowMs()), ...(resolved.audienceIds ? {audienceIds: resolved.audienceIds} : {})};
+    const split = resolved.experimentId ? { experimentId: resolved.experimentId } : {};
     const text = this.renderText({ tag: slot.tag, text: options.text ?? this.textOf(slot), variables: slot.variables, values, fenced: options.fenced });
-    const facts: RunRefFacts = { agentId: this.input.agentId, target: this.input.target, runId: newRunId(), entries: [{ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, model: slot.model, arm, bucket, ...cohort }] };
+    const facts: RunRefFacts = { agentId: this.input.agentId, target: this.input.target, runId: newRunId(), entries: [{ tag: slot.tag, artifactId: slot.artifactId, versionId: slot.versionId, model: slot.model, arm, bucket, ...cohort, ...split }] };
     return { text, model: slot.model, ...(slot.inference ? { inference: snapshotInference(slot.inference) } : {}), artifactId: slot.artifactId, versionId: slot.versionId, arm, generation, runRef: mintRunRef(facts, Buffer.from(this.input.runRefKey)), tag: slot.tag, ...cohort, ...(resolved.variantId ? { variantId: resolved.variantId } : {}) };
   }
 
@@ -283,11 +309,12 @@ export class ReleaseResolver {
   }
 
   /** A workflow slot's steps in ordinal order, each with its prompt text and run reference. */
-  workflow(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string}): { model: string; arm: string; steps: Array<{ stepId: string; ordinal: number; artifactId: string; versionId: string; text: string; runRef: string; model: string; inference?: SlotInference; audienceIds?: readonly string[]; runMinute?: string }>; variables: ManifestSlot["variables"] } {
+  workflow(resolved: ReleaseSlot & {audienceIds?: readonly string[];runMinute?: string;experimentId?: string}): { model: string; arm: string; steps: Array<{ stepId: string; ordinal: number; artifactId: string; versionId: string; text: string; runRef: string; model: string; inference?: SlotInference; audienceIds?: readonly string[]; runMinute?: string }>; variables: ManifestSlot["variables"] } {
     const { slot, arm, bucket } = resolved;
     if (slot.kind !== "workflow" || !slot.steps) throw new Error(`${slot.tag} is not a workflow slot`);
     if (resolved.audienceIds && !resolved.runMinute) throw new Error("audience_cohort_invalid");
     const cohort = {runMinute: resolved.runMinute ?? minuteOf(this.input.nowMs()), ...(resolved.audienceIds ? {audienceIds: resolved.audienceIds} : {})};
+    const split = resolved.experimentId ? { experimentId: resolved.experimentId } : {};
     // One ref per step, one entry each, sharing one run id. The entry's tag is the slot's: rows never carry a step in `tag`.
     const runId = newRunId();
     const steps = orderedSteps(slot.tag, slot.steps).map((step) => ({
@@ -299,7 +326,7 @@ export class ReleaseResolver {
         const bytes = this.input.release.payloads.get(step.contentHash);
         return bytes ? Buffer.from(bytes).toString("utf8") : "";
       })(),
-      runRef: mintRunRef({ agentId: this.input.agentId, target: this.input.target, runId, entries: [{ tag: slot.tag, artifactId: step.promptArtifactId, versionId: step.promptVersionId, model: slot.model, arm, bucket, ...cohort }] }, Buffer.from(this.input.runRefKey)),
+      runRef: mintRunRef({ agentId: this.input.agentId, target: this.input.target, runId, entries: [{ tag: slot.tag, artifactId: step.promptArtifactId, versionId: step.promptVersionId, model: slot.model, arm, bucket, ...cohort, ...split }] }, Buffer.from(this.input.runRefKey)),
       ...cohort,
       // The workflow's pinned model (every step runs on it), and the step's own settings for it.
       model: slot.model,

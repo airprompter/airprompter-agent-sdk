@@ -28,16 +28,40 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   [`assignment-hash.md`](protocol/assignment-hash.md) › Split by run). Under it the SDK hashes the run's
   `conversationId` (Python `conversation_id`), else its run id, and never the `subject`: two runs of one customer land
   on arms independently, and runs that name one conversation stay on one version. A run still keeps the version it
-  started on. A run reopened from its reference (after the idle sweep, a restart, or on another host) takes the bucket
-  the reference recorded for each slot, so it keeps its arm whether or not the resume names the conversation. Outside a
-  run, `ap.prompt` takes a fresh arm per call (one per `prompt()` handle). Tests split by `"request"` or `"instance"`
-  behave exactly as before.
+  started on. Outside a run, `ap.prompt` takes a fresh arm per call (one per `prompt()` handle). Tests split by
+  `"request"` or `"instance"` behave exactly as before, on resume too.
+- **A run with no conversation id is assigned on its own.** Name the conversation where the run opens
+  (`ap.run({ conversationId })`, `ap.run(conversation_id=...)`). The SDK logs a new event, `run_split_unnamed`
+  (`tag`, `experimentId`), once per slot when a test split by run assigns a run that named none.
+- **More adapters name the conversation when they open the run**, from the framework's own id, never one of ours:
+  LangGraph (`configurable.thread_id`), OpenAI Agents (the Runner's `conversationId` / `conversation_id`) and the
+  OpenAI client (a Responses call's `conversation`), in both languages; LangChain, Mastra and Pydantic AI already did.
+  The AI SDK, Anthropic and LiteLLM adapters are given no such id: open the run yourself. A run the caller opened is
+  never renamed. The id is hashed in the process and is never logged, written to a row or put in a reference.
+- **A resume keeps the run's place, under the same test only.** A run split writes its experiment's id on the slot's
+  run reference entry (`experimentId`, a new optional key; older SDKs keep it). A run reopened from its reference
+  (after the idle sweep, a restart, or on another host) takes the arm that entry recorded while the same experiment is
+  running and the arm is not disabled, even if the weights changed since; a run that sat the test out stays out (an
+  entry with arm `none`, which is also what an SDK without `run_split` writes); under another experiment, or after a
+  test changed from another split kind, it is assigned again. A run that is live on a host takes what a resume
+  reference recorded on another host, for slots it has not placed yet.
 - **A new capability on the heartbeat, `run_split`.** It is advisory: no manifest asks for it. An SDK without it
-  (0.4.9 and older, and the Zapier and n8n integrations until they move to this release) sits a test split by run out:
-  base text, arm `none`, no evidence.
+  (0.4.9 and older) sits a test split by run out: base text, arm `none`, no evidence. AirPrompter does not yet hold
+  such a test back from hosts that do not report the capability.
+- **Zapier and n8n sit a test split by run out until their pin moves.** Both pin SDK 0.4.9, which does not split by
+  run, and the pins are not moved here (the owner publishes). Owed with that move: their field help, which says the
+  same subject always gets the same A/B arm, and a Conversation field on the steps that open a run.
 - **Public shape:** `ReleaseResolver.resolve` takes an optional fourth argument, `split` (`RunSplit`, exported from
-  `@airprompter/agent-sdk/runtime` and `airprompter_agent.runtime`): `{ value, bucket? }`, read only by a test split by
-  run. Existing calls are unchanged. The `Experiment` type's `subjectKey` gains `"run"`.
+  `@airprompter/agent-sdk/runtime` and `airprompter_agent.runtime`): `{ value, named?, recorded? }` (Python
+  `RunSplit(value, named=False, recorded=None)`), read only by a test split by run. Existing calls are unchanged. A
+  served `ResolveOutcome` gains `experimentId` (Python `experiment_id` on its slot) under a run split, the
+  `RunRefEntry` type gains optional `experimentId`, and the `Experiment` type's `subjectKey` gains `"run"`. The
+  provider-client core's `instrumentClient` / `instrument_client` takes an optional `conversationOf` /
+  `conversation_of`. Python's `RunRegistry.resolve_through` (internal, on no promised specifier) hands its `resolve`
+  callable the run split as a third argument when the callable takes three, and still calls a two-argument one with
+  two.
+- **Publish size budget:** `@airprompter/agent-sdk/runtime` 296,000 bytes (was 288,500 before the run split): the
+  resume rules.
 
 ### Azure Blob Storage and Google Cloud Storage datastores
 

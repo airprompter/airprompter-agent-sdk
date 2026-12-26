@@ -29,6 +29,7 @@
 import { evaluateChecks, latencyBucketIndex, LATENCY_BUCKET_EDGES_MS, RUN_REF_MAX_ENTRIES, stepName, type ErrorClass, type RunDimensions, type RunRefEntry, type UsageSource } from "../../core/index.js";
 import { pinVerdict } from "./pin.js";
 import { dimensionsOf, entryOf, placeSlot, type Resolved, type SlotPin } from "./placement.js";
+import type { RunSplit } from "../release/resolver.js";
 import type { RunHost, RunRecorder } from "./ports.js";
 import type { ModelCallRecord, Placement, RunInput, RunSession, ToolCallRecord, UnavailableReason } from "./types.js";
 
@@ -89,6 +90,13 @@ const settingsLeftOffOf = (state: SlotState): boolean => state.settingsLeftOff &
 
 export class Session implements RunSession {
   readonly subject: string;
+  /**
+   * What a `subjectKey: "run"` experiment hashes for this run (assignment-hash.md › Split by run): the conversation id
+   * named when the run opened, else the run id. Never the subject, and fixed like it: a resume of a live run keeps it.
+   */
+  readonly splitValue: string;
+  /** The bucket per slot a verified resume reference recorded: it wins over hashing `splitValue` again, on every host and hook. */
+  private readonly recordedBuckets = new Map<string, number>();
   /** Single flight: the promise is stored before anything is awaited, so concurrent calls render once. */
   private readonly pins = new Map<string, Promise<SlotPin>>();
   /** The settled pin per slot. A decline or a disabled reduction replaces what `place` answers, not the row's version. */
@@ -122,8 +130,12 @@ export class Session implements RunSession {
     private readonly input: RunInput,
     private readonly host: RunHost,
     private readonly hooks: RegistryHooks,
+    /** The entries of the verified reference this run was reopened from (`RunRegistry.open`), else none. */
+    recorded: readonly RunRefEntry[] = [],
   ) {
     this.subject = input.subject ?? input.conversationId ?? runId;
+    this.splitValue = input.conversationId ?? runId;
+    for (const entry of recorded) if (typeof entry.bucket === "number") this.recordedBuckets.set(entry.tag, entry.bucket);
     this.openedAt = host.now();
     this.lastActiveAt = this.openedAt;
     if (input.tags) this.setTags(input.tags);
@@ -323,7 +335,7 @@ export class Session implements RunSession {
     this.finish(status, this.openScopes > 0 ? this.host.now() : this.lastActiveAt);
   }
 
-  /** A resume of a live run: its tags merge in, the subject stays, and a parked run carries on. */
+  /** A resume of a live run: its tags merge in, the subject and the run-split value stay, and a parked run carries on. */
   resumed(input: RunInput): void {
     this.parked = false;
     this.touch();
@@ -362,7 +374,7 @@ export class Session implements RunSession {
    * The version the direct path serves for a slot in this run: the pin, after rule 2, else what `resolve` chooses now,
    * which then pins. `resolve` is the facade's throwing path, so a refusal throws as `ap.prompt` always has.
    */
-  resolveThrough(slot: string, resolve: (subject: string, tags: Readonly<Record<string, string>>) => Resolved, options: { entry: boolean }): Resolved {
+  resolveThrough(slot: string, resolve: (subject: string, tags: Readonly<Record<string, string>>, split: RunSplit) => Resolved, options: { entry: boolean }): Resolved {
     this.touch();
     const pinned = this.resolved.get(slot);
     if (pinned) {
@@ -370,13 +382,13 @@ export class Session implements RunSession {
       if (verdict === "stands") return pinned;
       // A disable keeps the pin: `resolve` is the throwing path and refuses, and the run keeps its version if the
       // disable lifts. Only a disabled arm moves the run.
-      if (verdict === "disabled") return resolve(this.subject, this.tagsOf(slot));
+      if (verdict === "disabled") return resolve(this.subject, this.tagsOf(slot), this.splitFor(slot));
       this.host.log({ event: "run_replaced", runId: this.runId, slot });
       this.resolved.delete(slot);
       this.answers.delete(slot);
       this.pins.delete(slot);
     }
-    const resolved = resolve(this.subject, this.tagsOf(slot));
+    const resolved = resolve(this.subject, this.tagsOf(slot), this.splitFor(slot));
     this.resolved.set(slot, resolved);
     if (!this.states.has(slot)) {
       const dims = dimensionsOf(slot, resolved);
@@ -385,6 +397,12 @@ export class Session implements RunSession {
       this.once(`placed\u0000${slot}`, () => this.host.log({ event: "run_placed", runId: this.runId, slot, versionId: dims.versionId, artifactId: dims.artifactId, arm: dims.arm }));
     }
     return resolved;
+  }
+
+  /** What a `subjectKey: "run"` experiment on this slot splits this run by. */
+  private splitFor(slot: string): RunSplit {
+    const bucket = this.recordedBuckets.get(slot);
+    return bucket === undefined ? { value: this.splitValue } : { value: this.splitValue, bucket };
   }
 
   /** An observation of a slot this run pinned folds in here, so one request counts once. False when it is not this run's. */
@@ -515,7 +533,7 @@ export class Session implements RunSession {
   }
 
   private firstPlacement(slot: string): Promise<SlotPin> {
-    return placeSlot(slot, { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot) });
+    return placeSlot(slot, { host: this.host, subject: this.subject, split: this.splitFor(slot), tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot) });
   }
 
   /** The first settle of a pin: remember the answer, pin the version, count and log once. A pin settles once, however many callers awaited it. */

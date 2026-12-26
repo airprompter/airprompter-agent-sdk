@@ -340,6 +340,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "ResolverInput",
       "RunInput",
       "RunSession",
+      "RunSplit",
       "TokenUsage",
       "ToolCallRecord",
       "UnavailableReason",

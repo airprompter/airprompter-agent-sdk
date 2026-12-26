@@ -860,10 +860,12 @@
           "pattern": "^[A-Za-z0-9_-]{22,86}$"
         },
         "subjectKey": {
+          "description": "The value the split hashes (assignment-hash.md › Split kinds). request: the caller's subject, else the run's conversation id, else its run id. instance: the instance id. run: the run's conversation id, else its run id, whatever subject is passed, so a customer lands on each arm as often as anyone else; a reader without the run_split capability sits the experiment out (base text, arm none).",
           "type": "string",
           "enum": [
             "request",
-            "instance"
+            "instance",
+            "run"
           ]
         },
         "arms": {

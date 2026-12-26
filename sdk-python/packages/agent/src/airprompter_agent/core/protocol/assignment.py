@@ -297,8 +297,10 @@ def _sits_out(experiment: Mapping[str, Any]) -> bool:
     """An arm that loses the override of the experiment's own tag has nothing to serve. Relabelling its share as control,
     or keeping the candidate label over base text, would skew gate and SRM evidence on a mixed fleet, so the host sits
     the experiment out: base text, arm none, bucket null, never evidence. A subject key it does not know does the same:
-    it must not guess, and it must never hash by run."""
-    if experiment.get("subjectKey") not in ("request", "instance"):
+    it must not guess which value to hash. ``"run"`` is known only with the ``run_split`` capability
+    (``protocol/capabilities.md``)."""
+    key = experiment.get("subjectKey")
+    if not (key in ("request", "instance") or (key == "run" and "run_split" in SUPPORTED_CAPABILITIES)):
         return True
     arms = experiment.get("arms")
     return isinstance(arms, list) and any(isinstance(override, Mapping) and override.get("tag") == experiment["tag"] and not _capabilities_met(override) for arm in arms if isinstance(arm, Mapping) and isinstance(arm.get("overrides"), list) for override in arm["overrides"])

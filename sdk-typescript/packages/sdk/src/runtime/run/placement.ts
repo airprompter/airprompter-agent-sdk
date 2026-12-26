@@ -13,7 +13,7 @@
  */
 
 import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry, SegmentIndex, SegmentMembership } from "../../core/index.js";
-import type { ReleaseResolver } from "../release/resolver.js";
+import type { ReleaseResolver, RunSplit } from "../release/resolver.js";
 import { fillAsync, planFill } from "../variables/fill.js";
 import type { RunHost } from "./ports.js";
 import type { Placement, UnavailableReason } from "./types.js";
@@ -78,6 +78,8 @@ export function entryOf(slot: string, resolved: Resolved, runMinute: string): Ru
 export interface PlaceContext {
   host: RunHost;
   subject: string;
+  /** What a `subjectKey: "run"` experiment splits this run by: the run's own value, and the bucket its resume reference recorded for this slot. */
+  split?: RunSplit;
   /** Read at this slot's first placement, so a late tag reaches it. */
   tags: () => Readonly<Record<string, string>>;
   values: Readonly<Record<string, string | number | boolean | null>>;
@@ -93,7 +95,7 @@ export async function placeSlot(slot: string, context: PlaceContext): Promise<Sl
   const { resolver } = release;
   let resolved = context.resolved;
   if (!resolved) {
-    const outcome = resolver.resolve(slot, context.subject, context.tags());
+    const outcome = resolver.resolve(slot, context.subject, context.tags(), context.split);
     if (!outcome.ok) {
       if (outcome.reason === "no_slot") return passthroughPin(slot, "no_slot");
       host.stampDisabled(resolver.release.generation, outcome.tag);

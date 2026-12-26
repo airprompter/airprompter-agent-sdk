@@ -215,7 +215,8 @@
               "subjectKey": {
                 "enum": [
                   "request",
-                  "instance"
+                  "instance",
+                  "run"
                 ]
               },
               "audience": {

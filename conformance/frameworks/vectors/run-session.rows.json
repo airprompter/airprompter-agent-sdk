@@ -15,6 +15,14 @@
    "steps": [],
    "refusals": []
   },
+  "a run split hashes the conversation, never the subject: two subjects in one conversation share its arm, and one subject follows each of its conversations": {
+   "rows": [
+    "{\"agentRun\":2,\"arm\":\"candidate\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":2,\"count\":2,\"errorClass\":null,\"latencyMs\":{\"buckets\":[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:00:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_b\"}",
+    "{\"agentRun\":2,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":2,\"count\":2,\"errorClass\":null,\"latencyMs\":{\"buckets\":[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:00:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}"
+   ],
+   "steps": [],
+   "refusals": []
+  },
   "a fixed subject lands on the arm assignment.json gives (different salt, same subject: candidate)": {
    "rows": [
     "{\"agentRun\":1,\"arm\":\"candidate\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:00:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_b\"}"
@@ -77,6 +85,32 @@
    "rows": [
     "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":0,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":1,\"status\":\"interrupted\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}",
     "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":0,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":2,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}"
+   ],
+   "steps": [],
+   "refusals": []
+  },
+  "after a sweep, a run split resumed with the conversation named is one new run on the same arm, whatever subject each hook passes": {
+   "rows": [
+    "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":0,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":1,\"status\":\"interrupted\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}",
+    "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":0,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":1,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}"
+   ],
+   "steps": [],
+   "refusals": []
+  },
+  "after a sweep, a run split resumed without the conversation named keeps its arm: the bucket its reference recorded wins over hashing the run id, four conversations over": {
+   "rows": [
+    "{\"agentRun\":2,\"arm\":\"candidate\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":2,\"count\":2,\"errorClass\":null,\"latencyMs\":{\"buckets\":[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"interrupted\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_b\"}",
+    "{\"agentRun\":2,\"arm\":\"candidate\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":2,\"count\":2,\"errorClass\":null,\"latencyMs\":{\"buckets\":[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_b\"}",
+    "{\"agentRun\":2,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":2,\"count\":2,\"errorClass\":null,\"latencyMs\":{\"buckets\":[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"interrupted\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}",
+    "{\"agentRun\":2,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":2,\"count\":2,\"errorClass\":null,\"latencyMs\":{\"buckets\":[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}"
+   ],
+   "steps": [],
+   "refusals": []
+  },
+  "a run split resumed while live keeps the value it opened with: another conversation named on the resume changes nothing, and a second slot placed after it follows the first conversation": {
+   "rows": [
+    "{\"agentRun\":0,\"arm\":\"control\",\"artifactId\":\"art_support_triage\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:00:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.triage\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_ta\"}",
+    "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:00:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}"
    ],
    "steps": [],
    "refusals": []

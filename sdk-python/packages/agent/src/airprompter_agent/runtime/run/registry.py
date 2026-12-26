@@ -1,6 +1,8 @@
 """The open runs of one agent. ``open`` is get-or-create on a resume reference's run id, so a hook can always ask for
 the run it belongs to. With no live run it opens a new one with the same id: a repeat resume then finds it, and the
-subject hashes the same, so a resume after a sweep keeps its arm and counts as a new run. An idle sweep ends what no
+subject hashes the same, so a resume after a sweep keeps its arm and counts as a new run. Under a run split
+(``subjectKey: "run"``) the new run takes the bucket the reference recorded for a slot, so it keeps its arm whether or
+not the resume names the conversation. An idle sweep ends what no
 hook will end, such as a model error a framework gives no hook for. A scope held by ``with_run`` keeps a run alive.
 The registry holds the recorder, so rows can be written after a session ends.
 
@@ -26,7 +28,7 @@ from typing import Any, Callable, Mapping, Optional
 from airprompter_agent.core import ReleaseSlot, is_forced_run_ref, new_run_id
 
 from ..observe import classify_error
-from ..release.resolver import ReleaseResolver
+from ..release.resolver import ReleaseResolver, RunSplit
 from .forced import ForcedHost, ForcedReleases, ForcedRunInput, ForcedSession, NoRows
 from .ports import RunHost, RunRecorder
 from .session import Session
@@ -177,6 +179,8 @@ class RunRegistry:
                     self._host.log({"event": "run_resume_ignored", "reason": "forced_run"})
             return forced
         run_id: Optional[str] = None
+        # What the verified reference recorded per slot: a run reopened from it keeps those buckets under a run split.
+        recorded: Any = ()
         if input.resume is not None:
             facts = self._host.parse_run_ref(input.resume) if isinstance(input.resume, str) else None
             run_id = facts.run_id if facts is not None else None
@@ -190,13 +194,15 @@ class RunRegistry:
                     if self._hooks.first_time("resume_refused", "forced_run"):
                         self._host.log({"event": "run_resume_refused", "reason": "forced_run"})
                     run_id = None
+                else:
+                    recorded = facts.entries
         while True:
             with self._lock:
                 existing = self._live.get(run_id) if run_id is not None else None
                 if existing is None:
                     oldest = self._oldest() if len(self._live) >= MAX_OPEN_RUNS else None
                     if oldest is None:
-                        session = Session(run_id or new_run_id(), input, self._host, self._hooks)
+                        session = Session(run_id or new_run_id(), input, self._host, self._hooks, recorded)
                         self._live[session.run_id] = session
                         return session
             if existing is not None:
@@ -278,14 +284,14 @@ class RunRegistry:
         run = self.current()
         return run.render_failed(slot) if run is not None else False
 
-    def resolve_through(self, slot: str, subject: Optional[str], tags: Optional[Mapping[str, str]], resolve: Callable[[Optional[str], Optional[Mapping[str, str]]], ReleaseSlot], *, entry: bool) -> tuple[ReleaseSlot, Optional[Session]]:
+    def resolve_through(self, slot: str, subject: Optional[str], tags: Optional[Mapping[str, str]], resolve: Callable[[Optional[str], Optional[Mapping[str, str]], Optional[RunSplit]], ReleaseSlot], *, entry: bool) -> tuple[ReleaseSlot, Optional[Session]]:
         """The version the direct path serves inside the current run, pinned there; outside a run, ``resolve`` decides alone."""
         run = self.current()
         if run is None:
-            return resolve(subject, tags), None
+            return resolve(subject, tags, None), None
         if tags:
             run.set_tags(tags)
-        return run.resolve_through(slot, lambda run_subject, run_tags: resolve(run_subject, run_tags), entry=entry), run
+        return run.resolve_through(slot, lambda run_subject, run_tags, split: resolve(run_subject, run_tags, split), entry=entry), run
 
     def sweep(self) -> None:
         """Ends the runs idle past the timeout. In touch order, it stops at the first run that is neither held nor idle;

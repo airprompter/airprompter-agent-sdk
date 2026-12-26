@@ -24,7 +24,7 @@ import { carriedPayloads, optionalPayloads, publicJwkOf, referencedPayloads, rel
 import { experimentConflict, type Manifest, type ManifestSlot, type RootMetadata } from "../packages/sdk/src/core/protocol/types.js";
 import { canonicalBytes, sha256Prefixed } from "../packages/sdk/src/core/protocol/canonicalJson.js";
 import { SyncClient } from "../packages/sdk/src/core/control/client.js";
-import { parseRunRef, runRefKeyFrom } from "../packages/sdk/src/core/render/runRef.js";
+import { mintRunRef, newRunId, parseRunRef, runRefKeyFrom } from "../packages/sdk/src/core/render/runRef.js";
 import { BundleRelease } from "../packages/sdk/src/core/release/bundleRelease.js";
 import { observeCall } from "../packages/sdk/src/runtime/observe.js";
 import { fileKey } from "../packages/sdk/src/sync/store/keyProvider.js";
@@ -607,6 +607,76 @@ test("an unknown subject key: the host sits the experiment out and never hashes 
   const ap = await start(plane, tempDir());
   const rendered = ap.prompt("support.reply", { subject: "u1" }).render({});
   assert.deepEqual([rendered.text, rendered.arm], ["Base", "none"]);
+  await ap.stop();
+});
+
+/** A 50/50 experiment on `support.reply` split by run: "Base" on the control, "Candidate" on the candidate. */
+function runSplit(plane: FakeControlPlane) {
+  const base = plane.slot({ tag: "support.reply", text: "Base" });
+  const candidate = plane.slot({ tag: "support.reply", text: "Candidate", versionId: "ver_candidate" });
+  plane.promote([base], { experiments: [{ tag: "support.reply", experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "run", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([base]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([candidate]), overrides: [candidate] }] }] });
+  return { base, candidate };
+}
+
+test("a run split on a reader without run_split: the host sits the experiment out, as for any subject key it does not know", async () => {
+  const plane = new FakeControlPlane(scope);
+  runSplit(plane);
+  const set = SUPPORTED_CAPABILITIES as Set<string>;
+  set.delete("run_split");
+  try {
+    const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+    assert.equal(ap.heartbeatBody().capabilities.includes("run_split"), false, "the heartbeat tells the service this host cannot split by run");
+    for (let i = 0; i < 40; i += 1) {
+      const rendered = ap.prompt("support.reply", { subject: `u${i}` }).render({});
+      assert.deepEqual([rendered.text, rendered.arm], ["Base", "none"], `u${i}`);
+    }
+    const run = ap.openRun({ conversationId: "conversation-1" });
+    // conversation-1 hashes to the candidate under this salt: base text here is the experiment sat out.
+    const placed = await run.place("support.reply");
+    assert.equal(placed.kind === "approved" && placed.instructions, "Base");
+    assert.deepEqual(parseRunRef(run.runRef, runRefKeyFrom("s", scope.agentId, scope.target))?.entries.map((entry) => [entry.arm, entry.bucket]), [["none", null]]);
+    run.end();
+    await ap.stop();
+  } finally {
+    set.add("run_split");
+  }
+});
+
+test("a run split outside a run never hashes the subject: one subject's renders land on both arms, and one handle stays on one", async () => {
+  const plane = new FakeControlPlane(scope);
+  runSplit(plane);
+  const ap = await start(plane, tempDir());
+  assert.equal(ap.heartbeatBody().capabilities.includes("run_split"), true);
+  const texts = new Set<string>();
+  for (let i = 0; i < 40; i += 1) {
+    const handle = ap.prompt("support.reply", { subject: "user-42" });
+    const first = handle.render({});
+    assert.equal(handle.render({}).text, first.text, "one prompt() call reads one arm");
+    texts.add(first.text);
+  }
+  assert.deepEqual([...texts].sort(), ["Base", "Candidate"]);
+  await ap.stop();
+});
+
+test("a run split reopened from a reference takes the bucket it recorded, whatever the run id, the conversation or the subject hash to", async () => {
+  const plane = new FakeControlPlane(scope);
+  const { base } = runSplit(plane);
+  const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+  const key = runRefKeyFrom("s", scope.agentId, scope.target);
+  const reopened = async (bucket: number | null, i: number) => {
+    const ref = mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: [{ tag: "support.reply", artifactId: base.artifactId, versionId: base.versionId, model: base.model, arm: bucket === null ? "none" : "control", bucket, runMinute: "2026-09-12T14:03:00Z" }] }, key);
+    const run = ap.openRun({ resume: ref, conversationId: `conversation-${i}`, subject: `user-${i}` });
+    const placed = await run.place("support.reply");
+    run.end();
+    return placed.kind === "approved" ? placed.instructions : placed.reason;
+  };
+  for (let i = 0; i < 20; i += 1) {
+    assert.equal(await reopened(100, i), "Base", `bucket 100, run ${i}`);
+    assert.equal(await reopened(9900, i), "Candidate", `bucket 9900, run ${i}`);
+  }
+  // No recorded bucket: the conversation named at this open is hashed (conversation-7 is control, conversation-1 candidate).
+  assert.equal(await reopened(null, 7), "Base");
+  assert.equal(await reopened(null, 1), "Candidate");
   await ap.stop();
 });
 

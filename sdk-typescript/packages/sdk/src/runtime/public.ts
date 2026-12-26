@@ -18,7 +18,7 @@
 
 // Assignment and rendering over a held release.
 export { ReleaseResolver, newSubject } from "./index.js";
-export type { Disabled, Rendered, ResolveOutcome, ResolverInput } from "./index.js";
+export type { Disabled, Rendered, ResolveOutcome, ResolverInput, RunSplit } from "./index.js";
 export { applyInference } from "./index.js";
 export type { AppliedInference, ApplyInferenceOptions, InferenceUnsupportedReason, RequestKind } from "./index.js";
 

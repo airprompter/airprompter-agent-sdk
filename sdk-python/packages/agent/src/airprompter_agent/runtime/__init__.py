@@ -17,7 +17,7 @@ Example::
 from .attribution import Attribution, attribution_scope, current_attribution
 from .inference import AppliedInference, apply_inference
 from .observe import ObserveTarget, PendingObservation, UsageNormalized, classify_error, classify_result, normalize_usage, observe_call, observe_call_async
-from .release.resolver import Disabled, ReleaseResolver, Rendered, ResolveOutcome, Workflow, WorkflowStep, copy_inference, disabled_from, new_subject
+from .release.resolver import Disabled, ReleaseResolver, Rendered, ResolveOutcome, RunSplit, Workflow, WorkflowStep, copy_inference, disabled_from, new_subject
 from .variables import (
     FilledRender,
     FillPlan,
@@ -68,6 +68,7 @@ __all__ = [
     "RenderValues",
     "Rendered",
     "ResolveOutcome",
+    "RunSplit",
     "RunInput",
     "RunSession",
     "UsageNormalized",

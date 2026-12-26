@@ -31,10 +31,11 @@ import threading
 import weakref
 from concurrent.futures import Future
 from dataclasses import replace
-from typing import Any, Callable, Mapping, Optional, Protocol, Union
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, Union
 
 from airprompter_agent.core import LATENCY_BUCKET_EDGES_MS, RUN_REF_MAX_ENTRIES, ReleaseSlot, RunDimensions, RunTotals, StepTotals, evaluate_checks, latency_bucket_index, step_name
 
+from ..release.resolver import RunSplit
 from .pin import pin_verdict
 from .placement import PlaceContext, PreparedRender, SlotPin, dimensions_of, entry_of, prepare_slot, render_async, render_sync
 from .ports import RunHost, RunRecorder
@@ -160,12 +161,18 @@ def _tokens_of(usage: Any) -> tuple[tuple[int, int, int], bool]:
 
 
 class Session:
-    def __init__(self, run_id: str, input: RunInput, host: RunHost, hooks: RegistryHooks):
+    def __init__(self, run_id: str, input: RunInput, host: RunHost, hooks: RegistryHooks, recorded: Sequence[Mapping[str, Any]] = ()):
+        """``recorded``: the entries of the verified reference this run was reopened from (``RunRegistry.open``), else none."""
         self.run_id = run_id
         self._input = input
         self._host = host
         self._hooks = hooks
         self.subject: str = input.subject if input.subject is not None else (input.conversation_id if input.conversation_id is not None else run_id)
+        #: What a ``subjectKey: "run"`` experiment hashes for this run (assignment-hash.md › Split by run): the conversation
+        #: id named when the run opened, else the run id. Never the subject, and fixed like it: a resume of a live run keeps it.
+        self.split_value: str = input.conversation_id if input.conversation_id is not None else run_id
+        #: The bucket per slot a verified resume reference recorded: it wins over hashing ``split_value`` again, on every host and hook.
+        self._recorded_buckets: dict[str, int] = {entry["tag"]: entry["bucket"] for entry in recorded if type(entry.get("bucket")) is int}
         self._lock = threading.RLock()
         #: Single flight: the future is stored before anything is filled, so concurrent calls render once.
         self._pins: dict[str, Future] = {}
@@ -427,7 +434,7 @@ class Session:
         self._finish(status, ended_at)
 
     def resumed(self, input: RunInput) -> None:
-        """A resume of a live run: its tags merge in, the subject stays, and a parked run carries on."""
+        """A resume of a live run: its tags merge in, the subject and the run-split value stay, and a parked run carries on."""
         with self._lock:
             self._parked = False
             self._touch()
@@ -466,7 +473,11 @@ class Session:
 
     # ---------------------------------------------------------------- the direct path (``ap.prompt``, ``ap.workflow``, ``observe``)
 
-    def resolve_through(self, slot: str, resolve: Callable[[str, Mapping[str, str]], ReleaseSlot], *, entry: bool) -> ReleaseSlot:
+    def _split_for(self, slot: str) -> RunSplit:
+        """What a ``subjectKey: "run"`` experiment on this slot splits this run by."""
+        return RunSplit(self.split_value, self._recorded_buckets.get(slot))
+
+    def resolve_through(self, slot: str, resolve: Callable[[str, Mapping[str, str], RunSplit], ReleaseSlot], *, entry: bool) -> ReleaseSlot:
         """The version the direct path serves for a slot in this run: the pin, after rule 2, else what ``resolve``
         chooses now, which then pins. ``resolve`` is the facade's raising path, so a refusal raises as ``ap.prompt``
         always has."""
@@ -479,14 +490,14 @@ class Session:
                     return pinned
                 if verdict == "disabled":
                     # The pin stays, so a re-enable serves the same version: only the refusal is raised.
-                    resolve(self.subject, self._tags_of(slot))
+                    resolve(self.subject, self._tags_of(slot), self._split_for(slot))
                     return pinned
                 del self._resolved[slot]
                 if verdict == "replace":
                     self._host.log({"event": "run_replaced", "runId": self.run_id, "slot": slot})
                     self._answers.pop(slot, None)
                     self._pins.pop(slot, None)
-            resolved = resolve(self.subject, self._tags_of(slot))
+            resolved = resolve(self.subject, self._tags_of(slot), self._split_for(slot))
             self._resolved[slot] = resolved
             if slot not in self._states:
                 dims = dimensions_of(slot, resolved)
@@ -561,7 +572,7 @@ class Session:
 
     def _prepared(self, slot: str) -> Union[SlotPin, PreparedRender]:
         with self._lock:
-            context = PlaceContext(host=self._host, subject=self.subject, tags=lambda: self._tags_of(slot), values=dict(self._input.variables or {}), resolved=self._resolved.get(slot))
+            context = PlaceContext(host=self._host, subject=self.subject, tags=lambda: self._tags_of(slot), values=dict(self._input.variables or {}), resolved=self._resolved.get(slot), split=self._split_for(slot))
         return prepare_slot(slot, context)
 
     def _abandon(self, slot: str, future: Future, error: BaseException) -> None:

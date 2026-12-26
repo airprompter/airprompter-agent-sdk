@@ -11,8 +11,43 @@ here and `vectors/assignment.json` is the test.
 | Name | Source | Bytes hashed |
 |---|---|---|
 | `salt` | `manifest.payload.experiments[].salt` — base64url without padding, random per experiment | the **decoded** bytes |
-| `subject` | the value the customer passes (`{ subject: userId }`). When absent it is a fresh id per call. The instance id is used only through `subjectKey: "instance"` | UTF-8 of the string, no normalisation, no trimming |
+| `subject` | the value `experiments[].subjectKey` names (› Split kinds, below). Under `"request"` it is the value the customer passes (`{ subject: userId }`), and when absent a fresh id per call. The instance id is used only through `subjectKey: "instance"`, and the run's own value only through `subjectKey: "run"` | UTF-8 of the string, no normalisation, no trimming |
 | `arms` | `manifest.payload.experiments[].arms` in manifest order | — |
+
+## Split kinds
+
+`experiments[].subjectKey` says which value is hashed as `subject`. The function below is the same for every kind.
+
+| `subjectKey` | Value hashed | What it gives |
+|---|---|---|
+| `"request"` | the caller's subject; inside a run with none, the conversation id the run's opener named, else the run id; outside a run with none, a fresh id per call | a customer whose id is passed stays on one arm for the whole test |
+| `"instance"` | the instance id | a host stays on one arm |
+| `"run"` (capability `run_split`, `capabilities.md`) | the conversation id the run's opener named, else the run id, **whatever subject is passed**; outside a run, a fresh id per call | every run is split on its own, so a customer gets an arm with a 50% share half the time, like everyone else; one conversation stays on one version |
+
+A reader that does not know the value sits the experiment out: base text, arm `none`, bucket null
+(`trust-chain.md` › Slots a reader cannot serve). It never guesses which value to hash. A reader without
+`run_split` does this for `"run"`.
+
+### Split by run
+
+1. **The value.** When a run opens, its split value is the conversation id its opener named, else its run id. It is
+   fixed for the life of the run and the subject is never part of it. A resume that finds the run live keeps the
+   value the run opened with, whatever the resume names.
+2. **The pin.** As under every kind, a slot's arm is chosen at the run's first place of that slot and the run keeps
+   that version to its end.
+3. **A resume, the recorded value wins.** A run reopened from its reference with no live run to return to (after an
+   idle sweep or a restart, or on another host) takes, for each slot, the `bucket` its reference's entry for that slot
+   records, and reads the arm from the weights in force (`arm` in › Function). It does not hash again, so every host
+   and hook lands on the arm the run started on, whether or not the resume names the conversation id. A slot the
+   reference has no entry for, or whose entry's bucket is null, hashes the value of rule 1 as this open names it: name
+   the conversation id on every open, as the framework adapters do.
+4. **Outside a run.** A direct render with no run has no run id: the value is a fresh id per call. One prompt handle
+   uses one id, so what it reports and what it renders agree.
+5. **What travels.** Nothing new: the arm and the bucket, as for every kind. No conversation id is written, sent or
+   put in a reference.
+
+Two runs of one subject are assigned independently; two runs that name one conversation id get one arm, whoever the
+subject is. `"request"` and `"instance"` are unchanged.
 
 ## Function
 

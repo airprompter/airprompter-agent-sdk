@@ -16,6 +16,8 @@
  * ```ts
  * const runtime = new ReleaseResolver({ release, runRefKey, agentId, target: "prod", instanceId, nowMs: Date.now });
  * const resolved = runtime.resolve("support.triage", userId); // sticky: the same user gets the same arm on every host
+ * // `subjectKey: "run"` splits by run instead: the fourth argument's value is hashed, whatever subject is passed
+ * runtime.resolve("support.triage", userId, undefined, { value: conversationId ?? runId });
  * // 0.4.4: a slot's variant rules run first, on the tags given (a run passes its merged tags once, at the slot's first place)
  * if (!resolved.ok) return refuse(resolved.reason); // "disabled" (a directive) | "no_slot"
  * const r = runtime.render(resolved, { team: "Billing", ticket: userMessage }); // ticket is end_user: fenced in the text
@@ -25,7 +27,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
+import { armForBucket, DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -110,6 +112,16 @@ export type ResolveOutcome = ({
 
 export { disabledFrom } from "../../core/index.js";
 
+/**
+ * What a `subjectKey: "run"` experiment splits by (assignment-hash.md › Split by run). `value`: the conversation id the
+ * run's opener named, else the run id; outside a run, a fresh id per call. `bucket`: the bucket the run's resume
+ * reference recorded for this slot, which wins over hashing `value` again.
+ */
+export interface RunSplit {
+  value: string;
+  bucket?: number;
+}
+
 /** An absent subject is a fresh id per call: hashing the instance would split instances, not users. */
 export function newSubject(): string {
   return randomBytes(16).toString("hex");
@@ -193,8 +205,11 @@ export class ReleaseResolver {
     return servableSlots(this.payload).some((entry) => entry.tag === tag);
   }
 
-  /** The slot a subject gets for a tag, or why not. Refusals are data: the facade records them. */
-  resolve(tag: string, subject?: string, tagsOverride?: Readonly<Record<string,string>>): ResolveOutcome {
+  /**
+   * The slot a subject gets for a tag, or why not. Refusals are data: the facade records them. `split` is read only by a
+   * `subjectKey: "run"` experiment (`RunSplit`); without it such an experiment hashes a fresh id per call.
+   */
+  resolve(tag: string, subject?: string, tagsOverride?: Readonly<Record<string,string>>, split?: RunSplit): ResolveOutcome {
     const payload = this.payload;
     const tags = tagsOverride ?? this.input.tags?.() ?? {};
     const disabled = this.disabled();
@@ -222,10 +237,14 @@ export class ReleaseResolver {
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
     if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
     if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
-    const subjectValue = experiment.subjectKey === "instance" ? this.input.instanceId : subject ?? newSubject();
+    // "run" (capability run_split): the run's own value, never the caller's subject, so one customer's runs land on arms
+    // independently. "instance": the instance id. "request": the subject, else a fresh id per call.
+    const byRun = experiment.subjectKey === "run";
+    const subjectValue = experiment.subjectKey === "instance" ? this.input.instanceId : byRun ? split?.value ?? newSubject() : subject ?? newSubject();
     const arms = this.arms(experiment);
     if (!arms) return { ok: false, reason: "disabled", tag };
-    const assigned = assignArm({ salt: experiment.salt, subject: subjectValue, arms });
+    // A resumed run's recorded bucket wins over hashing again: every host and hook reads the same one from the reference.
+    const assigned = byRun && split?.bucket !== undefined ? { arm: armForBucket(split.bucket, arms), bucket: split.bucket } : assignArm({ salt: experiment.salt, subject: subjectValue, arms });
     const override = assigned.arm.overrides.find((entry) => entry.tag === tag);
     if (override) slot = override;
     return { ok: true, slot, arm: assigned.arm.arm, bucket: assigned.bucket, ...cohort, ...this.placing };

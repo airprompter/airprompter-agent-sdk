@@ -47,7 +47,7 @@ import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.
 import { requiredModelsMissing } from "./sync/index.js";
 import { SlotStore, StoreError, isStoreError, type LoadedSlot, type SlotName } from "./sync/index.js";
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
-import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
+import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered, type RunSplit } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
 import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
@@ -2356,10 +2356,10 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>, split?: RunSplit): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
     const resolver = this.resolver();
     const active = this.active!;
-    const outcome = resolver.resolve(tag, subject, tags);
+    const outcome = resolver.resolve(tag, subject, tags, split);
     if (!outcome.ok) {
       if (outcome.reason === "no_slot") throw new Error(`no slot ${tag} on generation ${active.generation}`);
       this.stampRefusal("disabled", active.generation, outcome.tag);
@@ -2397,7 +2397,11 @@ export class AirPrompterAgent implements AgentRuntime {
     this.registerPromptLabel(tag, options.displayName ?? this.audiencePromptLabels.get(tag) ?? tag);
     // One id for the whole prompt() call, so needs(), variables() and render() read the same arm. A variable source
     // still gets the caller's own subject.
-    const subject = options.subject ?? newSubject();
+    const fresh = newSubject();
+    const subject = options.subject ?? fresh;
+    // A run split (`subjectKey: "run"`) never hashes the subject: outside a run it is this call's fresh id, so the same
+    // customer lands on each arm as often as anyone else; inside a run the run's own value replaces it.
+    const outsideRun: RunSplit = { value: fresh };
     // Snapshot caller-owned selectors now; process tags from setTags() remain live per render.
     const tagOverride = options.tags ? copyAudienceTags(options.tags) : undefined;
 
@@ -2410,7 +2414,7 @@ export class AirPrompterAgent implements AgentRuntime {
       const localTags = tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
       this.rememberAudienceTagKeys(Object.keys(localTags));
       // Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
-      const { resolved, run } = this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags), { entry: true });
+      const { resolved, run } = this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags, split) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags, split ?? outsideRun), { entry: true });
       const text = resolver.textOf(resolved.slot);
       const plan = planFill({ tag, variables: resolved.slot.variables, text, values, registry: this.variables });
       // AIR-2227: rendered inside a forced run, which writes nothing, even once it has ended.
@@ -2437,7 +2441,7 @@ export class AirPrompterAgent implements AgentRuntime {
     /** The required names a render would still lack after these values and the registered sources — check it at start-up. */
     const localTags = () => tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
     // Inside a run, the version the run serves: the arm render() will use, not a fresh assignment.
-    const served = () => this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags()), { entry: true }).resolved;
+    const served = () => this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags, split) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags(), split ?? outsideRun), { entry: true }).resolved;
     const needs = (values: RenderValues = {}): string[] => unsourced({ variables: served().slot.variables, values, registry: this.variables });
     /** AIR-2683: the value of the one branch (`aud_` ids joined by `&`, AND) the slot's pin is in, else `default`. Local only. */
     const bySegment = <T, D = T>(values: Readonly<Record<string, T>> | ReadonlyMap<string, T>, options: { default: D }): T | D => {
@@ -2504,7 +2508,7 @@ export class AirPrompterAgent implements AgentRuntime {
   /** A workflow slot's steps in ordinal order, each with its prompt text. */
   workflow(tag: string, options: { subject?: string } = {}) {
     // Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
-    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? newSubject(), undefined, (subject, runTags) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined), { entry: false });
+    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? newSubject(), undefined, (subject, runTags, split) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined, split), { entry: false });
     // AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
     const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
     const served = resolver.workflow(resolved);

@@ -240,14 +240,16 @@ export function servableSlots<S extends { requires?: readonly string[] }>(payloa
 export function servableOverrides<O extends { requires?: readonly string[] }>(arm: { overrides?: readonly O[] }): readonly O[] {
   return Array.isArray(arm.overrides) ? arm.overrides.filter((override) => audienceObject(override) && capabilitiesMet(override)) : [];
 }
+/** The split kinds this reader hashes: `"run"` only with the `run_split` capability (`protocol/capabilities.md`). */
+const knownSubjectKey = (key: unknown): boolean => key === "request" || key === "instance" || (key === "run" && SUPPORTED_CAPABILITIES.has("run_split"));
 /**
  * An arm that loses the override of the experiment's own tag has nothing to serve. Relabelling its share as control, or
  * keeping the candidate label over base text, would skew gate and SRM evidence on a mixed fleet, so the host sits the
  * experiment out: base text, arm none, bucket null, never evidence. A subject key it does not know does the same.
  */
 function sitsOut(experiment: Experiment): boolean {
-  // A subject key this reader does not know: it must not guess, and it must never hash by run.
-  if (experiment.subjectKey !== "request" && experiment.subjectKey !== "instance") return true;
+  // A subject key this reader does not know: it must not guess which value to hash. `"run"` is known with `run_split`.
+  if (!knownSubjectKey(experiment.subjectKey)) return true;
   return Array.isArray(experiment.arms) && experiment.arms.some((arm) => audienceObject(arm) && Array.isArray(arm.overrides) && arm.overrides.some((override) => audienceObject(override) && override.tag === experiment.tag && !capabilitiesMet(override)));
 }
 /** The experiments this SDK acts on: those naming a servable slot it does not sit out, each arm holding its servable overrides. */

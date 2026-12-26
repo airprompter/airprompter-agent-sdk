@@ -42,8 +42,8 @@ const PACKAGES = ["sdk", ...SATELLITES] as const;
 /** The one client library a satellite peers on (its types, or its commands); the others take the caller's client by shape. */
 const CLIENT_PEERS: Partial<Record<(typeof SATELLITES)[number], string[]>> = { "datastore-s3": ["@aws-sdk/client-s3"], "datastore-azure-blob": ["@azure/storage-blob"], "datastore-gcs": ["@google-cloud/storage"] };
 const SUBPATHS = [".", "./core", "./sync", "./runtime", "./telemetry", "./testing", "./frameworks/contract", "./frameworks/openai", "./frameworks/anthropic", "./frameworks/ai-sdk", "./frameworks/openai-agents", "./frameworks/langchain", "./frameworks/langgraph", "./frameworks/mastra", "./frameworks/steps"];
-/** Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions. A change that grows it moves this number on purpose. */
-const AGENT_TS_LINES = 3152;
+/** Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions, plus the resident poll's edge pointer. A change that grows it moves this number on purpose. */
+const AGENT_TS_LINES = 3225;
 type Manifest = { name: string; version: string; private?: boolean; dependencies?: Record<string, string>; peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, { optional?: boolean }>; devDependencies?: Record<string, string>; exports: Record<string, { import: { types: string; default: string }; require: { types: string; default: string } }>; typesVersions: Record<string, Record<string, string[]>>; airprompter: { sizeBudgetBytes: number | Record<string, number> } };
 const manifestOf = (name: string): Manifest => JSON.parse(readFileSync(join(root, "packages", name, "package.json"), "utf8")) as Manifest;
 

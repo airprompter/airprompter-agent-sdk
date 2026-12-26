@@ -1,0 +1,222 @@
+"""The resident poll and the CDN's edge pointer. Parity with ``sdk-typescript/test/edgePoll.test.ts``: the shared vectors
+(``edge-poll.json``), a fleet's API load when the CDN fails, then a real agent whose heartbeat names the pointer."""
+from __future__ import annotations
+
+import json
+import os
+import random
+from urllib.parse import urlsplit
+
+import pytest
+
+from airprompter_agent.agent import AirPrompterAgent, RenderRefusedError, SyncOptions
+from airprompter_agent.core import HttpRequest, HttpResponse
+from airprompter_agent.core.protocol.trust import public_jwk_of
+from airprompter_agent.sync.sync.edge_poll import EdgePoll, EdgeRead, pointer_url_ok
+
+from .control_plane import FakeControlPlane
+
+SCOPE = {"organizationId": "org_1", "agentId": "agt_edge", "target": "prod"}
+EDGE = "https://edge.test/g/token/generation.json"
+
+with open(os.path.join(os.path.dirname(__file__), "..", "..", "protocol", "vectors", "edge-poll.json"), encoding="utf-8") as f:
+    VECTORS = json.load(f)
+
+
+@pytest.mark.parametrize("case", VECTORS["cases"], ids=lambda case: case["name"])
+def test_edge_poll_vectors(case):
+    edge = EdgePoll(EDGE, case["pollSeconds"], lambda: case["random"])
+    for step in case["steps"]:
+        at, lease = step["at"], case["leaseSeconds"]
+        assert edge.reads(at) is (step["read"] is not None), f"{at}: reads the pointer"
+        read = EdgeRead(**step["read"]) if step["read"] else None
+        assert edge.plan(at, read, seen=step["seen"], lease_seconds=lease) == step["plan"], at
+        if "etag" in step:
+            assert edge.etag == step["etag"], at
+        if "after" in step:
+            edge.done(at, plan=step["plan"], answered=step["after"]["answered"], seen=step["after"]["seen"], lease_seconds=lease)
+
+
+def test_pointer_url_vectors():
+    assert [url for url in VECTORS["urls"]["accepted"] if not pointer_url_ok(url)] == []
+    assert [url for url in VECTORS["urls"]["refused"] if pointer_url_ok(url)] == []
+
+
+def test_a_cdn_outage_never_moves_the_fleet_to_the_api_together():
+    rand = random.Random(7).random
+    hosts, lease, poll = 1000, 3600, 30_000
+    calls: list[tuple[float, int]] = []
+    for _ in range(hosts):
+        edge, at = EdgePoll(EDGE, 30, rand), rand() * poll
+        while at < 3_600_000:
+            up = at < 600_000
+            read = (EdgeRead("not_modified") if edge.etag else EdgeRead("ok", 1, "a")) if up else EdgeRead("unavailable")
+            plan = edge.plan(at, read if edge.reads(at) else None, seen=1, lease_seconds=lease)
+            if plan.startswith("origin"):
+                calls.append((at, 2 if plan == "origin" else 1))
+                edge.done(at, plan=plan, answered=True, seen=1, lease_seconds=lease)
+            at += poll * (0.8 + 0.4 * rand())
+    minutes = [sum(n for at, n in calls if m * 60_000 <= at < (m + 1) * 60_000) for m in range(60)]
+    # A poll of root and manifest every 30 s was 4 requests a minute per host, for every host.
+    assert max(minutes[:10]) < 0.12 * hosts, "a healthy CDN leaves the refresh only"
+    assert max(minutes[10:]) < 0.4 * hosts, "an outage costs under a tenth of what polling did"
+    assert min(minutes[16:]) > 0, "and every host still reads the origin"
+
+
+class Rig:
+    """A plane behind a transport that keeps every request and can take the CDN down."""
+
+    def __init__(self, state_dir, *, edge_url=EDGE, **sync):
+        self.plane = FakeControlPlane(SCOPE)
+        self.plane.heartbeat_edge_pointer_url = edge_url
+        self.slot = self.plane.slot(tag="support.reply", text="Reply to {{name}}", variables=[{"name": "name", "required": False, "trust": "operator"}])
+        self.plane.promote([self.slot])
+        self.clock = 1_790_000_000_000
+        self.requests: list[HttpRequest] = []
+        self.events: list[dict] = []
+        self.edge_answer = None
+        inner = self.plane.transport()
+
+        def transport(request: HttpRequest) -> HttpResponse:
+            self.requests.append(request)
+            if urlsplit(request.url).hostname == "edge.test" and self.edge_answer is not None:
+                return self.edge_answer(request)
+            return inner(request)
+
+        self.ap = AirPrompterAgent.start(
+            organization_id="org_1", agent_id="agt_edge", target="prod", api_key=self.plane.api_key, base_url="https://api.test", state_dir=str(state_dir),
+            root={"pinned": public_jwk_of(self.plane.root_key)}, sync=SyncOptions(**{"mode": "resident", "poll_seconds": 30, "root_url": "https://api.test/roots/prod/root.json", **sync}),
+            transport=transport, now=lambda: self.clock, random=lambda: 0.5, telemetry={"sink": "memory"}, logger=self.events.append,
+        )
+        # The timers would race the test: each tick is made by hand.
+        self.ap._timer.cancel()
+        self.ap._heartbeat_timer.cancel()
+        self.ap.heartbeat_now()
+
+    def poll(self, times=1):
+        """The paths each poll asked for, by host."""
+        seen = []
+        for _ in range(times):
+            self.clock += 30_000
+            before = len(self.requests)
+            self.ap._poll()
+            seen.append([f"{urlsplit(r.url).hostname}:{urlsplit(r.url).path.rsplit('/', 1)[-1]}" for r in self.requests[before:] if not r.url.endswith("/heartbeat")])
+        return seen
+
+    def logged(self, event):
+        return len([e for e in self.events if e.get("event") == event])
+
+    def freeze(self):
+        self.plane.promote([self.slot], directives=[{"kind": "disable", "scope": "agent", "issuedAt": "2026-09-13T12:00:00Z", "reason": "incident"}])
+
+    def frozen(self):
+        with pytest.raises(RenderRefusedError):
+            self.ap.prompt("support.reply").render(name="x")
+        return True
+
+
+POINTER, ORIGIN = ["edge.test:generation.json"], ["api.test:root.json", "api.test:manifest"]
+
+
+@pytest.fixture
+def rig(tmp_path):
+    rigs = []
+
+    def make(**options):
+        rigs.append(Rig(tmp_path / str(len(rigs)), **options))
+        return rigs[-1]
+
+    yield make
+    for made in rigs:
+        made.ap.stop()
+
+
+def test_an_idle_poll_asks_the_cdn_only_and_carries_no_key(rig):
+    r = rig()
+    assert r.poll(3) == [POINTER] * 3
+    assert r.ap.status().last_sync_outcome == "pointer_unchanged"
+    asked = [q for q in r.requests if q.url == EDGE]
+    assert all("authorization" not in {k.lower() for k in q.headers} for q in asked)
+    r.freeze()
+    assert r.poll() == [POINTER + ORIGIN]
+    assert r.frozen()
+    assert r.poll() == [POINTER]
+
+
+def test_a_forced_sync_reads_the_origin_past_a_pinned_pointer(rig):
+    r = rig()
+    r.plane.pinned_pointer = 1
+    r.poll()
+    r.freeze()
+    assert r.poll() == [POINTER], "the pinned pointer hides it from a poll"
+    r.ap.sync_now()
+    assert r.frozen()
+
+
+def test_the_kill_switch_the_opt_out_and_an_explicit_url(rig):
+    r = rig()
+    assert r.poll() == [POINTER]
+    r.plane.heartbeat_edge_pointer_url = None
+    r.ap.heartbeat_now()
+    assert r.poll() == [ORIGIN]
+    assert r.logged("edge_pointer_withdrawn") == 1
+    assert rig(edge_pointer_url=False).poll() == [ORIGIN]
+    mine = rig(edge_pointer_url="https://mirror.test/generation.json")
+    assert mine.poll() == [["mirror.test:generation.json"]]
+
+
+@pytest.mark.parametrize("url", ["http://edge.test/g/token/generation.json", "https://key:secret@edge.test/g/token/generation.json"])
+def test_an_unsafe_url_is_refused_once_and_the_origin_serves(rig, url):
+    r = rig(edge_url=url)
+    r.ap.heartbeat_now()
+    assert r.poll(2) == [ORIGIN] * 2
+    assert r.logged("edge_pointer_refused") == 1
+
+
+def test_a_cdn_that_stops_answering_leaves_the_origin_spaced_and_a_freeze_still_lands_by_heartbeat(rig):
+    r = rig()
+    assert r.poll() == [POINTER]
+    r.edge_answer = lambda _request: HttpResponse(302, {"location": "http://evil.test/generation.json"})
+    polls = r.poll(20)  # ten minutes
+    assert not any(urlsplit(q.url).hostname == "evil.test" for q in r.requests), "a redirect is never followed"
+    assert [p for p in polls if "api.test:manifest" in p] == [["api.test:manifest"]] * 2, "one manifest read each five minutes, no root document"
+    assert r.logged("edge_pointer_unavailable") == 1
+    assert r.ap.healthz()["status"] == "ok"
+    r.freeze()
+    r.ap.heartbeat_now()
+    assert r.frozen()
+    r.edge_answer = None
+    r.poll(11)
+    assert r.logged("edge_pointer_restored") == 1
+    assert r.poll() == [POINTER]
+
+
+def test_a_host_that_can_never_reach_the_cdn_polls_the_origin_as_before(rig):
+    r = rig()
+
+    def blocked(_request):
+        raise TimeoutError("connect timeout")
+
+    r.edge_answer = blocked
+    polls = r.poll(40)  # twenty minutes
+    assert all(p[-2:] == ORIGIN for p in polls)
+    assert len([p for p in polls if p[0] == POINTER[0]]) == 3, "the pointer is tried ever more rarely"
+    assert r.logged("edge_pointer_unavailable") == 1
+
+
+def test_a_pass_the_origin_fails_after_the_pointer_moved_is_retried(rig):
+    r = rig()
+    r.poll()
+    r.freeze()
+    manifest, r.plane.api_key = r.plane.api_key, "revoked"
+    assert r.poll() == [POINTER + ORIGIN]
+    r.plane.api_key = manifest
+    assert r.poll() == [POINTER + ORIGIN]
+    assert r.frozen()
+
+
+def test_an_on_invoke_host_stays_on_the_origin(rig):
+    r = rig(mode="on_invoke")
+    before = len(r.requests)
+    r.ap.invoke(lambda: None)
+    assert not any("edge.test" in q.url for q in r.requests[before:])

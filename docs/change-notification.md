@@ -72,6 +72,52 @@ against API Gateway + Lambda. The API sees one request per puller per
 A CloudFront 304 also carries no per-organization Lambda concurrency, so a
 fleet of pullers cannot starve the long-poll gate.
 
+### A resident host
+
+A resident host's timer does the same with no configuration: from the first
+heartbeat answer that names `edgePointerUrl` on, it polls that URL. Its first
+sync, and any poll before that answer, read the API.
+
+| Poll | API requests | CDN requests |
+|---|---|---|
+| nothing moved | 0 (2 without a pointer: the root document and the manifest) | 1 |
+| the pointer names a newer generation | 2 and the changed payloads | 1 |
+| the refresh, once in at most half the lease (about every 26 minutes at the default one-hour lease) | 2 | 1 |
+
+The heartbeat (every 5 minutes) is apart from this and unchanged.
+
+- **Which URL.** `sync.edgePointerUrl` / `sync.edge_pointer_url` wins when you
+  set it. `false` / `False` turns the pointer off: every poll reads the API.
+  Left out, the server's is used, and a heartbeat that stops naming one sends
+  the host back to the API on its next poll.
+- **What it costs in time.** The pointer may be cached for 30 seconds, and
+  AirPrompter invalidates it at every promotion, rollback, Freeze and hold
+  change. So a change lands within one poll plus normally a few seconds, at
+  most 30 more. If the CDN is stuck on an old answer, the heartbeat names the
+  newer generation and the host goes straight to the API: one heartbeat
+  interval at most. A rollout hold is not in the heartbeat: behind a stuck
+  pointer it waits for the refresh.
+- **`ap.syncNow()` / `ap.sync_now()`** reads the API, never the pointer the
+  server named, so it sees the newest release. (A URL you set yourself is
+  read first, as before.)
+- **The CDN stops answering.** The host reads the manifest from the API at
+  most every 5 minutes instead of at every poll, the first time at a random
+  moment in those 5 minutes, so an outage does not move a fleet to the API
+  together. A new release or a Freeze then lands within the shorter of that
+  and the heartbeat interval. The pointer is tried again every 5 minutes.
+- **The CDN was never reachable** (a firewall that allows the API host
+  only): the host polls the API at its poll interval, as it did before. It
+  tries the pointer again after 5 minutes, then ever more rarely, up to an
+  hour apart, and waits at most a few seconds for it. To spare the API, allow
+  the edge host too; to stop the tries, set `false`.
+- **The log** says each change once, never the URL: `edge_pointer_adopted`,
+  `edge_pointer_unavailable`, `edge_pointer_restored`,
+  `edge_pointer_withdrawn`, `edge_pointer_refused` (not a plain https URL).
+- **`on_invoke` hosts stay on the API.** The sync before a handler is the
+  only one sure to finish before the platform freezes the process, so a CDN
+  that does not answer would delay the response, and a timer to space the
+  fallback does not exist there. A URL you set yourself is still used.
+
 ## 3. Proposed: an optional nudge on a channel the customer owns
 
 Some customers want a kill to land in seconds, not at the next poll. For

@@ -139,6 +139,16 @@ function isStranded(active: LoadedSlot | null): active is LoadedSlot {
   return active !== null && [...referencedPayloads(active.manifest.payload).keys()].some((hash) => !active.payloads.has(hash));
 }
 
+/** Whether the next pass fetches the generation already held again, whatever the pointer says. */
+export function mustReload(store: SlotStore, active: LoadedSlot | null, strandedTried: number | null): boolean {
+  // A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
+  // the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
+  // load. A first release only staged is neither: the store's generation stays 0 until something activates.
+  if (store.state.staged) return false;
+  if (!active) return store.state.generation > 0;
+  return isStranded(active) && strandedTried !== active.generation;
+}
+
 function verifiedRoot(candidate: RootMetadata, trusted: RootMetadata, now: string): Verdict {
   try {
     return verifyRootMetadata({ candidate, trusted, now });
@@ -159,11 +169,8 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
     if (holds) input.onHolds?.({ holds, readAtMs: Date.parse(input.now()) });
   };
 
-  // A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
-  // the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
-  // load. A first release only staged is neither: the store's generation stays 0 until something activates.
-  const stranded = isStranded(input.active) && !input.store.state.staged && strandedTried !== input.active?.generation;
-  const reload = stranded || (!input.active && input.store.state.generation > 0 && !input.store.state.staged);
+  const reload = mustReload(input.store, input.active, strandedTried);
+  const stranded = reload && input.active !== null;
 
   try {
     // A newer root document is accepted only against the one already trusted (R1–R5).

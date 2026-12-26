@@ -25,6 +25,10 @@ from ..protocol.live_ramp_step import parse_rollout_holds
 from ..protocol.types import RolloutHold
 
 
+#: How long the edge pointer may take: it is a few hundred bytes from a CDN, and the origin is the fallback.
+EDGE_TIMEOUT_SECONDS = 5.0
+
+
 @dataclass
 class ManifestFetch:
     status: str  # "ok" | "not_modified" | "not_found" | "unauthorized" | "forbidden" | "error"
@@ -94,10 +98,12 @@ class SyncClient:
         return {"authorization": f"Bearer {self._api_key}", "user-agent": self._user_agent, **extra}
 
     def edge_pointer(self, url: str, etag: Optional[str]) -> EdgePointerFetch:
+        # The URL may be the server's word (the heartbeat, a manifest answer): no key goes with it, a redirect is no answer
+        # (so it never leads to another scheme or host), and an unreachable CDN holds a pass for seconds, not the full timeout.
         headers = {"user-agent": self._user_agent}
         if etag:
             headers["if-none-match"] = etag
-        response = self._send("GET", url, headers)
+        response = self._transport(HttpRequest("GET", url, headers, timeout=min(EDGE_TIMEOUT_SECONDS, self._timeout)))
         if response.status == 304:
             return EdgePointerFetch("not_modified")
         if response.status != 200:

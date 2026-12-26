@@ -74,6 +74,18 @@ def _is_stranded(active: Optional[LoadedSlot]) -> bool:
     return active is not None and any(content_hash not in active.payloads for content_hash in referenced_payloads(active.manifest["payload"]))
 
 
+def must_reload(store: SlotStore, active: Optional[LoadedSlot], stranded_tried: Optional[int]) -> bool:
+    """Whether the next pass fetches the generation already held again, whatever the pointer says."""
+    # A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
+    # the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
+    # load. A first release only staged is neither: the store's generation stays 0 until something activates.
+    if store.state.get("staged"):
+        return False
+    if active is None:
+        return store.state["generation"] > 0
+    return _is_stranded(active) and stranded_tried != active.generation
+
+
 def sync_once(
     *,
     store: SlotStore,
@@ -139,11 +151,8 @@ def sync_once(
             else:
                 on_refusal(reason, generation)
 
-    # A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
-    # the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
-    # load. A first release only staged is neither: the store's generation stays 0 until something activates.
-    stranded = _is_stranded(active) and not store.state.get("staged") and stranded_tried != (active.generation if active else None)
-    reload = stranded or (active is None and store.state["generation"] > 0 and not store.state.get("staged"))
+    reload = must_reload(store, active, stranded_tried)
+    stranded = reload and active is not None
     tried_before = stranded_tried
 
     try:

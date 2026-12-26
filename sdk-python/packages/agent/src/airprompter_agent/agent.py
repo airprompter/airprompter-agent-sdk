@@ -41,7 +41,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence, TypeVar, Union
+from typing import Any, Awaitable, Callable, Literal, Mapping, Optional, Sequence, TypeVar, Union
 from urllib.parse import urlsplit
 
 from airprompter_agent.core import ERROR_CLASSES, instant
@@ -66,7 +66,7 @@ from airprompter_agent.sync import required_models_missing
 from airprompter_agent.telemetry import GrantDecision, SpoolUploader, UploadGrant, post_segment
 from airprompter_agent.core import SyncClient
 from airprompter_agent.core import HttpRequest, Transport, require_transport, send_once
-from airprompter_agent.sync import jittered_delay_ms, sync_once
+from airprompter_agent.sync import EdgePoll, jittered_delay_ms, must_reload, pointer_url_ok, read_edge, sync_once
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
 from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_list, rubric_from_prompt
@@ -102,7 +102,10 @@ class SyncOptions:
     #: ``"resident"`` | ``"on_invoke"`` | ``"offline"``.
     mode: str = "resident"
     poll_seconds: float = 30
-    edge_pointer_url: Optional[str] = None
+    #: The CDN's edge pointer. None (the default): a resident host's timer uses the one the heartbeat names, https only,
+    #: and goes back to the API when the heartbeat stops naming it. A URL here wins over the server's. ``False``: no
+    #: pointer, every poll reads the API. The pointer only says when to read the signed manifest; it is never trusted.
+    edge_pointer_url: Union[str, Literal[False], None] = None
     #: Where the root document (the signing keys under the pinned root) is read. With ``root["pinned"]`` one of
     #: AirPrompter's hosted roots it defaults to that environment's (``https://api.airprompter.com/roots/prod/root.json``,
     #: ``https://api.airprompter.dev/roots/dev/root.json``); any other pinned root has no default, and a runtime that
@@ -676,6 +679,9 @@ class AirPrompterAgent:
         self._last_contact_ms: Optional[float] = None
         #: S3: the heartbeat named a generation the pointer has not shown; the next pass goes to the signed manifest.
         self._pointer_behind = False
+        #: The pointer the resident timer polls (``sync.edge_pointer_url``, else the heartbeat's); None: every poll is the origin's.
+        self._edge: Optional[EdgePoll] = None
+        self._pointer_url_refused = False
         self._stranded_tried: Optional[int] = None
         self._bundle_not_after: Optional[str] = None
         #: T40: what the last hydration from the customer's datastore found, and its poll timer.
@@ -1173,6 +1179,8 @@ class AirPrompterAgent:
         # At start, after the first sync; then on every tick that crosses a threshold (``_check_grace``).
         self._log_expiry_phase(self._now_iso())
         if self._client is not None and self._sync_options.mode == "resident":
+            if self._sync_options.edge_pointer_url:
+                self._edge = EdgePoll(self._sync_options.edge_pointer_url, self._sync_options.poll_seconds, self._rand)
             self._schedule()
             # The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
             threading.Thread(target=self._first_heartbeat, name="airprompter-heartbeat", daemon=True).start()
@@ -1607,7 +1615,7 @@ class AirPrompterAgent:
 
         def tick() -> None:
             try:
-                self.sync_now()
+                self._poll()
             finally:
                 self._schedule()
 
@@ -1711,15 +1719,71 @@ class AirPrompterAgent:
 
     # ------------------------------------------------------------------ sync
 
+    def _take_pointer_url(self, url: Any) -> None:
+        """The heartbeat's word on the edge pointer. An explicit ``sync.edge_pointer_url`` (``False`` included) wins; no URL
+        in the answer is the kill switch: back to the origin. The URL carries the target's token, so no log line names it."""
+        if self._sync_options.mode != "resident" or self._sync_options.edge_pointer_url is not None:
+            return
+        if url and not pointer_url_ok(url):
+            if not self._pointer_url_refused:
+                self._log({"event": "edge_pointer_refused"})
+            self._pointer_url_refused, url = True, None
+        if not url:
+            if self._edge is not None:
+                self._log({"event": "edge_pointer_withdrawn"})
+            self._edge = None
+        elif self._edge is None or self._edge.url != url:
+            self._edge = EdgePoll(url, self._sync_options.poll_seconds, self._rand)
+            self._log({"event": "edge_pointer_adopted"})
+
+    def _seen_generation(self) -> int:
+        """The newest generation this host holds or set aside on purpose."""
+        state = self._store.state if self._store else {}
+        staged = self._staged_manifest
+        return max(self._active.generation if self._active else 0, staged["payload"]["generation"] if staged else 0, state.get("generation", 0), state.get("heldBackBelow") or 0)
+
+    def _poll(self) -> None:
+        """The resident timer's tick: the edge pointer when there is one, and the origin only when ``EdgePoll`` says so."""
+        edge, client, store = self._edge, self._client, self._store
+        # The heartbeat said the pointer lags, or the held generation must be fetched again: no pointer can answer that.
+        if edge is None or client is None or store is None or self._pointer_behind or must_reload(store, self._active, self._stranded_tried):
+            return self._sync(None)
+        now = self._now_ms()
+        read = read_edge(client, edge.url, edge.etag) if edge.reads(now) else None
+        if self._stopped:
+            return
+        active = self._active
+        lease = active.manifest["payload"]["leaseSeconds"] if active else 3600
+        failing = edge.failing
+        plan = edge.plan(self._now_ms(), read, seen=self._seen_generation(), lease_seconds=lease)
+        if edge.failing != failing:
+            self._log({"event": "edge_pointer_unavailable" if edge.failing else "edge_pointer_restored"})
+        if read is not None and read.status != "unavailable" and edge.holds is not None:
+            self._observe_holds(HoldObservation(holds=tuple(edge.holds), read_at_ms=self._now_ms()))
+        if plan in ("quiet", "wait"):
+            with self._sync_lock:
+                if plan == "quiet":
+                    with self._lock:
+                        self._last_sync_ms, self._last_sync_outcome, self._last_sync_reason = self._now_ms(), "pointer_unchanged", None
+                        self._consecutive_sync_failures = 0
+                self._check_grace()
+            return
+        self._sync(None, root=plan == "origin")
+        edge.done(self._now_ms(), plan=plan, answered=self._last_sync_outcome not in ("refused", "unavailable"), seen=self._seen_generation(), lease_seconds=lease)
+
     def sync_now(self) -> None:
-        """One sync pass now (resident timers call this; on_invoke hosts call it from ``invoke``). Never raises."""
+        """One sync pass now. It reads the origin, never the pointer the heartbeat named, so it sees the newest release (a
+        URL you set in ``sync.edge_pointer_url`` is read first). on_invoke hosts call it from ``invoke``. Never raises."""
+        self._sync(self._sync_options.edge_pointer_url or None)
+
+    def _sync(self, pointer_url: Optional[str], *, root: bool = True) -> None:
         if self._client is None or self._store is None:
             # The tick runs under the pass lock, as every other tick does (the spool minute's `_grace_tick`).
             with self._sync_lock:
                 self._check_grace()
             return
         with self._sync_lock:
-            root_url = self._root_url
+            root_url = self._root_url if root else None
 
             def on_refusal(reason: str, generation: Optional[int], detail: Optional[dict[str, Any]] = None) -> None:
                 # Only a release is refused (generation set): an origin that did not answer is the sync outcome, not a refusal.
@@ -1755,7 +1819,7 @@ class AirPrompterAgent:
                 active=self._active,
                 etag=self._etag,
                 stranded_tried=self._stranded_tried,
-                edge_pointer_url=self._sync_options.edge_pointer_url,
+                edge_pointer_url=pointer_url,
                 edge_etag=self._edge_etag,
                 edge_holds=self._edge_holds,
                 on_holds=self._observe_holds,
@@ -2273,6 +2337,7 @@ class AirPrompterAgent:
                         if isinstance(interval, (int, float)) and 30 <= interval <= 3600:
                             self._heartbeat_interval_seconds = int(interval)
                         self._take_grant(response)
+                        self._take_pointer_url(response.get("edgePointerUrl"))
                         # S3: the heartbeat names the origin's generation; a pointer that shows less is behind.
                         latest = response.get("latestGeneration")
                         if isinstance(latest, int) and not isinstance(latest, bool) and latest >= 0:

@@ -290,6 +290,17 @@ Together: a stale or pinned pointer costs at most one heartbeat interval
 of delay before the fleet sees what the origin has, and a runtime that can
 reach only the pointer expires honestly.
 
+A resident SDK takes the pointer's URL from the heartbeat
+(`edgePointerUrl`) and polls it instead of the origin. The URL is a hint
+like the pointer itself: https only, no credentials, query or fragment in
+it, no Agent key sent to it, no redirect followed, and nothing it answers
+is used but a generation number and the rollout holds. The host still
+reads the root document and the manifest from the origin when the pointer
+names a newer generation, and otherwise once in at most half the lease (an
+hour at most), which also bounds how long a pinned pointer can show an old
+rollout hold. When and how it goes back to the origin:
+`docs/change-notification.md` › A resident host; `vectors/edge-poll.json`.
+
 ## The ramp plan is what users will see (S9)
 
 `unlock_required` approves what users see. A rollout's weights therefore

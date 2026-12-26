@@ -22,6 +22,21 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### An idle resident host polls the CDN, not the API
+
+- **The timer uses the edge pointer the heartbeat names** (`edgePointerUrl`), in both languages. An unchanged poll was
+  two API requests (the root document and the manifest); it is now one CDN request and none to the API. The API is read
+  when the pointer names a newer generation, and otherwise once in at most half the lease. A host that sets
+  `edgePointerUrl` / `edge_pointer_url` itself gets the same: its polls no longer read the root document each time.
+- **`edgePointerUrl: false` / `edge_pointer_url=False`** turns the pointer off. A URL you set still wins, and a heartbeat
+  that names none sends the host back to the API.
+- **A CDN that stops answering no longer moves a fleet to the API**: each host reads the manifest there at most every 5
+  minutes, starting at a random moment. A host that could never reach the CDN polls the API as before.
+- `syncNow()` / `sync_now()` and `on_invoke` hosts are unchanged: they read the API unless you set a pointer URL.
+- The pointer read (also in `pullBundle` / `pull_bundle` and `airprompter doctor`) follows no redirect and gives up after
+  5 seconds. New log events: `edge_pointer_adopted`, `_unavailable`, `_restored`, `_withdrawn`, `_refused`
+  ([docs/change-notification.md](docs/change-notification.md) › A resident host).
+
 ### Azure Blob Storage and Google Cloud Storage datastores
 
 - **Two new optional adapters, in both languages**, for keeping sealed releases in your own store

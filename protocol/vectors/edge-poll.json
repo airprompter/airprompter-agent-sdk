@@ -1,0 +1,170 @@
+{
+ "description": "When a resident poll reads the edge pointer and when it goes to the API (sdk: EdgePoll). `random` is constant, so every jitter is known. Each step is one poll at `at` ms: `read` is what the pointer answered (null: this poll must not read it), `seen` the newest generation held, `plan` the expected decision (quiet, wait: no API request; origin: root document and manifest; origin_no_root: manifest only), `etag` (when present) what the next read must send, `after` how the origin pass ended.",
+ "cases": [
+  {
+   "name": "idle: no API request until the refresh, then one pass, then quiet again",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet","etag":"\"a\""},
+    {"at":30000,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"},
+    {"at":881999,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"},
+    {"at":882000,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":912000,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"},
+    {"at":2469599,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"},
+    {"at":2469600,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}}
+   ]
+  },
+  {
+   "name": "a promotion goes to the origin on the poll that sees it",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":30000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":2},"etag":null},
+    {"at":60000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":2,"plan":"quiet","etag":"\"b\""},
+    {"at":90000,"read":{"status":"not_modified"},"seen":2,"plan":"quiet"}
+   ]
+  },
+  {
+   "name": "a pass that fails after the pointer moved is retried with a backoff, never hidden behind a 304",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":30000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1},"etag":null},
+    {"at":60000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1},"etag":null},
+    {"at":90000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"wait"},
+    {"at":120000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":210000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"wait"},
+    {"at":240000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":2}},
+    {"at":270000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":2,"plan":"quiet","etag":"\"b\""}
+   ]
+  },
+  {
+   "name": "a newer generation during a backoff goes to the origin at once",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":30000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":60000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"wait"},
+    {"at":61000,"read":{"status":"ok","generation":3,"etag":"\"c\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":3}},
+    {"at":90000,"read":{"status":"ok","generation":3,"etag":"\"c\""},"seen":3,"plan":"quiet"}
+   ]
+  },
+  {
+   "name": "an origin that answers with less than the pointer named is asked again",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":30000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":2}},
+    {"at":60000,"read":{"status":"ok","generation":2,"etag":"\"b\""},"seen":2,"plan":"quiet"}
+   ]
+  },
+  {
+   "name": "a pointer that answered and then fails: the first origin pass is spread over the fallback window, the next are spaced by it, without the root document",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":30000,"read":{"status":"unavailable"},"seen":1,"plan":"wait"},
+    {"at":60000,"read":null,"seen":1,"plan":"wait"},
+    {"at":179999,"read":null,"seen":1,"plan":"wait"},
+    {"at":180000,"read":null,"seen":1,"plan":"origin_no_root","after":{"answered":true,"seen":1}},
+    {"at":210000,"read":null,"seen":1,"plan":"wait"},
+    {"at":300000,"read":{"status":"unavailable"},"seen":1,"plan":"wait"},
+    {"at":449999,"read":null,"seen":1,"plan":"wait"},
+    {"at":450000,"read":null,"seen":1,"plan":"origin_no_root","after":{"answered":false,"seen":1}},
+    {"at":480000,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":570000,"read":{"status":"not_modified"},"seen":1,"plan":"quiet","etag":"\"a\""},
+    {"at":600000,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"}
+   ]
+  },
+  {
+   "name": "a short lease: the fallback follows the lease, and reads the root document when its refresh is due",
+   "pollSeconds": 30,
+   "leaseSeconds": 600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":30000,"read":{"status":"unavailable"},"seen":1,"plan":"wait"},
+    {"at":131999,"read":null,"seen":1,"plan":"wait"},
+    {"at":132000,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":369599,"read":{"status":"unavailable"},"seen":1,"plan":"wait"},
+    {"at":369600,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}}
+   ]
+  },
+  {
+   "name": "a pointer that never answered (egress to the API only): the origin on every poll, the pointer tried ever more rarely",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"unavailable"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":30000,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":269999,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":270000,"read":{"status":"unavailable"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":300000,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":809999,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":810000,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":840000,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"}
+   ]
+  },
+  {
+   "name": "a lease too short for the pointer's silence: every poll is the origin's",
+   "pollSeconds": 30,
+   "leaseSeconds": 60,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":30000,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":60000,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}}
+   ]
+  },
+  {
+   "name": "a stale pointer that names less than this host holds is silence",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":2,"plan":"quiet"},
+    {"at":30000,"read":{"status":"ok","generation":1,"etag":"\"a2\""},"seen":2,"plan":"quiet"}
+   ]
+  }
+ ],
+ "urls": {
+  "accepted": [
+   "https://edge.airprompter.com/g/BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU/generation.json",
+   "https://d111111abcdef8.cloudfront.net:443/g/t/generation.json"
+  ],
+  "refused": [
+   "http://edge.airprompter.com/g/t/generation.json",
+   "HTTPS://edge.airprompter.com/g/t",
+   "https:/edge.airprompter.com/g/t",
+   "//edge.airprompter.com/g/t",
+   "file:///etc/passwd",
+   "https://user:pass@edge.airprompter.com/g/t",
+   "https://edge.airprompter.com",
+   "https://edge.airprompter.com/g/t?x=1",
+   "https://edge.airprompter.com/g/t#x",
+   "https://edge.airprompter.com/g/t\n",
+   "https://edge.airprompter.com/g/ t",
+   "https://[::1]/g/t",
+   "https://edge.airprompter.com\\@evil.test/g/t",
+   "",
+   null,
+   7,
+   [
+    "https://edge.airprompter.com/g/t"
+   ]
+  ]
+ }
+}

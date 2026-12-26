@@ -349,8 +349,10 @@ model = prompt.by_segment({
    the staged generation named until then. The unlock is yours to give,
    and a process that refuses to start could never give it.
 
-Sync modes: `resident` (timer + jitter, edge pointer first so idle
-instances never wake a Lambda), `on_invoke` (serverless: `ap.invoke(fn)`
+Sync modes: `resident` (timer + jitter; the CDN edge pointer the heartbeat
+names is polled first, so an idle poll makes no API request:
+[docs/change-notification.md](../docs/change-notification.md) › A resident
+host), `on_invoke` (serverless: `ap.invoke(fn)`
 syncs before and after the handler; telemetry goes to a memory sink you
 drain with `ap.drain_memory_sink()` at invocation end), `offline` (no
 `api_key`: serve the store, the datastore or the bundle, never call home).

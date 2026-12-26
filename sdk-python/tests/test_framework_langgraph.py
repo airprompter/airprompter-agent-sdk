@@ -196,18 +196,29 @@ def test_no_ap_run_each_model_call_is_a_one_call_run_logged_once(fx):
     assert len(fx.named("run_scope_missing")) == 1
 
 
-def test_a_run_the_model_opens_is_named_by_the_graph_thread_id_and_a_caller_run_is_joined_as_it_is(fx, monkeypatch):
+def test_a_run_the_model_opens_takes_the_graph_thread_id_as_its_run_split_id_only_and_a_caller_run_is_joined_as_it_is(fx, monkeypatch):
     ap = promoted(fx)
-    opened, open_run = [], ap.open_run
-    monkeypatch.setattr(ap, "open_run", lambda input=None, **fields: (opened.append(getattr(input, "conversation_id", None)), open_run(input, **fields))[1])
+    opened, subjects, open_run = [], [], ap.open_run
+
+    def spy(input=None, **fields):
+        assert getattr(input, "conversation_id", None) is None  # the thread is never the subject's stand-in
+        opened.append(getattr(input, "run_split_id", None))
+        run = open_run(input, **fields)
+        subjects.append((run.subject, run.run_id))
+        return run
+
+    monkeypatch.setattr(ap, "open_run", spy)
     graph = two_node_graph(airprompter_chat_model(ap, Provider([{"content": "a"}]).model(), slots=TAG))
     thread = {"configurable": {"thread_id": "thread-7"}}
     graph.invoke(ASK, thread)
     asyncio.run(graph.ainvoke(ASK, thread))
     [None for _ in graph.stream(ASK, thread, stream_mode="messages")]
     assert opened == ["thread-7"] * 6
+    # A request test with no subject: six runs of one thread are six subjects, each its own run id, never the thread.
+    assert all(subject == run_id for subject, run_id in subjects) and len({subject for subject, _ in subjects}) == 6
     graph.invoke(ASK)  # no thread: the run opens unnamed
-    assert opened[6:] == [None, None]
+    graph.invoke(ASK, {"configurable": {"thread_id": ""}})  # an empty thread id names nothing
+    assert opened[6:] == [None, None, None, None]
     with ap.run(conversation_id="mine"):  # the caller's own run, with the conversation it named, is joined
         graph.invoke(ASK, thread)
     assert opened.count("thread-7") == 6

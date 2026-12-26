@@ -694,7 +694,7 @@ test("a run split reopened from a reference takes the placement it recorded unde
   await ap.stop();
 });
 
-test("a run split hashed with no conversation id is said once per slot, with ids only; a named conversation says nothing", async () => {
+test("a run split hashed with no conversation id is said once per slot, with ids only; a named conversation, or a render outside any run, says nothing; an empty conversation id names nothing", async () => {
   const plane = new FakeControlPlane(scope);
   runSplit(plane);
   const events: Array<Record<string, unknown>> = [];
@@ -703,13 +703,21 @@ test("a run split hashed with no conversation id is said once per slot, with ids
   const named = ap.openRun({ conversationId: "conversation-7", subject: "user-42" });
   await named.place("support.reply");
   named.end();
+  const bySplitId = ap.openRun({ runSplitId: "conversation-7" }); // an adapter's thread id names the run too
+  await bySplitId.place("support.reply");
+  bySplitId.end();
+  ap.prompt("support.reply", { subject: "user-42" }).render({}); // outside a run: a fresh id per call, and no run to name
   assert.equal(said().length, 0);
+  const empty = ap.openRun({ conversationId: "", runSplitId: "" }) as ReturnType<typeof ap.openRun> & { splitValue: string; runId: string };
+  await empty.place("support.reply");
+  empty.end();
+  assert.equal(empty.splitValue, empty.runId, "an empty id is absent: the run id is hashed");
+  assert.equal(said().length, 1);
   for (let i = 0; i < 3; i += 1) {
     const run = ap.openRun({ subject: "user-42" });
     await run.place("support.reply");
     run.end();
   }
-  ap.prompt("support.reply", { subject: "user-42" }).render({}); // outside a run: a fresh id per call, no conversation either
   assert.deepEqual(said().map(({ tag, experimentId }) => ({ tag, experimentId })), [{ tag: "support.reply", experimentId: "exp_1" }]);
   assert.equal(JSON.stringify(events).includes("user-42"), false, "no subject in any line");
   await ap.stop();

@@ -24,6 +24,11 @@ import type { UsageNormalized } from "../observe.js";
 export interface RunInput {
   subject?: string;
   conversationId?: string;
+  /**
+   * The framework's own thread or conversation id, set by an adapter that opens the run. Only a test split by run reads
+   * it, after `conversationId`: it is never the subject and no variable source sees it.
+   */
+  runSplitId?: string;
   tags?: Readonly<Record<string, string>>;
   variables?: Readonly<Record<string, string | number | boolean | null>>;
   /** A run reference. `openRun` is get-or-create on its `runId`: a live run comes back, and with none a new run opens with that id. */

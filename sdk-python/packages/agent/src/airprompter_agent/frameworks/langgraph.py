@@ -131,9 +131,9 @@ class AirPrompterChatModel(BaseChatModel):
         return AirPrompterChatModel(self._shared, (list(tools), {**({"tool_choice": tool_choice} if tool_choice is not None else {}), **kwargs}))
 
     def _begin(self) -> tuple[RunSession, bool, Optional[str], Optional[str]]:
-        # The graph's thread (configurable.thread_id) names the conversation of a run this model opens itself; never logged.
+        # The graph's thread (configurable.thread_id) is what a test split by run hashes for a run this model opens itself: never the subject, never logged.
         thread = ((var_child_runnable_config.get() or {}).get("configurable") or {}).get("thread_id")
-        acquired = acquire_run(self._shared.ap, RunInput(conversation_id=thread) if isinstance(thread, str) else None)
+        acquired = acquire_run(self._shared.ap, RunInput(run_split_id=thread) if isinstance(thread, str) and thread else None)
         if acquired.owned:
             self._shared.once("scope", "run_scope_missing", method="invoke")
         step = _node()

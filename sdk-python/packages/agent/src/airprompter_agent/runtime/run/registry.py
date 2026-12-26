@@ -36,12 +36,14 @@ from .session import Session
 from .types import RunInput
 
 def _takes_split(resolve: Callable[..., Any]) -> bool:
-    """Whether a resolve callable takes the run split as a third positional argument. One whose signature cannot be read is given two."""
+    """Whether a resolve callable takes the run split as a third positional argument: it has ``*args``, or a third
+    positional parameter with no default (a defaulted third is the callable's own, as before the run split). One whose
+    signature cannot be read is given two."""
     try:
         parameters = list(inspect.signature(resolve).parameters.values())
     except (TypeError, ValueError):
         return False
-    return any(p.kind is p.VAR_POSITIONAL for p in parameters) or sum(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in parameters) >= 3
+    return any(p.kind is p.VAR_POSITIONAL for p in parameters) or sum(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is p.empty for p in parameters) >= 3
 
 
 DEFAULT_RUN_IDLE_TIMEOUT_MS = 15 * 60_000

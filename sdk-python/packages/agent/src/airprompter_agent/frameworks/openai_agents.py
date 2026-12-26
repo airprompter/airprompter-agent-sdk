@@ -181,7 +181,7 @@ class _GovernedModel(_Model):
             return _Call(model, system, self._defaults(self._own, settings, model, extra.get("prompt"), tools), extra, None, finish)
 
         try:
-            acquired = acquire_run(gov.ap, RunInput(conversation_id=extra["conversation_id"]) if isinstance(extra.get("conversation_id"), str) else None)  # the Runner's stored conversation names a run opened here; never logged
+            acquired = acquire_run(gov.ap, RunInput(run_split_id=extra["conversation_id"]) if isinstance(extra.get("conversation_id"), str) and extra["conversation_id"] else None)  # the Runner's stored conversation: only a test split by run hashes it; never the subject, never logged
             if acquired.owned:
                 gov.log("scope", "run_scope_missing", name=name)
             run = acquired.run

@@ -739,7 +739,7 @@ def test_a_run_split_reopened_from_a_reference_takes_the_placement_it_recorded_u
         ap.stop()
 
 
-def test_a_run_split_hashed_with_no_conversation_id_is_said_once_per_slot_with_ids_only_and_a_named_conversation_says_nothing(state_dir):
+def test_a_run_split_hashed_with_no_conversation_id_is_said_once_per_slot_with_ids_only_and_a_named_conversation_or_a_render_outside_a_run_says_nothing(state_dir):
     plane = FakeControlPlane(SCOPE)
     _run_split(plane)
     events: list = []
@@ -752,12 +752,20 @@ def test_a_run_split_hashed_with_no_conversation_id_is_said_once_per_slot_with_i
         named = ap.open_run(conversation_id="conversation-7", subject="user-42")
         named.place("support.reply")
         named.end()
+        by_split_id = ap.open_run(run_split_id="conversation-7")  # an adapter's thread id names the run too
+        by_split_id.place("support.reply")
+        by_split_id.end()
+        ap.prompt("support.reply", subject="user-42").render({})  # outside a run: a fresh id per call, and no run to name
         assert said() == []
+        empty = ap.open_run(conversation_id="", run_split_id="")
+        empty.place("support.reply")
+        empty.end()
+        assert empty.split_value == empty.run_id, "an empty id is absent: the run id is hashed"
+        assert len(said()) == 1
         for _ in range(3):
             run = ap.open_run(subject="user-42")
             run.place("support.reply")
             run.end()
-        ap.prompt("support.reply", subject="user-42").render({})  # outside a run: a fresh id per call, no conversation either
         assert [(event["tag"], event["experimentId"]) for event in said()] == [("support.reply", "exp_1")]
         assert "user-42" not in repr(events), "no subject in any line"
     finally:
@@ -779,6 +787,10 @@ def test_resolve_through_still_calls_a_two_argument_resolve_written_before_the_r
             seen.append(split)
             return ap._resolve_slot("support.reply", subject, True, None, split)
 
+        def defaulted(subject, tags, mine="mine"):  # a defaulted third parameter is the callable's own: it is given two
+            seen.append(mine)
+            return ap._resolve_slot("support.reply", subject, True, None)
+
         resolved, run = ap._runs.resolve_through("support.reply", "user-1", None, two, entry=True)
         assert run is None and resolved.arm in ("control", "candidate") and seen == [("user-1", None)]
         with ap.run(conversation_id="conversation-7") as opened:
@@ -787,6 +799,10 @@ def test_resolve_through_still_calls_a_two_argument_resolve_written_before_the_r
         with ap.run(conversation_id="conversation-7"):
             resolved, _run = ap._runs.resolve_through("support.reply", "user-1", None, three, entry=True)
             assert seen[2].value == "conversation-7" and seen[2].named is True and resolved.arm == "control"
+        with ap.run(conversation_id="conversation-7"):
+            ap._runs.resolve_through("support.reply", "user-1", None, defaulted, entry=True)
+        ap._runs.resolve_through("support.reply", "user-1", None, defaulted, entry=True)
+        assert seen[3:] == ["mine", "mine"]
     finally:
         ap.stop()
 

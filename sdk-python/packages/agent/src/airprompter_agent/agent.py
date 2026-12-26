@@ -3121,7 +3121,7 @@ class AirPrompterAgent:
 
     def open_run(self, input: Optional[RunInput] = None, /, **fields: Any) -> RunSession:
         """Open a run, or get the live one named by ``resume``: its slots stay on one version, and it counts once.
-        ``fields`` are ``RunInput``'s: ``subject``, ``conversation_id``, ``tags``, ``variables``, ``resume``."""
+        ``fields`` are ``RunInput``'s: ``subject``, ``conversation_id``, ``tags``, ``variables``, ``resume``, ``run_split_id``."""
         return self._runs.open(input if input is not None else RunInput(**fields))
 
     def _find_run(self, run_ref: str) -> Optional[RunSession]:

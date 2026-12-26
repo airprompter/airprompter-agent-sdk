@@ -74,10 +74,10 @@ const nodeOf = (config?: RunnableConfig): string | undefined => {
   const name = (config ?? AsyncLocalStorageProviderSingleton.getRunnableConfig())?.metadata?.langgraph_node;
   return typeof name === "string" ? name : undefined;
 };
-/** The graph's thread (`configurable.thread_id`) names the conversation of a run this model opens itself; never logged. */
+/** The graph's thread (`configurable.thread_id`) is what a test split by run hashes for a run this model opens itself: never the subject, never logged. */
 const threadOf = (config?: RunnableConfig): RunInput => {
   const id = (config ?? AsyncLocalStorageProviderSingleton.getRunnableConfig())?.configurable?.thread_id;
-  return typeof id === "string" ? { conversationId: id } : {};
+  return typeof id === "string" && id !== "" ? { runSplitId: id } : {};
 };
 
 /** The same model with constructor-only settings applied: a string-built one keeps its fields in `_defaultConfig`. */

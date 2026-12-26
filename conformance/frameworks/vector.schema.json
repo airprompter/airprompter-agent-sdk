@@ -301,6 +301,9 @@
         "conversationId": {
           "type": "string"
         },
+        "runSplitId": {
+          "type": "string"
+        },
         "tags": {
           "type": "object",
           "additionalProperties": {

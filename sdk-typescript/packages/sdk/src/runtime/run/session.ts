@@ -90,8 +90,9 @@ const settingsLeftOffOf = (state: SlotState): boolean => state.settingsLeftOff &
 
 export class Session implements RunSession {
   readonly subject: string;
-  /** What a `subjectKey: "run"` experiment hashes: the conversation id named at open, else the run id. Fixed, like the subject. */
+  /** What a `subjectKey: "run"` experiment hashes: the conversation id named at open, else the adapter's `runSplitId`, else the run id. An empty string names nothing. Fixed, like the subject. */
   readonly splitValue: string;
+  private readonly splitNamed: boolean;
   /** The entry per slot a verified resume reference recorded, for slots not yet pinned here: a run split reads it (`RunSplit.recorded`). */
   private readonly recorded = new Map<string, RunRefEntry>();
   /** Single flight: the promise is stored before anything is awaited, so concurrent calls render once. */
@@ -130,7 +131,10 @@ export class Session implements RunSession {
     recorded: readonly RunRefEntry[] = [],
   ) {
     this.subject = input.subject ?? input.conversationId ?? runId;
-    this.splitValue = input.conversationId ?? runId;
+    // The subject above is as it always was: `runSplitId` never reaches it.
+    const named = [input.conversationId, input.runSplitId].find((id) => typeof id === "string" && id !== "");
+    this.splitValue = named ?? runId;
+    this.splitNamed = named !== undefined;
     this.takeRecorded(recorded);
     this.openedAt = host.now();
     this.lastActiveAt = this.openedAt;
@@ -141,6 +145,8 @@ export class Session implements RunSession {
     if (this.minted === undefined) {
       const entries: RunRefEntry[] = [];
       for (const state of this.states.values()) if (state.pin.entry) entries.push(state.pin.entry);
+      // A run split's recorded placement for a slot this open has not placed stays in the reference, so the next resume still reads it.
+      for (const entry of this.recorded.values()) if (entry.experimentId !== undefined && !entries.some((placed) => placed.tag === entry.tag)) entries.push(entry);
       if (entries.length > RUN_REF_MAX_ENTRIES) this.once("ref_capped", () => this.host.log({ event: "run_ref_slots_capped", runId: this.runId, slots: entries.length }));
       try {
         this.minted = this.host.mintRunRef(this.runId, entries.slice(0, RUN_REF_MAX_ENTRIES));
@@ -341,7 +347,10 @@ export class Session implements RunSession {
 
   /** The first reference to record a slot wins, and a slot this host already pinned keeps its own pin. */
   private takeRecorded(recorded: readonly RunRefEntry[]): void {
-    for (const entry of recorded) if (!this.recorded.has(entry.tag) && !this.pins.has(entry.tag) && !this.resolved.has(entry.tag)) this.recorded.set(entry.tag, entry);
+    for (const entry of recorded) if (!this.recorded.has(entry.tag) && !this.pins.has(entry.tag) && !this.resolved.has(entry.tag)) {
+      this.recorded.set(entry.tag, entry);
+      this.minted = undefined;
+    }
   }
 
   /** `withRun` holds a scope open, so a long tool never looks idle to the sweep. */
@@ -403,7 +412,7 @@ export class Session implements RunSession {
 
   private splitFor(slot: string): RunSplit {
     const recorded = this.recorded.get(slot);
-    return { value: this.splitValue, named: this.input.conversationId !== undefined, ...(recorded ? { recorded } : {}) };
+    return { value: this.splitValue, named: this.splitNamed, ...(recorded ? { recorded } : {}) };
   }
 
   /** An observation of a slot this run pinned folds in here, so one request counts once. False when it is not this run's. */

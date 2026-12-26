@@ -116,9 +116,10 @@ export type ResolveOutcome = ({
 export { disabledFrom } from "../../core/index.js";
 
 /**
- * What a `subjectKey: "run"` experiment splits by: the run's conversation id, else its run id (`named`: a conversation
- * id was named). `recorded` is the slot's entry in the run's resume reference: under the experiment that wrote it, its
- * arm wins over hashing again (assignment-hash.md › Split by run).
+ * What a `subjectKey: "run"` experiment splits by: the run's conversation id, else its run id. `named` is set by a
+ * run: true when it named a conversation id, false when it named none (`onRunSplitUnnamed` is called); absent, no run
+ * supplied the split and nothing is said. `recorded` is the slot's entry in the run's resume reference: under the
+ * experiment that wrote it, its arm wins over hashing again (assignment-hash.md › Split by run).
  */
 export interface RunSplit {
   value: string;
@@ -254,11 +255,11 @@ export class ReleaseResolver {
     if (!arms) return { ok: false, reason: "disabled", tag };
     let assigned: { arm: ExperimentArm; bucket: number };
     if (kept) {
-      // The recorded arm while it exists and is not disabled, so new weights never move a run that started; else its bucket on the weights in force.
+      // The recorded arm while it stands (it exists, is not disabled and has a share), so new weights never move a run that started; else its bucket on the weights in force.
       const off = disabledArmsFor(this.disabled(), experiment.experimentId);
-      assigned = { arm: arms.find((arm) => arm.arm === kept.arm && !off.has(arm.arm)) ?? armForBucket(kept.bucket, arms), bucket: kept.bucket };
+      assigned = { arm: arms.find((arm) => arm.arm === kept.arm && !off.has(arm.arm) && arm.weightBps > 0) ?? armForBucket(kept.bucket, arms), bucket: kept.bucket };
     } else {
-      if (byRun && !split?.named) this.input.onRunSplitUnnamed?.(tag, experiment.experimentId);
+      if (byRun && split?.named === false) this.input.onRunSplitUnnamed?.(tag, experiment.experimentId);
       assigned = assignArm({ salt: experiment.salt, subject: subjectValue, arms });
     }
     const override = assigned.arm.overrides.find((entry) => entry.tag === tag);

@@ -299,11 +299,17 @@ test("no ap.run: each call is a one-call run, said once", async () => {
   assert.equal(events.filter((e) => e.event === "run_scope_missing").length, 1);
 });
 
-test("a run opened here is named by the Runner's conversationId; a run the caller opened is joined as it is", async () => {
+test("a run opened here takes the Runner's conversationId as its run-split id only (the subject stays the run id, so a request test splits per run as before); a run the caller opened is joined as it is", async () => {
   const { ap, events, all } = await fixture((plane) => [plane.slot({ tag: "support", text: "Approved.", model: "gpt-a", variables: [] })]);
-  const opened: Array<{ conversationId?: string }> = [];
+  const opened: Array<{ conversationId?: string; runSplitId?: string }> = [];
+  const subjects: Array<[string, string]> = [];
   const openRun = ap.openRun.bind(ap);
-  ap.openRun = ((input = {}) => (opened.push(input), openRun(input))) as typeof ap.openRun;
+  ap.openRun = ((input = {}) => {
+    opened.push(input);
+    const run = openRun(input) as ReturnType<typeof openRun> & { subject: string; runId: string };
+    subjects.push([run.subject, run.runId]);
+    return run;
+  }) as typeof ap.openRun;
   const { provider } = scripted([{ text: "ok" }]);
   const governed = governAgent(ap, new Agent({ name: "a", instructions: "x", model: "gpt-a" }), { slots: "support", modelProvider: provider });
   const runner = new Runner({ modelProvider: provider });
@@ -311,10 +317,13 @@ test("a run opened here is named by the Runner's conversationId; a run the calle
   const stream = await runner.run(governed, "hi", { conversationId: "conv_7", stream: true });
   await stream.completed;
   await runner.run(governed, "hi"); // no stored conversation: the run opens unnamed
-  assert.deepEqual(opened, [{ conversationId: "conv_7" }, { conversationId: "conv_7" }, {}]);
+  assert.deepEqual(opened, [{ runSplitId: "conv_7" }, { runSplitId: "conv_7" }, {}]);
+  // A request test with no subject: two runs of one conversation are two subjects, each its own run id, never the conversation.
+  assert.equal(subjects.every(([subject, runId]) => subject === runId), true);
+  assert.notEqual(subjects[0]![0], subjects[1]![0]);
   // The caller's own run, with the conversation it named, is joined: the Runner's id names nothing.
   await ap.run({ conversationId: "mine" }, () => runner.run(governed, "hi", { conversationId: "conv_7" }));
-  assert.equal(opened.filter((input) => input.conversationId === "conv_7").length, 2);
+  assert.equal(opened.filter((input) => input.runSplitId === "conv_7").length, 2);
   assert.equal(JSON.stringify([events, await all()]).includes("conv_7"), false, "the id is never logged or written to a row");
 });
 

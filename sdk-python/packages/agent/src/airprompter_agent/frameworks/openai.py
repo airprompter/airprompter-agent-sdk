@@ -62,8 +62,8 @@ OPENAI_METHODS = (
 
 
 def _conversation_of(params: Mapping[str, Any]) -> Optional[str]:
-    """The stored conversation a Responses call names (``conversation``: its id, or ``{"id": ...}``) names a run that
-    call opens. Chat Completions has none."""
+    """The stored conversation a Responses call names (``conversation``: its id, or ``{"id": ...}``): what a test split by run
+    hashes for a run that call opens. Chat Completions has none."""
     conversation = params.get("conversation")
     named = conversation if isinstance(conversation, str) else read_field(conversation, "id")
     return named if isinstance(named, str) else None

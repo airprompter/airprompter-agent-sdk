@@ -101,7 +101,7 @@ def _fill(value: Any, i: int) -> Any:
 
 
 def _run_input(fields: dict) -> RunInput:
-    return RunInput(subject=fields.get("subject"), conversation_id=fields.get("conversationId"), tags=fields.get("tags"), variables=fields.get("variables"), resume=fields.get("resume"))
+    return RunInput(subject=fields.get("subject"), conversation_id=fields.get("conversationId"), tags=fields.get("tags"), variables=fields.get("variables"), resume=fields.get("resume"), run_split_id=fields.get("runSplitId"))
 
 
 def _model_call(call: dict) -> dict:

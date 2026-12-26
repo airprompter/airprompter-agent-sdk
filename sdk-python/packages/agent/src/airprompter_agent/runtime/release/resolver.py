@@ -40,12 +40,13 @@ from airprompter_agent.core import render_template
 @dataclass(frozen=True)
 class RunSplit:
     """What a ``subjectKey: "run"`` experiment splits by (assignment-hash.md › Split by run). ``value``: the
-    conversation id the run's opener named, else the run id; outside a run, a fresh id per call. ``named``: a
-    conversation id was named. ``recorded``: the slot's entry in the run's resume reference (its ``arm``, ``bucket``
+    conversation id the run's opener named, else the run id; outside a run, a fresh id per call. ``named`` is set by a
+    run: True when it named a conversation id, False when it named none (``on_run_split_unnamed`` is called); None, no
+    run supplied the split and nothing is said. ``recorded``: the slot's entry in the run's resume reference (its ``arm``, ``bucket``
     and ``experimentId`` are read): under the experiment that wrote it, its arm wins over hashing ``value`` again."""
 
     value: str
-    named: bool = False
+    named: Optional[bool] = None
     recorded: Optional[Mapping[str, Any]] = None
 
 
@@ -358,13 +359,13 @@ class ReleaseResolver:
         if arms is None:
             return ResolveOutcome(False, reason="disabled", tag=tag)
         if kept is not None:
-            # The recorded arm while it exists and is not disabled, so new weights never move a run that started; else
-            # its bucket on the weights in force. Every host and hook reads the same entry from the reference.
+            # The recorded arm while it stands (it exists, is not disabled and has a share), so new weights never move a run
+            # that started; else its bucket on the weights in force. Every host and hook reads the same entry from the reference.
             off = self.disabled().arms_for(experiment_id)
             bucket = kept["bucket"]
-            arm = next((entry for entry in arms if entry["arm"] == kept.get("arm") and entry["arm"] not in off), None) or arm_for_bucket(bucket, arms)
+            arm = next((entry for entry in arms if entry["arm"] == kept.get("arm") and entry["arm"] not in off and entry["weightBps"] > 0), None) or arm_for_bucket(bucket, arms)
         else:
-            if by_run and not (split is not None and split.named) and self._on_run_split_unnamed is not None:
+            if by_run and split is not None and split.named is False and self._on_run_split_unnamed is not None:
                 self._on_run_split_unnamed(tag, experiment_id)
             assigned = assign_arm(salt=experiment["salt"], subject=subject_value, arms=arms)
             arm, bucket = assigned.arm, assigned.bucket

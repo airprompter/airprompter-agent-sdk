@@ -220,22 +220,30 @@ def test_no_slot_no_scope_is_untouched_and_in_a_scope_the_release_model_gets_the
     assert len([e for e in events if e.get("event") == ADAPTER_EVENTS["model_unresolved"]]) == 1
 
 
-def test_a_responses_call_that_opens_its_own_run_names_it_by_the_stored_conversation_and_a_callers_run_is_joined_as_it_is(state_dir):
+def test_a_responses_call_that_opens_its_own_run_takes_the_stored_conversation_as_its_run_split_id_only_and_a_callers_run_is_joined_as_it_is(state_dir):
     ap, _rows = start_agent(state_dir, support)
     opened: list = []
+    subjects: list = []
     real = ap.open_run
 
     def open_run(*args, **kwargs):
-        opened.append(args[0].conversation_id if args else None)
-        return real(*args, **kwargs)
+        assert not args or args[0].conversation_id is None  # the stored conversation is never the subject's stand-in
+        opened.append(args[0].run_split_id if args else None)
+        run = real(*args, **kwargs)
+        subjects.append((run.subject, run.run_id))
+        return run
 
     ap.open_run = open_run
     openai = instrument_openai(ap, FakeOpenAI(), slot="support.triage")
     openai.responses.create(model="gpt-5", input="hi", conversation="conv_7")
     openai.responses.create(model="gpt-5", input="hi", conversation={"id": "conv_8"})
+    openai.responses.create(model="gpt-5", input="hi", conversation="conv_7")
     openai.responses.create(model="gpt-5", input="hi", conversation=7)
+    openai.responses.create(model="gpt-5", input="hi", conversation="")
     openai.chat.completions.create(model="gpt-5", messages=[{"role": "user", "content": "hi"}])
-    assert opened == ["conv_7", "conv_8", None, None]
+    assert opened == ["conv_7", "conv_8", "conv_7", None, None, None]
+    # A request test with no subject: two runs of one conversation are two subjects, each its own run id.
+    assert all(subject == run_id for subject, run_id in subjects) and subjects[0][0] != subjects[2][0]
     with ap.run():
         openai.responses.create(model="gpt-5", input="hi", conversation="conv_9")
     assert "conv_9" not in opened, "the caller's run keeps the conversation the caller gave it"

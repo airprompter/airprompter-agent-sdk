@@ -497,10 +497,18 @@ def test_no_ap_run_each_call_is_a_one_call_run_said_once(fx):
     assert len(fx.named("run_scope_missing")) == 1
 
 
-def test_a_run_opened_here_is_named_by_the_runner_conversation_id_and_a_caller_run_is_joined_as_it_is(fx, monkeypatch):
+def test_a_run_opened_here_takes_the_runner_conversation_id_as_its_run_split_id_only_and_a_caller_run_is_joined_as_it_is(fx, monkeypatch):
     ap = fx.start([fx.slot("support", "Approved.", "gpt-a")])
-    opened, open_run = [], ap.open_run
-    monkeypatch.setattr(ap, "open_run", lambda input=None, **fields: (opened.append(getattr(input, "conversation_id", None)), open_run(input, **fields))[1])
+    opened, subjects, open_run = [], [], ap.open_run
+
+    def spy(input=None, **fields):
+        assert getattr(input, "conversation_id", None) is None  # the Runner's conversation is never the subject's stand-in
+        opened.append(getattr(input, "run_split_id", None))
+        run = open_run(input, **fields)
+        subjects.append((run.subject, run.run_id))
+        return run
+
+    monkeypatch.setattr(ap, "open_run", spy)
     script = Scripted([{"text": "ok"}])
     governed = govern_agent(ap, Agent(name="a", instructions="x", model="gpt-a"), slots="support", model_provider=script.provider)
 
@@ -510,6 +518,8 @@ def test_a_run_opened_here_is_named_by_the_runner_conversation_id_and_a_caller_r
             pass
         await Runner.run(governed, "hi", run_config=config(script))  # no stored conversation: the run opens unnamed
         assert opened == ["conv_7", "conv_7", None]
+        # A request test with no subject: two runs of one conversation are two subjects, each its own run id.
+        assert all(subject == run_id for subject, run_id in subjects) and subjects[0][0] != subjects[1][0]
         with ap.run(conversation_id="mine"):  # the caller's own run, with the conversation it named, is joined
             await Runner.run(governed, "hi", run_config=config(script), conversation_id="conv_7")
 

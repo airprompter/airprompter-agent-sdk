@@ -195,8 +195,8 @@ class GovernedModel implements Model {
       return { model, request: out as ModelRequest, finish };
     };
     try {
-      // The stored conversation the Runner was given (`conversationId`) names a run opened here; never logged.
-      session = acquireRun(ap, typeof request.conversationId === "string" ? { conversationId: request.conversationId } : {});
+      // The stored conversation the Runner was given (`conversationId`) is what a test split by run hashes for a run opened here: never the subject, never logged.
+      session = acquireRun(ap, typeof request.conversationId === "string" && request.conversationId !== "" ? { runSplitId: request.conversationId } : {});
       if (session.owned) this.gov.log("scope", "run_scope_missing", { name });
       const { run } = session;
       const slot = run.slotFor(options.slots, name);

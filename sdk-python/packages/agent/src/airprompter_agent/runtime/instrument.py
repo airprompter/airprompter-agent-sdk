@@ -141,8 +141,8 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
     id sent. ``measured(kwargs)``: the keyword arguments of a call this client measures (placed, or observed in scope),
     as they go out (LiteLLM drops its callback's marker, so the call is not counted twice); one that raises declines
     the slot, or in scope mode sends the call as written, unobserved. ``conversation_of(kwargs)``: the conversation a call's
-    own parameters name, where the provider has one (OpenAI Responses ``conversation``); it names a run this call opens,
-    and is never logged. Instrumenting twice is once: the first slot stays."""
+    own parameters name, where the provider has one (OpenAI Responses ``conversation``); a test split by run hashes it for
+    a run this call opens (``RunInput.run_split_id``). It is never the subject and never logged. Instrumenting twice is once: the first slot stays."""
     if callable(getattr(client, "open_run", None)) and not callable(getattr(ap, "open_run", None)):  # rc.8 took the client first
         raise TypeError("instrument(ap, client, slot=...): the AirPrompter agent is the first argument, the client the second")
     said: set[tuple[Any, ...]] = set()
@@ -258,7 +258,7 @@ def instrument_client(client: Any, ap: InstrumentRuntime, *, adapter: str, metho
 
     def opening(kwargs: Mapping[str, Any]) -> Optional[RunInput]:
         conversation = conversation_of(kwargs) if conversation_of is not None else None
-        return RunInput(conversation_id=conversation) if isinstance(conversation, str) else None
+        return RunInput(run_split_id=conversation) if isinstance(conversation, str) and conversation else None
 
     def slot_call(method: ClientMethod, original: Callable[..., Any], args: tuple, kwargs: dict, name: str) -> Any:
         if is_async(original):

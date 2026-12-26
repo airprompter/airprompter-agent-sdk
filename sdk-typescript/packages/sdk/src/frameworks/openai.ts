@@ -72,7 +72,7 @@ const OPENAI_METHODS: ClientMethods = [
   { path: ["responses", "stream"], kind: "responses", accumulate: responsesAccumulator, helper: true },
 ];
 
-/** The stored conversation a Responses call names (`conversation`: its id, or `{ id }`) names a run that call opens. Chat Completions has none. */
+/** The stored conversation a Responses call names (`conversation`: its id, or `{ id }`): what a test split by run hashes for a run that call opens. Chat Completions has none. */
 const conversationOf = (params: Record<string, unknown>): string | undefined => str(params.conversation) ?? str(obj(params.conversation)?.id) ?? undefined;
 
 const SYSTEM_ROLES = new Set(["system", "developer"]);

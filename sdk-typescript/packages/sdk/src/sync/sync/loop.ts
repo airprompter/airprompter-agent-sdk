@@ -33,7 +33,6 @@ import { parseRolloutHolds, protocolLineRefusal, referencedPayloads, servablePin
 import type { HoldObservation, Manifest, RefusalCode, RolloutHold, RootMetadata, Target, Verdict } from "../../core/index.js";
 import type { LoadedSlot, SlotStore } from "../store/slotStore.js";
 import type { SyncClient } from "../../core/index.js";
-import type { PointerHolds } from "./edgePoll.js";
 
 /** `activated_externally`: the customer's hook (or an operator) already made the staged release live during the decision. */
 export type ApplyPolicyDecision = "activated" | "staged" | "activated_externally";
@@ -116,7 +115,7 @@ export interface SyncPassInput {
   /** The holds of the pointer last fetched (`edgeHolds` of the last output). Pass it back verbatim, like `edgeEtag`. */
   edgeHolds?: RolloutHold[] | null;
   /** The pointer's reads go here instead of `onHolds`, with the document they came from, for a caller that orders the two carriers (`HoldOrder`). */
-  onPointerHolds?: (read: PointerHolds & { readAtMs: number }) => void;
+  onPointerHolds?: (read: { document: string; holds: RolloutHold[] | null; readAtMs: number }) => void;
   /** The pointer last fetched, as text (`edgeDocument` of the last output). Pass it back like `edgeEtag`. */
   edgeDocument?: string;
 }

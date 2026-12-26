@@ -33,6 +33,7 @@ import { parseRolloutHolds, protocolLineRefusal, referencedPayloads, servablePin
 import type { HoldObservation, Manifest, RefusalCode, RolloutHold, RootMetadata, Target, Verdict } from "../../core/index.js";
 import type { LoadedSlot, SlotStore } from "../store/slotStore.js";
 import type { SyncClient } from "../../core/index.js";
+import type { PointerHolds } from "./edgePoll.js";
 
 /** `activated_externally`: the customer's hook (or an operator) already made the staged release live during the decision. */
 export type ApplyPolicyDecision = "activated" | "staged" | "activated_externally";
@@ -114,12 +115,17 @@ export interface SyncPassInput {
   onHolds?: (observation: HoldObservation) => void;
   /** The holds of the pointer last fetched (`edgeHolds` of the last output). Pass it back verbatim, like `edgeEtag`. */
   edgeHolds?: RolloutHold[] | null;
+  /** The pointer's reads go here instead of `onHolds`, with the document they came from, for a caller that orders the two carriers (`HoldOrder`). */
+  onPointerHolds?: (read: PointerHolds & { readAtMs: number }) => void;
+  /** The pointer last fetched, as text (`edgeDocument` of the last output). Pass it back like `edgeEtag`. */
+  edgeDocument?: string;
 }
 
 export interface SyncPassOutput extends SyncPassResult {
   etag: string | null;
   edgeEtag: string | null;
   edgeHolds: RolloutHold[] | null;
+  edgeDocument: string;
   trustedRoot: RootMetadata;
   active: LoadedSlot | null;
   strandedTried: number | null;
@@ -163,11 +169,13 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
   let edgeEtag = input.edgeEtag ?? null;
   let strandedTried = input.strandedTried ?? null;
   let edgeHolds = input.edgeHolds ?? null;
-  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, edgeHolds, trustedRoot, active, strandedTried });
+  let edgeDocument = input.edgeDocument ?? "";
+  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, edgeHolds, edgeDocument, trustedRoot, active, strandedTried });
   // A read counts at the moment its answer came back, not when the pass began.
   const heard = (holds: RolloutHold[] | null) => {
     if (holds) input.onHolds?.({ holds, readAtMs: Date.parse(input.now()) });
   };
+  const heardPointer = () => (input.onPointerHolds ? input.onPointerHolds({ document: edgeDocument, holds: edgeHolds, readAtMs: Date.parse(input.now()) }) : heard(edgeHolds));
 
   const reload = mustReload(input.store, input.active, strandedTried);
   const stranded = reload && input.active !== null;
@@ -195,13 +203,14 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
       const edge = await input.client.edgePointer(input.edgePointerUrl, edgeEtag);
       if (edge.status === "not_modified") {
         // The pointer is the one last fetched: its holds stand, read now.
-        heard(edgeHolds);
+        heardPointer();
         return done({ outcome: "pointer_unchanged" });
       }
       if (edge.status === "ok") {
         edgeEtag = edge.etag;
         edgeHolds = edge.pointer?.holds === undefined ? null : parseRolloutHolds(edge.pointer.holds);
-        heard(edgeHolds);
+        edgeDocument = JSON.stringify(edge.pointer);
+        heardPointer();
         if (input.active && edge.pointer.generation <= input.active.generation) return done({ outcome: "pointer_unchanged" });
       }
     }

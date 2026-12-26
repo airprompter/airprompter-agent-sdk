@@ -67,6 +67,9 @@ def test_every_rule_in_order(state_dir):
     assert (degrade["ok"], degrade["status"], degrade["reasons"]) == (True, "degraded", ["lease_expired"])
     assert at(consecutive_sync_failures=2)["reasons"] == [], "two failures is a bad minute, not a rule"
     assert at(consecutive_sync_failures=3)["reasons"] == ["sync_failing"]
+    assert at(heartbeat={**base.heartbeat, "consecutive_failures": 2})["reasons"] == []
+    assert at(heartbeat={**base.heartbeat, "consecutive_failures": 3})["reasons"] == ["heartbeat_failing"]
+    assert at(heartbeat={**base.heartbeat, "consecutive_failures": 3, "key_refused": True})["reasons"] == ["heartbeat_refused"], "the key is the cause, from the first refusal on"
     assert at(upload={"backoffUntil": iso_ms(T0 + 60_000), "lastUploadAt": None})["reasons"] == ["upload_backing_off"]
     assert at(upload={"backoffUntil": iso_ms(T0 - 1), "lastUploadAt": None})["reasons"] == [], "a backoff already over is not a reason"
     assert at(forced_downgrade=True)["reasons"] == ["forced_downgrade"]

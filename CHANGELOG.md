@@ -26,12 +26,22 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 - **The timer uses the edge pointer the heartbeat names** (`edgePointerUrl`), in both languages. An unchanged poll was
   two API requests (the root document and the manifest); it is now one CDN request and none to the API. The API is read
-  when the pointer names a newer generation, and otherwise once in at most half the lease. A host that sets
+  when the pointer names a newer generation, and otherwise once in at most half the lease. With heartbeats, an
+  idle host makes about 17 API requests an hour instead of 252. A host that sets
   `edgePointerUrl` / `edge_pointer_url` itself gets the same: its polls no longer read the root document each time.
-- **`edgePointerUrl: false` / `edge_pointer_url=False`** turns the pointer off. A URL you set still wins, and a heartbeat
-  that names none sends the host back to the API.
+- **`edgePointerUrl: false` / `edge_pointer_url=False`** turns the pointer off. A URL you set still wins. A
+  heartbeat that names a `latestGeneration` and no pointer sends the host back to the API; one that names neither changes
+  nothing.
 - **A CDN that stops answering no longer moves a fleet to the API**: each host reads the manifest there at most every 5
   minutes, starting at a random moment. A host that could never reach the CDN polls the API as before.
+- **A stuck CDN never undoes a rollout hold the API answered**: the pointer document that answer superseded is ignored until
+  the pointer changes. A host that cannot tell which is newer (a restart) asks the API at its first poll.
+- **A quiet CDN never hides an API that fails.** Only an answer from the API clears `consecutiveSyncFailures` and a failed
+  `lastSyncOutcome`. `healthz` has two new reasons: `heartbeat_refused` (the last heartbeat got a 401 or 403: a revoked key
+  shows within one heartbeat) and `heartbeat_failing` (three failed in a row). `status().heartbeat` gains
+  `consecutiveFailures` / `consecutive_failures` and `keyRefused` / `key_refused`.
+- **A new root document alone** arrives with the next generation or the refresh (up to 30 minutes by default), not at the next
+  poll.
 - `syncNow()` / `sync_now()` and `on_invoke` hosts are unchanged: they read the API unless you set a pointer URL.
 - The pointer read (also in `pullBundle` / `pull_bundle` and `airprompter doctor`) follows no redirect and gives up after
   5 seconds. New log events: `edge_pointer_adopted`, `_unavailable`, `_restored`, `_withdrawn`, `_refused`

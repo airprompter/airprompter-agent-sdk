@@ -61,7 +61,12 @@ and `status` as the one degraded middle:
   refused, the release in hand keeps serving for its 60-day grace); the
   release in hand is past that grace (`grace_expired`, in place of
   `root_expired`: the host has stopped serving it);
-  three or more consecutive sync failures; the uploader is backing off; a
+  three or more consecutive sync failures (`sync_failing`; only the API's
+  answer ends them, never a quiet edge pointer); the last heartbeat was
+  refused with a 401 or 403 (`heartbeat_refused`: the key is revoked or
+  wrong), or three or more in a row failed (`heartbeat_failing`); how soon
+  each shows is in [change-notification.md](change-notification.md) › A
+  resident host; the uploader is backing off; a
   forced downgrade is in force; the telemetry daemon that shipped this
   process's spool has gone stale and nothing here uploads instead
   (`upload_daemon_stale`); the spool is at 80 % of its budget or more.

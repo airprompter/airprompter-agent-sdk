@@ -19,6 +19,7 @@ moved.
 from __future__ import annotations
 
 import inspect
+import json
 import random
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -49,6 +50,8 @@ class SyncPassOutput:
     edge_holds: Optional[list[RolloutHold]] = None
     #: Why a release's protocol line is not this SDK's (as TypeScript's ``detail``), for a release refused at M2.
     detail: Optional[str] = None
+    #: The pointer last fetched, as text. Hand it to the next pass, like ``edge_etag``.
+    edge_document: str = ""
 
 
 def required_models_missing(payload: Mapping[str, Any], catalog: Optional[Sequence[str]]) -> list[str]:
@@ -111,6 +114,8 @@ def sync_once(
     stranded_tried: Optional[int] = None,
     on_holds: Optional[Callable[[HoldObservation], None]] = None,
     edge_holds: Optional[list[RolloutHold]] = None,
+    on_pointer_holds: Optional[Callable[[str, Optional[list[RolloutHold]], float], None]] = None,
+    edge_document: str = "",
 ) -> SyncPassOutput:
     """``on_directives`` (T9) takes the directives of a manifest whose envelope verifies; never a manifest that failed the
     trust chain. Two steps (AIR-2610, owner ruling a1): with ``reduce_only=True`` as soon as the envelope verifies, BEFORE
@@ -123,7 +128,8 @@ def sync_once(
     is the generation the last pass tried to complete, from its output: pass it back, one try per generation.
     ``on_holds`` (0.4.2) is called with every read of the rollout holds this pass made: the edge pointer's ``holds`` (a 304
     re-reads ``edge_holds``, the holds of the pointer last fetched) and the manifest answer's ``x-agent-holds``, each at its
-    answer's time. The caller keeps the newest; this never decides a step.
+    answer's time. The caller keeps the newest; this never decides a step. With ``on_pointer_holds`` the pointer's reads go
+    there instead, as ``(document, holds, read_at_ms)``, for a caller that orders the two carriers (``HoldOrder``).
     ``on_refusal`` is called for a release refused (``generation`` set) and for a pass the origin did not answer
     (``unauthorized``, ``forbidden``, ``network:<message>``; ``generation`` None), never for a root document.
     ``on_root_refusal`` (0.4.3) is called when a candidate root document fails R1–R5: the pass keeps the root it trusted
@@ -134,14 +140,21 @@ def sync_once(
     root = trusted_root
     current_edge_etag = edge_etag
     current_edge_holds = edge_holds
+    current_edge_document = edge_document
 
     def done(outcome: str, *, active_slot: Optional[LoadedSlot] = active, next_etag: Optional[str] = etag, generation: Optional[int] = None, reason: Optional[str] = None, detail: Optional[str] = None) -> SyncPassOutput:
-        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried, current_edge_holds, detail)
+        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried, current_edge_holds, detail, current_edge_document)
 
     def heard(holds: Optional[list[RolloutHold]]) -> None:
         # A read counts at the moment its answer came back, not when the pass began.
         if holds is not None and on_holds:
             on_holds(HoldObservation(holds=tuple(holds), read_at_ms=instant(now())))
+
+    def heard_pointer() -> None:
+        if on_pointer_holds:
+            on_pointer_holds(current_edge_document, current_edge_holds, instant(now()))
+        else:
+            heard(current_edge_holds)
 
     def refuse(reason: str, generation: Optional[int], detail: Optional[dict[str, Any]] = None) -> None:
         if on_refusal:
@@ -179,12 +192,13 @@ def sync_once(
             edge = client.edge_pointer(edge_pointer_url, current_edge_etag)
             if edge.status == "not_modified":
                 # The pointer is the one last fetched: its holds stand, read now.
-                heard(current_edge_holds)
+                heard_pointer()
                 return done("pointer_unchanged")
             if edge.status == "ok" and edge.pointer is not None:
                 current_edge_etag = edge.etag
                 current_edge_holds = parse_rollout_holds(edge.pointer["holds"]) if isinstance(edge.pointer, dict) and "holds" in edge.pointer else None
-                heard(current_edge_holds)
+                current_edge_document = json.dumps(edge.pointer, sort_keys=True)
+                heard_pointer()
                 if active and edge.pointer.get("generation", 0) <= active.generation:
                     return done("pointer_unchanged")
 

@@ -10,9 +10,10 @@ from urllib.parse import urlsplit
 import pytest
 
 from airprompter_agent.agent import AirPrompterAgent, RenderRefusedError, SyncOptions
-from airprompter_agent.core import HttpRequest, HttpResponse
-from airprompter_agent.core.protocol.trust import public_jwk_of
-from airprompter_agent.sync.sync.edge_poll import EdgePoll, EdgeRead, pointer_url_ok
+from airprompter_agent.core import HttpRequest, HttpResponse, parse_rollout_holds
+from airprompter_agent.core._util import iso_ms
+from airprompter_agent.core.protocol.trust import public_jwk_of, release_digest
+from airprompter_agent.sync.sync.edge_poll import EdgePoll, EdgeRead, HoldOrder, pointer_url_ok, pointer_word
 
 from .control_plane import FakeControlPlane
 
@@ -30,11 +31,31 @@ def test_edge_poll_vectors(case):
         at, lease = step["at"], case["leaseSeconds"]
         assert edge.reads(at) is (step["read"] is not None), f"{at}: reads the pointer"
         read = EdgeRead(**step["read"]) if step["read"] else None
+        if step.get("ask"):
+            edge.ask()
         assert edge.plan(at, read, seen=step["seen"], lease_seconds=lease) == step["plan"], at
         if "etag" in step:
             assert edge.etag == step["etag"], at
         if "after" in step:
             edge.done(at, plan=step["plan"], answered=step["after"]["answered"], seen=step["after"]["seen"], lease_seconds=lease)
+
+
+@pytest.mark.parametrize("case", VECTORS["holds"], ids=lambda case: case["name"])
+def test_edge_poll_holds_vectors(case):
+    order = HoldOrder()
+    for i, step in enumerate(case["steps"]):
+        if "origin" in step:
+            order.heard_origin(parse_rollout_holds(step["origin"]))
+        elif step.get("moved"):
+            order.moved()
+        else:
+            holds = None if step["holds"] is None else parse_rollout_holds(step["holds"])
+            assert order.read_pointer(step["pointer"], holds) == (step["take"], step["ask"]), i
+
+
+@pytest.mark.parametrize("case", VECTORS["heartbeats"], ids=lambda case: case["name"])
+def test_heartbeat_vectors_what_an_answer_says_about_the_pointer(case):
+    assert pointer_word(case["answer"]) == case["word"]
 
 
 def test_pointer_url_vectors():
@@ -66,28 +87,44 @@ def test_a_cdn_outage_never_moves_the_fleet_to_the_api_together():
 class Rig:
     """A plane behind a transport that keeps every request and can take the CDN down."""
 
-    def __init__(self, state_dir, *, edge_url=EDGE, **sync):
+    def __init__(self, state_dir, *, edge_url=EDGE, hold_at=None, **sync):
         self.plane = FakeControlPlane(SCOPE)
         self.plane.heartbeat_edge_pointer_url = edge_url
         self.slot = self.plane.slot(tag="support.reply", text="Reply to {{name}}", variables=[{"name": "name", "required": False, "trust": "operator"}])
-        self.plane.promote([self.slot])
+        if hold_at is None:
+            self.plane.promote([self.slot])
+        else:
+            # A hold-gated rollout whose four steps are all past on the clock: the hold alone decides.
+            candidate = self.plane.slot(tag="support.reply", text="Answer {{name}}", version_id="ver_b", variables=self.slot["variables"])
+            ramp = [{"notBefore": iso_ms(1_789_900_000_000 + i * 3_600_000), "weightBps": [10000 - share, share]} for i, share in enumerate((1000, 2500, 5000, 10000))]
+            arms = [{"arm": "control", "weightBps": 10000, "releaseDigest": release_digest([self.slot]), "overrides": []}, {"arm": "candidate", "weightBps": 0, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]
+            self.plane.promote([self.slot], required_capabilities=["rollout_hold"], experiments=[{"experimentId": "exp_a", "tag": "support.reply", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "autoAdvance": True, "holdGated": True, "ramp": ramp, "arms": arms}])
+            self.hold(hold_at)
         self.clock = 1_790_000_000_000
         self.requests: list[HttpRequest] = []
         self.events: list[dict] = []
         self.edge_answer = None
-        inner = self.plane.transport()
+        #: The paths of the API that do not answer.
+        self.down: list[str] = []
+        inner = self.inner = self.plane.transport()
 
         def transport(request: HttpRequest) -> HttpResponse:
             self.requests.append(request)
+            if any(request.url.endswith(path) for path in self.down):
+                raise ConnectionError("connect refused")
             if urlsplit(request.url).hostname == "edge.test" and self.edge_answer is not None:
                 return self.edge_answer(request)
             return inner(request)
 
-        self.ap = AirPrompterAgent.start(
+        self._start = lambda: AirPrompterAgent.start(
             organization_id="org_1", agent_id="agt_edge", target="prod", api_key=self.plane.api_key, base_url="https://api.test", state_dir=str(state_dir),
             root={"pinned": public_jwk_of(self.plane.root_key)}, sync=SyncOptions(**{"mode": "resident", "poll_seconds": 30, "root_url": "https://api.test/roots/prod/root.json", **sync}),
             transport=transport, now=lambda: self.clock, random=lambda: 0.5, telemetry={"sink": "memory"}, logger=self.events.append,
         )
+        self._boot()
+
+    def _boot(self):
+        self.ap = self._start()
         # The timers would race the test: each tick is made by hand.
         self.ap._timer.cancel()
         self.ap._heartbeat_timer.cancel()
@@ -102,6 +139,24 @@ class Rig:
             self.ap._poll()
             seen.append([f"{urlsplit(r.url).hostname}:{urlsplit(r.url).path.rsplit('/', 1)[-1]}" for r in self.requests[before:] if not r.url.endswith("/heartbeat")])
         return seen
+
+    def restart(self):
+        self.ap.stop()
+        self._boot()
+
+    def hold(self, at_step_index):
+        self.plane.set_holds([{"experimentId": "exp_a", "atStepIndex": at_step_index}])
+
+    def step(self):
+        return self.ap.status().ramps[0]["step"]
+
+    def stick(self):
+        """The CDN keeps answering with the pointer as it is now."""
+        now = self.inner(HttpRequest("GET", EDGE, {}))
+        self.edge_answer = lambda request: HttpResponse(304, {}) if request.headers.get("if-none-match") == now.header("etag") else now
+
+    def reasons(self):
+        return self.ap.healthz()["reasons"]
 
     def logged(self, event):
         return len([e for e in self.events if e.get("event") == event])
@@ -213,6 +268,115 @@ def test_a_pass_the_origin_fails_after_the_pointer_moved_is_retried(rig):
     r.plane.api_key = manifest
     assert r.poll() == [POINTER + ORIGIN]
     assert r.frozen()
+
+
+WHOSE = pytest.mark.parametrize("sync", [{}, {"edge_pointer_url": EDGE}], ids=["the server's URL", "an explicit URL"])
+
+
+@WHOSE
+def test_a_hold_the_api_answered_outlives_a_stuck_pointer(rig, sync):
+    r = rig(hold_at=3, **sync)
+    r.poll(2)
+    assert r.step() == 3
+    r.stick()
+    r.hold(0)
+    r.poll()
+    assert r.step() == 3, "the stuck pointer hides the re-hold until the refresh"
+    r.clock += 1_800_000
+    assert r.poll() == [POINTER + ORIGIN]
+    assert r.step() == 0
+    assert r.poll(3) == [POINTER] * 3
+    assert r.step() == 0, "each 304 is still the document that answer superseded"
+    r.edge_answer = None
+    r.hold(2)
+    r.poll()
+    assert r.step() == 2, "a pointer that changed counts again"
+
+
+@WHOSE
+def test_a_restart_behind_a_stuck_pointer_asks_the_api_on_its_first_poll(rig, sync):
+    r = rig(hold_at=3, **sync)
+    r.poll()
+    r.stick()
+    r.hold(0)
+    r.restart()
+    assert r.step() == 0, "no read yet: the first step"
+    assert r.poll() == [POINTER + ORIGIN]
+    assert r.step() == 0
+    assert r.poll(2) == [POINTER] * 2
+    assert r.step() == 0
+
+
+def test_a_revoked_key_degrades_healthz_at_the_next_heartbeat_and_a_quiet_cdn_never_hides_it(rig):
+    r = rig()
+    r.poll()
+    key, r.plane.api_key = r.plane.api_key, "revoked"
+    r.ap.heartbeat_now()
+    assert r.reasons() == ["heartbeat_refused"]
+    r.poll(3)
+    assert r.reasons() == ["heartbeat_refused"]
+    r.plane.api_key = key
+    r.ap.heartbeat_now()
+    assert r.ap.healthz()["status"] == "ok"
+
+
+def test_an_api_that_is_down_is_sync_failing_four_polls_after_the_heartbeat_that_failed_and_only_its_answer_ends_it(rig):
+    r = rig()
+    r.poll()
+    r.down = ["/heartbeat", "/manifest"]
+    r.ap.heartbeat_now()
+    assert r.ap.healthz()["status"] == "ok", "one failed heartbeat is a bad minute"
+    assert r.poll(4) == [POINTER + ORIGIN, POINTER + ORIGIN, POINTER, POINTER + ORIGIN]
+    assert r.reasons() == ["sync_failing"]
+    assert r.poll() == [POINTER]
+    status = r.ap.status()
+    assert (r.reasons(), status.last_sync_outcome, status.consecutive_sync_failures) == (["sync_failing"], "unavailable", 3), "a quiet poll is no word from the API"
+    r.ap.heartbeat_now()
+    r.ap.heartbeat_now()
+    assert r.reasons() == ["sync_failing", "heartbeat_failing"]
+    r.down = []
+    r.ap.heartbeat_now()
+    assert r.reasons() == ["sync_failing"], "the manifest has not answered yet"
+    r.poll(10)
+    assert r.ap.healthz()["status"] == "ok"
+    assert r.ap.status().last_sync_outcome == "pointer_unchanged"
+
+
+def test_a_manifest_api_that_fails_alone_is_sync_failing_after_its_first_failed_refresh_and_two_retries(rig):
+    r = rig()
+    r.poll()
+    r.down = ["/manifest"]
+    r.clock += 900_000
+    r.poll(4)
+    r.ap.heartbeat_now()
+    assert r.reasons() == ["sync_failing"]
+
+
+def test_a_heartbeat_that_names_neither_a_pointer_nor_a_generation_keeps_the_pointer(rig):
+    r = rig()
+    r.plane.heartbeat_edge_pointer_url = None
+    r.plane.heartbeat_latest_generation = False
+    r.ap.heartbeat_now()
+    assert r.poll() == [POINTER]
+    assert r.logged("edge_pointer_withdrawn") == 0
+
+
+def test_a_due_refresh_counts_its_own_pass_not_one_that_ended_since(rig):
+    r = rig()
+    r.poll()
+    r.down = ["/manifest"]
+    r.clock += 900_000
+    own = r.ap._sync
+
+    def then_another_thread(*args, **kwargs):
+        outcome = own(*args, **kwargs)
+        r.ap._last_sync_outcome = "unchanged"
+        return outcome
+
+    r.ap._sync = then_another_thread
+    assert r.poll() == [POINTER + ORIGIN]
+    r.ap._sync = own
+    assert r.poll() == [POINTER + ORIGIN], "its own pass failed, so it is retried"
 
 
 def test_an_on_invoke_host_stays_on_the_origin(rig):

@@ -29,7 +29,63 @@ export function pointerUrlOk(url: unknown): url is string {
   return typeof url === "string" && url.length <= 2048 && POINTER_URL.test(url);
 }
 
-export type EdgeRead = { status: "ok"; generation: number; etag: string | null; holds: RolloutHold[] | null } | { status: "not_modified" } | { status: "unavailable" };
+/**
+ * What a heartbeat answer says about the pointer. A missing URL is the kill switch only beside a `latestGeneration`: an
+ * answer with neither came from a server that could not read its pointer record, and says nothing (`keep`).
+ */
+export function pointerWord(answer: { edgePointerUrl?: unknown; latestGeneration?: unknown }): { word: "use"; url: string } | { word: "keep" | "withdraw" | "refuse" } {
+  const { edgePointerUrl: url, latestGeneration: latest } = answer;
+  if (pointerUrlOk(url)) return { word: "use", url };
+  if (url !== undefined && url !== null && url !== "") return { word: "refuse" };
+  return { word: typeof latest === "number" && Number.isInteger(latest) && latest >= 0 ? "withdraw" : "keep" };
+}
+
+/** One read of the pointer's holds: `document` is the whole pointer as text, its identity (a `304` names the one last fetched). */
+export interface PointerHolds {
+  document: string;
+  holds: RolloutHold[] | null;
+}
+
+const holdsKey = (holds: readonly RolloutHold[]): string => JSON.stringify(holds.map((hold) => [hold.experimentId, hold.atStepIndex]).sort());
+
+/**
+ * Whether a pointer's rollout holds may count beside the API's. Holds carry no revision, so the order is learned: an API
+ * answer that carries holds supersedes the pointer document last read, and while that document says something else its
+ * holds are ignored, however often a stuck CDN repeats it. `ask`: this host cannot tell which side is newer (the first
+ * document since it started or since the URL changed, or a superseded one that came back), so the API must be read now.
+ */
+export class HoldOrder {
+  private last: string | null = null;
+  private superseded: string | null = null;
+  private origin: string | null = null;
+
+  /** The API's answer carried holds. */
+  heardOrigin(holds: readonly RolloutHold[]): void {
+    this.origin = holdsKey(holds);
+    this.superseded = this.last;
+  }
+
+  readPointer({ document, holds }: PointerHolds): { take: boolean; ask: boolean } {
+    const first = this.last === null;
+    const again = this.last === document;
+    this.last = document;
+    if (!holds) return { take: false, ask: false };
+    // No API answer to compare with (a restart, or a service that serves no holds there): the pointer is all there is.
+    if (this.origin === null) return { take: true, ask: first && holds.length > 0 };
+    // Back to a superseded document: what the API said then may be old by now too.
+    if (!first && !again && document === this.superseded) this.origin = "";
+    if (holdsKey(holds) === this.origin) return { take: true, ask: false };
+    if (first) this.superseded = document;
+    return document === this.superseded ? { take: false, ask: !again } : { take: true, ask: false };
+  }
+
+  /** Another pointer URL: its first document is not known to be newer than anything. */
+  moved(): void {
+    this.last = null;
+  }
+}
+
+export type EdgeRead = ({ status: "ok"; generation: number; etag: string | null } & PointerHolds) | { status: "not_modified" } | { status: "unavailable" };
 export type EdgePlan = "quiet" | "wait" | "origin" | "origin_no_root";
 
 /** The pointer, checked. Anything but a `304` or a well-formed pointer is `unavailable`. Never throws. */
@@ -39,7 +95,7 @@ export async function readEdge(client: SyncClient, url: string, etag: string | n
     if (edge.status !== "ok") return edge;
     const { generation, holds } = edge.pointer;
     if (!Number.isInteger(generation) || generation < 1) return { status: "unavailable" };
-    return { status: "ok", generation, etag: edge.etag, holds: holds === undefined ? null : parseRolloutHolds(holds) };
+    return { status: "ok", generation, etag: edge.etag, holds: holds === undefined ? null : parseRolloutHolds(holds), document: JSON.stringify(edge.pointer) };
   } catch {
     return { status: "unavailable" };
   }
@@ -50,6 +106,7 @@ export class EdgePoll {
   /** Sent only once this host holds what the pointer named, so a pass that failed is never hidden behind a `304`. */
   etag: string | null = null;
   holds: RolloutHold[] | null = null;
+  document = "";
   failing = false;
   answered = false;
   private readonly pollMs: number;
@@ -59,6 +116,8 @@ export class EdgePoll {
   private dueMs: number | null = null;
   private rootDueMs = 0;
   private retries = 0;
+  private asking = false;
+  private askMs = 0;
 
   constructor(readonly url: string, pollSeconds: number, private readonly random: () => number) {
     this.pollMs = pollSeconds * 1000;
@@ -79,6 +138,11 @@ export class EdgePoll {
     return !this.failing || now >= this.probeMs;
   }
 
+  /** Something only the API can settle (a failed heartbeat, holds in doubt): the next poll goes there, at most once in `FALLBACK_MS`. */
+  ask(): void {
+    this.asking = true;
+  }
+
   /**
    * `quiet`: the pointer names nothing newer. `wait`: it cannot answer and the origin is not due. `origin`: a pass now;
    * `origin_no_root`: a pass that leaves the root document out (a spaced fallback). `seen` is the newest generation held.
@@ -97,12 +161,21 @@ export class EdgePoll {
       this.probeDelay = 0;
       if (read.status === "ok") {
         this.holds = read.holds;
+        this.document = read.document;
         this.etag = read.generation <= seen ? read.etag : null;
         if (read.generation > Math.max(seen, this.named)) {
           this.retries = 0;
           this.dueMs = now;
         }
         this.named = read.generation;
+      }
+    }
+    if (this.asking && now >= this.askMs) {
+      this.asking = false;
+      // A pass that failed is already being retried, with its own backoff.
+      if (this.retries === 0) {
+        this.dueMs = Math.min(this.dueMs, now);
+        this.askMs = now + this.soon(FALLBACK_MS);
       }
     }
     if (this.failing && !this.answered) return "origin";

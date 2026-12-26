@@ -82,24 +82,66 @@ sync, and any poll before that answer, read the API.
 |---|---|---|
 | nothing moved | 0 (2 without a pointer: the root document and the manifest) | 1 |
 | the pointer names a newer generation | 2 and the changed payloads | 1 |
-| the refresh, once in at most half the lease (about every 26 minutes at the default one-hour lease) | 2 | 1 |
+| the refresh, once in at most half the lease (every 24 to 29 minutes at the default one-hour lease, 26 on average) | 2 | 1 |
 
-The heartbeat (every 5 minutes) is apart from this and unchanged.
+The heartbeat (every 5 minutes, ±20 %) is apart from this and unchanged.
+With it, one host at the defaults (a 30-second poll, a one-hour lease) asks
+the API about:
+
+| Host | Heartbeats an hour | Polls' API requests an hour | Together |
+|---|---|---|---|
+| idle, the pointer answers | 12 | 4 to 5 | 17 |
+| idle, the CDN stopped answering | 12 | 15 | 27 |
+| no pointer, or one it can never reach | 12 | 240 | 252 |
+
+A promotion adds 2 requests and the changed payloads per host. A host that
+starts while a rollout holds a step adds one early refresh.
 
 - **Which URL.** `sync.edgePointerUrl` / `sync.edge_pointer_url` wins when you
   set it. `false` / `False` turns the pointer off: every poll reads the API.
-  Left out, the server's is used, and a heartbeat that stops naming one sends
-  the host back to the API on its next poll.
+  Left out, the server's is used. A heartbeat answer that names a
+  `latestGeneration` and no URL withdraws it: the host is back on the API at
+  its next poll. An answer with neither says nothing about the pointer (the
+  server could not read its record), so the host keeps the one it has.
 - **What it costs in time.** The pointer may be cached for 30 seconds, and
   AirPrompter invalidates it at every promotion, rollback, Freeze and hold
   change. So a change lands within one poll plus normally a few seconds, at
   most 30 more. If the CDN is stuck on an old answer, the heartbeat names the
   newer generation and the host goes straight to the API: one heartbeat
-  interval at most. A rollout hold is not in the heartbeat: behind a stuck
-  pointer it waits for the refresh.
+  interval at most.
+- **A rollout hold** moves no generation and is not in the heartbeat. With a
+  healthy CDN it lands like any change: within one poll plus at most 30
+  seconds. Behind a stuck pointer it waits for the refresh, up to 30 minutes
+  at the defaults. From that API answer on, the stuck pointer's holds are
+  ignored until the pointer changes, so they never undo it. Holds carry no
+  revision, so a host that cannot tell which side is newer asks the API on
+  that same poll: after a restart while a rollout holds a step, when its first
+  pointer disagrees with the API, and when a pointer goes back to a document
+  the API had superseded (that at most about every 5 minutes). One case is
+  left to the next refresh: a CDN that serves an old document this host has
+  never seen.
+- **A new root document alone** (a key rotation with no new release) no longer
+  arrives within one poll. It arrives with the next generation or the refresh,
+  up to 30 minutes at the defaults; `ap.syncNow()` / `ap.sync_now()` reads it
+  at once (with a pointer URL you set yourself too).
 - **`ap.syncNow()` / `ap.sync_now()`** reads the API, never the pointer the
   server named, so it sees the newest release. (A URL you set yourself is
   read first, as before.)
+- **The API stops answering, or refuses the key.** A quiet pointer is no word
+  from the API: it never clears `consecutiveSyncFailures` nor replaces the
+  failed `lastSyncOutcome`. Only a pass the API answers does. `healthz` turns
+  `degraded`, and the release in hand keeps serving:
+
+  | What fails | Reason | When, at the defaults |
+  |---|---|---|
+  | the key is revoked (401 or 403) | `heartbeat_refused` | the next heartbeat: 5 minutes, 6 with its jitter |
+  | the API is down | `sync_failing` | the next heartbeat, which sends the next poll to the API, plus 2 to 4 minutes for three failed passes: 10 at most, and the requests' own timeouts |
+  | the heartbeat alone | `heartbeat_failing` | the third failed one: 15 minutes, 18 with jitter |
+  | the manifest route alone | `sync_failing` | the refresh that finds it, plus 2 to 4 minutes: up to 34 |
+
+  Failed passes are retried after 30 seconds, then 1, 2 and 4 minutes, then
+  every 5. A host with no pointer polls the API, so it says `sync_failing`
+  after three polls, about 90 seconds, as before.
 - **The CDN stops answering.** The host reads the manifest from the API at
   most every 5 minutes instead of at every poll, the first time at a random
   moment in those 5 minutes, so an outage does not move a fleet to the API

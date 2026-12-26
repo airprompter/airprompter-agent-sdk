@@ -18,9 +18,10 @@ Example::
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from airprompter_agent.core import RolloutHold, SyncClient, parse_rollout_holds
 
@@ -34,12 +35,68 @@ def pointer_url_ok(url: Any) -> bool:
     return isinstance(url, str) and len(url) <= 2048 and _POINTER_URL.fullmatch(url) is not None
 
 
+def pointer_word(answer: Mapping[str, Any]) -> str:
+    """What a heartbeat answer says about the pointer: ``use`` its URL, ``refuse`` it, ``withdraw`` or ``keep``. A missing URL is
+    the kill switch only beside a ``latestGeneration``: an answer with neither came from a server that could not read its
+    pointer record, and says nothing (``keep``)."""
+    url, latest = answer.get("edgePointerUrl"), answer.get("latestGeneration")
+    if pointer_url_ok(url):
+        return "use"
+    if url is not None and url != "":
+        return "refuse"
+    return "withdraw" if isinstance(latest, int) and not isinstance(latest, bool) and latest >= 0 else "keep"
+
+
+def _holds_key(holds: Sequence[RolloutHold]) -> tuple:
+    return tuple(sorted((hold["experimentId"], hold["atStepIndex"]) for hold in holds))
+
+
+class HoldOrder:
+    """Whether a pointer's rollout holds may count beside the API's. Holds carry no revision, so the order is learned: an API
+    answer that carries holds supersedes the pointer document last read, and while that document says something else its
+    holds are ignored, however often a stuck CDN repeats it. ``ask``: this host cannot tell which side is newer (the first
+    document since it started or since the URL changed, or a superseded one that came back), so the API must be read now."""
+
+    def __init__(self) -> None:
+        self._last: Optional[str] = None
+        self._superseded: Optional[str] = None
+        self._origin: Optional[tuple] = None
+
+    def heard_origin(self, holds: Sequence[RolloutHold]) -> None:
+        """The API's answer carried holds."""
+        self._origin = _holds_key(holds)
+        self._superseded = self._last
+
+    def read_pointer(self, document: str, holds: Optional[Sequence[RolloutHold]]) -> tuple[bool, bool]:
+        """``(take, ask)``. ``document`` is the whole pointer as text, its identity (a 304 names the one last fetched)."""
+        first, again = self._last is None, self._last == document
+        self._last = document
+        if holds is None:
+            return False, False
+        # No API answer to compare with (a restart, or a service that serves no holds there): the pointer is all there is.
+        if self._origin is None:
+            return True, first and len(holds) > 0
+        # Back to a superseded document: what the API said then may be old by now too.
+        if not first and not again and document == self._superseded:
+            self._origin = ("",)
+        if _holds_key(holds) == self._origin:
+            return True, False
+        if first:
+            self._superseded = document
+        return (False, not again) if document == self._superseded else (True, False)
+
+    def moved(self) -> None:
+        """Another pointer URL: its first document is not known to be newer than anything."""
+        self._last = None
+
+
 @dataclass(frozen=True)
 class EdgeRead:
     status: str  # "ok" | "not_modified" | "unavailable"
     generation: int = 0
     etag: Optional[str] = None
     holds: Optional[list[RolloutHold]] = None
+    document: str = ""
 
 
 def read_edge(client: SyncClient, url: str, etag: Optional[str]) -> EdgeRead:
@@ -52,7 +109,7 @@ def read_edge(client: SyncClient, url: str, etag: Optional[str]) -> EdgeRead:
         generation = pointer["generation"]
         if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
             return EdgeRead("unavailable")
-        return EdgeRead("ok", generation, edge.etag, parse_rollout_holds(pointer["holds"]) if "holds" in pointer else None)
+        return EdgeRead("ok", generation, edge.etag, parse_rollout_holds(pointer["holds"]) if "holds" in pointer else None, json.dumps(pointer, sort_keys=True))
     except Exception:  # noqa: BLE001 — an outage or a malformed pointer is not an answer
         return EdgeRead("unavailable")
 
@@ -65,6 +122,7 @@ class EdgePoll:
         #: Sent only once this host holds what the pointer named, so a pass that failed is never hidden behind a 304.
         self.etag: Optional[str] = None
         self.holds: Optional[list[RolloutHold]] = None
+        self.document = ""
         self.failing = False
         self.answered = False
         self._poll_ms = poll_seconds * 1000
@@ -75,6 +133,8 @@ class EdgePoll:
         self._due_ms: Optional[float] = None
         self._root_due_ms = 0.0
         self._retries = 0
+        self._asking = False
+        self._ask_ms = 0.0
 
     def _soon(self, delay_ms: float) -> float:
         # Only ever earlier than the bound, by up to 20 %: hosts spread out and no bound is exceeded.
@@ -87,6 +147,10 @@ class EdgePoll:
     def reads(self, now: float) -> bool:
         """Whether this poll reads the pointer: always while it answers; a failing one is tried again with a backoff."""
         return not self.failing or now >= self._probe_ms
+
+    def ask(self) -> None:
+        """Something only the API can settle (a failed heartbeat, holds in doubt): the next poll goes there, at most once in ``FALLBACK_MS``."""
+        self._asking = True
 
     def plan(self, now: float, read: Optional[EdgeRead], *, seen: int, lease_seconds: float) -> str:
         """``quiet``: the pointer names nothing newer. ``wait``: it cannot answer and the origin is not due. ``origin``: a pass
@@ -103,11 +167,17 @@ class EdgePoll:
         elif read is not None:
             self.failing, self.answered, self._probe_delay = False, True, 0.0
             if read.status == "ok":
-                self.holds = read.holds
+                self.holds, self.document = read.holds, read.document
                 self.etag = read.etag if read.generation <= seen else None
                 if read.generation > max(seen, self._named):
                     self._retries, self._due_ms = 0, now
                 self._named = read.generation
+        if self._asking and now >= self._ask_ms:
+            self._asking = False
+            # A pass that failed is already being retried, with its own backoff.
+            if self._retries == 0:
+                self._due_ms = min(self._due_ms, now)
+                self._ask_ms = now + self._soon(FALLBACK_MS)
         if self.failing and not self.answered:
             return "origin"
         if now < self._due_ms:

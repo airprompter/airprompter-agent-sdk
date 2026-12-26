@@ -78,7 +78,7 @@ export function entryOf(slot: string, resolved: Resolved, runMinute: string): Ru
 export interface PlaceContext {
   host: RunHost;
   subject: string;
-  /** What a `subjectKey: "run"` experiment splits this run by: the run's own value, and the bucket its resume reference recorded for this slot. */
+  /** What a run split hashes for this run. */
   split?: RunSplit;
   /** Read at this slot's first placement, so a late tag reaches it. */
   tags: () => Readonly<Record<string, string>>;

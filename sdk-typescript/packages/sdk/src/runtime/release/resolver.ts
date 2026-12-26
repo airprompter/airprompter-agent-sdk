@@ -16,8 +16,7 @@
  * ```ts
  * const runtime = new ReleaseResolver({ release, runRefKey, agentId, target: "prod", instanceId, nowMs: Date.now });
  * const resolved = runtime.resolve("support.triage", userId); // sticky: the same user gets the same arm on every host
- * // `subjectKey: "run"` splits by run instead: the fourth argument's value is hashed, whatever subject is passed
- * runtime.resolve("support.triage", userId, undefined, { value: conversationId ?? runId });
+ * runtime.resolve("support.triage", userId, undefined, { value: conversationId ?? runId }); // what a run split hashes
  * // 0.4.4: a slot's variant rules run first, on the tags given (a run passes its merged tags once, at the slot's first place)
  * if (!resolved.ok) return refuse(resolved.reason); // "disabled" (a directive) | "no_slot"
  * const r = runtime.render(resolved, { team: "Billing", ticket: userMessage }); // ticket is end_user: fenced in the text
@@ -112,11 +111,7 @@ export type ResolveOutcome = ({
 
 export { disabledFrom } from "../../core/index.js";
 
-/**
- * What a `subjectKey: "run"` experiment splits by (assignment-hash.md › Split by run). `value`: the conversation id the
- * run's opener named, else the run id; outside a run, a fresh id per call. `bucket`: the bucket the run's resume
- * reference recorded for this slot, which wins over hashing `value` again.
- */
+/** What a `subjectKey: "run"` experiment splits by: the run's conversation id, else its run id; `bucket` is the one its resume reference recorded, which wins. */
 export interface RunSplit {
   value: string;
   bucket?: number;
@@ -205,10 +200,7 @@ export class ReleaseResolver {
     return servableSlots(this.payload).some((entry) => entry.tag === tag);
   }
 
-  /**
-   * The slot a subject gets for a tag, or why not. Refusals are data: the facade records them. `split` is read only by a
-   * `subjectKey: "run"` experiment (`RunSplit`); without it such an experiment hashes a fresh id per call.
-   */
+  /** The slot a subject gets for a tag, or why not. Refusals are data: the facade records them. Only a run split reads `split`. */
   resolve(tag: string, subject?: string, tagsOverride?: Readonly<Record<string,string>>, split?: RunSplit): ResolveOutcome {
     const payload = this.payload;
     const tags = tagsOverride ?? this.input.tags?.() ?? {};
@@ -237,13 +229,12 @@ export class ReleaseResolver {
     // An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
     if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
     if (!experiment || (experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return { ok: true, slot, arm: "none", bucket: null, ...cohort, ...this.placing };
-    // "run" (capability run_split): the run's own value, never the caller's subject, so one customer's runs land on arms
-    // independently. "instance": the instance id. "request": the subject, else a fresh id per call.
+    // "run": the run's own value, never the subject, so one customer's runs land on arms independently.
     const byRun = experiment.subjectKey === "run";
     const subjectValue = experiment.subjectKey === "instance" ? this.input.instanceId : byRun ? split?.value ?? newSubject() : subject ?? newSubject();
     const arms = this.arms(experiment);
     if (!arms) return { ok: false, reason: "disabled", tag };
-    // A resumed run's recorded bucket wins over hashing again: every host and hook reads the same one from the reference.
+    // A resumed run's recorded bucket wins over hashing again.
     const assigned = byRun && split?.bucket !== undefined ? { arm: armForBucket(split.bucket, arms), bucket: split.bucket } : assignArm({ salt: experiment.salt, subject: subjectValue, arms });
     const override = assigned.arm.overrides.find((entry) => entry.tag === tag);
     if (override) slot = override;

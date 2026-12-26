@@ -90,12 +90,9 @@ const settingsLeftOffOf = (state: SlotState): boolean => state.settingsLeftOff &
 
 export class Session implements RunSession {
   readonly subject: string;
-  /**
-   * What a `subjectKey: "run"` experiment hashes for this run (assignment-hash.md › Split by run): the conversation id
-   * named when the run opened, else the run id. Never the subject, and fixed like it: a resume of a live run keeps it.
-   */
+  /** What a `subjectKey: "run"` experiment hashes: the conversation id named at open, else the run id. Fixed, like the subject. */
   readonly splitValue: string;
-  /** The bucket per slot a verified resume reference recorded: it wins over hashing `splitValue` again, on every host and hook. */
+  /** The bucket per slot the verified resume reference recorded: it wins over hashing `splitValue` again. */
   private readonly recordedBuckets = new Map<string, number>();
   /** Single flight: the promise is stored before anything is awaited, so concurrent calls render once. */
   private readonly pins = new Map<string, Promise<SlotPin>>();
@@ -130,7 +127,6 @@ export class Session implements RunSession {
     private readonly input: RunInput,
     private readonly host: RunHost,
     private readonly hooks: RegistryHooks,
-    /** The entries of the verified reference this run was reopened from (`RunRegistry.open`), else none. */
     recorded: readonly RunRefEntry[] = [],
   ) {
     this.subject = input.subject ?? input.conversationId ?? runId;
@@ -335,7 +331,7 @@ export class Session implements RunSession {
     this.finish(status, this.openScopes > 0 ? this.host.now() : this.lastActiveAt);
   }
 
-  /** A resume of a live run: its tags merge in, the subject and the run-split value stay, and a parked run carries on. */
+  /** A resume of a live run: its tags merge in, the subject stays, and a parked run carries on. */
   resumed(input: RunInput): void {
     this.parked = false;
     this.touch();
@@ -399,7 +395,6 @@ export class Session implements RunSession {
     return resolved;
   }
 
-  /** What a `subjectKey: "run"` experiment on this slot splits this run by. */
   private splitFor(slot: string): RunSplit {
     const bucket = this.recordedBuckets.get(slot);
     return bucket === undefined ? { value: this.splitValue } : { value: this.splitValue, bucket };

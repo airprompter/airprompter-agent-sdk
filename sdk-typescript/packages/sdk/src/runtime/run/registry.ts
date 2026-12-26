@@ -3,9 +3,7 @@
  * run id, so a hook can always ask for the run it belongs to. With no live run
  * it opens a new one with the same id: a repeat resume then finds it, and the
  * subject hashes the same, so a resume after a sweep keeps its arm and counts
- * as a new run. Under a run split (`subjectKey: "run"`) the new run takes the
- * bucket the reference recorded for a slot, so it keeps its arm whether or not
- * the resume names the conversation. An idle sweep ends what no hook will end, such as a model
+ * as a new run (under a run split it takes the bucket the reference recorded). An idle sweep ends what no hook will end, such as a model
  * error a framework gives no hook for. A scope held by `withRun` keeps a run
  * alive. The registry holds the recorder, so rows can be written after a
  * session ends.
@@ -91,7 +89,6 @@ export class RunRegistry {
       return forced;
     }
     let runId: string | undefined;
-    // What the verified reference recorded per slot: a run reopened from it keeps those buckets under a run split.
     let recorded: readonly RunRefEntry[] | undefined;
     if (input.resume !== undefined) {
       const facts = typeof input.resume === "string" ? this.host.parseRunRef(input.resume) : null;

@@ -464,26 +464,18 @@ class _Timer:
         return self.thread is not None
 
 
-def _outside_run(fresh: Optional[str]) -> Optional[RunSplit]:
-    """Outside a run, a run split (``subjectKey: "run"``) hashes the prompt() call's fresh id; with none, the resolver draws one."""
-    return RunSplit(fresh) if fresh is not None else None
-
-
 class PromptHandle:
     """One prompt slot for one subject: ``render()`` (the call site's values, literals, and plain-callable sources
     on worker threads), ``render_async()`` (coroutine-function sources too), ``needs()`` and ``variables()``, and
     ``served_segments`` / ``segments`` / ``by_segment()`` (AIR-2683, read through the slot's placed pin)."""
 
     def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None):
-        self._agent = agent
-        self._tag = tag
+        self._agent, self._tag = agent, tag
         #: The caller's own subject, which a variable source sees.
         self._subject = subject
         #: One id for the whole prompt() call, so needs(), variables() and render() read the same arm with no subject.
-        #: A run split (``subjectKey: "run"``) never hashes the subject: outside a run it is this call's fresh id, so the same
-        #: customer lands on each arm as often as anyone else; inside a run the run's own value replaces it.
-        self._fresh = new_subject()
-        self._assign = subject if subject is not None else self._fresh
+        self._fresh = RunSplit(new_subject())  # a run split never hashes the subject: outside a run it hashes this id
+        self._assign = subject if subject is not None else self._fresh.value
         self._tags = copy_audience_tags(tags) if tags is not None else None
 
     def render(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> Rendered:
@@ -2550,14 +2542,14 @@ class AirPrompterAgent:
         def row(self) -> dict[str, Any]:
             return {"tag": self.resolved.slot["tag"], "artifact_id": self.resolved.slot["artifactId"], "version_id": self.resolved.slot["versionId"], "arm": self.resolved.arm, "model": self.resolved.slot["model"], "audience_ids": self.resolved.audience_ids, "run_minute": self.resolved.run_minute, "forced": self.forced}
 
-    def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, fresh: Optional[str] = None) -> "AirPrompterAgent._Prepared":
+    def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, fresh: Optional[RunSplit] = None) -> "AirPrompterAgent._Prepared":
         with self._lock:
             # AIR-2227: inside a forced run that forces this slot, the release under test renders it (it may be staged).
             resolver = self._runs._forced_resolver_for(tag) or self._resolver()
             local_tags = copy_audience_tags({**self._audience_tags, **tags}) if tags is not None else self._audience_tags
             self._remember_audience_tag_keys(local_tags.keys())
             # Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
-            resolved, run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags, split or _outside_run(fresh)), entry=True)
+            resolved, run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags, split or fresh), entry=True)
             slot = resolved.slot
             text = resolver.text_of(slot)
             plan = plan_fill(tag=tag, variables=slot.get("variables", []), text=text, values=values, registry=self.variables)
@@ -2574,17 +2566,17 @@ class AirPrompterAgent:
     def _context(self, prepared: "AirPrompterAgent._Prepared", tag: str, subject: Optional[str]) -> VariableSourceContext:
         return VariableSourceContext(tag=tag, name="", subject=subject, version_id=prepared.resolved.slot["versionId"], arm=prepared.resolved.arm)
 
-    def _slot_resolved(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], fresh: Optional[str] = None) -> Any:
+    def _slot_resolved(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], fresh: Optional[RunSplit] = None) -> Any:
         """The resolution ``render`` would use (an ``AudienceReleaseSlot``): inside a run, through the run's pin."""
         with self._lock:
             local_tags = copy_audience_tags({**self._audience_tags, **(tags or {})})
-            resolved, _run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags, split or _outside_run(fresh)), entry=True)
+            resolved, _run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags, split or fresh), entry=True)
             return resolved
 
-    def _slot_variables(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], fresh: Optional[str] = None) -> list[Mapping[str, Any]]:
+    def _slot_variables(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], fresh: Optional[RunSplit] = None) -> list[Mapping[str, Any]]:
         return list(self._slot_resolved(tag, subject, tags, fresh).slot.get("variables", []))
 
-    def _by_segment(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], values: Any, default: Any, fresh: Optional[str] = None) -> Any:
+    def _by_segment(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], values: Any, default: Any, fresh: Optional[RunSplit] = None) -> Any:
         """AIR-2683: the keys are checked before the slot is placed, then matched against the pin's segments and the
         placing release's index; a call that set anything aside logs ``by_segment_ignored`` once per (generation, tag, keys)."""
         if not isinstance(values, Mapping) or not all(isinstance(key, str) for key in values):
@@ -2600,12 +2592,12 @@ class AirPrompterAgent:
                 self._log({"event": "by_segment_ignored", "tag": tag, "generation": generation, "keys": list(keys), "reasons": reasons})
         return value
 
-    def _render(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None, fresh: Optional[str] = None) -> Rendered:
+    def _render(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None, fresh: Optional[RunSplit] = None) -> Rendered:
         prepared = self._prepare(tag, assign if assign is not None else subject, values, tags, fresh)
         # The lock is released here: a source is the customer's code and may take its time.
         return self._finish(prepared, self._fill_observed(lambda: fill_sync(prepared.plan, self._context(prepared, tag, subject), self.variables), tag, prepared.row))
 
-    async def _render_async(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None, fresh: Optional[str] = None) -> Rendered:
+    async def _render_async(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None, fresh: Optional[RunSplit] = None) -> Rendered:
         prepared = self._prepare(tag, assign if assign is not None else subject, values, tags, fresh)
         filled = await self._fill_observed_async(lambda: fill_async(prepared.plan, self._context(prepared, tag, subject), self.variables), tag, prepared.row)
         return self._finish(prepared, filled)

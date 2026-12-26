@@ -247,6 +247,7 @@ PROMISE = {
         "ResolveOutcome",
         "RunInput",
         "RunSession",
+        "RunSplit",
         "UsageNormalized",
         "VariableSource",
         "VariableSourceContext",

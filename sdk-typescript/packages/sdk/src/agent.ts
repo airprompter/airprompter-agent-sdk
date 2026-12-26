@@ -2396,12 +2396,8 @@ export class AirPrompterAgent implements AgentRuntime {
   prompt(tag: string, options: { subject?: string; tags?: Readonly<Record<string,string>>; displayName?: string } = {}) {
     this.registerPromptLabel(tag, options.displayName ?? this.audiencePromptLabels.get(tag) ?? tag);
     // One id for the whole prompt() call, so needs(), variables() and render() read the same arm. A variable source
-    // still gets the caller's own subject.
-    const fresh = newSubject();
-    const subject = options.subject ?? fresh;
-    // A run split (`subjectKey: "run"`) never hashes the subject: outside a run it is this call's fresh id, so the same
-    // customer lands on each arm as often as anyone else; inside a run the run's own value replaces it.
-    const outsideRun: RunSplit = { value: fresh };
+    // still gets the caller's own subject. A run split never hashes the subject: outside a run it hashes this id.
+    const outsideRun: RunSplit = { value: newSubject() }, subject = options.subject ?? outsideRun.value;
     // Snapshot caller-owned selectors now; process tags from setTags() remain live per render.
     const tagOverride = options.tags ? copyAudienceTags(options.tags) : undefined;
 

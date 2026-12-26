@@ -146,10 +146,7 @@ export interface Experiment {
   /** S16: the one slot this experiment splits. */
   tag: string;
   salt: string;
-  /**
-   * What the split hashes (assignment-hash.md › Inputs): `"request"` the caller's subject, `"instance"` the instance id,
-   * `"run"` (capability `run_split`) the run's conversation id, else its run id, whatever subject is passed.
-   */
+  /** What is hashed (assignment-hash.md › Split kinds): the subject, the instance id, or the run's conversation id, else its run id. */
   subjectKey: "request" | "instance" | "run";
   arms: ExperimentArm[];
   /**

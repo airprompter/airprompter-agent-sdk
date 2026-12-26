@@ -55,8 +55,10 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   recorded bucket on the weights in force); a run that sat the test out stays out (an
   entry with arm `none`, which is also what an SDK without `run_split` writes); under another experiment, or after a
   test changed from another split kind, it is assigned again. A run that is live on a host takes what a resume
-  reference recorded on another host, for slots it has not placed yet. The reference a resumed run mints keeps the
-  run-split entries it read for slots it has not placed again, so a second resume still finds them.
+  reference recorded on another host, for slots it has not placed yet. The reference a resumed run mints carries what
+  it read for slots it has not placed again (run-split placements and sat-out ones), so a second resume still finds
+  them. They ride outside the reference's entries: `feedback`, `reportRun` and `explain` see only the slots that open
+  placed, as before.
 - **A new capability on the heartbeat, `run_split`.** It is advisory: no manifest asks for it. An SDK without it
   (0.4.9 and older) sits a test split by run out: base text, arm `none`, no evidence. AirPrompter does not yet hold
   such a test back from hosts that do not report the capability.

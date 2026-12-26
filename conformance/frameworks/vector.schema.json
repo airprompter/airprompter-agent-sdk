@@ -376,6 +376,10 @@
           ],
           "description": "The decoded entries, each matched as a subset, in order; null: the reference does not verify."
         },
+        "carried": {
+          "type": "array",
+          "description": "The entries the reference carries outside its own (every `{ carried }` body element past the fourth), each matched as a subset, in order: what an earlier open recorded for slots this one has not placed. Nothing files against them."
+        },
         "entryCount": {
           "type": "integer",
           "minimum": 0

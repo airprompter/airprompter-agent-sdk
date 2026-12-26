@@ -739,6 +739,69 @@ def test_a_run_split_reopened_from_a_reference_takes_the_placement_it_recorded_u
         ap.stop()
 
 
+def test_a_resumed_run_carries_what_it_did_not_place_outside_its_references_entries_feedback_reads_the_slot_this_open_placed_and_a_later_resume_still_reads_the_rest_a_sat_out_slot_too(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    base = plane.slot(tag="support.reply", text="Base")
+    candidate = plane.slot(tag="support.reply", text="Candidate", version_id="ver_candidate")
+    triage = plane.slot(tag="support.triage", text="Classify", version_id="ver_triage")
+    plane.promote([base, triage], experiments=[{"tag": "support.reply", "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([base, triage]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate, triage]), "overrides": [candidate]}]}])
+    events: list = []
+    ap = start(plane, state_dir, run_ref_secret="s", logger=events.append)
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+    filed: list = []
+    outcomes = ap.spool.outcomes
+
+    def spy(**dims):
+        filed.append((dims["tag"], dims["model"]))
+        outcomes(**dims)
+
+    ap.spool.outcomes = spy
+
+    def reply(arm, bucket, experiment_id=None):
+        return {"tag": "support.reply", "artifactId": base["artifactId"], "versionId": base["versionId"], "model": base["model"], "arm": arm, "bucket": bucket, "runMinute": "2026-09-12T14:03:00Z", **({"experimentId": experiment_id} if experiment_id else {})}
+
+    def twice(recorded, conversation_id):
+        """A run some other host began, resumed here by a hook that places triage only, then resumed again by one that places the reply."""
+        first = ap.open_run(resume=mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], new_run_id(), (recorded,)), key))
+        first.place("support.triage")
+        first.end()
+        facts = parse_run_ref(first.run_ref, key)
+        assert [entry["tag"] for entry in facts.entries] == ["support.triage"], "the entries are the slots this open placed, as before the run split"
+        assert list(facts.extra) == [{"carried": [recorded]}], "what it read and did not place rides in one body element past the fourth"
+        second = ap.open_run(resume=first.run_ref, conversation_id=conversation_id)
+        assert second.run_id == facts.run_id
+        placed = second.place("support.reply")
+        second.end()
+        after = parse_run_ref(second.run_ref, key)
+        assert ([entry["tag"] for entry in after.entries], [entry["tag"] for entry in after.extra[0]["carried"]]) == (["support.reply"], ["support.triage"])
+        return first.run_ref, placed.instructions, after.entries[0]
+
+    try:
+        # conversation-7 hashes to the control and conversation-1 to the candidate: each second resume names the one that would move it.
+        kept_ref, text, entry = twice(reply("candidate", 9900, "exp_1"), "conversation-7")
+        assert (text, entry["arm"], entry["bucket"]) == ("Candidate", "candidate", 9900)
+        # A host without run_split sat the slot out (arm none, no experiment named): never hashed into an arm part-way through.
+        sat_out_ref, text, entry = twice(reply("none", None), "conversation-1")
+        assert (text, entry["arm"], entry["bucket"], entry.get("experimentId")) == ("Base", "none", None, "exp_1")
+        # A request split's placement (an arm, no experiment named) is never reused, so it is not carried either.
+        other = ap.open_run(resume=mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], new_run_id(), (reply("control", 100),)), key))
+        other.place("support.triage")
+        other.end()
+        assert list(parse_run_ref(other.run_ref, key).extra) == []
+
+        # Feedback on the first resume's reference: one slot placed, so no slot is needed, a model is accepted, and nothing files on the carried slot.
+        for ref in (kept_ref, sat_out_ref):
+            filed.clear()
+            assert ap.feedback(ref, {"thumbs": "up"}) is True
+            assert ap.feedback(ref, {"thumbs": "down"}, model="gpt-x") is True
+            assert ap.feedback(ref, {"thumbs": "down"}, slot="support.reply") is False
+            assert filed == [("support.triage", triage["model"]), ("support.triage", "gpt-x")]
+            assert [entry["tag"] for entry in ap.explain(ref)] == ["support.triage"]
+        assert [event for event in events if event.get("event") == "feedback_rejected"] == []
+    finally:
+        ap.stop()
+
+
 def test_a_run_split_hashed_with_no_conversation_id_is_said_once_per_slot_with_ids_only_and_a_named_conversation_or_a_render_outside_a_run_says_nothing(state_dir):
     plane = FakeControlPlane(SCOPE)
     _run_split(plane)

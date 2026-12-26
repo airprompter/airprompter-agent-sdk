@@ -694,6 +694,65 @@ test("a run split reopened from a reference takes the placement it recorded unde
   await ap.stop();
 });
 
+test("a resumed run carries what it did not place outside its reference's entries: feedback reads the slot this open placed, as it always did, and a later resume still reads the rest, a sat-out slot too", async () => {
+  const plane = new FakeControlPlane(scope);
+  const base = plane.slot({ tag: "support.reply", text: "Base" });
+  const candidate = plane.slot({ tag: "support.reply", text: "Candidate", versionId: "ver_candidate" });
+  const triage = plane.slot({ tag: "support.triage", text: "Classify", versionId: "ver_triage" });
+  plane.promote([base, triage], { experiments: [{ tag: "support.reply", experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "run", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([base, triage]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([candidate, triage]), overrides: [candidate] }] }] });
+  const events: Array<Record<string, unknown>> = [];
+  const ap = await start(plane, tempDir(), { runRefSecret: "s", logger: (event) => events.push(event) });
+  const key = runRefKeyFrom("s", scope.agentId, scope.target);
+  const filed: Array<[string, string]> = [];
+  const spool = (ap as unknown as { spool: { outcomes: (dims: { tag: string; model: string }, ...rest: unknown[]) => void } }).spool;
+  const outcomes = spool.outcomes.bind(spool);
+  spool.outcomes = (dims, ...rest) => {
+    filed.push([dims.tag, dims.model]);
+    outcomes(dims, ...rest);
+  };
+  const reply = (arm: string, bucket: number | null, experimentId?: string) => ({ tag: "support.reply", artifactId: base.artifactId, versionId: base.versionId, model: base.model, arm, bucket, runMinute: "2026-09-12T14:03:00Z", ...(experimentId ? { experimentId } : {}) });
+  /** A run some other host began, resumed here by a hook that places triage only, then resumed again by one that places the reply. */
+  const twice = async (recorded: ReturnType<typeof reply>, conversationId: string) => {
+    const first = ap.openRun({ resume: mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: [recorded] }, key) });
+    await first.place("support.triage");
+    first.end();
+    const facts = parseRunRef(first.runRef, key)!;
+    assert.deepEqual(facts.entries.map((entry) => entry.tag), ["support.triage"], "the entries are the slots this open placed, as before the run split");
+    assert.deepEqual(facts.extra, [{ carried: [recorded] }], "what it read and did not place rides in one body element past the fourth");
+    const second = ap.openRun({ resume: first.runRef, conversationId });
+    assert.equal((second as unknown as { runId: string }).runId, facts.runId);
+    const placed = await second.place("support.reply");
+    second.end();
+    const after = parseRunRef(second.runRef, key)!;
+    assert.deepEqual([after.entries.map((entry) => entry.tag), (after.extra as Array<{ carried: Array<{ tag: string }> }>)[0]!.carried.map((entry) => entry.tag)], [["support.reply"], ["support.triage"]]);
+    return { ref: first.runRef, text: placed.kind === "approved" ? placed.instructions : placed.reason, entry: after.entries[0]! };
+  };
+
+  // conversation-7 hashes to the control and conversation-1 to the candidate: each second resume names the one that would move it.
+  const kept = await twice(reply("candidate", 9900, "exp_1"), "conversation-7");
+  assert.deepEqual([kept.text, kept.entry.arm, kept.entry.bucket], ["Candidate", "candidate", 9900]);
+  // A host without run_split sat the slot out (arm none, no experiment named): never hashed into an arm part-way through.
+  const satOut = await twice(reply("none", null), "conversation-1");
+  assert.deepEqual([satOut.text, satOut.entry.arm, satOut.entry.bucket, satOut.entry.experimentId], ["Base", "none", null, "exp_1"]);
+  // A request split's placement (an arm, no experiment named) is never reused, so it is not carried either.
+  const other = ap.openRun({ resume: mintRunRef({ agentId: scope.agentId, target: scope.target, runId: newRunId(), entries: [reply("control", 100)] }, key) });
+  await other.place("support.triage");
+  other.end();
+  assert.equal(parseRunRef(other.runRef, key)!.extra, undefined);
+
+  // Feedback on the first resume's reference: one slot placed, so no slot is needed, a model is accepted, and nothing files on the carried slot.
+  for (const ref of [kept.ref, satOut.ref]) {
+    filed.length = 0;
+    assert.equal(ap.feedback(ref, { thumbs: "up" }), true);
+    assert.equal(ap.feedback(ref, { thumbs: "down" }, { model: "gpt-x" }), true);
+    assert.equal(ap.feedback(ref, { thumbs: "down" }, { slot: "support.reply" }), false);
+    assert.deepEqual(filed, [["support.triage", triage.model], ["support.triage", "gpt-x"]]);
+    assert.deepEqual(ap.explain(ref)?.map((entry) => entry.tag), ["support.triage"]);
+  }
+  assert.deepEqual(events.filter((event) => event.event === "feedback_rejected"), []);
+  await ap.stop();
+});
+
 test("a run split hashed with no conversation id is said once per slot, with ids only; a named conversation, or a render outside any run, says nothing; an empty conversation id names nothing", async () => {
   const plane = new FakeControlPlane(scope);
   runSplit(plane);

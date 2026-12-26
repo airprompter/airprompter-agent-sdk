@@ -88,6 +88,18 @@ const callsReportedOf = (state: SlotState): boolean => state.allReported && stat
 /** A call of the slot went out without a sealed setting. A declined or unrendered slot's error row served no version, so it never counts. */
 const settingsLeftOffOf = (state: SlotState): boolean => state.settingsLeftOff && !state.pin.rowError;
 
+/** The entries a reference carries outside its own, in `{ carried }` body elements (`spool-format.md` › Run reference): only a resume reads them. */
+export function carriedEntries(extra: readonly unknown[] = []): RunRefEntry[] {
+  const fits = (entry: unknown): entry is RunRefEntry => {
+    const e = (entry ?? {}) as Record<string, unknown>;
+    return typeof e.tag === "string" && typeof e.arm === "string" && (e.bucket === null || (Number.isInteger(e.bucket) && (e.bucket as number) >= 0 && (e.bucket as number) <= 9999)) && (e.experimentId === undefined || typeof e.experimentId === "string");
+  };
+  return extra.flatMap((element) => {
+    const carried = (element as { carried?: unknown } | null)?.carried;
+    return Array.isArray(carried) ? carried.filter(fits) : [];
+  });
+}
+
 export class Session implements RunSession {
   readonly subject: string;
   /** What a `subjectKey: "run"` experiment hashes: the conversation id named at open, else the adapter's `runSplitId`, else the run id. An empty string names nothing. Fixed, like the subject. */
@@ -145,11 +157,18 @@ export class Session implements RunSession {
     if (this.minted === undefined) {
       const entries: RunRefEntry[] = [];
       for (const state of this.states.values()) if (state.pin.entry) entries.push(state.pin.entry);
-      // A run split's recorded placement for a slot this open has not placed stays in the reference, so the next resume still reads it.
-      for (const entry of this.recorded.values()) if (entry.experimentId !== undefined && !entries.some((placed) => placed.tag === entry.tag)) entries.push(entry);
+      // A recorded run-split or sat-out placement this open has not placed rides outside the entries: the next resume reads it, feedback never does.
+      const carried = [...this.recorded.values()].filter((entry) => (entry.experimentId !== undefined || entry.arm === "none") && !entries.some((placed) => placed.tag === entry.tag)).slice(0, Math.max(0, RUN_REF_MAX_ENTRIES - entries.length));
+      const mint = (placed: RunRefEntry[]): string => {
+        try {
+          return this.host.mintRunRef(this.runId, placed, carried.length > 0 ? [{ carried }] : undefined);
+        } catch {
+          return this.host.mintRunRef(this.runId, placed); // it did not fit with what it carries
+        }
+      };
       if (entries.length > RUN_REF_MAX_ENTRIES) this.once("ref_capped", () => this.host.log({ event: "run_ref_slots_capped", runId: this.runId, slots: entries.length }));
       try {
-        this.minted = this.host.mintRunRef(this.runId, entries.slice(0, RUN_REF_MAX_ENTRIES));
+        this.minted = mint(entries.slice(0, RUN_REF_MAX_ENTRIES));
       } catch {
         // Only an entry that cannot be minted is left out; the others and the run id stay.
         const mintable = entries.filter((entry) => {
@@ -160,7 +179,7 @@ export class Session implements RunSession {
             return false;
           }
         });
-        this.minted = this.host.mintRunRef(this.runId, mintable.slice(0, RUN_REF_MAX_ENTRIES));
+        this.minted = mint(mintable.slice(0, RUN_REF_MAX_ENTRIES));
       }
     }
     return this.minted;

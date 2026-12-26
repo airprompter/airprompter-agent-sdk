@@ -68,7 +68,7 @@ script of steps on the fake clock, and what must come out. Runs are named
 | `applyDirective` | `applyBundle` of the current release plus `directives` | |
 | `feedback` | `ap.feedback(ref, signals, { slot?, model? })` on a run's reference or a literal `token` | `{ "filed": bool }` |
 | `explain` | `ap.explain(ref)` on a run, a `token` or a `forged` run's reference | `entries`, each a subset, or `null` |
-| `ref` | the run's current reference, decoded by the harness | `entries`, `entryCount`, `runIdOf`, `runIdNotOf`, `excludes` (strings the decoded body must not hold) |
+| `ref` | the run's current reference, decoded by the harness | `entries`, `carried` (the entries of its `{ carried }` body element, as `entries`), `entryCount`, `runIdOf`, `runIdNotOf`, `excludes` (strings the decoded body must not hold) |
 | `restart` | stops the agent and starts a second one over the same store | |
 | `sample` | `runs` runs, each opened with `input` (`{i}` is the run's index), placed on `slot` and ended | `distinct`: how many different placements |
 

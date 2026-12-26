@@ -247,7 +247,8 @@ that arm is not disabled and still has a share (a weight above 0), even if the
 weights changed since; a run that sat the test out (an older SDK served it, or
 its reference is from before the test) stays out; and under a new test it is
 assigned again. The reference a resumed run mints keeps what the earlier one
-recorded for slots it has not placed again. Pass the same `conversation_id` on
+recorded for slots it has not placed again, apart from its entries: feedback on
+it reaches only the slots that open placed. Pass the same `conversation_id` on
 every open, for a slot the run had not reached yet. Outside a run, `ap.prompt` under a test split by run
 takes a fresh arm per call. An SDK older than this one serves the base version
 for a test split by run and counts in neither arm; the heartbeat's

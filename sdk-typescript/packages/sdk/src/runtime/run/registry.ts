@@ -25,7 +25,7 @@ import type { ReleaseResolver, RunSplit } from "../release/resolver.js";
 import { asForced, ForcedReleases, ForcedSession, forcedHost, NO_ROWS, type ForcedRunInput } from "./forced.js";
 import type { Resolved } from "./placement.js";
 import type { RunHost, RunRecorder } from "./ports.js";
-import { Session, type RegistryHooks } from "./session.js";
+import { carriedEntries, Session, type RegistryHooks } from "./session.js";
 import type { RunInput, RunSession } from "./types.js";
 
 export const DEFAULT_RUN_IDLE_TIMEOUT_MS = 15 * 60_000;
@@ -98,7 +98,7 @@ export class RunRegistry {
       else if (isForcedRunRef(facts) || this.forcedReleases.releaseOf(runId) || asForced(this.live.get(runId))) {
         if (this.hooks.firstTime("resume_refused", "forced_run")) this.host.log({ event: "run_resume_refused", reason: "forced_run" });
         runId = undefined;
-      } else recorded = facts?.entries;
+      } else recorded = facts ? [...facts.entries, ...carriedEntries(facts.extra)] : undefined;
     }
     const existing = runId === undefined ? undefined : this.live.get(runId);
     if (existing) {

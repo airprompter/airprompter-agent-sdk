@@ -170,6 +170,11 @@ export default {
             if ("entries" in expect) {
               if (expect.entries === null ? entries !== null : !(Array.isArray(entries) && entries.length === expect.entries.length && expect.entries.every((want, j) => subsetMatches(entries[j], want)))) miss(at, `entries ${short(entries)}, expected ${short(expect.entries)}`);
             }
+            if ("carried" in expect) {
+              // What the reference carries outside its entries: every `{ carried: [...] }` body element past the fourth, in order.
+              const carried = (facts?.extra ?? []).flatMap((element) => (Array.isArray(element?.carried) ? element.carried : []));
+              if (!(carried.length === expect.carried.length && expect.carried.every((want, j) => subsetMatches(carried[j], want)))) miss(at, `carried ${short(carried)}, expected ${short(expect.carried)}`);
+            }
             if (expect.entryCount !== undefined && entries?.length !== expect.entryCount) miss(at, `${entries?.length ?? "no"} entries, expected ${expect.entryCount}`);
             if (expect.runIdOf && facts?.runId !== decode(openRefs[expect.runIdOf])?.runId) miss(at, `runId ${facts?.runId} is not ${expect.runIdOf}'s ${decode(openRefs[expect.runIdOf])?.runId}`);
             if (expect.runIdNotOf && facts?.runId === decode(openRefs[expect.runIdNotOf])?.runId) miss(at, `runId is ${expect.runIdNotOf}'s`);

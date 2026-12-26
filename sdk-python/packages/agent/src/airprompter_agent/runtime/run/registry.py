@@ -32,7 +32,7 @@ from ..observe import classify_error
 from ..release.resolver import ReleaseResolver, RunSplit
 from .forced import ForcedHost, ForcedReleases, ForcedRunInput, ForcedSession, NoRows
 from .ports import RunHost, RunRecorder
-from .session import Session
+from .session import Session, carried_entries
 from .types import RunInput
 
 def _takes_split(resolve: Callable[..., Any]) -> bool:
@@ -207,7 +207,7 @@ class RunRegistry:
                         self._host.log({"event": "run_resume_refused", "reason": "forced_run"})
                     run_id = None
                 else:
-                    recorded = facts.entries
+                    recorded = [*facts.entries, *carried_entries(facts.extra)]
         while True:
             with self._lock:
                 existing = self._live.get(run_id) if run_id is not None else None

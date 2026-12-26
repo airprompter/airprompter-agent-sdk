@@ -160,6 +160,25 @@ def _tokens_of(usage: Any) -> tuple[tuple[int, int, int], bool]:
     return (count(read("input")), count(read("cached_input", "cachedInput")), count(read("output"))), read("source") == "reported"
 
 
+def carried_entries(extra: Sequence[Any]) -> list[Mapping[str, Any]]:
+    """The entries a reference carries outside its own (``spool-format.md`` › Run reference): placements an earlier open
+    of the run recorded for slots the minting open did not place. A resume reads them after the entries; nothing files
+    against them."""
+
+    def fits(entry: Any) -> bool:
+        if not isinstance(entry, Mapping) or "bucket" not in entry:
+            return False
+        bucket = entry["bucket"]
+        return isinstance(entry.get("tag"), str) and isinstance(entry.get("arm"), str) and (bucket is None or (type(bucket) is int and 0 <= bucket <= 9999)) and ("experimentId" not in entry or isinstance(entry["experimentId"], str))
+
+    found: list[Mapping[str, Any]] = []
+    for element in extra or ():
+        carried = element.get("carried") if isinstance(element, Mapping) else None
+        if isinstance(carried, list):
+            found.extend(entry for entry in carried if fits(entry))
+    return found
+
+
 class Session:
     def __init__(self, run_id: str, input: RunInput, host: RunHost, hooks: RegistryHooks, recorded: Sequence[Mapping[str, Any]] = ()):
         """``recorded``: the entries of the verified reference this run was reopened from (``RunRegistry.open``), else none."""
@@ -218,17 +237,28 @@ class Session:
         with self._lock:
             if self._minted is None:
                 entries = [state.pin.entry for state in self._states.values() if state.pin.entry]
-                # A run split's recorded placement for a slot this open has not placed stays in the reference, so the next resume still reads it.
+                # What the resume reference recorded for a slot this open has not placed (a run split's placement, or a sat-out
+                # one) rides outside the entries, in one ``{"carried": [...]}`` body element: the next resume still reads it,
+                # and feedback never does.
                 placed = {entry["tag"] for entry in entries}
-                entries.extend(entry for entry in self._recorded.values() if entry.get("experimentId") is not None and entry["tag"] not in placed)
+                carried = [dict(entry) for entry in self._recorded.values() if (entry.get("experimentId") is not None or entry.get("arm") == "none") and entry["tag"] not in placed][: max(0, RUN_REF_MAX_ENTRIES - len(entries))]
                 if len(entries) > RUN_REF_MAX_ENTRIES:
                     self._once("ref_capped", lambda: self._host.log({"event": "run_ref_slots_capped", "runId": self.run_id, "slots": len(entries)}))
                 kept = entries[:RUN_REF_MAX_ENTRIES]
                 try:
-                    self._minted = self._host.mint_run_ref(self.run_id, kept)
+                    self._minted = self._mint(kept, carried)
                 except Exception:  # noqa: BLE001 — an entry that cannot be minted is left out, the others stay
-                    self._minted = self._host.mint_run_ref(self.run_id, [entry for entry in kept if self._mints(entry)])
+                    self._minted = self._mint([entry for entry in kept if self._mints(entry)], carried)
             return self._minted
+
+    def _mint(self, placed: Sequence[Mapping[str, Any]], carried: Sequence[Mapping[str, Any]]) -> str:
+        """The reference with what it carries, else (it does not fit) without."""
+        if carried:
+            try:
+                return self._host.mint_run_ref(self.run_id, placed, ({"carried": list(carried)},))
+            except Exception:  # noqa: BLE001
+                pass
+        return self._host.mint_run_ref(self.run_id, placed)
 
     def _mints(self, entry: Mapping[str, Any]) -> bool:
         try:

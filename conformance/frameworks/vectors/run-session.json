@@ -185,32 +185,32 @@
       "expect": {"agentRuns": 5, "rows": [{"tag": "support.reply", "versionId": "ver_a", "arm": "control", "count": 3}, {"tag": "support.reply", "versionId": "ver_b", "arm": "candidate", "count": 2}], "events": {"run_split_unnamed": 1}}
     },
     {
-      "name": "a run split with no conversation named: a run lands where its own run id lands as a subject under a request split, whatever subject is passed, six times over", "rule": 1, "release": "ab-run", "deterministic": false,
+      "name": "a run split with no conversation named: a run lands where its own run id lands as a subject under a request split, whatever subject is passed, six times over on fixed run ids", "rule": 1, "release": "ab-run",
       "steps": [
-        {"op": "open", "run": "r1", "input": {"subject": "user-42"}},
+        {"op": "open", "run": "r1", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbXV0.N_hhXR6OpvMiUo306cHFz5", "subject": "user-42"}},
         {"op": "place", "run": "r1", "slot": "support.reply", "expect": {"kind": "approved"}},
-        {"op": "open", "run": "r2", "input": {"subject": "user-42"}},
+        {"op": "open", "run": "r2", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAyIixbXV0.XSkMH27HWrV6fOpw841JNj", "subject": "user-42"}},
         {"op": "place", "run": "r2", "slot": "support.reply", "expect": {"kind": "approved"}},
-        {"op": "open", "run": "r3", "input": {"subject": "user-42"}},
+        {"op": "open", "run": "r3", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAzIixbXV0.XVnrM3lvA1n-jy-Z2ugvdq", "subject": "user-42"}},
         {"op": "place", "run": "r3", "slot": "support.reply", "expect": {"kind": "approved"}},
-        {"op": "open", "run": "r4", "input": {"subject": "user-42"}},
+        {"op": "open", "run": "r4", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDA0IixbXV0.dJqZ2kX8kCgGsUuhjFMumq", "subject": "user-42"}},
         {"op": "place", "run": "r4", "slot": "support.reply", "expect": {"kind": "approved"}},
-        {"op": "open", "run": "r5", "input": {"subject": "user-42"}},
+        {"op": "open", "run": "r5", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDA1IixbXV0.V3EXP72KVDh_NyV3g8EKYv", "subject": "user-42"}},
         {"op": "place", "run": "r5", "slot": "support.reply", "expect": {"kind": "approved"}},
-        {"op": "open", "run": "r6", "input": {"subject": "user-42"}},
+        {"op": "open", "run": "r6", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDA2IixbXV0.FvNUKin7_m7djYelsiPsS2", "subject": "user-42"}},
         {"op": "place", "run": "r6", "slot": "support.reply", "expect": {"kind": "approved"}},
         {"op": "swapRelease", "release": "ab"},
-        {"op": "open", "run": "s1", "input": {"subject": {"runIdOf": "r1"}}},
+        {"op": "open", "run": "s1", "input": {"subject": "fixedRunConformance001"}},
         {"op": "place", "run": "s1", "slot": "support.reply", "expect": {"sameAs": 1}},
-        {"op": "open", "run": "s2", "input": {"subject": {"runIdOf": "r2"}}},
+        {"op": "open", "run": "s2", "input": {"subject": "fixedRunConformance002"}},
         {"op": "place", "run": "s2", "slot": "support.reply", "expect": {"sameAs": 3}},
-        {"op": "open", "run": "s3", "input": {"subject": {"runIdOf": "r3"}}},
+        {"op": "open", "run": "s3", "input": {"subject": "fixedRunConformance003"}},
         {"op": "place", "run": "s3", "slot": "support.reply", "expect": {"sameAs": 5}},
-        {"op": "open", "run": "s4", "input": {"subject": {"runIdOf": "r4"}}},
+        {"op": "open", "run": "s4", "input": {"subject": "fixedRunConformance004"}},
         {"op": "place", "run": "s4", "slot": "support.reply", "expect": {"sameAs": 7}},
-        {"op": "open", "run": "s5", "input": {"subject": {"runIdOf": "r5"}}},
+        {"op": "open", "run": "s5", "input": {"subject": "fixedRunConformance005"}},
         {"op": "place", "run": "s5", "slot": "support.reply", "expect": {"sameAs": 9}},
-        {"op": "open", "run": "s6", "input": {"subject": {"runIdOf": "r6"}}},
+        {"op": "open", "run": "s6", "input": {"subject": "fixedRunConformance006"}},
         {"op": "place", "run": "s6", "slot": "support.reply", "expect": {"sameAs": 11}}
       ]
     },
@@ -546,7 +546,7 @@
       "expect": {"agentRuns": 2, "rows": [{"tag": "support.reply", "versionId": "ver_b", "arm": "candidate", "count": 1, "status": "interrupted"}, {"tag": "support.reply", "versionId": "ver_a", "arm": "control", "count": 1, "status": "ok"}]}
     },
     {
-      "name": "a run split resumed twice keeps a slot the first resume did not place: its recorded entry is carried into the reference the first resume mints, so the second resume serves the arm the run started on (the run id alone lands on the other arm)", "rule": 3, "release": "ab-run-two",
+      "name": "a run split resumed twice keeps a slot the first resume did not place: its recorded entry is carried in the reference the first resume mints, outside the entries, so the second resume serves the arm the run started on (the run id alone lands on the other arm)", "rule": 3, "release": "ab-run-two",
       "steps": [
         {"op": "open", "run": "first", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbXV0.N_hhXR6OpvMiUo306cHFz5", "conversationId": "conversation-7"}},
         {"op": "place", "run": "first", "slot": "support.reply", "expect": {"kind": "approved", "instructions": "Version A"}},
@@ -554,14 +554,14 @@
         {"op": "advance", "ms": 900000},
         {"op": "sweep"},
         {"op": "open", "run": "hook1", "input": {"resume": {"ref": "first"}}},
-        {"op": "ref", "run": "hook1", "expect": {"runIdOf": "first", "entries": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}, {"tag": "support.triage", "arm": "control", "bucket": 324, "experimentId": "exp_t"}]}},
+        {"op": "ref", "run": "hook1", "expect": {"runIdOf": "first", "entries": [], "carried": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}, {"tag": "support.triage", "arm": "control", "bucket": 324, "experimentId": "exp_t"}]}},
         {"op": "place", "run": "hook1", "slot": "support.triage", "expect": {"kind": "approved", "instructions": "Classify A"}},
-        {"op": "ref", "run": "hook1", "expect": {"entries": [{"tag": "support.triage", "arm": "control", "bucket": 324, "experimentId": "exp_t"}, {"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}]}},
+        {"op": "ref", "run": "hook1", "expect": {"entries": [{"tag": "support.triage", "arm": "control", "bucket": 324, "experimentId": "exp_t"}], "carried": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}]}},
         {"op": "advance", "ms": 900000},
         {"op": "sweep"},
         {"op": "open", "run": "hook2", "input": {"resume": {"ref": "hook1"}}},
         {"op": "place", "run": "hook2", "slot": "support.reply", "expect": {"kind": "approved", "instructions": "Version A"}},
-        {"op": "ref", "run": "hook2", "expect": {"runIdOf": "first", "entries": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}, {"tag": "support.triage", "arm": "control", "bucket": 324, "experimentId": "exp_t"}]}},
+        {"op": "ref", "run": "hook2", "expect": {"runIdOf": "first", "entries": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}], "carried": [{"tag": "support.triage", "arm": "control", "bucket": 324, "experimentId": "exp_t"}]}},
         {"op": "end", "run": "hook2"}
       ],
       "expect": {"events": {"run_split_unnamed": 0}}
@@ -592,6 +592,24 @@
         {"op": "end", "run": "other"}
       ],
       "expect": {"agentRuns": 2, "rows": [{"tag": "support.reply", "versionId": "ver_a", "arm": "none", "count": 1}, {"tag": "support.reply", "versionId": "ver_b", "arm": "candidate", "count": 1}]}
+    },
+    {
+      "name": "a slot a host without run_split sat out stays out through a resume that does not place it: the sat-out entry, naming no experiment, is carried outside the entries, so the second resume, which places the slot, keeps it out (the run id alone lands on the candidate)", "rule": 3, "release": "ab-run-two",
+      "steps": [
+        {"op": "open", "run": "hook1", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDA0IixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2EiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoibm9uZSIsImJ1Y2tldCI6bnVsbCwicnVuTWludXRlIjoiMjAyNi0wOS0xM1QxMjowMDowMFoifV1d.JwF1tOQFMx_2X_4oFAfuHK"}},
+        {"op": "place", "run": "hook1", "slot": "support.triage", "expect": {"kind": "approved", "instructions": "Classify B"}},
+        {"op": "ref", "run": "hook1", "expect": {"entries": [{"tag": "support.triage", "arm": "candidate", "experimentId": "exp_t"}], "carried": [{"tag": "support.reply", "arm": "none", "bucket": null}]}},
+        {"op": "end", "run": "hook1"},
+        {"op": "feedback", "run": "hook1", "slot": "support.reply", "signals": {"thumbs": "up"}, "expect": {"filed": false}},
+        {"op": "advance", "ms": 900000},
+        {"op": "sweep"},
+        {"op": "open", "run": "hook2", "input": {"resume": {"ref": "hook1"}}},
+        {"op": "ref", "run": "hook2", "expect": {"runIdOf": "hook1", "entries": [], "carried": [{"tag": "support.triage", "arm": "candidate", "experimentId": "exp_t"}, {"tag": "support.reply", "arm": "none", "bucket": null}]}},
+        {"op": "place", "run": "hook2", "slot": "support.reply", "expect": {"kind": "approved", "instructions": "Version A"}},
+        {"op": "ref", "run": "hook2", "expect": {"entries": [{"tag": "support.reply", "arm": "none", "bucket": null, "experimentId": "exp_1"}], "carried": [{"tag": "support.triage", "arm": "candidate", "experimentId": "exp_t"}]}},
+        {"op": "end", "run": "hook2"}
+      ],
+      "expect": {"agentRuns": 2, "rows": [{"tag": "support.triage", "versionId": "ver_tb", "arm": "candidate", "count": 1}, {"tag": "support.reply", "versionId": "ver_a", "arm": "none", "count": 1}]}
     },
     {
       "name": "a request split is unchanged on resume: after a sweep, a run resumed with another subject follows that subject, and the reference names no experiment", "rule": 3, "release": "ab",
@@ -810,6 +828,25 @@
         {"op": "feedback", "run": "r", "model": "gpt-4.1", "signals": {"accepted": true}, "expect": {"filed": false}}
       ],
       "expect": {"rows": [{"tag": "support.triage", "versionId": "ver_t", "count": 1, "outcomes": {"thumbs": {"n": 1, "sum": 1}}}, {"tag": "support.reply", "versionId": "ver_a", "count": 1, "outcomes": {"thumbs": {"n": 1, "sum": 1}, "accepted": {"n": 1, "sum": 1}}}]}
+    },
+    {
+      "name": "feedback on a resumed run reads only the slots that open placed: with one slot placed and another carried from the resume reference, feedback with no slot files once, a model with no slot is accepted, and the carried slot is refused", "rule": 7, "release": "ab-run-two",
+      "steps": [
+        {"op": "open", "run": "first", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbXV0.N_hhXR6OpvMiUo306cHFz5", "conversationId": "conversation-7"}},
+        {"op": "place", "run": "first", "slot": "support.reply", "expect": {"kind": "approved", "instructions": "Version A"}},
+        {"op": "place", "run": "first", "slot": "support.triage", "expect": {"kind": "approved", "instructions": "Classify A"}},
+        {"op": "advance", "ms": 900000},
+        {"op": "sweep"},
+        {"op": "open", "run": "hook", "input": {"resume": {"ref": "first"}}},
+        {"op": "place", "run": "hook", "slot": "support.triage", "expect": {"kind": "approved", "instructions": "Classify A"}},
+        {"op": "end", "run": "hook"},
+        {"op": "ref", "run": "hook", "expect": {"entryCount": 1, "entries": [{"tag": "support.triage", "arm": "control", "experimentId": "exp_t"}], "carried": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}]}},
+        {"op": "explain", "run": "hook", "expect": {"entries": [{"tag": "support.triage", "versionId": "ver_ta", "arm": "control"}]}},
+        {"op": "feedback", "run": "hook", "signals": {"thumbs": "up"}, "expect": {"filed": true}},
+        {"op": "feedback", "run": "hook", "model": "gpt-4.1", "signals": {"accepted": true}, "expect": {"filed": true}},
+        {"op": "feedback", "run": "hook", "slot": "support.reply", "signals": {"thumbs": "down"}, "expect": {"filed": false}}
+      ],
+      "expect": {"agentRuns": 2, "rowCount": 3}
     },
     {
       "name": "a ref minted before a release swap files on its own version; explain decodes it, and null for a forged one", "rule": 7, "release": "one",

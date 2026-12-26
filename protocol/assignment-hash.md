@@ -67,8 +67,12 @@ A reader that does not know the value sits the experiment out: base text, arm `n
 6. **What travels.** One addition: `experimentId` on the reference entry of a slot a run split placed or sat out
    (`spool-format.md` › Run reference). It is an id from the signed manifest, and the reference stays with the customer.
    No conversation id is written, sent or put in a reference. A run reopened from a reference mints its own reference
-   with that reference's `experimentId` entries for the slots it has not placed again, after the entries of the slots
-   it placed (the cap of eight applies), so a second resume still finds a slot the first did not reach. A reader that
+   carrying, for the slots it has not placed again, what that reference recorded and rule 3 would read: its
+   `experimentId` entries and its sat-out entries (arm `none`). They ride outside the entries, in one body element
+   `{"carried": [...]}` past the fourth (`spool-format.md` › Run reference; entries and carried together stop at
+   eight), so a second resume still finds a slot the first did not reach, a sat-out one too, and the entries stay
+   what they were: the slots that open placed, which is all `feedback` reads. A resume reads the entries, then the
+   carried ones. A reader that
    predates the key keeps it on the entry and re-mints it; a reference written before it has no key and still reads (the third case of rule 3, or the second for
    arm `none`).
 

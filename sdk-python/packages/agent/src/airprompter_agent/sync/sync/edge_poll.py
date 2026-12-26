@@ -27,6 +27,8 @@ from airprompter_agent.core import RolloutHold, SyncClient, parse_rollout_holds
 
 FALLBACK_MS = 300_000
 REFRESH_MAX_MS = 3_600_000
+#: How many pointer documents a host remembers: more than a CDN's locations lag behind each other.
+SEEN_DOCUMENTS = 16
 _POINTER_URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._~/%-]*")
 
 
@@ -47,6 +49,12 @@ def pointer_word(answer: Mapping[str, Any]) -> str:
     return "withdraw" if isinstance(latest, int) and not isinstance(latest, bool) and latest >= 0 else "keep"
 
 
+def header_word(url: Optional[str], named: bool) -> str:
+    """The same of a manifest answer's ``x-agent-edge-pointer-url``. Not every service sends the header, so a missing one is
+    the kill switch only where an earlier answer carried it (``named``)."""
+    return pointer_word({"edgePointerUrl": url, "latestGeneration": 0 if named else None})
+
+
 def _holds_key(holds: Sequence[RolloutHold]) -> tuple:
     return tuple(sorted((hold["experimentId"], hold["atStepIndex"]) for hold in holds))
 
@@ -55,10 +63,12 @@ class HoldOrder:
     """Whether a pointer's rollout holds may count beside the API's. Holds carry no revision, so the order is learned: an API
     answer that carries holds supersedes the pointer document last read, and while that document says something else its
     holds are ignored, however often a stuck CDN repeats it. ``ask``: this host cannot tell which side is newer (the first
-    document since it started or since the URL changed, or a superseded one that came back), so the API must be read now."""
+    document since it started or since the URL changed, or one read before that came back: a lagging CDN location, or a
+    hold set as it was), so the API must be read now."""
 
     def __init__(self) -> None:
         self._last: Optional[str] = None
+        self._seen: dict[str, None] = {}  # in the order last read
         self._superseded: Optional[str] = None
         self._origin: Optional[tuple] = None
 
@@ -70,15 +80,21 @@ class HoldOrder:
     def read_pointer(self, document: str, holds: Optional[Sequence[RolloutHold]]) -> tuple[bool, bool]:
         """``(take, ask)``. ``document`` is the whole pointer as text, its identity (a 304 names the one last fetched)."""
         first, again = self._last is None, self._last == document
+        back = not again and document in self._seen
         self._last = document
+        self._seen.pop(document, None)
+        self._seen[document] = None
+        if len(self._seen) > SEEN_DOCUMENTS:
+            del self._seen[next(iter(self._seen))]
         if holds is None:
             return False, False
         # No API answer to compare with (a restart, or a service that serves no holds there): the pointer is all there is.
         if self._origin is None:
-            return True, first and len(holds) > 0
-        # Back to a superseded document: what the API said then may be old by now too.
-        if not first and not again and document == self._superseded:
-            self._origin = ("",)
+            return True, back or (first and len(holds) > 0)
+        # An earlier document came back: what the API said then may be old by now too, so nothing counts until it answers.
+        if back:
+            self._origin, self._superseded = ("",), document
+            return False, True
         if _holds_key(holds) == self._origin:
             return True, False
         if first:
@@ -152,9 +168,10 @@ class EdgePoll:
         """Something only the API can settle (a failed heartbeat, holds in doubt): the next poll goes there, at most once in ``FALLBACK_MS``."""
         self._asking = True
 
-    def plan(self, now: float, read: Optional[EdgeRead], *, seen: int, lease_seconds: float) -> str:
+    def plan(self, now: float, read: Optional[EdgeRead], *, seen: int, lease_seconds: float, failures: bool = False) -> str:
         """``quiet``: the pointer names nothing newer. ``wait``: it cannot answer and the origin is not due. ``origin``: a pass
-        now; ``origin_no_root``: a pass that leaves the root document out (a spaced fallback). ``seen`` is the newest generation held."""
+        now; ``origin_no_root``: a pass that leaves the root document out (a spaced fallback). ``seen`` is the newest generation held;
+        ``failures``, that the API's last pass failed, whoever made it: only its answer ends that, so it is asked until it does."""
         if self._due_ms is None:
             # Anywhere in the first window: a fleet started together must not refresh together.
             self._due_ms = self._root_due_ms = now + self._rand() * self._refresh_ms(lease_seconds)
@@ -178,6 +195,9 @@ class EdgePoll:
             if self._retries == 0:
                 self._due_ms = min(self._due_ms, now)
                 self._ask_ms = now + self._soon(FALLBACK_MS)
+        # A failed pass this pointer did not make (before it was adopted, a forced sync) has no retry pending yet.
+        if failures and self._retries == 0:
+            self._due_ms = min(self._due_ms, now)
         if self.failing and not self.answered:
             return "origin"
         if now < self._due_ms:

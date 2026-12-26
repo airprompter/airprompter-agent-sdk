@@ -44,7 +44,7 @@ SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-red
 PACKAGES = ["agent", *SATELLITES]
 SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
 #: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions, plus AIR-2683's segment reads on the prompt handle and the resident poll's edge pointer. A change that grows it moves this on purpose.
-AGENT_PY_LINES = 3471
+AGENT_PY_LINES = 3507
 #: Modules that import but promise nothing (docs/stability.md, "Outside the promise").
 OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph", "airprompter_agent.frameworks.openai_agents", "airprompter_agent.frameworks.pydantic_ai"}
 #: The stability promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is

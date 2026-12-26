@@ -40,11 +40,22 @@ export function pointerWord(answer: { edgePointerUrl?: unknown; latestGeneration
   return { word: typeof latest === "number" && Number.isInteger(latest) && latest >= 0 ? "withdraw" : "keep" };
 }
 
+/**
+ * The same of a manifest answer's `x-agent-edge-pointer-url`. Not every service sends the header, so a missing one is the
+ * kill switch only where an earlier answer carried it (`named`).
+ */
+export function headerWord(url: string | null, named: boolean): ReturnType<typeof pointerWord> {
+  return pointerWord({ edgePointerUrl: url, latestGeneration: named ? 0 : null });
+}
+
 /** One read of the pointer's holds: `document` is the whole pointer as text, its identity (a `304` names the one last fetched). */
 export interface PointerHolds {
   document: string;
   holds: RolloutHold[] | null;
 }
+
+/** How many pointer documents a host remembers: more than a CDN's locations lag behind each other. */
+const SEEN_DOCUMENTS = 16;
 
 const holdsKey = (holds: readonly RolloutHold[]): string => JSON.stringify(holds.map((hold) => [hold.experimentId, hold.atStepIndex]).sort());
 
@@ -52,10 +63,12 @@ const holdsKey = (holds: readonly RolloutHold[]): string => JSON.stringify(holds
  * Whether a pointer's rollout holds may count beside the API's. Holds carry no revision, so the order is learned: an API
  * answer that carries holds supersedes the pointer document last read, and while that document says something else its
  * holds are ignored, however often a stuck CDN repeats it. `ask`: this host cannot tell which side is newer (the first
- * document since it started or since the URL changed, or a superseded one that came back), so the API must be read now.
+ * document since it started or since the URL changed, or one read before that came back: a lagging CDN location, or a hold
+ * set as it was), so the API must be read now.
  */
 export class HoldOrder {
   private last: string | null = null;
+  private readonly seen = new Set<string>();
   private superseded: string | null = null;
   private origin: string | null = null;
 
@@ -68,12 +81,19 @@ export class HoldOrder {
   readPointer({ document, holds }: PointerHolds): { take: boolean; ask: boolean } {
     const first = this.last === null;
     const again = this.last === document;
+    const back = !again && this.seen.delete(document);
     this.last = document;
+    this.seen.add(document);
+    for (const oldest of this.seen) if (this.seen.size > SEEN_DOCUMENTS) this.seen.delete(oldest);
     if (!holds) return { take: false, ask: false };
     // No API answer to compare with (a restart, or a service that serves no holds there): the pointer is all there is.
-    if (this.origin === null) return { take: true, ask: first && holds.length > 0 };
-    // Back to a superseded document: what the API said then may be old by now too.
-    if (!first && !again && document === this.superseded) this.origin = "";
+    if (this.origin === null) return { take: true, ask: back || (first && holds.length > 0) };
+    // An earlier document came back: what the API said then may be old by now too, so nothing counts until it answers.
+    if (back) {
+      this.origin = "";
+      this.superseded = document;
+      return { take: false, ask: true };
+    }
     if (holdsKey(holds) === this.origin) return { take: true, ask: false };
     if (first) this.superseded = document;
     return document === this.superseded ? { take: false, ask: !again } : { take: true, ask: false };
@@ -145,9 +165,10 @@ export class EdgePoll {
 
   /**
    * `quiet`: the pointer names nothing newer. `wait`: it cannot answer and the origin is not due. `origin`: a pass now;
-   * `origin_no_root`: a pass that leaves the root document out (a spaced fallback). `seen` is the newest generation held.
+   * `origin_no_root`: a pass that leaves the root document out (a spaced fallback). `seen` is the newest generation held;
+   * `failures`, that the API's last pass failed, whoever made it: only its answer ends that, so it is asked until it does.
    */
-  plan(now: number, read: EdgeRead | null, { seen, leaseSeconds }: { seen: number; leaseSeconds: number }): EdgePlan {
+  plan(now: number, read: EdgeRead | null, { seen, leaseSeconds, failures = false }: { seen: number; leaseSeconds: number; failures?: boolean }): EdgePlan {
     // Anywhere in the first window: a fleet started together must not refresh together.
     this.dueMs ??= this.rootDueMs = now + this.random() * this.refreshMs(leaseSeconds);
     if (read?.status === "unavailable") {
@@ -178,6 +199,8 @@ export class EdgePoll {
         this.askMs = now + this.soon(FALLBACK_MS);
       }
     }
+    // A failed pass this pointer did not make (before it was adopted, a forced sync) has no retry pending yet.
+    if (failures && this.retries === 0) this.dueMs = Math.min(this.dueMs, now);
     if (this.failing && !this.answered) return "origin";
     if (now < this.dueMs) return this.failing || this.named > seen ? "wait" : "quiet";
     return this.failing && this.retries === 0 && now < this.rootDueMs ? "origin_no_root" : "origin";

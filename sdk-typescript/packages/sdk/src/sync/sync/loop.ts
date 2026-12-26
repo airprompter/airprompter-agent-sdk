@@ -116,6 +116,8 @@ export interface SyncPassInput {
   edgeHolds?: RolloutHold[] | null;
   /** The pointer's reads go here instead of `onHolds`, with the document they came from, for a caller that orders the two carriers (`HoldOrder`). */
   onPointerHolds?: (read: { document: string; holds: RolloutHold[] | null; readAtMs: number }) => void;
+  /** The pointer URL a manifest answer (`200`, `304`) names in `x-agent-edge-pointer-url`; null when it names none. */
+  onPointerUrl?: (url: string | null) => void;
   /** The pointer last fetched, as text (`edgeDocument` of the last output). Pass it back like `edgeEtag`. */
   edgeDocument?: string;
 }
@@ -215,7 +217,10 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
     }
 
     const fetched = await input.client.manifest({ ifNoneMatch: !reload ? input.etag : null });
-    if (fetched.status === "ok" || fetched.status === "not_modified") heard(fetched.holds);
+    if (fetched.status === "ok" || fetched.status === "not_modified") {
+      heard(fetched.holds);
+      input.onPointerUrl?.(fetched.edgePointerUrl);
+    }
     if (fetched.status === "not_modified") return done({ outcome: "unchanged" });
     if (fetched.status === "not_found") return done({ outcome: "nothing_promoted" });
     if (fetched.status === "unauthorized" || fetched.status === "forbidden") {

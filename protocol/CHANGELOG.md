@@ -5,6 +5,7 @@ Numbering (2026-12-07): AirPrompter Agents is in beta, so the protocol and the S
 ## Unreleased
 
 - `spool-format.md` › Segment files says outright what "names are unique" asks of a writer: a name is never given twice, even once its segment was sent and deleted, and everything in a process that writes under one `instanceId` shares one memory of the names used. A clarification: no schema, vector or version changes. Both SDKs broke it (see the SDK [changelog](../CHANGELOG.md)); the example writers keep it while the clock only moves forward.
+- `trust-chain.md` › The pointer never extends trust and `assignment-hash.md` › Rollout holds say how a resident SDK polls the edge pointer the service names, when it goes to the origin, and which of a cached pointer's holds count. NEW `vectors/edge-poll.json` (hand-written; both SDKs' tests run it, no harness section). No schema or wire change: `edgePointerUrl` and `x-agent-edge-pointer-url` are as they were.
 
 ## 0.4.8 · The 0.4 line; rubric slots retired (AIR-2687); sealed segments and segment rules (AIR-2694); every segment goes at a stop (AIR-2677); a new host from the fleet's copy after the root expired (AIR-2673)
 

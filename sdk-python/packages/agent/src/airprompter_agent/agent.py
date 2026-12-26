@@ -66,7 +66,7 @@ from airprompter_agent.sync import required_models_missing
 from airprompter_agent.telemetry import GrantDecision, SpoolUploader, UploadGrant, post_segment
 from airprompter_agent.core import SyncClient
 from airprompter_agent.core import HttpRequest, Transport, require_transport, send_once
-from airprompter_agent.sync import EdgePoll, HoldOrder, jittered_delay_ms, must_reload, pointer_word, read_edge, sync_once
+from airprompter_agent.sync import EdgePoll, HoldOrder, header_word, jittered_delay_ms, must_reload, pointer_word, read_edge, sync_once
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
 from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_list, rubric_from_prompt
@@ -102,8 +102,8 @@ class SyncOptions:
     #: ``"resident"`` | ``"on_invoke"`` | ``"offline"``.
     mode: str = "resident"
     poll_seconds: float = 30
-    #: The CDN's edge pointer. None (the default): a resident host's timer uses the one the heartbeat names, https only,
-    #: and goes back to the API when the heartbeat stops naming it. A URL here wins over the server's. ``False``: no
+    #: The CDN's edge pointer. None (the default): a resident host's timer uses the one the heartbeat names (while no heartbeat is
+    #: accepted, the manifest answer), https only, and goes back to the API when it is no longer named. A URL here wins over the server's. ``False``: no
     #: pointer, every poll reads the API. The pointer only says when to read the signed manifest; it is never trusted.
     edge_pointer_url: Union[str, Literal[False], None] = None
     #: Where the root document (the signing keys under the pinned root) is read. With ``root["pinned"]`` one of
@@ -269,7 +269,10 @@ class AgentStatus:
     disabled: dict[str, Any]  # {"agent": bool, "slots": [tag]}
     unlock_requests: list[dict[str, Any]]
     window: Optional[dict[str, Any]]  # {"source", "open", "opens_at", "closes_at"}
-    heartbeat: dict[str, Any]  # {"last_at", "next_at", "interval_seconds", "last_refusal", "consecutive_failures", "key_refused"}
+    #: {"last_at", "next_at", "interval_seconds", "last_refusal", "consecutive_failures", "key_refused"}. ``last_refusal``: the code
+    #: the server refused one with since ``last_at``. ``consecutive_failures``: how many in a row were refused or not answered; a 403
+    #: is not counted. ``key_refused``: the last one got a 401, or a 403 while the manifest API refuses the key too.
+    heartbeat: dict[str, Any]
     spool: dict[str, int]  # {"depth_segments", "depth_bytes"}
     source: str  # "store" | "vendored_bundle"
     last_sync_at: Optional[str]
@@ -328,8 +331,9 @@ def healthz_of(status: AgentStatus, *, spool_budget_bytes: Optional[int], now_ms
     - ``degraded``: nothing verified to serve (generation 0); the lease lapsed (serving the last verified release); the
       root it trusts past its ``expires`` (``root_expired``), or past the 60-day grace of the release it holds
       (``grace_expired``, D39: the root's ``expires`` or the signing key's ``notAfter`` + 60 days); three or more consecutive sync
-      failures (only the API's answer ends them, never a quiet edge pointer); a heartbeat refused with a 401 or 403
-      (``heartbeat_refused``), or three or more failed in a row (``heartbeat_failing``); the uploader backing off; a forced downgrade in force; the telemetry daemon's
+      failures (only the API's answer ends them, never a quiet edge pointer); the key refused
+      (``heartbeat_refused``: a heartbeat got a 401, or a 403 while the manifest API refuses the key too; a 403 alone is no
+      reason), or three or more heartbeats failed in a row (``heartbeat_failing``); the uploader backing off; a forced downgrade in force; the telemetry daemon's
       file went stale and nothing here uploads instead (``upload_daemon_stale``); the spool at 80 % of its budget or more.
     - ``ok`` otherwise. ``reasons`` names every rule that fired, in that order. Keys are the wire document's (camelCase),
       the same as the TypeScript SDK's."""
@@ -695,6 +699,10 @@ class AirPrompterAgent:
         self._ask_origin = False
         self._heartbeat_failures = 0
         self._heartbeat_key_refused = False
+        #: The last heartbeat got a 403.
+        self._heartbeat_forbidden = False
+        #: A manifest answer has named a pointer URL.
+        self._header_named = False
         self._stranded_tried: Optional[int] = None
         self._bundle_not_after: Optional[str] = None
         #: T40: what the last hydration from the customer's datastore found, and its poll timer.
@@ -1732,12 +1740,11 @@ class AirPrompterAgent:
 
     # ------------------------------------------------------------------ sync
 
-    def _take_pointer_url(self, response: Mapping[str, Any]) -> None:
-        """The heartbeat's word on the edge pointer (``pointer_word``). An explicit ``sync.edge_pointer_url`` (``False`` included)
+    def _take_pointer_url(self, word: str, url: Any) -> None:
+        """The server's word on the edge pointer: the heartbeat's (``pointer_word``), or a manifest answer's (``header_word``). An explicit ``sync.edge_pointer_url`` (``False`` included)
         wins; the kill switch sends the host back to the origin. The URL carries the target's token, so no log line names it."""
         if self._sync_options.mode != "resident" or self._sync_options.edge_pointer_url is not None:
             return
-        word, url = pointer_word(response), response.get("edgePointerUrl")
         if word == "keep":
             return
         if word == "refuse":
@@ -1752,6 +1759,14 @@ class AirPrompterAgent:
             self._edge = EdgePoll(url, self._sync_options.poll_seconds, self._rand)
             self._hold_order.moved()
             self._log({"event": "edge_pointer_adopted"})
+
+    def _take_pointer_header(self, url: Optional[str]) -> None:
+        """The manifest answer's word counts only while the last heartbeat was not accepted: a key or a host the heartbeat refuses."""
+        with self._lock:
+            word = header_word(url, self._header_named)
+            self._header_named = self._header_named or word == "use"
+            if self._heartbeat_failures > 0 or self._heartbeat_forbidden:
+                self._take_pointer_url(word, url)
 
     def _seen_generation(self) -> int:
         """The newest generation this host holds or set aside on purpose."""
@@ -1781,7 +1796,7 @@ class AirPrompterAgent:
             if self._ask_origin:
                 edge.ask()
             self._ask_origin = False
-        plan = edge.plan(self._now_ms(), read, seen=self._seen_generation(), lease_seconds=lease)
+        plan = edge.plan(self._now_ms(), read, seen=self._seen_generation(), lease_seconds=lease, failures=self._consecutive_sync_failures > 0)
         if edge.failing != failing:
             self._log({"event": "edge_pointer_unavailable" if edge.failing else "edge_pointer_restored"})
         if plan in ("quiet", "wait"):
@@ -1862,6 +1877,7 @@ class AirPrompterAgent:
                 edge_document=self._edge_document,
                 on_holds=on_origin_holds,
                 on_pointer_holds=self._take_pointer_holds,
+                on_pointer_url=self._take_pointer_header,
                 skip_pointer=self._pointer_behind or self._ask_origin,
                 require_countersign=self._o.get("require_countersign"),
                 countersign_root=self._o.get("countersign_root"),
@@ -1886,6 +1902,7 @@ class AirPrompterAgent:
                 self._end_pass(result.outcome, result.reason)
                 # S3: contact is a signed manifest or the origin's authenticated answer — never the pointer's silence.
                 contact = result.outcome in ("unchanged", "activated", "activated_externally", "staged", "nothing_promoted", "held_back")
+                self._settle_forbidden(result.outcome, result.reason)
                 if contact:
                     self._last_contact_ms = self._now_ms()
                     self._ask_origin = False
@@ -2383,12 +2400,13 @@ class AirPrompterAgent:
                         self._last_heartbeat_ms = self._now_ms()
                         self._last_heartbeat_refusal = None
                         self._heartbeat_failures, self._heartbeat_key_refused = 0, False
+                        self._heartbeat_forbidden = False
                         self._last_contact_ms = self._now_ms()
                         interval = response.get("heartbeatIntervalSeconds")
                         if isinstance(interval, (int, float)) and 30 <= interval <= 3600:
                             self._heartbeat_interval_seconds = int(interval)
                         self._take_grant(response)
-                        self._take_pointer_url(response)
+                        self._take_pointer_url(pointer_word(response), response.get("edgePointerUrl"))
                         # S3: the heartbeat names the origin's generation; a pointer that shows less is behind.
                         latest = response.get("latestGeneration")
                         if isinstance(latest, int) and not isinstance(latest, bool) and latest >= 0:
@@ -2407,7 +2425,7 @@ class AirPrompterAgent:
                         self.sync_now()
                 elif result.status == "refused":
                     self._last_heartbeat_refusal = result.code or f"http_{result.http_status}"
-                    self._heartbeat_failures, self._heartbeat_key_refused = self._heartbeat_failures + 1, result.http_status in (401, 403)
+                    self._heartbeat_refused(result.http_status)
                     self._log({"event": "heartbeat_refused", "httpStatus": result.http_status, "code": result.code, **({"host": self._control_plane_host()} if result.http_status in (401, 403) else {})})
                 else:
                     self._heartbeat_unanswered()
@@ -2416,10 +2434,28 @@ class AirPrompterAgent:
                 self._heartbeat_unanswered()
                 self._log({"event": "heartbeat_failed", "reason": str(error)})
 
+    def _heartbeat_refused(self, http_status: Optional[int]) -> None:
+        """A 401 is the key's end. A 403 may be the heartbeat's alone (a key without its scope, one live copy over the cap), so the
+        manifest API decides (``_settle_forbidden``). No refusal names the newest generation, so on all but a dead key the next
+        poll asks the API: a stuck pointer hides a Freeze no longer than from a host whose heartbeats are accepted."""
+        with self._lock:
+            self._heartbeat_forbidden = http_status == 403
+            self._heartbeat_failures = 0 if self._heartbeat_forbidden else self._heartbeat_failures + 1
+            if not self._heartbeat_forbidden:
+                self._heartbeat_key_refused = http_status == 401
+            self._ask_origin = self._ask_origin or (self._edge is not None and http_status != 401)
+
+    def _settle_forbidden(self, outcome: str, reason: Optional[str]) -> None:
+        """What a pass says of the 403 the last heartbeat got: refused there too, the key is refused; answered, it is not."""
+        refused = reason in ("unauthorized", "forbidden")
+        if self._heartbeat_forbidden and outcome != "pointer_unchanged" and (outcome != "unavailable" or refused):
+            self._heartbeat_key_refused = refused
+
     def _heartbeat_unanswered(self) -> None:
         """No answer: an idle host polls the CDN, so its next poll asks the API whether it is down (``sync_failing`` at the third failed pass)."""
         with self._lock:
             self._heartbeat_failures, self._heartbeat_key_refused = self._heartbeat_failures + 1, False
+            self._heartbeat_forbidden = False
             self._ask_origin = self._ask_origin or self._edge is not None
 
     def _take_grant(self, response: Mapping[str, Any]) -> None:

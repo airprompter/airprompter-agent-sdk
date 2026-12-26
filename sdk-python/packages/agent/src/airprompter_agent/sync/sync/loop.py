@@ -116,6 +116,7 @@ def sync_once(
     edge_holds: Optional[list[RolloutHold]] = None,
     on_pointer_holds: Optional[Callable[[str, Optional[list[RolloutHold]], float], None]] = None,
     edge_document: str = "",
+    on_pointer_url: Optional[Callable[[Optional[str]], None]] = None,
 ) -> SyncPassOutput:
     """``on_directives`` (T9) takes the directives of a manifest whose envelope verifies; never a manifest that failed the
     trust chain. Two steps (AIR-2610, owner ruling a1): with ``reduce_only=True`` as soon as the envelope verifies, BEFORE
@@ -130,6 +131,7 @@ def sync_once(
     re-reads ``edge_holds``, the holds of the pointer last fetched) and the manifest answer's ``x-agent-holds``, each at its
     answer's time. The caller keeps the newest; this never decides a step. With ``on_pointer_holds`` the pointer's reads go
     there instead, as ``(document, holds, read_at_ms)``, for a caller that orders the two carriers (``HoldOrder``).
+    ``on_pointer_url`` takes the pointer URL a manifest answer (200, 304) names in ``x-agent-edge-pointer-url``; None when it names none.
     ``on_refusal`` is called for a release refused (``generation`` set) and for a pass the origin did not answer
     (``unauthorized``, ``forbidden``, ``network:<message>``; ``generation`` None), never for a root document.
     ``on_root_refusal`` (0.4.3) is called when a candidate root document fails R1–R5: the pass keeps the root it trusted
@@ -205,6 +207,8 @@ def sync_once(
         fetched = client.manifest(if_none_match=etag if not reload else None)
         if fetched.status in ("ok", "not_modified"):
             heard(fetched.holds)
+            if on_pointer_url:
+                on_pointer_url(fetched.edge_pointer_url)
         if fetched.status == "not_modified":
             return done("unchanged")
         if fetched.status == "not_found":

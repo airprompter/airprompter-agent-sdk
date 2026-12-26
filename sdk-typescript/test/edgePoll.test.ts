@@ -13,14 +13,15 @@ import { AirPrompterAgent, RenderRefusedError, type StartOptions } from "../pack
 import type { FetchLike } from "../packages/sdk/src/core/control/client.js";
 import { publicJwkOf, releaseDigest } from "../packages/sdk/src/core/protocol/trust.js";
 import { FakeControlPlane } from "../packages/sdk/src/core/testing/index.js";
-import { EdgePoll, HoldOrder, pointerUrlOk, pointerWord, type EdgePlan, type EdgeRead } from "../packages/sdk/src/sync/sync/edgePoll.js";
+import { EdgePoll, HoldOrder, headerWord, pointerUrlOk, pointerWord, type EdgePlan, type EdgeRead } from "../packages/sdk/src/sync/sync/edgePoll.js";
 
 const EDGE = "https://edge.test/g/token/generation.json";
-type Step = { at: number; read: EdgeRead | null; seen: number; plan: EdgePlan; etag?: string | null; ask?: boolean; after?: { answered: boolean; seen: number } };
+type Step = { at: number; read: EdgeRead | null; seen: number; plan: EdgePlan; etag?: string | null; ask?: boolean; failures?: boolean; after?: { answered: boolean; seen: number } };
 const vectors = JSON.parse(readFileSync(new URL("../../protocol/vectors/edge-poll.json", import.meta.url), "utf8")) as {
   cases: Array<{ name: string; pollSeconds: number; leaseSeconds: number; random: number; steps: Step[] }>;
   holds: Array<{ name: string; steps: Array<{ origin?: RolloutHold[]; moved?: boolean; pointer?: string; holds?: RolloutHold[] | null; take?: boolean; ask?: boolean }> }>;
   heartbeats: Array<{ name: string; answer: Record<string, unknown>; word: string }>;
+  headers: Array<{ name: string; url: string | null; named: boolean; word: string }>;
   urls: { accepted: unknown[]; refused: unknown[] };
 };
 
@@ -31,7 +32,7 @@ for (const c of vectors.cases) {
       assert.equal(edge.reads(step.at), step.read !== null, `${step.at}: reads the pointer`);
       const read = step.read?.status === "ok" ? { ...step.read, holds: null, document: "" } : step.read;
       if (step.ask) edge.ask();
-      assert.equal(edge.plan(step.at, read, { seen: step.seen, leaseSeconds: c.leaseSeconds }), step.plan, String(step.at));
+      assert.equal(edge.plan(step.at, read, { seen: step.seen, leaseSeconds: c.leaseSeconds, failures: step.failures ?? false }), step.plan, String(step.at));
       if (step.etag !== undefined) assert.equal(edge.etag, step.etag, String(step.at));
       if (step.after) edge.done(step.at, { plan: step.plan, ...step.after, leaseSeconds: c.leaseSeconds });
     }
@@ -51,6 +52,10 @@ for (const c of vectors.holds) {
 
 test("heartbeat vectors: what an answer says about the pointer", () => {
   for (const c of vectors.heartbeats) assert.deepEqual(pointerWord(c.answer), c.word === "use" ? { word: "use", url: c.answer.edgePointerUrl } : { word: c.word }, c.name);
+});
+
+test("header vectors: what a manifest answer says about the pointer", () => {
+  for (const c of vectors.headers) assert.equal(headerWord(c.url, c.named).word, c.word, c.name);
 });
 
 test("pointer URL vectors", () => {
@@ -81,10 +86,12 @@ test("a CDN outage never moves the fleet to the API together", () => {
 });
 
 /** A plane behind a fetch that keeps every request and can take the CDN down. */
-async function rig(t: TestContext, options: { edgeUrl?: string; sync?: StartOptions["sync"]; holdAt?: number } = {}) {
+async function rig(t: TestContext, options: { edgeUrl?: string | null; header?: string | null; refusal?: FakeControlPlane["heartbeatRefusal"]; sync?: StartOptions["sync"]; holdAt?: number } = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), "ap-edge-"));
   const plane = new FakeControlPlane({ organizationId: "org_1", agentId: "agt_edge", target: "prod" });
-  plane.heartbeatEdgePointerUrl = options.edgeUrl ?? EDGE;
+  plane.heartbeatEdgePointerUrl = options.edgeUrl === undefined ? EDGE : options.edgeUrl;
+  plane.edgePointerUrl = options.header === undefined ? EDGE : options.header;
+  plane.heartbeatRefusal = options.refusal ?? null;
   const slot = plane.slot({ tag: "support.reply", text: "Reply to {{name}}", variables: [{ name: "name", required: false, trust: "operator" }] });
   if (options.holdAt === undefined) plane.promote([slot]);
   else {
@@ -104,6 +111,8 @@ async function rig(t: TestContext, options: { edgeUrl?: string; sync?: StartOpti
     edgeAnswer: null as FetchLike | null,
     /** The paths of the API that do not answer. */
     down: [] as string[],
+    /** What the manifest API answers instead of the manifest. */
+    manifestStatus: null as number | null,
     ap: null as unknown as AirPrompterAgent,
     /** The paths each poll asked for, by host. The agent's own timers are off: each tick is made by hand. */
     async poll(times = 1): Promise<string[][]> {
@@ -140,6 +149,7 @@ async function rig(t: TestContext, options: { edgeUrl?: string; sync?: StartOpti
     fetch: async (url, init) => {
       requests.push({ url, init });
       if (r.down.some((path) => url.endsWith(path))) throw new Error("connect ECONNREFUSED");
+      if (r.manifestStatus && url.endsWith("/manifest")) return { status: r.manifestStatus, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "{}" };
       return new URL(url).hostname === "edge.test" && r.edgeAnswer ? r.edgeAnswer(url, init) : inner(url, init);
     },
     now: () => r.clock, random: () => 0.5, telemetry: { sink: "memory" }, logger: (e) => events.push(e),
@@ -294,6 +304,110 @@ test("a revoked key degrades healthz at the next heartbeat, and a quiet CDN neve
   plane.apiKey = key;
   await r.heartbeat();
   assert.equal(r.ap.healthz().status, "ok");
+});
+
+for (const code of ["scope_missing", "instance_cap_reached"]) {
+  test(`a heartbeat 403 the manifest API does not share is shown, never a reason (${code})`, async (t) => {
+    const r = await rig(t);
+    await r.poll();
+    r.plane.heartbeatRefusal = { status: 403, code };
+    for (let beat = 0; beat < 4; beat += 1) {
+      await r.heartbeat();
+      assert.equal(r.ap.healthz().status, "ok", "not before the API was asked either");
+      assert.deepEqual(await r.poll(10), [[...POINTER, ...ORIGIN], ...Array.from({ length: 9 }, () => POINTER)], "the next poll asks it");
+      assert.equal(r.ap.healthz().status, "ok");
+    }
+    const { lastRefusal, keyRefused, consecutiveFailures } = r.ap.status().heartbeat;
+    assert.deepEqual([lastRefusal, keyRefused, consecutiveFailures], [code, false, 0]);
+  });
+}
+
+test("a heartbeat 403 the manifest API shares is heartbeat_refused, until the API answers again", async (t) => {
+  const r = await rig(t);
+  await r.poll();
+  r.plane.heartbeatRefusal = { status: 403, code: "target_mismatch" };
+  r.manifestStatus = 403;
+  await r.heartbeat();
+  assert.equal(r.ap.healthz().status, "ok");
+  await r.poll();
+  assert.deepEqual(r.ap.healthz().reasons, ["heartbeat_refused"]);
+  await r.heartbeat();
+  assert.deepEqual(r.ap.healthz().reasons, ["heartbeat_refused"], "no flapping at the next 403");
+  r.manifestStatus = null;
+  await r.poll(2);
+  assert.equal(r.ap.healthz().status, "ok");
+});
+
+test("a pointer adopted after failed polls does not outlive the recovery", async (t) => {
+  const r = await rig(t, { edgeUrl: null });
+  r.down = ["/heartbeat", "/manifest"];
+  await r.poll(3);
+  assert.deepEqual(r.ap.healthz().reasons, ["sync_failing"]);
+  r.down = ["/manifest"];
+  r.plane.heartbeatEdgePointerUrl = EDGE;
+  await r.heartbeat();
+  assert.deepEqual(await r.poll(2), [[...POINTER, ...ORIGIN], [...POINTER, ...ORIGIN]], "asked at once, then after 30 seconds");
+  r.down = [];
+  await r.poll(2);
+  assert.equal(r.ap.healthz().status, "ok");
+  assert.deepEqual(await r.poll(), [POINTER]);
+});
+
+test("failed syncNow calls do not outlive the recovery", async (t) => {
+  const r = await rig(t);
+  await r.poll();
+  r.down = ["/manifest"];
+  for (let i = 0; i < 3; i += 1) await r.ap.syncNow();
+  assert.deepEqual(r.ap.healthz().reasons, ["sync_failing"]);
+  r.down = [];
+  assert.deepEqual(await r.poll(2), [[...POINTER, ...ORIGIN], POINTER]);
+  assert.equal(r.ap.healthz().status, "ok");
+});
+
+test("a host whose heartbeats are refused takes the pointer, and its withdrawal, from the manifest answer", async (t) => {
+  const r = await rig(t, { refusal: { status: 403, code: "scope_missing" } });
+  assert.deepEqual(await r.poll(2), [ORIGIN, POINTER]);
+  r.freeze();
+  r.plane.pinnedPointer = { generation: 1 };
+  await r.poll();
+  await r.heartbeat();
+  await r.poll();
+  r.frozen();
+  r.plane.pinnedPointer = null;
+  r.plane.edgePointerUrl = null;
+  r.clock += 300_000;
+  await r.heartbeat();
+  assert.deepEqual(await r.poll(2), [[...POINTER, ...ORIGIN], ORIGIN]);
+  assert.equal(r.logged("edge_pointer_withdrawn"), 1);
+  r.plane.edgePointerUrl = "http://edge.test/g/token/generation.json";
+  assert.deepEqual(await r.poll(2), [ORIGIN, ORIGIN]);
+  assert.equal(r.logged("edge_pointer_refused"), 1);
+});
+
+test("an accepted heartbeat's word beats the manifest answer's, and a header never sent withdraws nothing", async (t) => {
+  const r = await rig(t, { edgeUrl: null });
+  assert.deepEqual(await r.poll(2), [ORIGIN, ORIGIN], "the manifest answer names one, the heartbeat does not");
+  const silent = await rig(t, { header: null });
+  silent.down = ["/heartbeat"];
+  await silent.heartbeat();
+  assert.deepEqual(await silent.poll(2), [[...POINTER, ...ORIGIN], POINTER]);
+  assert.equal(silent.logged("edge_pointer_withdrawn"), 0);
+});
+
+test("a lagging CDN location never undoes a newer hold (a, b, a)", async (t) => {
+  const r = await rig(t, { holdAt: 3 });
+  await r.poll();
+  await r.stick();
+  const lagging = r.edgeAnswer;
+  r.edgeAnswer = null;
+  r.hold(0);
+  await r.poll();
+  assert.equal(r.step(), 0);
+  r.edgeAnswer = lagging;
+  assert.deepEqual(await r.poll(), [[...POINTER, ...ORIGIN]]);
+  assert.equal(r.step(), 0);
+  await r.poll(3);
+  assert.equal(r.step(), 0);
 });
 
 test("an API that is down is sync_failing four polls after the heartbeat that failed, and only its answer ends it", async (t) => {

@@ -25,7 +25,7 @@ export type { KeyProvider, StorageProtection } from "./store/keyProvider.js";
 export { encryptPayload, decryptPayload, payloadAad, PayloadDecryptError, isPayloadDecryptError } from "./store/payloadCrypto.js";
 
 export { syncOnce, jitteredDelayMs, mustReload, requiredModelsMissing } from "./sync/loop.js";
-export { EdgePoll, HoldOrder, pointerWord, readEdge } from "./sync/edgePoll.js";
+export { EdgePoll, HoldOrder, headerWord, pointerWord, readEdge } from "./sync/edgePoll.js";
 export type { EdgePlan, PointerHolds } from "./sync/edgePoll.js";
 export { pullBundle, nextPullDelayMs, DEFAULT_MAX_POINTER_AGE_MS } from "./sync/pullBundle.js";
 export type { PullBundleInput, PullBundleResult, PullEdgeState } from "./sync/pullBundle.js";

@@ -1,5 +1,5 @@
 {
- "description": "When a resident poll reads the edge pointer and when it goes to the API (sdk: EdgePoll). `random` is constant, so every jitter is known. Each step is one poll at `at` ms: `read` is what the pointer answered (null: this poll must not read it), `seen` the newest generation held, `ask` (when true) something only the API can settle came up just before this poll, `plan` the expected decision (quiet, wait: no API request; origin: root document and manifest; origin_no_root: manifest only), `etag` (when present) what the next read must send, `after` how the origin pass ended. `holds` (HoldOrder): each step is an API answer that carried holds (`origin`), a pointer document read with its holds (`pointer`; the same letter is the same document), with whether they count (`take`) and whether the API must be asked (`ask`), or a new pointer URL (`moved`). `heartbeats`: what an answer says about the pointer.",
+ "description": "When a resident poll reads the edge pointer and when it goes to the API (sdk: EdgePoll). `random` is constant, so every jitter is known. Each step is one poll at `at` ms: `read` is what the pointer answered (null: this poll must not read it), `seen` the newest generation held, `ask` (when true) something only the API can settle came up just before this poll, `failures` (when true) the API's last pass failed, whoever made it, `plan` the expected decision (quiet, wait: no API request; origin: root document and manifest; origin_no_root: manifest only), `etag` (when present) what the next read must send, `after` how the origin pass ended. `holds` (HoldOrder): each step is an API answer that carried holds (`origin`), a pointer document read with its holds (`pointer`; the same letter is the same document), with whether they count (`take`) and whether the API must be asked (`ask`), or a new pointer URL (`moved`). `heartbeats`: what an answer says about the pointer. `headers`: the same of a manifest answer's `x-agent-edge-pointer-url`; `named`: an earlier answer carried one.",
  "cases": [
   {
    "name": "idle: no API request until the refresh, then one pass, then quiet again",
@@ -169,6 +169,45 @@
     {"at":30000,"ask":true,"read":{"status":"unavailable"},"seen":1,"plan":"origin_no_root","after":{"answered":true,"seen":1}},
     {"at":60000,"read":null,"seen":1,"plan":"wait"}
    ]
+  },
+  {
+   "name": "the API failed before this pointer was adopted: asked at the first poll, then with the backoff, until it answers",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"failures":true,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":26999,"failures":true,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"},
+    {"at":27000,"failures":true,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":false,"seen":1}},
+    {"at":80999,"failures":true,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"},
+    {"at":81000,"failures":true,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":111000,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"}
+   ]
+  },
+  {
+   "name": "a forced sync failed: asked at the next poll, also inside the window of an earlier question",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":30000,"ask":true,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":60000,"failures":true,"read":{"status":"not_modified"},"seen":1,"plan":"origin","after":{"answered":true,"seen":1}},
+    {"at":90000,"read":{"status":"not_modified"},"seen":1,"plan":"quiet"}
+   ]
+  },
+  {
+   "name": "the same while the CDN does not answer",
+   "pollSeconds": 30,
+   "leaseSeconds": 3600,
+   "random": 0.5,
+   "steps": [
+    {"at":0,"read":{"status":"ok","generation":1,"etag":"\"a\""},"seen":1,"plan":"quiet"},
+    {"at":30000,"read":{"status":"unavailable"},"seen":1,"plan":"wait"},
+    {"at":60000,"failures":true,"read":null,"seen":1,"plan":"origin_no_root","after":{"answered":false,"seen":1}},
+    {"at":86999,"failures":true,"read":null,"seen":1,"plan":"wait"},
+    {"at":87000,"failures":true,"read":null,"seen":1,"plan":"origin","after":{"answered":true,"seen":1}}
+   ]
   }
  ],
  "holds": [
@@ -213,12 +252,12 @@
    ]
   },
   {
-   "name": "a service whose manifest answers carry no holds: the pointer alone counts, asked about once",
+   "name": "a service whose manifest answers carry no holds: the pointer alone counts, asked about at the first document and when an earlier one comes back",
    "steps": [
     {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":true},
     {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":false},
     {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false},
-    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":false}
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":true}
    ]
   },
   {
@@ -239,17 +278,79 @@
    ]
   },
   {
-   "name": "a superseded document that comes back after a newer one is asked about, even when it says what the API said before",
+   "name": "an earlier document that comes back is asked about, even when it says what the API said before",
    "steps": [
     {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":true},
     {"origin":[{"experimentId":"exp_a","atStepIndex":3}]},
     {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false},
     {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":true},
     {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":false},
+    {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":false,"ask":true},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":true},
+    {"origin":[{"experimentId":"exp_a","atStepIndex":3}]},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":false}
+   ]
+  },
+  {
+   "name": "a lagging CDN location serves the document before last (a, b, a): the newer hold stands until the API answers",
+   "steps": [
+    {"origin":[{"experimentId":"exp_a","atStepIndex":3}]},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":false},
+    {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":true},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":false},
+    {"origin":[{"experimentId":"exp_a","atStepIndex":0}]},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":false},
+    {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":false,"ask":true},
+    {"origin":[{"experimentId":"exp_a","atStepIndex":0}]},
+    {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false},
+    {"pointer":"c","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false}
+   ]
+  },
+  {
+   "name": "a hold set back as it was is the same document: it counts once the API says it too",
+   "steps": [
+    {"origin":[{"experimentId":"exp_a","atStepIndex":3}]},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":false},
     {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false},
     {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":true},
     {"origin":[{"experimentId":"exp_a","atStepIndex":3}]},
     {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":false}
+   ]
+  },
+  {
+   "name": "any of the last 16 documents is known, one before them is not",
+   "steps": [
+    {"origin":[{"experimentId":"exp_a","atStepIndex":0}]},
+    {"pointer":"p0","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false},
+    {"pointer":"p1","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p2","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p3","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p4","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p5","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p6","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p7","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p8","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p9","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p10","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p11","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p12","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p13","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p14","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p15","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p16","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":true,"ask":false},
+    {"pointer":"p1","holds":[{"experimentId":"exp_a","atStepIndex":1}],"take":false,"ask":true},
+    {"pointer":"p0","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false}
+   ]
+  },
+  {
+   "name": "an earlier document at another pointer URL is asked about too",
+   "steps": [
+    {"origin":[{"experimentId":"exp_a","atStepIndex":3}]},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":true,"ask":false},
+    {"pointer":"b","holds":[{"experimentId":"exp_a","atStepIndex":0}],"take":true,"ask":false},
+    {"moved":true},
+    {"pointer":"a","holds":[{"experimentId":"exp_a","atStepIndex":3}],"take":false,"ask":true}
    ]
   },
   {
@@ -277,6 +378,13 @@
   {"name":"a generation that is none","answer":{"latestGeneration":"3"},"word":"keep"},
   {"name":"an unsafe URL","answer":{"edgePointerUrl":"http://edge.airprompter.com/g/t","latestGeneration":3},"word":"refuse"},
   {"name":"an unsafe URL and no generation","answer":{"edgePointerUrl":[]},"word":"refuse"}
+ ],
+ "headers": [
+  {"name":"a URL","url":"https://edge.airprompter.com/g/t/generation.json","named":false,"word":"use"},
+  {"name":"none, from a service that never named one","url":null,"named":false,"word":"keep"},
+  {"name":"none after one: the kill switch","url":null,"named":true,"word":"withdraw"},
+  {"name":"an empty one after one","url":"","named":true,"word":"withdraw"},
+  {"name":"an unsafe URL","url":"http://edge.airprompter.com/g/t","named":false,"word":"refuse"}
  ],
  "urls": {
   "accepted": [

@@ -13,7 +13,7 @@ from airprompter_agent.agent import AirPrompterAgent, RenderRefusedError, SyncOp
 from airprompter_agent.core import HttpRequest, HttpResponse, parse_rollout_holds
 from airprompter_agent.core._util import iso_ms
 from airprompter_agent.core.protocol.trust import public_jwk_of, release_digest
-from airprompter_agent.sync.sync.edge_poll import EdgePoll, EdgeRead, HoldOrder, pointer_url_ok, pointer_word
+from airprompter_agent.sync.sync.edge_poll import EdgePoll, EdgeRead, HoldOrder, header_word, pointer_url_ok, pointer_word
 
 from .control_plane import FakeControlPlane
 
@@ -33,7 +33,7 @@ def test_edge_poll_vectors(case):
         read = EdgeRead(**step["read"]) if step["read"] else None
         if step.get("ask"):
             edge.ask()
-        assert edge.plan(at, read, seen=step["seen"], lease_seconds=lease) == step["plan"], at
+        assert edge.plan(at, read, seen=step["seen"], lease_seconds=lease, failures=step.get("failures", False)) == step["plan"], at
         if "etag" in step:
             assert edge.etag == step["etag"], at
         if "after" in step:
@@ -56,6 +56,11 @@ def test_edge_poll_holds_vectors(case):
 @pytest.mark.parametrize("case", VECTORS["heartbeats"], ids=lambda case: case["name"])
 def test_heartbeat_vectors_what_an_answer_says_about_the_pointer(case):
     assert pointer_word(case["answer"]) == case["word"]
+
+
+@pytest.mark.parametrize("case", VECTORS["headers"], ids=lambda case: case["name"])
+def test_header_vectors_what_a_manifest_answer_says_about_the_pointer(case):
+    assert header_word(case["url"], case["named"]) == case["word"]
 
 
 def test_pointer_url_vectors():
@@ -87,9 +92,9 @@ def test_a_cdn_outage_never_moves_the_fleet_to_the_api_together():
 class Rig:
     """A plane behind a transport that keeps every request and can take the CDN down."""
 
-    def __init__(self, state_dir, *, edge_url=EDGE, hold_at=None, **sync):
+    def __init__(self, state_dir, *, edge_url=EDGE, header=EDGE, refusal=None, hold_at=None, **sync):
         self.plane = FakeControlPlane(SCOPE)
-        self.plane.heartbeat_edge_pointer_url = edge_url
+        self.plane.heartbeat_edge_pointer_url, self.plane.edge_pointer_url, self.plane.heartbeat_refusal = edge_url, header, refusal
         self.slot = self.plane.slot(tag="support.reply", text="Reply to {{name}}", variables=[{"name": "name", "required": False, "trust": "operator"}])
         if hold_at is None:
             self.plane.promote([self.slot])
@@ -106,12 +111,16 @@ class Rig:
         self.edge_answer = None
         #: The paths of the API that do not answer.
         self.down: list[str] = []
+        #: What the manifest API answers instead of the manifest.
+        self.manifest_status = None
         inner = self.inner = self.plane.transport()
 
         def transport(request: HttpRequest) -> HttpResponse:
             self.requests.append(request)
             if any(request.url.endswith(path) for path in self.down):
                 raise ConnectionError("connect refused")
+            if self.manifest_status and request.url.endswith("/manifest"):
+                return HttpResponse(self.manifest_status, {})
             if urlsplit(request.url).hostname == "edge.test" and self.edge_answer is not None:
                 return self.edge_answer(request)
             return inner(request)
@@ -318,6 +327,107 @@ def test_a_revoked_key_degrades_healthz_at_the_next_heartbeat_and_a_quiet_cdn_ne
     r.plane.api_key = key
     r.ap.heartbeat_now()
     assert r.ap.healthz()["status"] == "ok"
+
+
+@pytest.mark.parametrize("code", ["scope_missing", "instance_cap_reached"])
+def test_a_heartbeat_403_the_manifest_api_does_not_share_is_shown_never_a_reason(rig, code):
+    r = rig()
+    r.poll()
+    r.plane.heartbeat_refusal = {"status": 403, "code": code}
+    for _ in range(4):
+        r.ap.heartbeat_now()
+        assert r.reasons() == [], "not before the API was asked either"
+        assert r.poll(10) == [POINTER + ORIGIN] + [POINTER] * 9, "the next poll asks it"
+        assert r.ap.healthz()["status"] == "ok"
+    heartbeat = r.ap.status().heartbeat
+    assert (heartbeat["last_refusal"], heartbeat["key_refused"], heartbeat["consecutive_failures"]) == (code, False, 0)
+
+
+def test_a_heartbeat_403_the_manifest_api_shares_is_heartbeat_refused_until_the_api_answers_again(rig):
+    r = rig()
+    r.poll()
+    r.plane.heartbeat_refusal = {"status": 403, "code": "target_mismatch"}
+    r.manifest_status = 403
+    r.ap.heartbeat_now()
+    assert r.reasons() == []
+    r.poll()
+    assert r.reasons() == ["heartbeat_refused"]
+    r.ap.heartbeat_now()
+    assert r.reasons() == ["heartbeat_refused"], "no flapping at the next 403"
+    r.manifest_status = None
+    r.poll(2)
+    assert r.reasons() == []
+
+
+def test_a_pointer_adopted_after_failed_polls_does_not_outlive_the_recovery(rig):
+    r = rig(edge_url=None)
+    r.down = ["/heartbeat", "/manifest"]
+    r.poll(3)
+    assert r.reasons() == ["sync_failing"]
+    r.down = ["/manifest"]
+    r.plane.heartbeat_edge_pointer_url = EDGE
+    r.ap.heartbeat_now()
+    assert r.poll(2) == [POINTER + ORIGIN] * 2, "asked at once, then after 30 seconds"
+    r.down = []
+    r.poll(2)
+    assert r.reasons() == []
+    assert r.poll() == [POINTER]
+
+
+def test_failed_sync_now_calls_do_not_outlive_the_recovery(rig):
+    r = rig()
+    r.poll()
+    r.down = ["/manifest"]
+    for _ in range(3):
+        r.ap.sync_now()
+    assert r.reasons() == ["sync_failing"]
+    r.down = []
+    assert r.poll(2) == [POINTER + ORIGIN, POINTER]
+    assert r.reasons() == []
+
+
+def test_a_host_whose_heartbeats_are_refused_takes_the_pointer_and_its_withdrawal_from_the_manifest_answer(rig):
+    r = rig(refusal={"status": 403, "code": "scope_missing"})
+    assert r.poll(2) == [ORIGIN, POINTER]
+    r.freeze()
+    r.plane.pinned_pointer = 1
+    r.poll()
+    r.ap.heartbeat_now()
+    r.poll()
+    assert r.frozen()
+    r.plane.pinned_pointer = None
+    r.plane.edge_pointer_url = None
+    r.clock += 300_000
+    r.ap.heartbeat_now()
+    assert r.poll(2) == [POINTER + ORIGIN, ORIGIN]
+    assert r.logged("edge_pointer_withdrawn") == 1
+    r.plane.edge_pointer_url = "http://edge.test/g/token/generation.json"
+    assert r.poll(2) == [ORIGIN] * 2
+    assert r.logged("edge_pointer_refused") == 1
+
+
+def test_an_accepted_heartbeats_word_beats_the_manifest_answers_and_a_header_never_sent_withdraws_nothing(rig):
+    assert rig(edge_url=None).poll(2) == [ORIGIN] * 2, "the manifest answer names one, the heartbeat does not"
+    silent = rig(header=None)
+    silent.down = ["/heartbeat"]
+    silent.ap.heartbeat_now()
+    assert silent.poll(2) == [POINTER + ORIGIN, POINTER]
+    assert silent.logged("edge_pointer_withdrawn") == 0
+
+
+def test_a_lagging_cdn_location_never_undoes_a_newer_hold(rig):
+    r = rig(hold_at=3)
+    r.poll()
+    r.stick()
+    lagging, r.edge_answer = r.edge_answer, None
+    r.hold(0)
+    r.poll()
+    assert r.step() == 0
+    r.edge_answer = lagging
+    assert r.poll() == [POINTER + ORIGIN]
+    assert r.step() == 0
+    r.poll(3)
+    assert r.step() == 0
 
 
 def test_an_api_that_is_down_is_sync_failing_four_polls_after_the_heartbeat_that_failed_and_only_its_answer_ends_it(rig):

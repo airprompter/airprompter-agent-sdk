@@ -709,12 +709,18 @@ airprompter(ap, slots="support-routing", tools=tools,
   prompt's own tools had already been called, the result says that some of its actions may have run.
 - **The model a call runs on.** With `tool_model`, always that one: a chat model, or a function (not async) of the runtime
   context, so each customer keeps its own key. Without it, the model whose answer asked for the tool, held in this
-  process until the agent goes on or ends, for an hour at most, and never lent to another request.
-- **When there is none** (an approval past the hour, a restart, another replica, a finished thread replayed, a
-  `tool_model` that raises or answers no model), nothing runs and no approval is spent. With a checkpointer the thread
-  pauses: `__interrupt__` holds `{"airprompter": "tool_model_needed", ...}`, and the other tools of that answer finish,
-  once. Pass `tool_model`, then invoke the thread again with `None`, not with an approval: one sent here could answer a
-  later question. Without a checkpointer the agent reads an ordinary error result.
+  process until the agent goes on or ends, for an hour at most, and never lent to another request. A call in progress
+  always finds its model. Of the calls that wait on an approval (paused inside the tool, or not started for five
+  minutes), a process keeps the newest 1,000.
+- **When there is none** (an approval past the hour or the 1,000, a restart, another replica, a finished thread replayed, a
+  `tool_model` that raises or answers no model), the prompt does not run. A prompt with neither `tools` nor `middleware`
+  of its own keeps the approval, given a checkpointer: the thread pauses, `__interrupt__` holds
+  `{"airprompter": "tool_model_needed", ...}` (twice, so that LangGraph refuses an approval sent to it), and the other
+  tools of that answer finish, once. Pass `tool_model`, then invoke the thread again with `None`: once, and only while
+  `tool_model_needed` is pending, because LangGraph can hand an earlier answer to the next question on another `None`.
+- **A prompt with `tools` or `middleware` of its own never pauses for a model**, because the answer could be taken for the
+  approval of an action nobody was shown. The agent reads the error result `caller_model_unknown`, and the approval is
+  spent: give such a prompt `tool_model`. Without a checkpointer every prompt tool does the same.
 - **Options.** `tools` gives the prompt LangChain tools of its own, at most `max_model_calls` model calls per call
   (10). That does not bound a prompt tool whose own tool calls the parent agent again: do not build that loop.
   `return_direct=True` ends the turn with its answer. LangChain ends it on an error too, so there the text is one a

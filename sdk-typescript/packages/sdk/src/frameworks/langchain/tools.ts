@@ -299,7 +299,7 @@ function sayFailed(ap: AgentRuntime, name: string, { slot }: PromptTool, reason:
 
 /** What the parent's model reads in place of an answer. Returned, not thrown: a tool that fails never fails its agent, and the provider's words stay out of the conversation. */
 const refusal = (name: string, reason: string, id: string | undefined, acted = false) =>
-  new ToolMessage({ content: `${name} could not answer (${reason}). ${acted ? "Some of its actions may have run: check before you call it again." : "Nothing was done. Do not say that it was; tell the user this could not be completed now."}`, name, status: "error", tool_call_id: id ?? "" });
+  new ToolMessage({ content: `${name} could not answer (${reason}). ${acted ? "Some of its actions may have run: check before you call it again." : "No action is confirmed. Do not say that anything was done; tell the user this could not be completed now."}`, name, status: "error", tool_call_id: id ?? "" });
 
 /** The model a prompt tool call runs on, or none, with what the log adds. */
 export interface CallModel {

@@ -704,11 +704,12 @@ airprompter(ap, slots="support-routing", tools=tools,
   declare, and a run's variable no prompt of the agent declares, is logged once as `run_variable_undeclared`.
 - **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model for
   the release's id, arguments that are missing or not text, an empty answer, a provider error) no model runs without a
-  prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). Nothing was done. Do not
-  say that it was; tell the user this could not be completed now.", and `adapter_prompt_tool_failed` logs the slot,
+  prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). No action is confirmed. Do not
+  say that anything was done; tell the user this could not be completed now.", and `adapter_prompt_tool_failed` logs the slot,
   the tool, the reason, the run and `acted`. A lookup that fails once fails that call, not the next one. `acted` is
   true, and the result says that some of its actions may have run, if one of the prompt's own tools had already been
-  called; one a human rejected does not count, and when in doubt it is true. The prompt's agent stops at its next
+  called; one a human rejected does not count, and when in doubt it is true. A tool the model
+  provider runs itself (a hosted or MCP tool) is not seen here. The prompt's agent stops at its next
   model call: its middleware's start hooks still run, and a `ModelRetryMiddleware` among them retries the refusal,
   with its delays, before the agent reads it. Nobody is asked to review an answer that is not there, except on a
   resumed call by middleware of your own that asks around the model call: it sees an empty one.

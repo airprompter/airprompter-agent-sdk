@@ -390,7 +390,7 @@ def test_an_interrupt_inside_the_prompts_tool_pauses_the_parent_and_resumes_in_p
 
 def refused(fx: Fixture, state: dict, provider: Provider, reason: str, **event: Any) -> None:
     message = result_of(state)
-    assert (message.status, message.content) == ("error", f"billing_help could not answer ({reason}). Nothing was done. Do not say that it was; tell the user this could not be completed now.")
+    assert (message.status, message.content) == ("error", f"billing_help could not answer ({reason}). No action is confirmed. Do not say that anything was done; tell the user this could not be completed now.")
     assert state["messages"][-1].content == "Done.", "the agent carries on"
     [said] = fx.named("adapter_prompt_tool_failed")
     assert {k: said[k] for k in ("adapter", "slot", "method", "tool", "reason")} == {"adapter": "langchain", "slot": BILLING, "method": "tool", "tool": "billing_help", "reason": reason}
@@ -531,7 +531,7 @@ def test_an_approval_answered_where_there_is_no_model_runs_that_action_alone_and
     if position == "before" and answer is NO:
         assert said == [], "a rejected call never reaches the tool"
     else:
-        assert result_of(state).content == "billing_help could not answer (caller_model_unknown). " + ("Some of its actions may have run: check before you call it again." if approved else "Nothing was done. Do not say that it was; tell the user this could not be completed now.")
+        assert result_of(state).content == "billing_help could not answer (caller_model_unknown). " + ("Some of its actions may have run: check before you call it again." if approved else "No action is confirmed. Do not say that anything was done; tell the user this could not be completed now.")
         assert [(e["tool"], e["reason"], e.get("error")) for e in said] == [("billing_help", "caller_model_unknown", {failing: "KeyError", None: None}.get(tool_model, said[0].get("error")))]
     assert "CANARY" not in json.dumps(fx.events, default=str)
     later = host(tool_model=provider.model()).invoke(None, THREAD, context=CONTEXT)
@@ -699,7 +699,7 @@ def test_only_what_a_human_rejected_counts_as_not_done(fx, first, acted):
         assert "__interrupt__" in agent.invoke(no if first == "refund" else Command(resume={"type": "respond", "message": "done by hand"}), THREAD, context=CONTEXT)
     callers_of(ap)._held.clear()  # another process
     state = agent.invoke(no, THREAD, context=CONTEXT)
-    assert result_of(state).content == "billing_help could not answer (caller_model_unknown). " + ("Some of its actions may have run: check before you call it again." if acted else "Nothing was done. Do not say that it was; tell the user this could not be completed now.")
+    assert result_of(state).content == "billing_help could not answer (caller_model_unknown). " + ("Some of its actions may have run: check before you call it again." if acted else "No action is confirmed. Do not say that anything was done; tell the user this could not be completed now.")
     assert [e["acted"] for e in fx.named("adapter_prompt_tool_failed")] == [acted]
 
 
@@ -889,7 +889,7 @@ def test_a_review_of_an_answer_ends_the_call_as_the_human_left_it(fx):
         config = {"configurable": {"thread_id": thread}}
         assert ask(agent, config=config)["__interrupt__"][0].value == {"review": "Refunded."}
         answers[words] = result_of(agent.invoke(Command(resume=words), config, context=CONTEXT)).content
-    assert answers == {"Human says hello": "Human says hello", "": "billing_help could not answer (empty_answer). Nothing was done. Do not say that it was; tell the user this could not be completed now."}, "nothing ran, also after the resume"
+    assert answers == {"Human says hello": "Human says hello", "": "billing_help could not answer (empty_answer). No action is confirmed. Do not say that anything was done; tell the user this could not be completed now."}, "nothing ran, also after the resume"
     assert [e["acted"] for e in fx.named("adapter_prompt_tool_failed")] == [False]
 
 
@@ -1041,7 +1041,7 @@ def test_a_tool_beside_a_prompt_tool_acts_exactly_once_with_or_without_a_model(f
     callers_of(ap)._held.clear()  # another process
     state = go(Command(resume={"decisions": [{"type": "approve"}, {"type": "approve"}]}), **({"tool_model": provider.model()} if there_is_one else {}))
     assert paid == ["A-1"] and "__interrupt__" not in state
-    answer = "Refunded." if there_is_one else "billing_help could not answer (caller_model_unknown). Nothing was done. Do not say that it was; tell the user this could not be completed now."
+    answer = "Refunded." if there_is_one else "billing_help could not answer (caller_model_unknown). No action is confirmed. Do not say that anything was done; tell the user this could not be completed now."
     assert [m.content for m in state["messages"] if isinstance(m, ToolMessage)] == ["paid", answer] and state["messages"][-1].content == "Done."
 
 

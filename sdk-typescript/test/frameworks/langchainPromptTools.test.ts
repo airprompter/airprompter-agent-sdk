@@ -358,7 +358,7 @@ test("the caller's own abort is not turned into a tool answer", async () => {
 
 function refused(state: State, from: ReturnType<typeof provider>, said: Array<Record<string, unknown>>, reason: string, extra: Record<string, unknown> = {}) {
   const message = resultOf(state);
-  assert.deepEqual([message.status, message.content], ["error", `billing_help could not answer (${reason}). Nothing was done. Do not say that it was; tell the user this could not be completed now.`]);
+  assert.deepEqual([message.status, message.content], ["error", `billing_help could not answer (${reason}). No action is confirmed. Do not say that anything was done; tell the user this could not be completed now.`]);
   assert.equal(state.messages.at(-1)!.content, "Done.", "the agent carries on");
   assert.equal(said.length, 1);
   const { event: _event, sdk: _sdk, agentId: _agentId, target: _target, runId, ...rest } = said[0]!;
@@ -495,7 +495,7 @@ test("an approval answered where there is no model runs that action alone, and t
         const said = named("adapter_prompt_tool_failed").map(({ tool: name, reason }) => [name, reason]);
         if (position === "before" && answer === NO) assert.deepEqual(said, [], "a rejected call never reaches the tool");
         else {
-          assert.equal(resultOf(state).content, `billing_help could not answer (caller_model_unknown). ${approved.length > 0 ? "Some of its actions may have run: check before you call it again." : "Nothing was done. Do not say that it was; tell the user this could not be completed now."}`);
+          assert.equal(resultOf(state).content, `billing_help could not answer (caller_model_unknown). ${approved.length > 0 ? "Some of its actions may have run: check before you call it again." : "No action is confirmed. Do not say that anything was done; tell the user this could not be completed now."}`);
           assert.deepEqual(said, [["billing_help", "caller_model_unknown"]]);
         }
         assert.doesNotMatch(JSON.stringify(events), /CANARY/);
@@ -591,7 +591,7 @@ test("only what a human rejected counts as not done", async () => {
     await ask(agent, CONTEXT, THREAD);
     if (first !== "note") assert.ok((await decide(first === "refund" ? "reject" : "respond")).__interrupt__);
     anotherProcess(ap);
-    assert.equal(resultOf(await decide("reject")).content, `billing_help could not answer (caller_model_unknown). ${acted ? "Some of its actions may have run: check before you call it again." : "Nothing was done. Do not say that it was; tell the user this could not be completed now."}`);
+    assert.equal(resultOf(await decide("reject")).content, `billing_help could not answer (caller_model_unknown). ${acted ? "Some of its actions may have run: check before you call it again." : "No action is confirmed. Do not say that anything was done; tell the user this could not be completed now."}`);
     assert.deepEqual(named("adapter_prompt_tool_failed").map((said) => said.acted), [acted]);
     await rows();
   }
@@ -711,7 +711,7 @@ test("a middleware that asks again while the answer is empty does not loop", asy
 });
 
 test("a review of an answer ends the call as the human left it", async () => {
-  for (const [words, content] of [["Human says hello", "Human says hello"], ["", "billing_help could not answer (empty_answer). Nothing was done. Do not say that it was; tell the user this could not be completed now."]] as const) {
+  for (const [words, content] of [["Human says hello", "Human says hello"], ["", "billing_help could not answer (empty_answer). No action is confirmed. Do not say that anything was done; tell the user this could not be completed now."]] as const) {
     const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
     const agent = agentOf(ap, provider(asks()), { middleware: [answerReview()] }, { checkpointer: new MemorySaver() });
     assert.ok((await ask(agent, CONTEXT, THREAD)).__interrupt__);
@@ -815,7 +815,7 @@ test("a tool beside a prompt tool acts exactly once, with or without a model", a
     anotherProcess(ap);
     const state = await go(new Command({ resume: { decisions: [{ type: "approve" }, { type: "approve" }] } }), thereIsOne ? { toolModel: from.model() } : {});
     assert.deepEqual([paid, state.__interrupt__], [["A-1"], undefined]);
-    assert.deepEqual([...state.messages.filter((m) => ToolMessage.isInstance(m)), state.messages.at(-1)!].map((m) => m.content), ["paid", thereIsOne ? "Refunded." : "billing_help could not answer (caller_model_unknown). Nothing was done. Do not say that it was; tell the user this could not be completed now.", "Done."]);
+    assert.deepEqual([...state.messages.filter((m) => ToolMessage.isInstance(m)), state.messages.at(-1)!].map((m) => m.content), ["paid", thereIsOne ? "Refunded." : "billing_help could not answer (caller_model_unknown). No action is confirmed. Do not say that anything was done; tell the user this could not be completed now.", "Done."]);
     await rows();
   }
 });

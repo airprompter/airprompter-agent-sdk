@@ -25,7 +25,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
+import { DEFAULT_VARIANT, frozenExperiment, resolveVariant, slotHashes, snapshotInference, disabledFrom, matchesAudience, capturedAudienceIds, readSegments, measureSegments, runAudienceIds, segmentAttributeIndex, minuteOf, assignArm, effectiveArms, heldRampStep, mintRunRef, newRunId, orderedSteps, renderTemplate, servableExperiments, servablePins, servableSlots, type AutoAdvance, type Delimiters, type Directive, type Experiment, type HeldRampStep, type HoldObservation, type ExperimentArm, type LoadedRelease, type Manifest, type ManifestSlot, type ReleaseSlot, type RunRefFacts, type SlotInference, type SlotVariable, type SealedSegments, type SegmentIndex, type SegmentMembership, type Target } from "../../core/index.js";
 
 export interface Rendered {
   text: string;
@@ -191,6 +191,11 @@ export class ReleaseResolver {
   /** Whether this release holds a servable slot with this tag. Reads no disable and assigns nothing. */
   hasSlot(tag: string): boolean {
     return servableSlots(this.payload).some((entry) => entry.tag === tag);
+  }
+
+  /** Whether any prompt this release may serve, a variant or an arm's included, declares this variable. */
+  declares(name: string): boolean {
+    return servablePins(this.payload).some(({ pin }) => pin.variables?.some((variable) => variable.name === name));
   }
 
   /** The slot a subject gets for a tag, or why not. Refusals are data: the facade records them. */

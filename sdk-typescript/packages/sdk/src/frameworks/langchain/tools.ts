@@ -7,8 +7,8 @@
  *
  * One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
  * placed never reaches a model; the parent's model reads an error result instead (`PromptToolError`), and the event
- * `adapter_prompt_tool_failed` says why, in ids and reasons only. The one failure that leaves the agent is a call with no
- * model to run on (`PromptToolModelError`): it can follow a human's approval, which an error result would spend.
+ * `adapter_prompt_tool_failed` says why, in ids and reasons only. A call with no model to run on can follow a human's
+ * approval, which an error result would spend: with a checkpointer it pauses the thread instead (`pause`).
  */
 
 import { HumanMessage, MiddlewareError, ToolMessage, createAgent, tool } from "langchain";
@@ -51,45 +51,64 @@ export class PromptToolError extends Error {
   }
 }
 
-/**
- * A prompt tool has no model to run on: its agent's model call was not seen in this process (a resume on another host, or long
- * after), and `toolModel` gave none. It leaves `invoke` (as the `cause` of a `MiddlewareError`), so the call stays pending in
- * the checkpoint with any approval it had: give `toolModel`, then resume the thread again the same way. Branch on `name`.
- */
-export class PromptToolModelError extends Error {
-  override readonly name = "PromptToolModelError";
-  constructor(tool: string) {
-    super(`airprompter: the prompt tool "${tool}" has no model to run on: the model call that asked for it was not made in this process. Pass toolModel to airprompter(...), then invoke the thread again with the same resume`);
-  }
+/** One prompt tool call: its thread, if any, its own id, and those of its message and its run. */
+export interface CallKey {
+  thread: unknown;
+  call: string | undefined;
+  message: string | undefined;
+  run: string | undefined;
 }
 
 /**
- * The model whose answer asked for each prompt tool call, by the call itself (thread or run, message id, call id): two agents
- * in one run, or on one middleware, never lend each other a model, whose key may be another customer's. It outlives the run,
- * for an approval that takes hours, and is let go when the agent ends or by the oldest.
+ * The models whose answers asked for prompt tool calls not yet answered, for every middleware on one `ap`, so an agent built
+ * anew per request finds its own. Short-lived: a call's model goes at its agent's next model call or end, after an hour, or
+ * by the oldest. An approval that may outlive that needs `toolModel`.
  */
 export class CallerModels {
-  private readonly held = new Map<string, object | null>();
-  constructor(private readonly most = 10_000) {}
+  private held: Array<CallKey & { until: number; model: object | undefined }> = [];
+  constructor(private readonly most = 256, private readonly forMs = 3_600_000) {}
 
-  keep(key: string, model: object): void {
-    // One id for two models' calls (a gateway that numbers its messages): neither is certain, so neither is used.
-    this.held.set(key, this.held.has(key) && this.held.get(key) !== model ? null : model);
-    if (this.held.size > this.most) this.held.delete(this.held.keys().next().value!);
+  get size(): number {
+    return this.held.length;
   }
 
-  of(key: string): object | undefined {
-    return this.held.get(key) ?? undefined;
+  /** The entries of one call. A middleware may have rewritten its message under another id, so the run is enough; the message's own id tells two apart. */
+  private found(now: number, { thread, call, message, run }: CallKey) {
+    this.held = this.held.filter(({ until }) => until > now);
+    const near = this.held.filter((each) => each.thread === thread && each.call === call && ((run !== undefined && each.run === run) || (message !== undefined && each.message === message)));
+    const own = near.filter((each) => message !== undefined && each.message === message);
+    return own.length > 0 ? own : near;
   }
 
-  drop(key: string): void {
-    this.held.delete(key);
+  keep(now: number, key: CallKey, model: object): void {
+    // One id for two models: neither is certain, so neither is used.
+    const same = this.found(now, key).find((each) => each.message === key.message && each.run === key.run);
+    this.held = [...this.held.filter((each) => each !== same), { ...key, until: now + this.forMs, model: same && same.model !== model ? undefined : model }].slice(-this.most);
   }
+
+  /** The model, or undefined when there is none or more than one: a key never crosses to another customer's call. */
+  of(now: number, key: CallKey): object | undefined {
+    const models = new Set(this.found(now, key).map(({ model }) => model));
+    return models.size === 1 ? [...models][0] : undefined;
+  }
+
+  drop(now: number, key: CallKey): void {
+    const gone = this.found(now, key);
+    this.held = this.held.filter((each) => !gone.includes(each));
+  }
+}
+
+const callers = new WeakMap<AgentRuntime, CallerModels>();
+export function callersOf(ap: AgentRuntime): CallerModels {
+  if (!callers.has(ap)) callers.set(ap, new CallerModels());
+  return callers.get(ap)!;
 }
 
 /** One call of a prompt tool, on the middleware that serves it: its variables, and the model calls it has left. */
 export class ToolCall {
   readonly fill: SlotFill;
+  /** One of the prompt's own tools was called, so a failure after it may leave something done. */
+  acted = false;
   private left: number;
   constructor(spec: PromptTool, values: Readonly<Record<string, string>>) {
     this.fill = { values, wins: spec.modelWins ?? [], retries: true };
@@ -127,17 +146,50 @@ export function checkTools(tools: unknown, slots: string | Readonly<Record<strin
 /** An interrupt or a parent command is control flow on its way up, not a failure. */
 export const isBubbleUp = (error: unknown): boolean => (error as { is_bubble_up?: unknown } | null)?.is_bubble_up === true;
 
-/** The LangChain tool for one prompt. The parent middleware lists it as built with no `model`, and runs each call on one built with the model it runs on. */
-export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forTool: (slot: string, call: ToolCall) => AgentMiddleware, model?: object): ClientTool {
+/** A prompt tool's one log line: ids and reasons, never text. */
+export function sayFailed(ap: AgentRuntime, name: string, { slot }: PromptTool, reason: string, extra: Record<string, unknown> = {}): void {
+  const { runId } = (ap.currentRun() ?? {}) as { runId?: string };
+  ap.log({ event: ADAPTER_EVENTS.promptToolFailed, adapter: "langchain", slot, method: "tool", tool: name, reason, ...(runId ? { runId } : {}), ...extra });
+}
+
+/** What the parent's model reads in place of an answer. Returned, not thrown: a tool that fails never fails its agent, and the provider's words stay out of the conversation. */
+export const refusal = (name: string, reason: string, id: string | undefined, acted = false) =>
+  new ToolMessage({ content: `${name} could not answer (${reason}). ${acted ? "Some of its actions may have run: check before you call it again." : "Continue without it."}`, name, status: "error", tool_call_id: id ?? "" });
+
+/**
+ * Waits, as an interrupt, for a model to run a call on: the other tools of the answer finish and are kept, and the call stays
+ * pending with any approval it had. Without a checkpointer nothing can resume, so it returns and the tool answers with an error.
+ */
+export function pause(interrupt: ((value: unknown) => unknown) | undefined, tool: string, say: () => void): void {
+  try {
+    // A resume value is not a model.
+    for (;;) interrupt!({ airprompter: "tool_model_needed", tool, message: `The prompt tool "${tool}" has no model to run on. Pass toolModel to airprompter(...), then invoke the thread again with null, not with an approval.` });
+  } catch (error) {
+    if (!isBubbleUp(error)) return;
+    say();
+    throw error;
+  }
+}
+
+/** The model a prompt tool call runs on, or none, with what the log adds. */
+export interface CallModel {
+  model?: object | undefined;
+  why?: Record<string, unknown>;
+}
+
+/** The LangChain tool for one prompt. The parent middleware lists it as built with no `on`, and runs each call on one built with the model it runs on. */
+export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forTool: (slot: string, call: ToolCall) => AgentMiddleware, on: CallModel = {}): ClientTool {
   const texts = { [REQUEST]: "What to do, with every detail needed: this is all the tool sees of the conversation.", ...spec.arguments };
   const schema = z.object(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, z.string().describe(text)])));
   const run = async (given: Record<string, string>, config: { context?: unknown; signal?: AbortSignal; toolCall?: { id?: string } } | undefined) => {
+    const { [REQUEST]: request, ...values } = given;
+    const call = new ToolCall(spec, values);
     try {
-      const { [REQUEST]: request, ...values } = given;
-      const own = forTool(spec.slot, new ToolCall(spec, values));
+      if (!on.model) throw new PromptToolError("caller_model_unknown");
+      const own = forTool(spec.slot, call);
       // Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
       // hands it the parent's and an interrupt inside it resumes.
-      const agent = createAgent({ model: model as never, tools: [...(spec.tools ?? [])], middleware: [...(spec.middleware ?? []), own] as AgentMiddleware[], name });
+      const agent = createAgent({ model: on.model as never, tools: [...(spec.tools ?? [])], middleware: [...(spec.middleware ?? []), own] as AgentMiddleware[], name });
       const { messages } = (await agent.invoke({ messages: [new HumanMessage(request!)] }, { tags: [`airprompter:tool:${name}`], runName: name, ...(config?.context !== undefined ? { context: config.context } : {}), ...(config?.signal ? { signal: config.signal } : {}) } as never)) as unknown as { messages: Array<{ text: string }> };
       const { text } = messages.at(-1)!;
       if (!isText(text)) throw new PromptToolError("empty_answer");
@@ -148,9 +200,8 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
       let cause: unknown = error;
       while (MiddlewareError.isInstance(cause)) cause = cause.cause;
       const { reason, errorClass } = (cause as Error | null)?.name === "PromptToolError" ? (cause as PromptToolError) : new PromptToolError("call_failed", classifyError(cause));
-      ap.log({ event: ADAPTER_EVENTS.promptToolFailed, adapter: "langchain", slot: spec.slot, method: "tool", tool: name, reason, ...(errorClass ? { errorClass } : {}) });
-      // Returned, not thrown: a tool that fails never fails its agent, and the provider's words stay out of the conversation.
-      return new ToolMessage({ content: `${name} could not answer (${reason}). Continue without it.`, name, status: "error", tool_call_id: config?.toolCall?.id ?? "" });
+      sayFailed(ap, name, spec, reason, { ...(errorClass ? { errorClass } : {}), ...(on.model ? {} : on.why) });
+      return refusal(name, reason, config?.toolCall?.id, call.acted);
     }
   };
   return tool(run as never, { name, description: spec.description, schema, ...(spec.returnDirect ? { returnDirect: true } : {}) }) as unknown as ClientTool;

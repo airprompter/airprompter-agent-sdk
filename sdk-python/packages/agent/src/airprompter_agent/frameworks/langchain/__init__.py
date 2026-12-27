@@ -185,14 +185,11 @@ class AirPrompterMiddleware(AgentMiddleware):
             self._call.acted = True
 
     def _calls_of(self, run: RunSession, message: Any) -> Iterator[tuple]:
-        """Each prompt tool call in a message, as its model is looked up: by the agent (its thread, or its run, and where it
-        is nested), the call, the message and the run."""
-        config, run_id = get_config(), getattr(run, "run_id", None)
-        nested, _, _node = str((config.get("metadata") or {}).get("langgraph_checkpoint_ns") or "").rpartition("|")
-        where = ((config.get("configurable") or {}).get("thread_id") or run_id, nested)
+        """Each prompt tool call in a message, as its model is looked up: its thread, if any, its id, the message's, the run's."""
+        thread = (get_config().get("configurable") or {}).get("thread_id")
         for call in getattr(message, "tool_calls", None) or ():
             if call["name"] in self._specs:
-                yield where, call["id"], getattr(message, "id", None), run_id
+                yield thread, call["id"], getattr(message, "id", None), getattr(run, "run_id", None)
 
     def _answered(self, run: RunSession, model: Any, result: Any) -> Any:
         """Holds the model that asked for a prompt tool, as this request came with it, for that call alone."""
@@ -219,7 +216,7 @@ class AirPrompterMiddleware(AgentMiddleware):
             return None, {"error": type(error).__name__}
         if inspect.iscoroutine(given):
             given.close()
-        return (given, {}) if isinstance(given, Runnable) else (None, {"error": f"tool_model answered {type(given).__name__}"})
+        return (given, {}) if isinstance(given, Runnable) else (None, {"error": "not_a_chat_model"})
 
     @contextmanager
     def _calling(self, request: Any, run: RunSession) -> Iterator[Any]:

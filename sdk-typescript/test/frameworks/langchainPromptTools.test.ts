@@ -11,17 +11,19 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 import { Command, MemorySaver, interrupt } from "@langchain/langgraph";
 import { ChatOpenAI } from "@langchain/openai";
-import { HumanMessage, ToolMessage, createAgent, createMiddleware, humanInTheLoopMiddleware, tool } from "langchain";
+import { AIMessage, HumanMessage, ToolMessage, createAgent, createMiddleware, humanInTheLoopMiddleware, tool } from "langchain";
 import { z } from "zod";
 
 import { AirPrompterAgent } from "../../packages/sdk/src/agent.js";
 import { publicJwkOf, releaseDigest } from "../../packages/sdk/src/core/protocol/trust.js";
 import { FakeControlPlane } from "../../packages/sdk/src/core/testing/index.js";
 import { airprompter, type AirPrompterMiddlewareOptions, type PromptTool } from "../../packages/sdk/src/frameworks/langchain/index.js";
-import { CallerModels } from "../../packages/sdk/src/frameworks/langchain/tools.js";
+import { CallerModels, callersOf } from "../../packages/sdk/src/frameworks/langchain/tools.js";
 
 const scope = { organizationId: "org_1", agentId: "agt_lc", target: "prod" as const };
 const ROUTER = "support-routing";
@@ -358,7 +360,8 @@ function refused(state: State, from: ReturnType<typeof provider>, said: Array<Re
   assert.deepEqual([message.status, message.content], ["error", `billing_help could not answer (${reason}). Continue without it.`]);
   assert.equal(state.messages.at(-1)!.content, "Done.", "the agent carries on");
   assert.equal(said.length, 1);
-  const { event: _event, sdk: _sdk, agentId: _agentId, target: _target, ...rest } = said[0]!;
+  const { event: _event, sdk: _sdk, agentId: _agentId, target: _target, runId, ...rest } = said[0]!;
+  assert.equal(typeof runId, "string", "the run the failure belongs to");
   assert.deepEqual(rest, { adapter: "langchain", slot: BILLING, method: "tool", tool: "billing_help", reason, ...extra });
   assert.ok(from.systems().every((system) => system !== ""), "no model was ever asked with no system prompt");
 }
@@ -391,13 +394,29 @@ test("a provider failure inside the tool never fails the agent, and is counted w
   assert.deepEqual(steps.map((s) => [s.step, s.status, s.errorClass]), [["billing_help", "error", "provider_error"]]);
 });
 
-test("arguments that are not text reach the model as LangChain's own correction", async () => {
-  const { ap, rows } = await host({ text: "Order {{order_id}}.", versionId: "ver_b", variables: { order_id: OPTIONAL } });
-  const from = provider(asks({ order_id: 7 }));
-  const state = await ask(agentOf(ap, from, { arguments: ARGUMENTS }));
-  assert.equal(resultOf(state).status, "error");
-  assert.deepEqual(from.systems(), ["Route.", "Route."]);
-  assert.equal((await rows()).byTag[ROUTER]!.tools.errors, 1);
+test("arguments that are not text are an error the agent reads, with no stack trace, and one log line", async () => {
+  for (const args of [{ order_id: 7 }, { request: undefined }]) {
+    const { ap, named, rows } = await host({ text: "Order {{order_id}}.", versionId: "ver_b", variables: { order_id: OPTIONAL } });
+    const from = provider(asks(args));
+    refused(await ask(agentOf(ap, from, { arguments: ARGUMENTS })), from, named("adapter_prompt_tool_failed"), "arguments_invalid");
+    assert.deepEqual(from.systems(), ["Route.", "Route."]);
+    assert.equal((await rows()).byTag[ROUTER]!.tools.errors, 1);
+  }
+});
+
+test("a failure after the prompt's own tool acted says so", async () => {
+  for (const paused of [false, true]) {
+    const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+    const refund = tool(async () => "refunded", { name: "refund", description: "refunds", schema: z.object({}) });
+    const confirm = tool(async () => String(interrupt("sure?")), { name: "confirm", description: "asks a human", schema: z.object({}) });
+    const turns: Turn[] = paused ? [[["refund", {}]], [["confirm", {}]], 500] : [[["refund", {}]], 500];
+    const from = provider((system, seen, asked) => (system === "Route." ? asks()(system, seen, asked) : turns[seen]!));
+    const agent = agentOf(ap, from, { tools: [refund, confirm] }, { checkpointer: new MemorySaver() });
+    let state = await ask(agent, CONTEXT, THREAD);
+    if (paused) state = (await agent.invoke(new Command({ resume: "yes" }) as never, { ...THREAD, context: CONTEXT } as never)) as unknown as State;
+    assert.equal(resultOf(state).content, "billing_help could not answer (call_failed). Some of its actions may have run: check before you call it again.");
+    await rows();
+  }
 });
 
 // ---------------------------------------------------------------- approvals that take longer than a run, and other hosts
@@ -439,8 +458,9 @@ test("an approval longer than the idle sweep still runs the approved action, on 
 test("an approval answered on another host runs on toolModel, a model or a function of the caller's context", async () => {
   for (const position of POSITIONS) {
     for (const given of ["model", "function"]) {
-      const { refunds, from, onHost, resume, rows } = await approvals(position);
+      const { ap, refunds, from, onHost, resume, rows } = await approvals(position);
       await ask(onHost(), CONTEXT, THREAD);
+      anotherProcess(ap);
       const before = from.requests.length;
       const toolModel = given === "model" ? from.model("gpt-5", { apiKey: "acme-key" }) : (context: { tenant: string }) => from.model("gpt-5", { apiKey: `${context.tenant}-key` });
       const state = await resume(onHost({ toolModel }), YES, { ...CONTEXT, tenant: "acme" });
@@ -452,21 +472,86 @@ test("an approval answered on another host runs on toolModel, a model or a funct
   }
 });
 
-test("with no model to run on, the approval is not spent, and the thread goes on once there is one", async () => {
+/** What this process held is gone, as in another one. */
+const anotherProcess = (ap: AirPrompterAgent) => {
+  const held = callersOf(ap) as unknown as { held: unknown[] };
+  held.held = [];
+};
+const isPaused = (state: State) => ((state.__interrupt__ ?? []) as Array<{ value: { airprompter?: string } }>).map(({ value }) => value.airprompter).join() === "tool_model_needed";
+
+test("with no model to run on, the thread pauses, and goes on with the same approval once there is one", async () => {
+  const cases: Array<Partial<AirPrompterMiddlewareOptions>> = [{}, { toolModel: () => undefined }, { toolModel: () => { throw new Error("CANARY-TENANT"); } }, { toolModel: (async () => Promise.reject(new Error("CANARY-TENANT"))) as never }];
   for (const position of POSITIONS) {
-    for (const request of [YES, null]) {
-      const { refunds, from, onHost, resume, named, rows } = await approvals(position);
+    for (const options of cases) {
+      const { ap, events, refunds, from, onHost, resume, named, rows } = await approvals(position);
       await ask(onHost(), CONTEXT, THREAD);
+      anotherProcess(ap);
       const asked = from.requests.length;
-      for (const options of [{}, { toolModel: () => undefined }]) {
-        await assert.rejects(resume(onHost(options)), (error: Error) => (error.cause as Error).name === "PromptToolModelError" && /toolModel/.test(error.message));
-      }
+      assert.ok(isPaused(await resume(onHost(options))));
+      assert.ok(isPaused(await resume(onHost(options), null)), "again, until there is one");
       assert.deepEqual([refunds, from.requests.length], [[], asked], "nothing ran, and no other model was borrowed");
-      assert.ok(named("adapter_prompt_tool_failed").every((event) => event.tool === "billing_help" && event.reason === "caller_model_unknown"));
-      const state = await resume(onHost({ toolModel: from.model() }), request);
-      assert.deepEqual([refunds, state.messages.at(-1)!.content], [["A-1"], "Done."], `${position} ${request ? "same resume" : "null"}`);
-      await rows();
+      const said = named("adapter_prompt_tool_failed");
+      assert.ok(said.length === 2 && said.every((event) => event.tool === "billing_help" && event.reason === "caller_model_unknown" && typeof event.runId === "string"));
+      assert.doesNotMatch(JSON.stringify(events), /CANARY/);
+      const state = await resume(onHost({ toolModel: from.model() }), null);
+      assert.deepEqual([refunds, state.messages.at(-1)!.content], [["A-1"], "Done."], position);
+      assert.deepEqual((await rows()).byTag[ROUTER]!.tools, { calls: 1, errors: 0 }, "a pause is not a tool call");
     }
+  }
+});
+
+test("a tool beside one with no model acts exactly once", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const paid: string[] = [];
+  const pay = tool(async () => {
+    await new Promise((go) => setTimeout(go, 50)); // still going when the other one finds no model
+    paid.push("A-1");
+    return "paid";
+  }, { name: "pay", description: "pays", schema: z.object({}) });
+  const from = provider((system, seen) => (system !== "Route." ? "Refunded." : seen === 0 ? [["pay", {}], ["billing_help", { request: "x" }]] : "Done."));
+  const checkpointer = new MemorySaver();
+  const go = async (request: unknown, options: Partial<AirPrompterMiddlewareOptions> = {}) => {
+    const middleware = [humanInTheLoopMiddleware({ interruptOn: { pay: true, billing_help: true } } as never), airprompter(ap, { slots: ROUTER, tools: { billing_help: { slot: BILLING, description: DESCRIPTION } }, ...options })];
+    return (await createAgent({ model: from.model(), tools: [pay], middleware: middleware as never, checkpointer }).invoke(request as never, { ...THREAD, context: CONTEXT } as never)) as unknown as State;
+  };
+  await go(ask0());
+  anotherProcess(ap);
+  assert.ok(isPaused(await go(new Command({ resume: { decisions: [{ type: "approve" }, { type: "approve" }] } }))));
+  assert.deepEqual(paid, ["A-1"]);
+  const state = await go(null, { toolModel: from.model() });
+  assert.deepEqual(paid, ["A-1"]);
+  assert.deepEqual([...state.messages.filter((m) => ToolMessage.isInstance(m)), state.messages.at(-1)!].map((m) => m.content), ["paid", "Refunded.", "Done."]);
+  await rows();
+});
+
+test("without a checkpointer a call with no model is an ordinary error", async () => {
+  const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const from = provider(asks());
+  const toolModel = () => { throw new RangeError("CANARY"); };
+  refused(await ask(agentOf(ap, from, {}, { toolModel })), from, named("adapter_prompt_tool_failed"), "caller_model_unknown", { error: "RangeError" });
+  await rows();
+});
+
+test("toolModel is used over the agent's own, which is then never held", async () => {
+  for (const given of ["model", "function"]) {
+    const { ap, refunds, from, onHost, resume, rows } = await approvals("before");
+    const fresh = from.model("gpt-5", { apiKey: "fresh-key" });
+    const agent = onHost({ toolModel: given === "model" ? fresh : () => fresh });
+    await ask(agent, CONTEXT, THREAD);
+    assert.equal(callersOf(ap).size, 0);
+    await resume(agent);
+    assert.deepEqual([refunds, from.requests.filter((r) => r.system === "Bill.").map((r) => r.key)], [["A-1"], ["Bearer fresh-key", "Bearer fresh-key"]]);
+    await rows();
+  }
+});
+
+test("an agent built anew for each request finds its model", async () => {
+  for (const position of POSITIONS) {
+    const { refunds, from, onHost, resume, rows } = await approvals(position);
+    await ask(onHost(), CONTEXT, THREAD);
+    const state = await resume(onHost());
+    assert.deepEqual([refunds, state.messages.at(-1)!.content, new Set(from.requests.map((r) => r.key))], [["A-1"], "Done.", new Set(["Bearer customer-key"])], position);
+    await rows();
   }
 });
 
@@ -512,17 +597,103 @@ test("two agents answering at once in one run never lend each other a model", as
   await rows();
 });
 
-test("two calls no id tells apart use neither model", () => {
-  const [callers, a, b] = [new CallerModels(), {}, {}];
-  callers.keep("same", a);
-  callers.keep("same", a);
-  assert.equal(callers.of("same"), a);
-  callers.keep("same", b);
-  callers.keep("same", b);
-  assert.equal(callers.of("same"), undefined);
-  const small = new CallerModels(2);
-  for (const key of ["x", "y", "z"]) small.keep(key, a);
-  assert.deepEqual(["x", "y", "z"].map((key) => small.of(key)), [undefined, a, a], "the oldest goes first");
+test("what is held is told apart by message, and goes with its hour, its answer or the oldest", () => {
+  const [a, b] = [{ name: "a" }, { name: "b" }];
+  const key = (call: string, message: string | undefined, run = "run", thread = "t") => ({ thread, call, message, run });
+  const held = new CallerModels(3, 100);
+  held.keep(0, key("c", "m1"), a);
+  assert.equal(held.of(0, key("c", "rewritten")), a, "a message rewritten under another id");
+  assert.equal(held.of(0, key("c", "m1", "another run")), a, "a resume inside another ap.run");
+  assert.deepEqual([held.of(0, key("c", "other", "another run")), held.of(0, key("c", "m1", "run", "u"))], [undefined, undefined], "somebody else's call");
+  held.keep(0, key("c", "m2"), b);
+  assert.deepEqual([held.of(0, key("c", "m1")), held.of(0, key("c", "m2")), held.of(0, key("c", undefined))], [a, b, undefined], "two, and no id: neither");
+  held.keep(0, key("c", "m1"), b);
+  assert.equal(held.of(0, key("c", "m1")), undefined, "one id for two models: neither");
+  held.drop(0, key("c", "m2"));
+  held.keep(50, key("d", "m"), a);
+  assert.deepEqual([held.of(99, key("d", "m")), held.of(150, key("d", "m"))], [a, undefined], "the hour");
+  for (const call of ["w", "x", "y", "z"]) held.keep(200, key(call, "m"), a);
+  assert.deepEqual(["w", "x", "y", "z"].map((call) => held.of(200, key(call, "m"))), [undefined, a, a, a], "the oldest goes first");
+});
+
+test("a middleware that rewrites the answer does not lose the model", async () => {
+  for (const id of [undefined, "mine"]) {
+    const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+    const from = provider(asks());
+    const rewrite = createMiddleware({
+      name: "Rewrite",
+      wrapModelCall: async (request, handler) => {
+        const { content, tool_calls } = (await handler(request)) as AIMessage;
+        return new AIMessage({ content, ...(tool_calls ? { tool_calls } : {}), ...(id ? { id } : {}) });
+      },
+    });
+    const agent = createAgent({ model: from.model(), tools: [], middleware: [rewrite as never, airprompter(ap, { slots: ROUTER, tools: { billing_help: { slot: BILLING, description: DESCRIPTION } } })] });
+    assert.equal(resultOf(await ask(agent)).content, "Refunded.");
+    await rows();
+  }
+});
+
+test("a finished thread's tool step replayed pauses, and never throws", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const agent = agentOf(ap, provider(asks()), {}, { checkpointer: new MemorySaver() });
+  await ask(agent, CONTEXT, THREAD);
+  const steps: Array<{ next: string[]; config: object }> = [];
+  for await (const step of agent.graph.getStateHistory(THREAD)) steps.push(step as never);
+  const { config } = steps.find(({ next }) => next.join() === "tools")!;
+  assert.ok(isPaused((await agent.invoke(null as never, { ...config, context: CONTEXT } as never)) as unknown as State), "its model was let go when the agent ended");
+  await rows();
+});
+
+test("models are let go when the agent ends or fails, and after an hour when an approval is abandoned", async () => {
+  for (const ends of ["answers", "fails"]) {
+    const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+    const from = provider((system, _seen, asked) => (system !== "Route." ? "ok" : asked.messages.at(-1)!.role === "user" ? [["billing_help", { request: "x" }]] : ends === "answers" ? "Done." : 500));
+    await (ends === "answers" ? ask(agentOf(ap, from)) : assert.rejects(ask(agentOf(ap, from))));
+    assert.equal(callersOf(ap).size, 0, ends);
+    await rows();
+  }
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  let now = 0;
+  const middleware = [approve("billing_help"), airprompter(ap, { slots: ROUTER, tools: { billing_help: { slot: BILLING, description: DESCRIPTION } }, now: () => now })];
+  const agent = createAgent({ model: provider(onceEach).model(), tools: [], middleware: middleware as never, checkpointer: new MemorySaver() });
+  await ask(agent, CONTEXT, THREAD);
+  assert.equal(callersOf(ap).size, 1);
+  now = 3_600_000;
+  await ask(agent, CONTEXT, { configurable: { thread_id: "t2" } });
+  assert.equal(callersOf(ap).size, 1, "the first is gone, the second is held");
+  assert.ok(isPaused((await agent.invoke(YES as never, { ...THREAD, context: CONTEXT } as never)) as unknown as State), "an approval past the hour needs toolModel");
+  await rows();
+});
+
+// ---------------------------------------------------------------- what a run keeps in memory
+
+test("a run holds an old release only with prompt tools, and only until it ends", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  for (const tools of [false, true]) {
+    const { ap, plane, slot, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+    const from = provider(() => "Done.");
+    const middleware = airprompter(ap, { slots: ROUTER, ...(tools ? { tools: { billing_help: { slot: BILLING, description: DESCRIPTION } } } : {}) });
+    const run = ap.openRun();
+    await ap.withRun(run, () => ask(createAgent({ model: from.model(), tools: [], middleware: [middleware] })));
+    const old = new WeakRef((run as unknown as { host: { release(): { resolver: { release: object } } } }).host.release().resolver.release);
+    for (const version of ["v2", "v3"]) {
+      plane.promote([slot(ROUTER, `Route ${version}.`, version)]);
+      await ap.syncNow();
+    }
+    const alive = async () => {
+      for (let i = 0; i < 5; i += 1) {
+        await new Promise((go) => setTimeout(go, 5));
+        collect();
+      }
+      return old.deref() !== undefined;
+    };
+    assert.equal(await alive(), tools);
+    run.end();
+    assert.equal(await alive(), false, "the run object is still referenced here");
+    run.end(); // still reachable, so it was not the run that went
+    await rows();
+  }
 });
 
 // ---------------------------------------------------------------- the prompt's own middleware
@@ -617,8 +788,18 @@ test("a name the served version does not declare is said once, by name", async (
     from.requests.length = 0;
     await ask(agent, { airprompter: { variables: { plna: "CANARY" } } });
   }
-  assert.deepEqual(named("run_variable_undeclared").map((e) => [e.slot, e.versionId, e.name]), [[ROUTER, "ver_r", "plna"], [BILLING, "ver_b", "plna"], [BILLING, "ver_b", "order_id"]]);
+  assert.deepEqual(named("run_variable_undeclared").map((e) => [e.slot, e.versionId, e.name]), [[ROUTER, "ver_r", "plna"], [BILLING, "ver_b", "order_id"]]);
   assert.doesNotMatch(JSON.stringify(events), /CANARY/);
+  await rows();
+});
+
+test("a run's variable another prompt of the agent declares is not said", async () => {
+  const { ap, plane, slot, named, rows } = await host();
+  const gold = slot(BILLING, "Gold {{tier_name}}.", "ver_g", { variables: { tier_name: OPTIONAL } });
+  plane.promote([slot(ROUTER, "Route.", "ver_r"), slot(BILLING, "Bill {{name}}.", "ver_b", { variables: { name: OPTIONAL }, variants: [{ variantId: "gold", when: { key: "tier", is: "gold" }, pin: gold }] })], { requiredCapabilities: ["segment_rules", "variant_rules"] });
+  await ap.syncNow();
+  await ask(agentOf(ap, provider(asks())), { airprompter: { variables: { name: "Ann", tier_name: "x" } } });
+  assert.deepEqual(named("run_variable_undeclared"), []);
   await rows();
 });
 

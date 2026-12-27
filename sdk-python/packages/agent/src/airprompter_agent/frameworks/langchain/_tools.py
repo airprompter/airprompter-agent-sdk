@@ -18,7 +18,7 @@ import weakref
 from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Hashable, Mapping, Optional, Sequence, Union
+from typing import Any, Mapping, Optional, Sequence, Union
 
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
@@ -73,35 +73,35 @@ class CallerModels:
         self._held: OrderedDict[tuple, tuple[float, Any]] = OrderedDict()
         self._most, self._for_ms, self._lock = most, for_ms, threading.Lock()
 
-    def _found(self, now: float, where: Hashable, call: Any, message: Any, run: Any) -> list[tuple]:
+    def _found(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> list[tuple]:
         """The entries of one call. A middleware may have rewritten its message under another id, so the run is enough;
         the message's own id tells two apart."""
         self._expire(now)
-        near = [key for key in self._held if key[:2] == (where, call) and ((run is not None and key[3] == run) or (message is not None and key[2] == message))]
+        near = [key for key in self._held if key[:2] == (thread, call) and ((run is not None and key[3] == run) or (message is not None and key[2] == message))]
         return [key for key in near if message is not None and key[2] == message] or near
 
     def _expire(self, now: float) -> None:
         while self._held and next(iter(self._held.values()))[0] <= now:
             self._held.popitem(last=False)
 
-    def keep(self, now: float, where: Hashable, call: Any, message: Any, run: Any, model: Any) -> None:
+    def keep(self, now: float, thread: Any, call: Any, message: Any, run: Any, model: Any) -> None:
         with self._lock:
             self._expire(now)
-            key = (where, call, message, run)
+            key = (thread, call, message, run)
             _until, held = self._held.pop(key, (0, model))
             self._held[key] = (now + self._for_ms, model if held is model else None)  # one id, two models: neither is used
             if len(self._held) > self._most:
                 self._held.popitem(last=False)
 
-    def of(self, now: float, where: Hashable, call: Any, message: Any, run: Any) -> Any:
+    def of(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> Any:
         """The model, or None when there is none or more than one: a key never crosses to another customer's call."""
         with self._lock:
-            first, *others = [self._held[key][1] for key in self._found(now, where, call, message, run)] or [None]
+            first, *others = [self._held[key][1] for key in self._found(now, thread, call, message, run)] or [None]
             return first if all(other is first for other in others) else None
 
-    def drop(self, now: float, where: Hashable, call: Any, message: Any, run: Any) -> None:
+    def drop(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> None:
         with self._lock:
-            for key in self._found(now, where, call, message, run):
+            for key in self._found(now, thread, call, message, run):
                 del self._held[key]
 
 

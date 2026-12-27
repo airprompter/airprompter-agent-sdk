@@ -421,7 +421,6 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
   },
   "@airprompter/agent-sdk/frameworks/langchain": {
     values: [
-      "PromptToolModelError",
       "airprompter",
     ],
     types: [

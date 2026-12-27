@@ -28,7 +28,7 @@
 
 import { evaluateChecks, latencyBucketIndex, LATENCY_BUCKET_EDGES_MS, RUN_REF_MAX_ENTRIES, stepName, type ErrorClass, type RunDimensions, type RunRefEntry, type UsageSource } from "../../core/index.js";
 import { pinVerdict } from "./pin.js";
-import { dimensionsOf, entryOf, placeSlot, type Resolved, type SlotFill, type SlotPin } from "./placement.js";
+import { dimensionsOf, entryOf, placeSlot, type PlaceContext, type Resolved, type SlotFill, type SlotPin } from "./placement.js";
 import type { RunHost, RunRecorder } from "./ports.js";
 import type { ModelCallRecord, Placement, RunInput, RunSession, ToolCallRecord, UnavailableReason } from "./types.js";
 
@@ -224,13 +224,14 @@ export class Session implements RunSession {
    * that succeeds where the pin's own failed served the version after all: its row and reference entry say so.
    */
   private async refill(slot: string, pin: SlotPin, answer: Placement, fill: SlotFill | undefined): Promise<Placement> {
-    if (!fill || !pin.filled) return answer;
-    this.sayUndeclared(slot, pin.resolved!, fill);
+    if (!fill || !pin.resolved) return answer;
+    this.sayUndeclared(slot, pin.resolved, fill);
     if (answer.kind !== "approved" && !retried(answer, fill)) return answer;
     if (fill.rendered?.pin === pin) return fill.rendered.placement;
-    const first = pin.filled.by;
+    const first = pin.filled?.by;
     if (fill === first || (answer.kind === "approved" && Object.keys({ ...first?.values, ...fill.values }).length === 0)) return answer;
-    const again = await pin.filled.again(fill);
+    // A pin placed without a fill holds no release: it renders from the one served now.
+    const again = await placeSlot(slot, this.contextOf(slot, fill), pin.filled?.resolver);
     const { placement } = again;
     fill.rendered = { pin, placement };
     if (placement.kind === "passthrough") {
@@ -247,12 +248,21 @@ export class Session implements RunSession {
     return placement;
   }
 
-  /** A fill drops what its version does not declare. Said once per slot, version and name: names only. */
+  /** A fill drops what its version does not declare. Said, by name alone, for a model's argument (once per slot and version), and for a run's variable no prompt of the release declares (once): one that another prompt takes is in order. */
   private sayUndeclared(slot: string, { slot: { versionId, variables = [] } }: Resolved, fill: SlotFill): void {
     const declared = new Set(variables.map(({ name }) => name));
+    const release = this.host.release();
     for (const name of Object.keys({ ...this.input.variables, ...fill.values })) {
-      if (!declared.has(name) && this.hooks.firstTime("variable_undeclared", `${slot}\0${versionId}\0${name}`)) this.host.log({ event: "run_variable_undeclared", runId: this.runId, slot, versionId, name });
+      const argument = Object.hasOwn(fill.values, name);
+      if (declared.has(name) || (!argument && "resolver" in release && release.resolver.declares(name))) continue;
+      if (this.hooks.firstTime("variable_undeclared", argument ? `${slot}\0${versionId}\0${name}` : name)) this.host.log({ event: "run_variable_undeclared", runId: this.runId, slot, versionId, name });
     }
+  }
+
+  /** What only a later fill needs, let go with the run: the release a pin rendered from, and a model's values. */
+  private letGo(): void {
+    for (const { pin } of this.states.values()) delete pin.filled;
+    for (const pending of this.pins.values()) void pending.then((pin) => delete pin.filled);
   }
 
   decline(slot: string, reason: "model_unresolved"): Placement {
@@ -475,6 +485,7 @@ export class Session implements RunSession {
   private finish(result: { status: "ok" | "error" | "interrupted"; errorClass: ErrorClass | null }, endedAt: number): void {
     if (this.ended) return;
     this.ended = true;
+    this.letGo();
     this.hooks.forget(this);
     const nowMs = this.host.now();
     const latencyMs = Math.max(0, endedAt - this.openedAt);
@@ -561,7 +572,11 @@ export class Session implements RunSession {
   }
 
   private firstPlacement(slot: string, fill?: SlotFill): Promise<SlotPin> {
-    return placeSlot(slot, { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot), fill });
+    return placeSlot(slot, this.contextOf(slot, fill));
+  }
+
+  private contextOf(slot: string, fill: SlotFill | undefined): PlaceContext {
+    return { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot), fill };
   }
 
   /** The first settle of a pin: remember the answer, pin the version, count and log once. A pin settles once, however many callers awaited it. */
@@ -571,6 +586,7 @@ export class Session implements RunSession {
     this.answers.set(slot, pin.placement);
     if (pin.resolved) this.resolved.set(slot, pin.resolved);
     if (pin.dims) this.adopt(slot, pin);
+    if (this.ended) this.letGo();
     if (pin.placement.kind === "approved") this.registerLabel(slot);
     else {
       this.countOnce(`${slot}\u0000${pin.placement.reason}`, pin.placement.reason);

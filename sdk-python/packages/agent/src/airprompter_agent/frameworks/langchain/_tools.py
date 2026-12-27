@@ -207,13 +207,14 @@ class ToolCall:
         # One of the prompt's own tools was called, so a failure may leave something done. None until a hook of this call has
         # looked: a resumed call that fails before that counts as acted.
         self.acted: Optional[bool] = None
+        self._refusals = spec.max_model_calls
         self.resuming = True  # a human's answer may still wait in this step: until the agent starts, or a step is done
 
     def refuse(self, reason: str) -> AIMessage:
         """An error, or on a resume an empty message in place of the model's: an error would skip an ``interrupt()`` that one of
         the prompt's middleware raises after its model call, which a human may have answered. ``settle`` raises it then."""
-        self.stopped = reason
-        if self.resuming:
+        self.stopped, self._refusals = reason, self._refusals - 1
+        if self.resuming and self._refusals >= 0:  # not for ever: a middleware may ask again while the answer is empty
             return AIMessage("")
         raise PromptToolError(reason)
 
@@ -352,7 +353,7 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
     def refusal(error: PromptToolError) -> str:
         if spec.return_direct:  # LangChain ends the turn on this tool's error too, so a customer may read it as the answer
             return "Sorry, this could not be answered right now." + (" Something may already have been done, so please check before you ask again." if error.acted else "")
-        return f"{name} could not answer ({error}). " + ("Some of its actions may have run: check before you call it again." if error.acted else "Continue without it.")
+        return f"{name} could not answer ({error}). " + ("Some of its actions may have run: check before you call it again." if error.acted else "Nothing was done. Do not say that it was; tell the user this could not be completed now.")
 
     texts = {REQUEST: "What to do, with every detail needed: this is all the tool sees of the conversation.", **spec.arguments}
     schema = {"type": "object", "properties": {key: {"type": "string", "description": text} for key, text in texts.items()}, "required": list(texts)}

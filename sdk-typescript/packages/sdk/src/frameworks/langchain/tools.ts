@@ -211,19 +211,22 @@ export class ToolCall {
   /** A human's answer may still wait in this step: until the agent starts, or a step is done. */
   resuming = true;
   private left: number;
+  private refusals: number;
   constructor(spec: PromptTool, given: unknown, model: object | undefined) {
     const texts = [REQUEST, ...Object.keys(spec.arguments ?? {})].map((key) => [key, isMap(given) && Object.hasOwn(given, key) ? given[key] : undefined] as const);
     const { [REQUEST]: request, ...values } = Object.fromEntries(texts.filter(([, text]) => typeof text === "string")) as Record<string, string>;
     this.refused = texts.some(([, text]) => typeof text !== "string") ? "arguments_invalid" : model ? undefined : "caller_model_unknown";
     this.request = request ?? "";
     this.fill = { values, wins: spec.modelWins ?? [], retries: true };
-    this.left = spec.maxModelCalls ?? 10;
+    this.left = this.refusals = spec.maxModelCalls ?? 10;
   }
 
   /** An error, or on a resume an empty message in place of the model's: an error would skip an `interrupt()` that one of the prompt's middleware raises after its model call, which a human may have answered. `settle` throws it then. */
   refuse(reason: string): AIMessage {
     this.stopped = reason;
-    if (this.resuming) return new AIMessage("");
+    this.refusals -= 1;
+    // Not for ever: a middleware may ask again while the answer is empty.
+    if (this.resuming && this.refusals >= 0) return new AIMessage("");
     throw new PromptToolError(reason);
   }
 
@@ -296,7 +299,7 @@ function sayFailed(ap: AgentRuntime, name: string, { slot }: PromptTool, reason:
 
 /** What the parent's model reads in place of an answer. Returned, not thrown: a tool that fails never fails its agent, and the provider's words stay out of the conversation. */
 const refusal = (name: string, reason: string, id: string | undefined, acted = false) =>
-  new ToolMessage({ content: `${name} could not answer (${reason}). ${acted ? "Some of its actions may have run: check before you call it again." : "Continue without it."}`, name, status: "error", tool_call_id: id ?? "" });
+  new ToolMessage({ content: `${name} could not answer (${reason}). ${acted ? "Some of its actions may have run: check before you call it again." : "Nothing was done. Do not say that it was; tell the user this could not be completed now."}`, name, status: "error", tool_call_id: id ?? "" });
 
 /** The model a prompt tool call runs on, or none, with what the log adds. */
 export interface CallModel {

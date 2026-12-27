@@ -62,7 +62,7 @@ export interface AirPrompterMiddlewareOptions {
 }
 
 type Approved = Extract<Placement, { kind: "approved" }>;
-type RuntimeLike = { context?: unknown; interrupt?: (value: unknown) => unknown; configurable?: { thread_id?: unknown } };
+type RuntimeLike = { context?: unknown; configurable?: { thread_id?: unknown } };
 type StateLike = { airprompter_run_ref?: string } & Record<string, unknown>;
 type ModelLike = { model?: string; modelName?: string; lc_kwargs?: Record<string, unknown>; _defaultConfig?: Record<string, unknown>; _llmType?: () => string; constructor: new (fields: Record<string, unknown>) => unknown };
 
@@ -354,7 +354,7 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
           const { stop, ...on } = modelOf(run, state, toolCall.id);
           let paused = false;
           try {
-            return await handler({ ...(request as object), tool: toolFor(toolCall.name, { ...on, interrupt: runtime?.interrupt }) } as never);
+            return await handler({ ...(request as object), tool: toolFor(toolCall.name, on) } as never);
           } catch (error) {
             paused = isBubbleUp(error);
             throw error;

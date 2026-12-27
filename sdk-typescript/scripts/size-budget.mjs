@@ -70,7 +70,7 @@ for (const name of SATELLITES) {
 // An adapter is one file of translation: past 300 lines it is doing the run's job.
 const ADAPTER_MAX_LINES = 300;
 // LangChain's also offers prompts as tools (`langchain/tools.ts`), a second job kept in its own file.
-const LONGER_ADAPTERS = { langchain: 660 };
+const LONGER_ADAPTERS = { langchain: 640 };
 const frameworks = join(sdkDir, "src", "frameworks");
 const longAdapters = [];
 const linesOf = (path) => readFileSync(path, "utf8").trimEnd().split("\n").length;

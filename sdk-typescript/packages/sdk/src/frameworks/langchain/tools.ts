@@ -7,8 +7,8 @@
  *
  * One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
  * placed never reaches a model; the parent's model reads an error result instead (`PromptToolError`), and the event
- * `adapter_prompt_tool_failed` says why, in ids and reasons only. A call with no model to run on can follow a human's
- * approval, which an error result would spend: with a checkpointer it pauses the thread instead (`pause`).
+ * `adapter_prompt_tool_failed` says why, in ids and reasons only. A call with no model to run on is
+ * one of these, also after a human approved it: a question of our own there could take, or be given, another one's answer.
  */
 
 import { HumanMessage, MiddlewareError, ToolMessage, createAgent, tool } from "langchain";
@@ -202,28 +202,10 @@ export function sayFailed(ap: AgentRuntime, name: string, { slot }: PromptTool, 
 export const refusal = (name: string, reason: string, id: string | undefined, acted = false) =>
   new ToolMessage({ content: `${name} could not answer (${reason}). ${acted ? "Some of its actions may have run: check before you call it again." : "Continue without it."}`, name, status: "error", tool_call_id: id ?? "" });
 
-/**
- * Waits, as an interrupt, for a model to run a call on: the other tools of the answer finish and are kept, and the call stays
- * pending with the approval it had. Never for a prompt with tools or middleware of its own: there an answer to the pause could be
- * taken for the approval of an action nobody was shown. Without a checkpointer nothing can resume, so it returns and the tool answers with an error.
- */
-export function pause(interrupt: ((value: unknown) => unknown) | undefined, tool: string, say: () => void): void {
-  try {
-    // A resume value is not a model.
-    for (;;) interrupt!({ airprompter: "tool_model_needed", tool, message: `The prompt tool "${tool}" has no model to run on. Pass toolModel to airprompter(...), then invoke the thread again with null, once, not with an approval.` });
-  } catch (error) {
-    if (!isBubbleUp(error)) return;
-    say();
-    throw error;
-  }
-}
-
 /** The model a prompt tool call runs on, or none, with what the log adds. */
 export interface CallModel {
   model?: object | undefined;
   why?: Record<string, unknown>;
-  /** LangGraph's own, to wait for a model with. */
-  interrupt?: ((value: unknown) => unknown) | undefined;
 }
 
 /** The LangChain tool for one prompt. The parent middleware lists it as built with no `on`, and runs each call on one built with the model it runs on. */
@@ -233,11 +215,9 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
   const run = async (given: Record<string, string>, config: { context?: unknown; signal?: AbortSignal; toolCall?: { id?: string } } | undefined) => {
     const { [REQUEST]: request, ...values } = given;
     const call = new ToolCall(spec, values);
-    const say = (reason: string, errorClass?: string) => sayFailed(ap, name, spec, reason, { ...(errorClass ? { errorClass } : {}), ...(on.model ? {} : on.why) });
     try {
       if (!on.model) {
         call.acted = [spec.tools, spec.middleware].some((own) => own && own.length > 0); // this may be a resume, after some of its tools ran
-        if (!call.acted) pause(on.interrupt, name, () => say("caller_model_unknown"));
         throw new PromptToolError("caller_model_unknown");
       }
       const own = forTool(spec.slot, call);
@@ -254,7 +234,7 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
       let cause: unknown = error;
       while (MiddlewareError.isInstance(cause)) cause = cause.cause;
       const { reason, errorClass } = (cause as Error | null)?.name === "PromptToolError" ? (cause as PromptToolError) : new PromptToolError("call_failed", classifyError(cause));
-      say(reason, errorClass);
+      sayFailed(ap, name, spec, reason, { ...(errorClass ? { errorClass } : {}), ...(on.model ? {} : on.why) });
       return refusal(name, reason, config?.toolCall?.id, call.acted);
     }
   };

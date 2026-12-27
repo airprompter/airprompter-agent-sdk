@@ -6,16 +6,14 @@ agent has, inside the parent's run.
 
 One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
 placed never reaches a model; the parent's model reads an error result instead (``PromptToolError``), and the event
-``adapter_prompt_tool_failed`` says why, in ids and reasons only. A call with no model to run on can follow a human's
-approval, which an error result would spend: with a checkpointer it pauses the thread instead (``pause``), unless the prompt has
-tools or middleware of its own: there an answer to the pause could be taken for the approval of an action nobody was shown.
+``adapter_prompt_tool_failed`` says why, in ids and reasons only. A call with no model to run on is
+one of these, also after a human approved it: a question of our own there could take, or be given, another one's answer.
 """
 
 from __future__ import annotations
 
 import re
 import threading
-import uuid
 import weakref
 from collections import OrderedDict
 from contextvars import ContextVar
@@ -25,9 +23,7 @@ from typing import Any, Mapping, Optional, Sequence, Union
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool, ToolException
-from langgraph.config import get_config
-from langgraph.errors import GraphBubbleUp, GraphInterrupt
-from langgraph.types import Interrupt
+from langgraph.errors import GraphBubbleUp
 
 from ..contract import ADAPTER_EVENTS, _SlotFill, classify_error
 
@@ -149,18 +145,6 @@ def callers_of(ap: Any) -> CallerModels:
     return _CALLERS.setdefault(ap, CallerModels())
 
 
-def pausable() -> bool:
-    return (get_config().get("configurable") or {}).get("__pregel_checkpointer") is not None
-
-
-def pause(tool: str) -> None:
-    """Waits, as an interrupt, for a model to run ``tool`` on: the other tools of the answer finish and are kept, and the call
-    stays pending with the approval it had. No answer to it can reach another question: it is raised as two interrupts, because
-    LangGraph refuses one resume value while two are pending, and gives a value sent by id to the task of that id, here none."""
-    value = {"airprompter": "tool_model_needed", "tool": tool, "message": f"The prompt tool {tool!r} has no model to run on. Pass tool_model to airprompter(...), then invoke the thread again with None, once. It takes no other answer."}
-    raise GraphInterrupt([Interrupt(value, id=uuid.uuid4().hex) for _ in range(2)])
-
-
 #: The model the prompt tool being called runs on, or None with what the log adds, set by the middleware around the call.
 CALLER: ContextVar[tuple[Any, dict]] = ContextVar("airprompter_prompt_tool_model", default=(None, {}))
 
@@ -215,13 +199,9 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
     def begin(given: Mapping[str, Any], serving: list) -> tuple[Any, dict, dict]:
         if not all(isinstance(given.get(key), str) for key in (REQUEST, *spec.arguments)):
             raise PromptToolError("arguments_invalid")
-        model, why = CALLER.get()
+        model, _why = CALLER.get()
         if model is None:
-            own = bool(spec.tools or spec.middleware)
-            if own or not pausable():
-                raise PromptToolError("caller_model_unknown", acted=own)  # this may be a resume, after some of its tools ran
-            say_failed(middleware._ap, name, spec, "caller_model_unknown", **why)
-            pause(name)
+            raise PromptToolError("caller_model_unknown", acted=bool(spec.tools or spec.middleware))  # this may be a resume, after some of its tools ran
         serving.append(ToolCall(spec, {key: given[key] for key in spec.arguments}))
         nested = middleware._for_tool(spec.slot, serving[0])
         # Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph

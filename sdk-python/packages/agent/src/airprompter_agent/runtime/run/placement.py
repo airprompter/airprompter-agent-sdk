@@ -35,6 +35,9 @@ class SlotFill:
     values: Mapping[str, Any] = field(default_factory=dict)
     #: The names whose model value beats the caller's own and a source's.
     wins: frozenset[str] = frozenset()
+    #: A prompt tool's call: it renders again on a pin whose variables could not be filled, so one failed lookup, or a
+    #: ``place`` without the model's values, does not fail the tool for the rest of the run.
+    retries: bool = False
     #: The pin this fill rendered against, and what it rendered.
     rendered: Optional[tuple["SlotPin", Placement]] = None
 
@@ -56,8 +59,8 @@ class SlotPin:
     direct: bool = False
     #: Why the passthrough came about, for the log. Never a value.
     detail: Optional[Mapping[str, Any]] = None
-    #: Internal: what a pin placed with a ``SlotFill`` rendered from, so the run renders the same version for the next fill
-    #: after a release swap. It holds that release in memory until the run ends.
+    #: Internal: what the pin rendered from, so the run renders the same version for a later ``SlotFill`` after a release
+    #: swap. It holds that release in memory until the run ends.
     prepared: Optional["PreparedRender"] = None
 
 
@@ -145,11 +148,11 @@ def _rendered(prepared: PreparedRender, text: str, filled: FilledRender, by_mode
     dims = dimensions_of(slot, resolved)
     if rendered.run_minute:
         dims.run_minute = rendered.run_minute
-    return SlotPin(placement=Approved(slot, rendered.text, rendered.model, dict(rendered.inference or {})), dims=dims, entry=entry_of(slot, resolved, rendered.run_minute), resolved=resolved, prepared=prepared if prepared.context.fill is not None else None)
+    return SlotPin(placement=Approved(slot, rendered.text, rendered.model, dict(rendered.inference or {})), dims=dims, entry=entry_of(slot, resolved, rendered.run_minute), resolved=resolved, prepared=prepared)
 
 
 def _failed(prepared: PreparedRender, error: BaseException) -> SlotPin:
-    return passthrough_pin(prepared.slot, "variables_unfilled", dims=dimensions_of(prepared.slot, prepared.resolved), resolved=prepared.resolved, row_error="render_missing_variable", detail={"error": type(error).__name__})
+    return passthrough_pin(prepared.slot, "variables_unfilled", dims=dimensions_of(prepared.slot, prepared.resolved), resolved=prepared.resolved, row_error="render_missing_variable", detail={"error": type(error).__name__}, prepared=prepared)
 
 
 def render_sync(prepared: PreparedRender) -> SlotPin:

@@ -33,7 +33,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, interrupt
 
 from airprompter_agent.core.protocol.trust import release_digest
-from airprompter_agent.frameworks.langchain import PromptTool, airprompter
+from airprompter_agent.frameworks.langchain import PromptTool, PromptToolModelError, airprompter
+from airprompter_agent.frameworks.langchain._tools import CallerModels
 
 from .test_run_session import Fixture, disable
 
@@ -305,7 +306,8 @@ def test_return_direct_ends_the_turn_on_a_failure_too(fx):
     ap = start(fx)
     provider = Provider(asks())
     state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, return_direct=True)))
-    assert (state["messages"][-1].status, provider.systems()) == ("error", ["Route."]), "LangChain's own rule: the caller reads the error result"
+    last = state["messages"][-1]
+    assert (last.status, last.content, provider.systems()) == ("error", "Sorry, this could not be answered right now.", ["Route."]), "LangChain's own rule, so a customer may read it"
 
 
 def test_the_prompts_own_tools_run_with_the_callers_context_and_count_on_its_slot(fx):
@@ -433,20 +435,278 @@ def test_arguments_that_are_not_text_are_an_error_the_model_can_correct(fx):
     refused(fx, ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS))), provider, "arguments_invalid")
 
 
-def test_a_call_resumed_where_the_parents_model_was_never_seen_says_so_and_borrows_no_other(fx):
+# ---------------------------------------------------------------- approvals that take longer than a run, and other hosts
+
+
+def approvals(fx: Fixture, position: str) -> tuple[Any, Provider, Callable[..., Any], list]:
+    """A refund that waits for a human, ``before`` the prompt tool (LangChain's approval middleware on it) or ``inside`` it (on
+    the prompt's own tool). ``host(...)`` is one process's agent over the same checkpoints."""
     from langchain.agents.middleware import HumanInTheLoopMiddleware
 
     ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
-    provider = Provider(asks())
-    saver, config = InMemorySaver(), {"configurable": {"thread_id": "t1"}}
+    refunds: list = []
 
-    def host() -> Any:  # a second host: a new middleware over the same checkpoints
-        middleware = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION)})
-        return create_agent(provider.model(), middleware=[HumanInTheLoopMiddleware(interrupt_on={"billing_help": True}), middleware], checkpointer=saver)
+    @tool
+    def refund() -> str:
+        """refunds the order"""
+        refunds.append("A-1")
+        return "refunded"
 
-    ask(host(), config=config)
-    state = host().invoke(Command(resume={"decisions": [{"type": "approve"}]}), config, context=CONTEXT)
-    refused(fx, state, provider, "caller_model_unknown")
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else ([("refund", {})] if body["messages"][-1]["role"] == "user" else "Refunded."))
+    saver = InMemorySaver()
+
+    def host(key: str = "customer-key", **options: Any) -> Any:
+        spec = PromptTool(BILLING, description=DESCRIPTION, tools=[refund], middleware=[HumanInTheLoopMiddleware(interrupt_on={"refund": True})] if position == "inside" else [])
+        before = [HumanInTheLoopMiddleware(interrupt_on={"billing_help": True})] if position == "before" else []
+        return create_agent(provider.model(api_key=key), middleware=[*before, airprompter(ap, slots=ROUTER, tools={"billing_help": spec}, **options)], checkpointer=saver)
+
+    return ap, provider, host, refunds
+
+
+THREAD = {"configurable": {"thread_id": "t1"}}
+YES = Command(resume={"decisions": [{"type": "approve"}]})
+
+
+@pytest.mark.parametrize("position", ["before", "inside"])
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+def test_an_approval_longer_than_the_idle_sweep_still_runs_the_approved_action_on_the_callers_model(fx, position, mode):
+    ap, provider, host, refunds = approvals(fx, position)
+    agent = host()
+    assert "__interrupt__" in ask(agent, config=THREAD)
+    fx.advance(16 * 60_000)
+    ap.open_run().end()  # every open runs the idle sweep first
+    state = agent.invoke(YES, THREAD, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(YES, THREAD, context=CONTEXT))
+    assert (refunds, result_of(state).content, state["messages"][-1].content) == (["A-1"], "Refunded.", "Done.")
+    assert set(provider.keys) == {"Bearer customer-key"}
+
+
+@pytest.mark.parametrize("position", ["before", "inside"])
+@pytest.mark.parametrize("given", ["model", "function"])
+def test_an_approval_answered_on_another_host_runs_on_tool_model(fx, position, given):
+    _ap, provider, host, refunds = approvals(fx, position)
+    ask(host(), config=THREAD)
+    before = len(provider.keys)
+    context = {**CONTEXT, "tenant": "acme"}
+    tool_model = provider.model(api_key="acme-key") if given == "model" else (lambda context: provider.model(api_key=f"{context['tenant']}-key"))
+    state = host(tool_model=tool_model).invoke(YES, THREAD, context=context)
+    assert (refunds, state["messages"][-1].content) == (["A-1"], "Done.")
+    assert provider.keys[before:] == ["Bearer acme-key"] * (len(provider.keys) - before - 1) + ["Bearer customer-key"], "the tool's calls, then the agent's own"
+
+
+@pytest.mark.parametrize("position", ["before", "inside"])
+def test_with_no_model_to_run_on_the_approval_is_not_spent_and_the_thread_goes_on_once_there_is_one(fx, position):
+    _ap, provider, host, refunds = approvals(fx, position)
+    ask(host(), config=THREAD)
+    asked = len(provider.requests)
+    for tool_model in (None, lambda _context: None):
+        with pytest.raises(PromptToolModelError, match="tool_model"):
+            host(tool_model=tool_model).invoke(YES, THREAD, context=CONTEXT)
+    assert (refunds, len(provider.requests)) == ([], asked), "nothing ran, and no other model was borrowed"
+    assert {(e["tool"], e["reason"]) for e in fx.named("adapter_prompt_tool_failed")} == {("billing_help", "caller_model_unknown")}
+    state = host(tool_model=provider.model()).invoke(YES if position == "inside" else None, THREAD, context=CONTEXT)
+    assert (refunds, state["messages"][-1].content) == (["A-1"], "Done.")
+
+
+# ---------------------------------------------------------------- the caller's model is the call's own
+
+
+def two_agents(fx: Fixture, provider: Provider, checkpointer: Any = None) -> tuple[Any, Any, Any]:
+    """Two unnamed agents, each on its own customer's key, sharing one middleware."""
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    shared = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION)})
+    approve = [HumanInTheLoopMiddleware(interrupt_on={"billing_help": True})] if checkpointer else []
+    return ap, *(create_agent(provider.model(api_key=key), middleware=[*approve, shared], checkpointer=checkpointer) for key in ("key-a", "key-b"))
+
+
+def once_each(system: str, _seen: int, body: dict) -> Any:
+    return "ok" if system != "Route." else [("billing_help", {"request": body["messages"][-1]["content"]})] if body["messages"][-1]["role"] == "user" else "Done."
+
+
+def keys_by_request(provider: Provider) -> set:
+    return {(r["messages"][-1]["content"], key) for r, key in zip(provider.requests, provider.keys) if r["system"] == "Bill."}
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+def test_two_agents_in_one_run_never_lend_each_other_a_model(fx, mode):
+    provider = Provider(once_each)
+    ap, a, b = two_agents(fx, provider, InMemorySaver())
+
+    def go(agent: Any, request: Any, thread: str) -> Any:
+        config = {"configurable": {"thread_id": thread}}
+        return agent.invoke(request, config, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(request, config, context=CONTEXT))
+
+    with ap.run(subject="user-1"):  # both ask, and wait, before either tool runs
+        for agent, name in ((a, "for a"), (b, "for b")):
+            go(agent, {"messages": [HumanMessage(name)]}, name)
+        for agent, name in ((a, "for a"), (b, "for b")):
+            go(agent, YES, name)
+    assert keys_by_request(provider) == {("for a", "Bearer key-a"), ("for b", "Bearer key-b")}
+
+
+@pytest.mark.parametrize("mode", ["threads", "tasks"])
+def test_two_agents_answering_at_once_in_one_run_never_lend_each_other_a_model(fx, mode):
+    import contextvars
+
+    both = threading.Barrier(2, timeout=5)
+
+    def script(system: str, seen: int, body: dict) -> Any:
+        if mode == "threads" and system == "Route." and body["messages"][-1]["role"] == "user":
+            both.wait()  # neither tool starts before both agents asked their model
+        return once_each(system, seen, body)
+
+    provider = Provider(script)
+    ap, a, b = two_agents(fx, provider)
+    asked = [(a, {"messages": [HumanMessage("for a")]}), (b, {"messages": [HumanMessage("for b")]})]
+
+    async def tasks() -> None:
+        await asyncio.gather(*(agent.ainvoke(request, context=CONTEXT) for agent, request in asked))
+
+    with ap.run(subject="user-1"):
+        if mode == "tasks":
+            asyncio.run(tasks())
+        else:
+            threads = [threading.Thread(target=contextvars.copy_context().run, args=(lambda agent=agent, request=request: agent.invoke(request, context=CONTEXT),)) for agent, request in asked]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+    assert keys_by_request(provider) == {("for a", "Bearer key-a"), ("for b", "Bearer key-b")}
+
+
+def test_two_calls_no_id_tells_apart_use_neither_model():
+    callers, a, b = CallerModels(), object(), object()
+    callers.keep("same", a)
+    callers.keep("same", a)
+    assert callers.of("same") is a
+    callers.keep("same", b)
+    callers.keep("same", b)
+    assert callers.of("same") is None
+    small = CallerModels(most=2)
+    for key in "xyz":
+        small.keep(key, a)
+    assert [small.of(key) for key in "xyz"] == [None, a, a], "the oldest goes first"
+
+
+# ---------------------------------------------------------------- the prompt's own middleware
+
+
+def test_the_parents_middleware_does_not_cover_the_prompts_tools_and_the_prompts_own_does(fx):
+    from langchain.agents.middleware import AgentMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+
+    class Audit(AgentMiddleware):
+        def __init__(self) -> None:
+            super().__init__()
+            self.seen: list = []
+
+        def wrap_model_call(self, request: Any, handler: Any) -> Any:
+            self.seen.append(("model", str(request.system_message.content) if request.system_message else None))
+            return handler(request)
+
+        def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+            self.seen.append(("tool", request.tool_call["name"]))
+            return handler(request)
+
+    @tool
+    def refund() -> str:
+        """refunds the order"""
+        return "refunded"
+
+    parent, own = Audit(), Audit()
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else ([("refund", {})] if seen == 0 else "Refunded."))
+    middleware = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION, tools=[refund], middleware=[own])})
+    ask(create_agent(provider.model(), middleware=[parent, middleware]))
+    assert parent.seen == [("model", None), ("tool", "billing_help"), ("model", None)]
+    assert own.seen == [("model", None), ("tool", "refund"), ("model", None)], "before AirPrompter's own, so it never sees the approved text"
+
+
+# ---------------------------------------------------------------- arguments, earlier placements, failed lookups
+
+
+NAMES = ["self", "config", "run_manager"]
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+@pytest.mark.parametrize("declared", [True, False])
+def test_an_argument_may_have_any_name_and_an_undeclared_one_is_dropped(fx, mode, declared):
+    ap = start(fx, slot(fx, BILLING, "/".join(f"{{{{{name}}}}}" for name in NAMES) if declared else "Bill.", "ver_b", variables=dict.fromkeys(NAMES, UNTRUSTED) if declared else {}))
+    provider = Provider(asks({name: f"<{name}>" for name in NAMES}))
+    agent = agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=dict.fromkeys(NAMES, "x") if declared else {}))
+    state = ask(agent) if mode == "invoke" else asyncio.run(agent.ainvoke({"messages": [HumanMessage("hi")]}, context=CONTEXT))
+    assert (result_of(state).content, result_of(state).status) == ("Refunded.", "success")
+    if declared:
+        assert all(name in provider.systems()[1] for name in NAMES)
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_a_slot_the_run_placed_before_the_tool_still_renders_the_models_argument(fx, required):
+    ap = start(fx, slot(fx, BILLING, "Order [{{order_id}}].", "ver_b", variables={"order_id": {"required": required, "trust": "operator"}}))
+    provider = Provider(asks({"order_id": "A-1"}))
+    agent = agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS))
+    with ap.run(subject="user-1") as run:
+        assert run.place(BILLING).kind == ("passthrough" if required else "approved")
+        state = ask(agent)
+        assert len(ap.explain(run.run_ref)) == 2, "the version served, so feedback reaches it"
+    assert result_of(state).content == "Refunded." and "A-1" in provider.systems()[1]
+    by_tag, _ = rows(fx, ap)
+    assert (by_tag[BILLING]["count"], by_tag[BILLING]["status"], by_tag[BILLING]["modelCalls"]) == (1, "ok", 1)
+
+
+def test_one_failed_lookup_fails_that_call_and_not_the_next_one_of_the_run(fx):
+    ap = start(fx, slot(fx, BILLING, "Plan {{plan}}.", "ver_b", variables={"plan": {"required": True, "trust": "operator"}}))
+    answers = iter([RuntimeError("down"), "pro"])
+
+    def resolve(_context: Any) -> str:
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    ap.variables.provide("plan", {"resolve": resolve, "trust": "operator"})
+    provider = Provider(asks(times=2))
+    state = ask(agent_of(ap, provider))
+    assert [m.status for m in state["messages"] if isinstance(m, ToolMessage)] == ["error", "success"]
+    assert provider.systems() == ["Route.", "Route.", "Plan pro.", "Route."]
+    by_tag, _ = rows(fx, ap)
+    assert (by_tag[BILLING]["status"], by_tag[ROUTER]["tools"]) == ("ok", {"calls": 2, "errors": 1})
+
+
+def test_a_disable_still_stops_a_tool_whose_first_lookup_failed(fx):
+    billing = slot(fx, BILLING, "Plan {{plan}}.", "ver_b", variables={"plan": {"required": True, "trust": "operator"}})
+    ap = start(fx, billing)
+    down = [True]
+    ap.variables.provide("plan", {"resolve": lambda _context: None if down[0] else "pro", "trust": "operator"})
+
+    def script(system: str, seen: int, body: dict) -> Any:
+        if seen == 1:
+            down[0] = False
+            fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), billing], directives=[disable("slot", tag=BILLING)])
+            ap.sync_now()
+        return asks(times=2)(system, seen, body)
+
+    provider = Provider(script)
+    state = ask(agent_of(ap, provider))
+    assert "slot_disabled" in result_of(state).content and set(provider.systems()) == {"Route."}
+
+
+def test_a_name_the_served_version_does_not_declare_is_said_once_by_name(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    provider = Provider(asks({"order_id": "CANARY"}))
+    agent = agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS))
+    for _ in range(2):
+        provider.requests.clear()
+        ask(agent, {"airprompter": {"variables": {"plna": "CANARY"}}})
+    said = [(e["slot"], e["versionId"], e["name"]) for e in fx.named("run_variable_undeclared")]
+    assert said == [(ROUTER, "ver_r", "plna"), (BILLING, "ver_b", "plna"), (BILLING, "ver_b", "order_id")]
+    assert "CANARY" not in json.dumps(fx.events, default=str)
+
+
+@pytest.mark.parametrize("empty", ["", "  \n"])
+def test_an_empty_answer_is_not_a_success(fx, empty):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    provider = Provider(asks(answer=empty))
+    refused(fx, ask(agent_of(ap, provider)), provider, "empty_answer")
 
 
 @pytest.mark.parametrize("tools, message", [
@@ -458,6 +718,7 @@ def test_a_call_resumed_where_the_parents_model_was_never_seen_says_so_and_borro
     ({"b": PromptTool(BILLING, description="x", arguments={"request": "x"})}, "the tool's own argument"),
     ({"b": PromptTool(BILLING, description="x", model_wins=["order_id"])}, "names from its arguments"),
     ({"b": PromptTool(BILLING, description="x", max_model_calls=0)}, "whole number from 1"),
+    ({"b": PromptTool(BILLING, description="x", middleware=[airprompter(object(), slots=ROUTER)])}, "leave airprompter"),
     ([PromptTool(BILLING, description="x")], "takes a map"),
 ])
 def test_a_wrong_option_is_refused_at_construction(fx, tools, message):
@@ -465,18 +726,41 @@ def test_a_wrong_option_is_refused_at_construction(fx, tools, message):
         airprompter(object(), slots={"router": ROUTER}, tools=tools)
 
 
-def test_a_name_the_agents_own_tool_also_has_is_refused_before_any_model_is_asked(fx):
+def test_a_wrong_tool_model_is_refused_at_construction():
+    with pytest.raises(TypeError, match="tool_model takes a chat model"):
+        airprompter(object(), slots=ROUTER, tool_model="openai:gpt-5")
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+def test_a_name_the_agents_own_tool_also_has_is_refused_and_that_tool_does_not_run(fx, mode):
     ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    ran: list = []
 
     @tool
     def billing_help(request: str) -> str:
         """the caller's own"""
+        ran.append(request)
         return request
 
-    provider = Provider(asks())
+    agent = agent_of(ap, Provider(asks()), caller=[billing_help])
     with pytest.raises(ValueError, match="another tool named 'billing_help'"):
-        ask(agent_of(ap, provider, caller=[billing_help]))
-    assert provider.requests == []
+        ask(agent) if mode == "invoke" else asyncio.run(agent.ainvoke({"messages": [HumanMessage("hi")]}, context=CONTEXT))
+    assert ran == []
+
+
+def test_a_middleware_may_copy_a_prompt_tool_to_describe_it_another_way(fx):
+    from langchain.agents.middleware import wrap_model_call
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+
+    @wrap_model_call
+    def describe(request: Any, handler: Any) -> Any:
+        return handler(request.override(tools=[t.model_copy(update={"description": "Another way."}) for t in request.tools]))
+
+    provider = Provider(asks())
+    middleware = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION)})
+    state = ask(create_agent(provider.model(), middleware=[describe, middleware]))
+    assert provider.requests[0]["tools"][0]["function"]["description"] == "Another way." and result_of(state).content == "Refunded."
 
 
 # ---------------------------------------------------------------- 8: nothing leaks, nothing changes without tools

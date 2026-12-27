@@ -159,6 +159,11 @@ def _tokens_of(usage: Any) -> tuple[tuple[int, int, int], bool]:
     return (count(read("input")), count(read("cached_input", "cachedInput")), count(read("output"))), read("source") == "reported"
 
 
+def _retried(answer: Placement, fill: Optional[SlotFill]) -> bool:
+    """Whether a fill renders again where the pin's variables could not be filled (``SlotFill.retries``)."""
+    return fill is not None and fill.retries and getattr(answer, "reason", None) == "variables_unfilled"
+
+
 class Session:
     def __init__(self, run_id: str, input: RunInput, host: RunHost, hooks: RegistryHooks):
         self.run_id = run_id
@@ -265,10 +270,10 @@ class Session:
             got = self._pin_sync(slot, stale, fill)
             if got is None:
                 return Passthrough(slot, "variables_unfilled")
-            step, answer = self._decide(slot, got[0], got[1], replaced)
+            step, answer = self._decide(slot, got[0], got[1], replaced, fill)
             if step == "answer":
                 assert answer is not None
-                again = self._refill(got[1], answer, fill)
+                again = self._refill(slot, got[1], answer, fill)
                 return self._refilled(slot, got[1], fill, render_sync(again)) if isinstance(again, PreparedRender) else again
             stale, replaced = (got[0], True) if step == "replace" else (None, replaced)
 
@@ -283,10 +288,10 @@ class Session:
         replaced = False
         while True:
             future, pin = await self._pin_async(slot, stale, fill)
-            step, answer = self._decide(slot, future, pin, replaced)
+            step, answer = self._decide(slot, future, pin, replaced, fill)
             if step == "answer":
                 assert answer is not None
-                again = self._refill(pin, answer, fill)
+                again = self._refill(slot, pin, answer, fill)
                 return self._refilled(slot, pin, fill, await render_async(again)) if isinstance(again, PreparedRender) else again
             stale, replaced = (future, True) if step == "replace" else (None, replaced)
 
@@ -571,28 +576,46 @@ class Session:
             self._computing[id(future)] = threading.get_ident()
             return future, True
 
-    def _refill(self, pin: SlotPin, answer: Placement, fill: Optional[SlotFill]) -> Union[Placement, PreparedRender]:
-        """The placement a fill gets from a settled pin, or what to render for it. A pin placed without a fill (``place``, the
-        direct path) serves its own text; so does one no model value went into, for a fill that carries none."""
-        if fill is None or answer.kind != "approved" or pin.prepared is None:
+    def _refill(self, slot: str, pin: SlotPin, answer: Placement, fill: Optional[SlotFill]) -> Union[Placement, PreparedRender]:
+        """The placement a fill gets from a settled pin, or what to render for it. The pin's own text serves a fill that
+        carries no model value, when none went into the pin either."""
+        if fill is None or pin.prepared is None:
+            return answer
+        self._say_undeclared(slot, pin, fill)
+        if answer.kind != "approved" and not _retried(answer, fill):
             return answer
         if fill.rendered is not None and fill.rendered[0] is pin:
             return fill.rendered[1]
         first = pin.prepared.context.fill
-        if fill is first or not (fill.values or (first is not None and first.values)):
+        if fill is first or (answer.kind == "approved" and not fill.values and not (first is not None and first.values)):
             return answer
         return replace(pin.prepared, context=replace(pin.prepared.context, fill=fill))
 
     def _refilled(self, slot: str, pin: SlotPin, fill: Optional[SlotFill], rendered: SlotPin) -> Placement:
-        """A render that fails here fails its caller alone: the version served others in this run, so its row stands."""
+        """A render that fails here fails its caller alone: the version served others in this run, so its row stands. One
+        that succeeds where the pin's own failed served the version after all: its row and reference entry say so."""
         placement = rendered.placement
         if fill is not None:
             fill.rendered = (pin, placement)
-        if isinstance(placement, Passthrough):
-            with self._lock:
+        with self._lock:
+            if isinstance(placement, Passthrough):
                 self._count_once(f"{slot}\0{placement.reason}", placement.reason)
                 self._host.log({"event": "run_passthrough", "runId": self.run_id, "slot": slot, "reason": placement.reason, **(rendered.detail or {})})
+            else:
+                state = self._states.get(slot)
+                if state is not None and getattr(state.pin.placement, "reason", None) == "variables_unfilled":
+                    state.pin, self._minted = rendered, None
+                    self._register_label(slot)
         return placement
+
+    def _say_undeclared(self, slot: str, pin: SlotPin, fill: SlotFill) -> None:
+        """A fill drops what its version does not declare. Said once per slot, version and name: names only."""
+        assert pin.resolved is not None
+        version = pin.resolved.slot["versionId"]
+        declared = {variable["name"] for variable in pin.resolved.slot.get("variables", [])}
+        for name in {**(self._input.variables or {}), **fill.values}:
+            if name not in declared and self._hooks.first_time("variable_undeclared", f"{slot}\0{version}\0{name}"):
+                self._host.log({"event": "run_variable_undeclared", "runId": self.run_id, "slot": slot, "versionId": version, "name": name})
 
     def _prepared(self, slot: str, fill: Optional[SlotFill] = None) -> Union[SlotPin, PreparedRender]:
         with self._lock:
@@ -657,7 +680,7 @@ class Session:
             except BaseException:  # noqa: BLE001 — the computing caller failed: the next caller computes
                 continue
 
-    def _decide(self, slot: str, future: Future, pin: SlotPin, replaced: bool) -> tuple[str, Optional[Placement]]:
+    def _decide(self, slot: str, future: Future, pin: SlotPin, replaced: bool, fill: Optional[SlotFill] = None) -> tuple[str, Optional[Placement]]:
         """What a settled pin answers: ``answer`` with the placement, ``replace`` when rule 2 re-places the pinned arm,
         or ``again`` when another caller re-placed it meanwhile, so this one waits on the current placement."""
         with self._lock:
@@ -666,7 +689,7 @@ class Session:
                 return "again", None
             self._settle(slot, pin)
             remembered = self._answers.get(slot, pin.placement)
-            if isinstance(remembered, Passthrough) and remembered.reason != "slot_disabled":
+            if isinstance(remembered, Passthrough) and remembered.reason != "slot_disabled" and not _retried(remembered, fill):
                 return "answer", remembered
             verdict = self._verdict(slot, pin.resolved.arm if pin.resolved else None)
             if verdict == "replace" and not replaced:

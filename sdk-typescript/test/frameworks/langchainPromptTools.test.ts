@@ -1,0 +1,462 @@
+/**
+ * Prompts as LangChain tools: `airprompter(ap, { slots, tools })` on the real `createAgent` and `ChatOpenAI` over a fake
+ * `fetch`, so these tests read what a provider would receive and the rows that would upload. Twins of
+ * `sdk-python/tests/test_langchain_prompt_tools.py`.
+ *
+ *   $ node --import tsx --test test/frameworks/langchainPromptTools.test.ts
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { Command, MemorySaver, interrupt } from "@langchain/langgraph";
+import { ChatOpenAI } from "@langchain/openai";
+import { HumanMessage, ToolMessage, createAgent, humanInTheLoopMiddleware, tool } from "langchain";
+import { z } from "zod";
+
+import { AirPrompterAgent } from "../../packages/sdk/src/agent.js";
+import { publicJwkOf, releaseDigest } from "../../packages/sdk/src/core/protocol/trust.js";
+import { FakeControlPlane } from "../../packages/sdk/src/core/testing/index.js";
+import { airprompter, type AirPrompterMiddlewareOptions, type PromptTool } from "../../packages/sdk/src/frameworks/langchain/index.js";
+
+const scope = { organizationId: "org_1", agentId: "agt_lc", target: "prod" as const };
+const ROUTER = "support-routing";
+const BILLING = "billing-reply";
+const DESCRIPTION = "Helps with a charge, an invoice or a refund.";
+const CONTEXT = { airprompter: { subject: "user-1" } };
+const ARGUMENTS = { order_id: "The order the customer names." };
+const OPTIONAL = { required: false, trust: "operator" as const };
+const REQUIRED = { required: true, trust: "operator" as const };
+
+type Asked = { system: string; model: string; url: string; key: string | null; temperature?: number; messages: Array<{ role: string; content: unknown }>; tools?: Array<{ function: { name: string; description: string; parameters: { properties: Record<string, { description?: string }>; required: string[] } } }> };
+/** A string is the final answer, a list of [tool, arguments] asks for tools, a number is an HTTP failure. */
+type Turn = string | number | Array<[string, Record<string, unknown>]>;
+type Script = (system: string, seen: number, asked: Asked) => Turn | Promise<Turn>;
+type Row = { type: string; tag: string; count: number; agentRun: number; modelCalls: number; versionId: string; status: string; errorClass: string | null; step?: string; tools: { calls: number; errors: number }; tokens: { input: number; output: number } };
+
+const textOf = (content: unknown) => (Array.isArray(content) ? content.map((block: { text: string }) => block.text).join("") : String(content));
+
+function provider(script: Script) {
+  const requests: Asked[] = [];
+  const fetch = (async (url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Asked & { stream?: boolean };
+    const asked: Asked = { ...body, url: String(url), key: new Headers(init?.headers).get("authorization"), system: body.messages.filter((m) => m.role === "system" || m.role === "developer").map((m) => textOf(m.content)).join("") };
+    const seen = requests.filter((request) => request.system === asked.system).length;
+    const n = requests.push(asked);
+    const turn = await script(asked.system, seen, asked);
+    if (typeof turn === "number") return new Response(JSON.stringify({ error: { message: "failed", type: "server" } }), { status: turn, headers: { "content-type": "application/json" } });
+    const tool_calls = Array.isArray(turn) ? turn.map(([name, args], index) => ({ id: `call_${n}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) : [];
+    const content = typeof turn === "string" ? turn : "";
+    const usage = { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 };
+    if (body.stream) {
+      const chunk = (delta: unknown, finish: string | null = null) => ({ id: `c${n}`, object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] });
+      const events = [chunk({ role: "assistant", content }), ...tool_calls.map((call, index) => chunk({ tool_calls: [{ index, ...call }] })), chunk({}, tool_calls.length ? "tool_calls" : "stop"), { ...chunk({}), choices: [], usage }];
+      return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    return new Response(JSON.stringify({ id: `c${n}`, object: "chat.completion", created: 1, model: body.model, choices: [{ index: 0, finish_reason: tool_calls.length ? "tool_calls" : "stop", message: { role: "assistant", content, ...(tool_calls.length ? { tool_calls } : {}) } }], usage }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof globalThis.fetch;
+  const model = (id = "gpt-5", extra: Record<string, unknown> = {}) => new ChatOpenAI({ model: id, apiKey: "test-only", maxRetries: 0, configuration: { fetch }, ...extra });
+  return { requests, fetch, model, systems: () => requests.map((request) => request.system) };
+}
+
+type SlotExtra = { model?: string; variables?: Record<string, { required: boolean; trust: "operator" | "end_user" }>; [key: string]: unknown };
+
+async function host(billing?: { text: string; versionId: string } & SlotExtra, promote: Record<string, unknown> = {}) {
+  const plane = new FakeControlPlane(scope);
+  const events: Array<Record<string, unknown>> = [];
+  const slot = (tag: string, text: string, versionId: string, { model = "gpt-5", variables = {}, ...extra }: SlotExtra = {}) => ({ ...plane.slot({ tag, text, versionId, model, variables: Object.entries(variables).map(([name, how]) => ({ name, ...how })) }), ...extra });
+  const release = (next: typeof billing, options: Record<string, unknown> = {}) => {
+    const { text, versionId, ...extra } = next ?? { text: "", versionId: "" };
+    plane.promote([slot(ROUTER, "Route.", "ver_r"), ...(next ? [slot(BILLING, text, versionId, extra)] : [])], options as never);
+  };
+  release(billing, promote);
+  const ap = await AirPrompterAgent.start({
+    ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-lcpt-")), root: { pinned: publicJwkOf(plane.rootKey) },
+    sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" }, fetch: plane.fetch(), telemetry: { sink: "memory" }, logger: (event) => events.push(event),
+  });
+  const rows = async () => {
+    await ap.stop();
+    const drained = ap.drainMemorySink() as unknown as Row[];
+    return { byTag: Object.fromEntries(drained.filter((row) => row.type === "window" && row.count > 0).map((row) => [row.tag, row])) as Record<string, Row>, steps: drained.filter((row) => row.type === "step") };
+  };
+  return { ap, plane, events, slot, release, rows, named: (event: string) => events.filter((entry) => entry.event === event) };
+}
+
+/** The router calls the tool `times` times, then answers; anything else answers "Refunded.". */
+const asks = (args: Record<string, unknown> = {}, times = 1): Script => (system, seen) => (system !== "Route." ? "Refunded." : seen < times ? [["billing_help", { request: "Refund A-1", ...args }]] : "Done.");
+
+type Options = Partial<Omit<AirPrompterMiddlewareOptions, "slots" | "tools">> & { model?: unknown; caller?: unknown[]; checkpointer?: unknown };
+function agentOf(ap: AirPrompterAgent, from: ReturnType<typeof provider>, spec: Partial<PromptTool> = {}, { model, caller = [], checkpointer, ...options }: Options = {}) {
+  const middleware = airprompter(ap, { slots: ROUTER, tools: { billing_help: { slot: BILLING, description: DESCRIPTION, ...spec } }, ...options });
+  return createAgent({ model: (model ?? from.model()) as never, tools: caller as never, middleware: [middleware], ...(checkpointer ? { checkpointer: checkpointer as never } : {}) });
+}
+type State = { messages: Array<{ content: unknown; text: string }>; airprompter_run_ref: string; __interrupt__?: unknown };
+const ask = async (agent: { invoke: (...args: never[]) => Promise<unknown> }, context: unknown = CONTEXT, config: Record<string, unknown> = {}) => (await agent.invoke({ messages: [new HumanMessage("hi")] } as never, { context, ...config } as never)) as State;
+const resultOf = (state: State) => state.messages.filter((message) => ToolMessage.isInstance(message)).at(-1) as unknown as ToolMessage;
+const lookup = tool(async () => "found", { name: "lookup", description: "looks it up", schema: z.object({}) });
+
+// ---------------------------------------------------------------- 1, 4: the release's prompt, one run
+
+test("a prompt tool runs its approved prompt, model and settings inside the one run", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b", model: "gpt-5-mini", inference: { temperatureMilli: 200 } });
+  const from = provider(asks());
+  const state = await ask(agentOf(ap, from));
+  assert.deepEqual(from.requests.map((r) => [r.system, r.model, r.temperature]), [["Route.", "gpt-5", undefined], ["Bill.", "gpt-5-mini", 0.2], ["Route.", "gpt-5", undefined]]);
+  assert.deepEqual(from.requests[1]!.messages.filter((m) => m.role === "user").map((m) => textOf(m.content)), ["Refund A-1"], "the tool sees its request alone");
+  assert.equal(resultOf(state).content, "Refunded.");
+  const [offered] = from.requests[0]!.tools!;
+  assert.equal(offered!.function.description, DESCRIPTION);
+  assert.deepEqual(Object.keys(offered!.function.parameters.properties), ["request"]);
+  assert.equal(from.requests[1]!.tools, undefined, "the prompt does not get its own tool");
+  assert.deepEqual(ap.explain(state.airprompter_run_ref)!.map((entry) => entry.tag), [ROUTER, BILLING], "feedback on the run reaches both versions");
+  const { byTag, steps } = await rows();
+  const [router, billing] = [byTag[ROUTER]!, byTag[BILLING]!];
+  assert.deepEqual([router.count, router.agentRun, router.modelCalls, router.tools, router.status], [1, 1, 2, { calls: 1, errors: 0 }, "ok"]);
+  assert.deepEqual([billing.count, billing.agentRun, billing.modelCalls, billing.tools, billing.status, billing.versionId], [1, 0, 1, { calls: 0, errors: 0 }, "ok", "ver_b"]);
+  assert.deepEqual([router.tokens.input, billing.tokens.input, billing.tokens.output], [20, 10, 2], "no call counted twice");
+  assert.deepEqual(steps.map((s) => [s.tag, s.step, s.modelCalls]), [[BILLING, "billing_help", 1]], "the step is the tool's name");
+});
+
+test("a new release reaches the next request's tool call, and never moves a run that placed the slot", async () => {
+  const { ap, release, rows } = await host({ text: "Bill v1.", versionId: "ver_1" });
+  const from = provider(async (system, seen) => {
+    if (system === "Bill v1." && seen === 0) {
+      // A release lands between this run's two tool calls.
+      release({ text: "Bill v2.", versionId: "ver_2", model: "gpt-5-mini" });
+      await ap.syncNow();
+    }
+    if (system !== "Route.") return "ok";
+    return [0, 1, 3].includes(seen) ? [["billing_help", { request: "x" }]] : "Done."; // twice in the first request, once in the next
+  });
+  const agent = agentOf(ap, from);
+  await ask(agent);
+  assert.deepEqual(from.systems(), ["Route.", "Bill v1.", "Route.", "Bill v1.", "Route."], "one run, one version");
+  await ask(agent);
+  assert.deepEqual(from.systems().slice(5), ["Route.", "Bill v2.", "Route."], "no rebuild");
+  assert.equal(from.requests[6]!.model, "gpt-5-mini");
+  await rows();
+});
+
+// ---------------------------------------------------------------- 2: variables
+
+test("the run's variables and the sources fill the tool's prompt, and each prompt takes what it declares", async () => {
+  const { ap, rows } = await host({ text: "Bill {{name}} on {{plan}}.", versionId: "ver_b", variables: { name: REQUIRED, plan: REQUIRED } });
+  ap.variables.provide("plan", { resolve: async ({ subject, tag }) => `pro/${subject}/${tag}`, trust: "operator" });
+  const from = provider(asks());
+  await ask(agentOf(ap, from), { airprompter: { subject: "user-1", variables: { name: "Ann" } } });
+  assert.deepEqual(from.systems(), ["Route.", "Bill Ann on pro/user-1/billing-reply.", "Route."], "the router, which declares neither, is still approved");
+  await rows();
+});
+
+test("a variable the model fills joins the schema, renders fenced, and differs per call on one version", async () => {
+  const { ap, release, rows } = await host({ text: "Order {{order_id}}.", versionId: "ver_1", variables: { order_id: REQUIRED } });
+  const from = provider(async (system, seen, _asked) => {
+    if (system === "Route.") return seen < 2 ? [["billing_help", { request: "x", order_id: `A-${seen}` }]] : "Done.";
+    if (from.requests.length === 2) {
+      release({ text: "New {{order_id}}.", versionId: "ver_2", variables: { order_id: OPTIONAL } });
+      await ap.syncNow();
+    }
+    return "ok";
+  });
+  await ask(agentOf(ap, from, { arguments: ARGUMENTS }));
+  const { parameters } = from.requests[0]!.tools![0]!.function;
+  assert.deepEqual([parameters.required, parameters.properties.order_id!.description], [["request", "order_id"], ARGUMENTS.order_id]);
+  const [first, second] = [from.systems()[1]!, from.systems()[3]!];
+  assert.match(first, /^Order <.*A-0/s, "a model's value is fenced as end-user text, though the prompt trusts the variable");
+  assert.equal(second, first.replace("A-0", "A-1"), "the second call renders its own argument, on the version the run pinned before the release");
+  const { byTag } = await rows();
+  assert.deepEqual([byTag[BILLING]!.count, byTag[BILLING]!.modelCalls, byTag[BILLING]!.versionId], [1, 2, "ver_1"]);
+});
+
+test("two calls of one tool in one turn each render their own argument on one version", async () => {
+  const { ap, rows } = await host({ text: "Order {{order_id}}.", versionId: "ver_1", variables: { order_id: REQUIRED } });
+  const from = provider((system, seen) => (system !== "Route." ? `re ${/A-\d/.exec(system)![0]}` : seen === 0 ? ["A-1", "A-2", "A-3"].map((order_id) => ["billing_help", { request: "x", order_id }]) : "Done."));
+  const state = await ask(agentOf(ap, from, { arguments: ARGUMENTS }));
+  assert.deepEqual(state.messages.filter((m) => ToolMessage.isInstance(m)).map((m) => m.content), ["re A-1", "re A-2", "re A-3"]);
+  const { byTag } = await rows();
+  assert.deepEqual([byTag[BILLING]!.count, byTag[BILLING]!.modelCalls, byTag[ROUTER]!.tools.calls], [1, 3, 3]);
+});
+
+test("the caller's value and a trusted source beat the model's, unless modelWins names them", async () => {
+  for (const wins of [false, true]) {
+    const { ap, rows } = await host({ text: "{{given}}/{{sourced}}", versionId: "ver_b", variables: { given: OPTIONAL, sourced: OPTIONAL } });
+    ap.variables.provide("sourced", { resolve: async () => "source", trust: "operator" });
+    const from = provider(asks({ given: "model", sourced: "model" }));
+    await ask(agentOf(ap, from, { arguments: { given: "x", sourced: "x" }, ...(wins ? { modelWins: ["given", "sourced"] } : {}) }), { airprompter: { variables: { given: "caller" } } });
+    const system = from.systems()[1]!;
+    if (wins) assert.equal(system.split("model").length - 1, 2);
+    else assert.equal(system, "caller/source");
+    await rows();
+  }
+});
+
+test("a source that answers nothing is not filled by the model", async () => {
+  const { ap, rows } = await host({ text: "Order {{order_id}}.", versionId: "ver_b", variables: { order_id: REQUIRED } });
+  ap.variables.provide("order_id", { resolve: async () => undefined, trust: "operator" });
+  const from = provider(asks({ order_id: "A-1" }));
+  const state = await ask(agentOf(ap, from, { arguments: ARGUMENTS }));
+  assert.match(String(resultOf(state).content), /variables_unfilled/);
+  assert.deepEqual(from.systems(), ["Route.", "Route."]);
+  await rows();
+});
+
+// ---------------------------------------------------------------- 3: subject, segments, A/B
+
+/** Calls the tool once per request, with whatever a model might try to set beside its arguments. */
+const oncePerRequest = (args: Record<string, unknown> = {}): Script => (system, _seen, asked) => (system !== "Route." ? "ok" : asked.messages.at(-1)!.role === "user" ? [["billing_help", { request: "x", ...args }]] : "Done.");
+
+test("the arm follows the request's subject or thread, and a model cannot set it", async () => {
+  const { ap, plane, slot, rows } = await host();
+  const [router, a, b] = [slot(ROUTER, "Route.", "ver_r"), slot(BILLING, "Bill A.", "ver_a"), slot(BILLING, "Bill B.", "ver_b")];
+  plane.promote([router, a], { experiments: [{ experimentId: "exp_1", tag: BILLING, salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [
+    { arm: "control", weightBps: 5000, releaseDigest: releaseDigest([router, a]), overrides: [] },
+    { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([router, b]), overrides: [b] },
+  ] }] });
+  await ap.syncNow();
+  const from = provider(oncePerRequest({ subject: "forced", tags: { tier: "x" } }));
+  const agent = agentOf(ap, from, {}, { checkpointer: new MemorySaver() });
+  const seen = new Set<string>();
+  for (let i = 0; i < 16; i += 1) {
+    const expected = await ap.run({ subject: `user-${i}` }, async (run) => ((await run.place(BILLING)) as { instructions: string }).instructions);
+    await ask(agent, { airprompter: { subject: `user-${i}` } }, { configurable: { thread_id: `s-${i}` } });
+    assert.equal(from.systems().at(-2), expected, "the arm the subject gets anywhere else");
+    await ask(agent, {}, { configurable: { thread_id: `user-${i}` } });
+    assert.equal(from.systems().at(-2), expected, "the thread stands in for the subject");
+    seen.add(expected);
+  }
+  assert.deepEqual([...seen].sort(), ["Bill A.", "Bill B."]);
+  await rows();
+});
+
+test("the request's tags choose the tool's segment, never the model's", async () => {
+  const { ap, plane, slot, rows } = await host();
+  const gold = slot(BILLING, "Bill gold.", "ver_g");
+  plane.promote([slot(ROUTER, "Route.", "ver_r"), slot(BILLING, "Bill.", "ver_b", { variants: [{ variantId: "gold", when: { key: "tier", is: "gold" }, pin: gold }] })], { requiredCapabilities: ["segment_rules", "variant_rules"] });
+  await ap.syncNow();
+  const from = provider(oncePerRequest({ tags: { tier: "gold" } }));
+  const agent = agentOf(ap, from);
+  for (const tier of ["free", "gold"]) await ask(agent, { airprompter: { subject: "user-1", tags: { tier } } });
+  assert.deepEqual(from.systems().filter((system) => system !== "Route."), ["Bill.", "Bill gold."]);
+  await rows();
+});
+
+// ---------------------------------------------------------------- 5: the model
+
+test("the tool's model is built from the parent request's, and keeps its key and gateway", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b", model: "gpt-5-mini" });
+  const from = provider(asks());
+  await ask(agentOf(ap, from, {}, { model: from.model("gpt-4.1", { apiKey: "callers-key", configuration: { fetch: from.fetch, baseURL: "https://gateway.test/v1" } }) }));
+  assert.deepEqual(from.requests.map((r) => [r.model, r.key, r.url.startsWith("https://gateway.test/v1/")]), ["gpt-5", "gpt-5-mini", "gpt-5"].map((id) => [id, "Bearer callers-key", true]));
+  await rows();
+});
+
+test("modelFor maps the tool's model from the caller's", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b", model: "gpt-5-mini" });
+  const from = provider(asks());
+  const given = from.model("gpt-4.1");
+  const seen: unknown[] = [];
+  await ask(agentOf(ap, from, {}, { model: given, modelFor: (id, caller) => (seen.push([id, caller === given]), from.model(`mapped-${id}`)) }));
+  assert.deepEqual(from.requests.map((r) => r.model), ["mapped-gpt-5", "mapped-gpt-5-mini", "mapped-gpt-5"]);
+  assert.deepEqual(seen, [["gpt-5", true], ["gpt-5-mini", true]]);
+  await rows();
+});
+
+// ---------------------------------------------------------------- 6: options, streaming, interrupts
+
+test("returnDirect ends the turn with the tool's answer", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const from = provider(asks());
+  const state = await ask(agentOf(ap, from, { returnDirect: true }));
+  assert.deepEqual([from.systems(), state.messages.at(-1)!.content], [["Route.", "Bill."], "Refunded."]);
+  assert.equal(ap.explain(state.airprompter_run_ref)!.length, 2, "the reference still names the tool's version");
+  await rows();
+});
+
+test("a returnDirect tool that fails goes back to the agent, as LangChain.js does with an error result", async () => {
+  const { ap, named, rows } = await host();
+  const from = provider(asks());
+  refused(await ask(agentOf(ap, from, { returnDirect: true })), from, named("adapter_prompt_tool_failed"), "slot_not_in_release");
+  assert.deepEqual(from.systems(), ["Route.", "Route."]);
+  await rows();
+});
+
+test("the prompt's own tools run with the caller's context and count on its slot", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const contexts: unknown[] = [];
+  const own = tool(async (_input, config) => (contexts.push((config as { context?: unknown }).context), "found"), { name: "lookup", description: "looks it up", schema: z.object({}) });
+  const from = provider((system, seen, asked) => (system === "Route." ? asks()(system, seen, asked) : seen === 0 ? [["lookup", {}]] : "Refunded."));
+  await ask(agentOf(ap, from, { tools: [own] }));
+  assert.deepEqual(contexts, [CONTEXT]);
+  assert.deepEqual(from.systems(), ["Route.", "Bill.", "Bill.", "Route."]);
+  const { byTag } = await rows();
+  assert.deepEqual([byTag[ROUTER]!.tools, byTag[BILLING]!.tools, byTag[BILLING]!.modelCalls], [{ calls: 1, errors: 0 }, { calls: 1, errors: 0 }, 2]);
+});
+
+test("a prompt whose tools loop stops at maxModelCalls", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const from = provider((system, seen, asked) => (system === "Route." ? asks()(system, seen, asked) : [["lookup", {}]]));
+  const state = await ask(agentOf(ap, from, { tools: [lookup], maxModelCalls: 3 }));
+  assert.equal(from.systems().filter((system) => system === "Bill.").length, 3);
+  assert.match(String(resultOf(state).content), /model_call_limit/);
+  assert.equal(state.messages.at(-1)!.content, "Done.");
+  await rows();
+});
+
+test("streamed tokens name the tool they come from", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const from = provider(asks());
+  const agent = agentOf(ap, from, {}, { model: from.model("gpt-5", { streaming: true }) });
+  const seen: unknown[] = [];
+  for await (const [, [chunk, metadata]] of (await agent.stream(ask0(), { context: CONTEXT, streamMode: "messages", subgraphs: true } as never)) as unknown as AsyncIterable<[unknown, [{ text: string; getType(): string }, { lc_agent_name?: string; tags?: string[] }]]>) {
+    if (chunk.getType() === "ai" && chunk.text) seen.push([chunk.text, metadata.lc_agent_name, (metadata.tags ?? []).includes("airprompter:tool:billing_help")]);
+  }
+  assert.deepEqual(seen, [["Refunded.", "billing_help", true], ["Done.", undefined, false]]);
+  const { byTag } = await rows();
+  assert.equal(byTag[BILLING]!.tokens.input, 10);
+});
+
+function ask0() {
+  return { messages: [new HumanMessage("hi")] };
+}
+
+test("an interrupt inside the prompt's tool pauses the parent and resumes in place, as one run", async () => {
+  const { ap, named, rows } = await host({ text: "Order {{order_id}}.", versionId: "ver_b", variables: { order_id: OPTIONAL } });
+  const refund = tool(async () => `approved: ${String(interrupt("approve?"))}`, { name: "refund", description: "asks a human", schema: z.object({}) });
+  const from = provider((system, seen, asked) => (system === "Route." ? asks({ order_id: "A-1" })(system, seen, asked) : seen === 0 ? [["refund", {}]] : "Refunded."));
+  const agent = agentOf(ap, from, { tools: [refund], arguments: ARGUMENTS }, { checkpointer: new MemorySaver() });
+  const config = { configurable: { thread_id: "t1" } };
+  assert.ok((await ask(agent, CONTEXT, config)).__interrupt__);
+  assert.equal(named("adapter_prompt_tool_failed").length, 0);
+  const state = (await agent.invoke(new Command({ resume: "yes" }) as never, { ...config, context: CONTEXT } as never)) as unknown as State;
+  assert.deepEqual(from.systems().map((system) => system.split(" ")[0]), ["Route.", "Order", "Order", "Route."], "nothing the prompt did runs twice");
+  assert.equal(state.messages.at(-1)!.content, "Done.");
+  const { byTag } = await rows();
+  assert.deepEqual([byTag[ROUTER]!.count, byTag[ROUTER]!.tools, byTag[BILLING]!.count, byTag[BILLING]!.tools], [1, { calls: 1, errors: 0 }, 1, { calls: 1, errors: 0 }]);
+});
+
+test("the caller's own abort is not turned into a tool answer", async () => {
+  const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const controller = new AbortController();
+  const from = provider((system, seen, asked) => {
+    if (system === "Bill.") controller.abort();
+    return asks()(system, seen, asked);
+  });
+  await assert.rejects(ask(agentOf(ap, from), CONTEXT, { signal: controller.signal }));
+  assert.equal(named("adapter_prompt_tool_failed").length, 0);
+  await rows();
+});
+
+// ---------------------------------------------------------------- 7: failure
+
+function refused(state: State, from: ReturnType<typeof provider>, said: Array<Record<string, unknown>>, reason: string, extra: Record<string, unknown> = {}) {
+  const message = resultOf(state);
+  assert.deepEqual([message.status, message.content], ["error", `billing_help could not answer (${reason}). Continue without it.`]);
+  assert.equal(state.messages.at(-1)!.content, "Done.", "the agent carries on");
+  assert.equal(said.length, 1);
+  const { event: _event, sdk: _sdk, agentId: _agentId, target: _target, ...rest } = said[0]!;
+  assert.deepEqual(rest, { adapter: "langchain", slot: BILLING, method: "tool", tool: "billing_help", reason, ...extra });
+  assert.ok(from.systems().every((system) => system !== ""), "no model was ever asked with no system prompt");
+}
+
+test("a prompt that cannot be placed is an error the agent reads, and no model is asked", async () => {
+  const cases: Record<string, [Parameters<typeof host>[0], Record<string, unknown>?]> = {
+    slot_not_in_release: [undefined],
+    slot_disabled: [{ text: "Bill.", versionId: "ver_b" }, { directives: [{ kind: "disable", scope: "slot", tag: BILLING, issuedAt: new Date().toISOString() }] }],
+    variables_unfilled: [{ text: "Bill {{name}}.", versionId: "ver_b", variables: { name: REQUIRED } }],
+    model_unresolved: [{ text: "Bill.", versionId: "ver_b", model: "nobodys-model" }],
+  };
+  for (const [reason, [billing, promote]] of Object.entries(cases)) {
+    const { ap, named, rows } = await host(billing, promote);
+    const from = provider(asks());
+    const state = await ask(agentOf(ap, from));
+    refused(state, from, named("adapter_prompt_tool_failed"), reason);
+    assert.deepEqual(from.systems(), ["Route.", "Route."], reason);
+    const { byTag } = await rows();
+    assert.deepEqual([byTag[ROUTER]!.tools, byTag[ROUTER]!.status], [{ calls: 1, errors: 1 }, "ok"], reason);
+    if (reason === "variables_unfilled" || reason === "model_unresolved") assert.deepEqual([byTag[BILLING]!.status, byTag[BILLING]!.modelCalls], ["error", 0], "one error row against the version it could not serve");
+  }
+});
+
+test("a provider failure inside the tool never fails the agent, and is counted with its class", async () => {
+  const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const from = provider((system, seen, asked) => (system === "Route." ? asks()(system, seen, asked) : 500));
+  refused(await ask(agentOf(ap, from)), from, named("adapter_prompt_tool_failed"), "call_failed", { errorClass: "provider_error" });
+  const { byTag, steps } = await rows();
+  assert.deepEqual([byTag[ROUTER]!.tools, byTag[BILLING]!.modelCalls], [{ calls: 1, errors: 1 }, 1]);
+  assert.deepEqual(steps.map((s) => [s.step, s.status, s.errorClass]), [["billing_help", "error", "provider_error"]]);
+});
+
+test("arguments that are not text reach the model as LangChain's own correction", async () => {
+  const { ap, rows } = await host({ text: "Order {{order_id}}.", versionId: "ver_b", variables: { order_id: OPTIONAL } });
+  const from = provider(asks({ order_id: 7 }));
+  const state = await ask(agentOf(ap, from, { arguments: ARGUMENTS }));
+  assert.equal(resultOf(state).status, "error");
+  assert.deepEqual(from.systems(), ["Route.", "Route."]);
+  assert.equal((await rows()).byTag[ROUTER]!.tools.errors, 1);
+});
+
+test("a call resumed where the parent's model was never seen says so, and borrows no other", async () => {
+  const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const from = provider(asks());
+  const checkpointer = new MemorySaver();
+  const config = { configurable: { thread_id: "t1" } };
+  // A second host: a new middleware over the same checkpoints.
+  const onHost = () => createAgent({ model: from.model(), tools: [], checkpointer, middleware: [humanInTheLoopMiddleware({ interruptOn: { billing_help: true } } as never) as never, airprompter(ap, { slots: ROUTER, tools: { billing_help: { slot: BILLING, description: DESCRIPTION } } })] });
+  await ask(onHost(), CONTEXT, config);
+  const state = (await onHost().invoke(new Command({ resume: { decisions: [{ type: "approve" }] } }) as never, { ...config, context: CONTEXT } as never)) as unknown as State;
+  refused(state, from, named("adapter_prompt_tool_failed"), "caller_model_unknown");
+  await rows();
+});
+
+test("a wrong option is refused at construction", () => {
+  const good = { slot: BILLING, description: "x" };
+  const cases: Array<[unknown, RegExp]> = [
+    [{ "billing help": good }, /not a tool name/],
+    [{ b: { slot: BILLING, description: " " } }, /needs a slot and a description/],
+    [{ b: BILLING }, /needs a slot and a description/],
+    [{ b: { ...good, slot: ROUTER } }, /the agent itself/],
+    [{ a: good, b: good }, /already uses/],
+    [{ b: { ...good, arguments: { request: "x" } } }, /the tool's own argument/],
+    [{ b: { ...good, modelWins: ["order_id"] } }, /names from its arguments/],
+    [{ b: { ...good, maxModelCalls: 0 } }, /whole number from 1/],
+    [[good], /takes a map/],
+  ];
+  for (const [tools, message] of cases) assert.throws(() => airprompter({} as never, { slots: { router: ROUTER }, tools: tools as never }), { name: "TypeError", message });
+});
+
+test("a name the agent's own tool also has is refused before any model is asked", async () => {
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  const mine = tool(async () => "caller's", { name: "billing_help", description: "the caller's own", schema: z.object({ request: z.string() }) });
+  const from = provider(asks());
+  await assert.rejects(ask(agentOf(ap, from, {}, { caller: [mine] })), /another tool named "billing_help"/);
+  assert.equal(from.requests.length, 0);
+  await rows();
+});
+
+// ---------------------------------------------------------------- 8: nothing leaks, nothing changes without tools
+
+test("no prompt text or variable reaches the logs, the checkpoints, the reference or the rows", async () => {
+  const { ap, events } = await host({ text: "CANARY-PROMPT {{order_id}}.", versionId: "ver_b", variables: { order_id: OPTIONAL } });
+  const checkpointer = new MemorySaver();
+  const from = provider(asks({ order_id: "CANARY-VALUE" }));
+  const state = await ask(agentOf(ap, from, { arguments: ARGUMENTS }, { checkpointer }), CONTEXT, { configurable: { thread_id: "t1" } });
+  assert.match(from.systems()[1]!, /CANARY-PROMPT/);
+  const decoded = JSON.stringify([checkpointer.storage, checkpointer.writes], (_key, value: unknown) => (value instanceof Uint8Array ? Buffer.from(value).toString("utf8") : value));
+  assert.match(decoded, /airprompter_run_ref/, "the checkpoints were read");
+  assert.doesNotMatch(decoded, /CANARY-PROMPT/);
+  await ap.stop();
+  assert.doesNotMatch(JSON.stringify([events, state.airprompter_run_ref, ap.drainMemorySink()]), /CANARY/);
+});
+
+test("without tools the middleware contributes none, and a variable no prompt declares is still refused", async () => {
+  const { ap, rows } = await host();
+  const middleware = airprompter(ap, { slots: ROUTER });
+  assert.equal("tools" in middleware && middleware.tools !== undefined, false);
+  const from = provider(() => "Done.");
+  await ask(createAgent({ model: from.model(), tools: [], systemPrompt: "Own.", middleware: [middleware] }), { airprompter: { variables: { nobody: "x" } } });
+  assert.deepEqual([from.systems(), from.requests[0]!.tools], [["Own."], undefined]);
+  await rows();
+});

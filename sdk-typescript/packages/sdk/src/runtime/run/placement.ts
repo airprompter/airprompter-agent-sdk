@@ -14,7 +14,7 @@
 
 import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry, SegmentIndex, SegmentMembership } from "../../core/index.js";
 import type { ReleaseResolver } from "../release/resolver.js";
-import { fillAsync, planFill } from "../variables/fill.js";
+import { fillAsync, planFill, withModelValues } from "../variables/fill.js";
 import type { RunHost } from "./ports.js";
 import type { Placement, UnavailableReason } from "./types.js";
 
@@ -32,6 +32,19 @@ export type Resolved = ReleaseSlot & {
   /** @internal */ generation?: number;
 };
 
+/**
+ * Internal (`Session.placeFilled`): how one caller fills a slot. It renders with the run's variables its version declares,
+ * the others dropped, plus `values` a model wrote (`withModelValues`). One per tool call: it remembers its own rendering,
+ * so a call that asks the model several times keeps one text.
+ */
+export interface SlotFill {
+  readonly values: Readonly<Record<string, string>>;
+  /** The names whose model value beats the caller's own and a source's. */
+  readonly wins: readonly string[];
+  /** The pin this fill rendered against, and what it rendered. */
+  rendered?: { pin: SlotPin; placement: Placement };
+}
+
 export interface SlotPin {
   placement: Placement;
   /** The version the slot's run row is written against. Absent for a passthrough that never chose a version. */
@@ -46,6 +59,8 @@ export interface SlotPin {
   direct?: true;
   /** Why the passthrough came about, for the log. Never a value. */
   detail?: Record<string, unknown>;
+  /** The fill it was placed with, if any, and the same version rendered for another one. It holds that release in memory until the run ends, so a release swap does not matter. */
+  filled?: { by: SlotFill; again: (fill: SlotFill) => Promise<SlotPin> };
 }
 
 export const passthroughPin = (slot: string, reason: UnavailableReason, extra: Partial<SlotPin> = {}): SlotPin => ({ placement: { kind: "passthrough", slot, reason }, ...extra });
@@ -83,6 +98,7 @@ export interface PlaceContext {
   values: Readonly<Record<string, string | number | boolean | null>>;
   /** A version the direct path already chose for this slot in this run. */
   resolved: Resolved | undefined;
+  fill?: SlotFill | undefined;
 }
 
 /** Resolve and render one slot. Never throws. */
@@ -110,14 +126,19 @@ async function render(slot: string, resolver: ReleaseResolver, resolved: Resolve
   const dims = dimensionsOf(slot, resolved);
   try {
     const text = resolver.textOf(resolved.slot);
-    const plan = planFill({ tag: slot, variables: resolved.slot.variables, text, values: context.values, registry: context.host.variables });
+    const { variables } = resolved.slot;
+    const registry = context.host.variables;
+    const { fill } = context;
+    const { values, byModel } = fill ? withModelValues({ variables, values: context.values, registry, model: fill.values, wins: fill.wins }) : { values: context.values, byModel: undefined };
+    const plan = planFill({ tag: slot, variables, text, values, registry });
     const filled = await fillAsync(plan, { tag: slot, subject: context.subject, versionId: resolved.slot.versionId, arm: resolved.arm }, context.host.variables);
-    const rendered = resolver.render(resolved, filled.values, { fenced: filled.fenced, text });
+    const rendered = resolver.render(resolved, filled.values, { fenced: byModel?.size ? new Set([...filled.fenced, ...byModel]) : filled.fenced, text });
     return {
       placement: { kind: "approved", slot, instructions: rendered.text, model: rendered.model, settings: rendered.inference ?? {} },
       dims: { ...dims, ...(rendered.runMinute ? { runMinute: rendered.runMinute } : {}) },
       entry: entryOf(slot, resolved, rendered.runMinute ?? ""),
       resolved,
+      ...(fill ? { filled: { by: fill, again: (next: SlotFill) => render(slot, resolver, resolved, { ...context, fill: next }) } } : {}),
     };
   } catch (error) {
     return passthroughPin(slot, "variables_unfilled", { dims, resolved, rowError: "render_missing_variable", detail: { error: (error as Error).name } });

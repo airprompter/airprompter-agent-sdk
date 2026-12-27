@@ -33,14 +33,20 @@ import { MODEL_PROVIDER_CONFIG, _inferModelProvider } from "langchain/chat_model
 import type { AgentMiddleware } from "langchain";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
-import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, settingsFor, swapOwnPrompt } from "./contract.js";
-import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "./contract.js";
+import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, placeFilled, settingsFor, swapOwnPrompt } from "../contract.js";
+import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "../contract.js";
+import { PromptToolError, buildTool, checkTools, isBubbleUp } from "./tools.js";
+import type { PromptTool, ToolCall } from "./tools.js";
+
+export type { PromptTool } from "./tools.js";
 
 export interface AirPrompterMiddlewareOptions {
   /** The slot every agent runs on, or a map from an agent's `name` to its slot (`default` for the rest). */
   slots: string | Readonly<Record<string, string>>;
   /** The agent's own prompt: the whole `systemPrompt` given to `createAgent` (a string or a `SystemMessage`), or in LangSmith Managed Agents the text of `instructions.md`; or a map of them keyed like `slots`. Give it as one text block: a `SystemMessage` with several is never matched. Found exactly once, the approved text replaces it alone and what a middleware before this one added stays; otherwise the whole message, as unset. LangChain never says which part is the agent's own. */
   ownPrompt?: string | SystemMessage | Readonly<Record<string, string | SystemMessage>>;
+  /** Prompts of this agent the model may call as tools, by tool name. Every agent built with this middleware gets them. */
+  tools?: Readonly<Record<string, PromptTool>>;
   /** Builds the run's input from the agent's context and state, by default from `context.airprompter`. Read again before each model call, so tags a classifier step wrote to state reach a later slot. */
   input?: (context: unknown, state: Record<string, unknown>) => RunInput;
   /** LangChain hands a middleware only the context keys it declares, so `input` sees only the keys listed here. */
@@ -114,9 +120,6 @@ async function buildModel(model: ModelLike, placed: Approved): Promise<unknown> 
   return initChatModel(released.id, { modelProvider: released.provider, ...fields } as never);
 }
 
-/** An interrupt or a parent command is control flow on its way up, not a failure. */
-const isBubbleUp = (error: unknown) => (error as { is_bubble_up?: unknown } | null)?.is_bubble_up === true;
-
 /** The `name` given to `createAgent`, which LangChain carries in the run's config: the slot map's key and the step. */
 function agentName(): string | undefined {
   const name = (AsyncLocalStorageProviderSingleton.getRunnableConfig() as { metadata?: { lc_agent_name?: unknown } } | undefined)?.metadata?.lc_agent_name;
@@ -154,12 +157,18 @@ function softInput(value: unknown): RunInput {
 // Ids only: the run reference names versions and the run, never prompt text (rule 6).
 const stateSchema = z.object({ airprompter_run_ref: z.string().optional() });
 
+/** What a middleware and the copies serving its prompt tools share: built models, what was logged once, and each run's caller models by agent name. */
+const sharedState = () => ({ built: new WeakMap<object, Map<string, Promise<unknown>>>(), unresolved: new Set<string>(), missed: new Set<string>(), models: new WeakMap<RunSession, Map<string | undefined, ModelLike>>() });
+
 export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOptions): AgentMiddleware {
+  return governed(ap, options, sharedState());
+}
+
+/** `call` is set on the copy that serves one prompt tool call: it has no caller's prompt to pass through to, so it stops. */
+function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, shared: ReturnType<typeof sharedState>, call?: ToolCall): AgentMiddleware {
   const { slots } = options;
   const now = options.now ?? Date.now;
-  const built = new WeakMap<object, Map<string, Promise<unknown>>>();
-  const unresolved = new Set<string>();
-  const missed = new Set<string>();
+  const { built, unresolved, missed } = shared;
   // Read once, here: a value that is not text fails construction, never an approved call. A plain message or text block (by its `role` or `type`) is no map of agents.
   const textOf = (value: unknown): string => {
     if (typeof value === "string" || (SystemMessage.isInstance(value) && typeof value.text === "string")) return typeof value === "string" ? value : value.text;
@@ -222,8 +231,29 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
     }
   };
 
+  // What a prompt tool runs on: the model its parent's request came with, and this middleware bound to its slot. A run
+  // resumed on another host has asked no model here yet: the tool says so, and the parent's next call brings it. Another
+  // request's model never stands in: its key may be another customer's.
+  const tools = (options.tools ? checkTools(options.tools, slots) : []).map(([name, spec]) => buildTool(ap, name, spec, (slot, toolCall) => {
+    const run = ap.currentRun();
+    const model = run && shared.models.get(run)?.get(agentName());
+    if (!model) throw new PromptToolError("caller_model_unknown");
+    return { model, middleware: governed(ap, { slots: slot, ...(options.modelFor ? { modelFor: options.modelFor } : {}), now }, shared, toolCall) };
+  }));
+  // With prompt tools, the run's variables serve several prompts, so each takes those it declares.
+  const fill = call?.fill ?? (tools.length > 0 ? { values: {}, wins: [] } : undefined);
+  /** Keeps the parent's model for its prompt tools. Two tools of one name are a mistake in the agent's code, which LangChain refuses in words that blame this middleware. */
+  const noteParent = (request: never, run: RunSession, step: string | undefined) => {
+    const { model, tools: offered = [] } = request as { model: ModelLike; tools?: Array<{ name?: string }> };
+    const taken = offered.find((other) => tools.some((ours) => (ours as { name: string }).name === other.name && ours !== other));
+    if (taken) throw new TypeError(`airprompter: this agent has another tool named "${taken.name}": rename it, or the one in airprompter's tools`);
+    if (!shared.models.has(run)) shared.models.set(run, new Map());
+    shared.models.get(run)!.set(step, model);
+  };
+
   return createMiddleware({
     name: "AirPrompter",
+    ...(tools.length > 0 ? { tools } : {}),
     contextSchema: options.contextSchema ? contextSchema.extend(options.contextSchema.shape) : contextSchema,
     stateSchema: options.stateSchema ? stateSchema.extend(options.stateSchema.shape) : stateSchema,
     beforeAgent: (state: StateLike, runtime: unknown) => {
@@ -232,12 +262,18 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
       return { airprompter_run_ref: run.runRef };
     },
     wrapModelCall: async (request: never, handler: (request: never) => Promise<never>) => {
+      call?.spend();
       const { state, runtime, model, modelSettings, systemMessage } = request as unknown as { state: StateLike; runtime?: RuntimeLike; model: ModelLike; modelSettings?: Record<string, unknown>; systemMessage?: unknown };
       const run = findRun(state, runtime);
       const step = agentName();
       const slot = run.slotFor(slots, step);
+      if (tools.length > 0) noteParent(request, run, step);
+      const passThrough = (reason: string) => {
+        if (call) throw new PromptToolError(reason);
+        return handler(request);
+      };
       // An unmapped agent passes through unmeasured.
-      if (slot === undefined) return handler(request);
+      if (slot === undefined) return passThrough("slot_not_in_release");
       // A custom `input` reads graph state: tags a classifier step set reach a slot not yet placed. Pinned slots stay.
       if (options.input) {
         try {
@@ -247,10 +283,10 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
           // The caller's function never fails the call.
         }
       }
-      const placed = await run.place(slot);
-      if (placed.kind !== "approved") return ap.withRun(run, () => handler(request));
+      const placed = await placeFilled(run, slot, fill);
+      if (placed.kind !== "approved") return ap.withRun(run, () => passThrough(placed.reason));
       const approvedModel = await modelFor(model, placed, run, slot);
-      if (!approvedModel) return ap.withRun(run, () => handler(request));
+      if (!approvedModel) return ap.withRun(run, () => passThrough("model_unresolved"));
       const override = { ...(request as object), model: approvedModel, systemMessage: systemFor(systemMessage, placed, slot, step), modelSettings: { ...modelSettings, ...settingsFor(placed.settings, CALL_KEYS).values } };
       const started = now();
       const base = { model: placed.model, toolsObserved: true, ...(step ? { step } : {}) };

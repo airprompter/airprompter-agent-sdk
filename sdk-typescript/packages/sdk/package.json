@@ -143,12 +143,12 @@
     },
     "./frameworks/langchain": {
       "import": {
-        "types": "./dist/esm/frameworks/langchain.d.ts",
-        "default": "./dist/esm/frameworks/langchain.js"
+        "types": "./dist/esm/frameworks/langchain/index.d.ts",
+        "default": "./dist/esm/frameworks/langchain/index.js"
       },
       "require": {
-        "types": "./dist/cjs/frameworks/langchain.d.ts",
-        "default": "./dist/cjs/frameworks/langchain.js"
+        "types": "./dist/cjs/frameworks/langchain/index.d.ts",
+        "default": "./dist/cjs/frameworks/langchain/index.js"
       }
     },
     "./frameworks/langgraph": {
@@ -215,7 +215,7 @@
         "dist/esm/frameworks/openai-agents.d.ts"
       ],
       "frameworks/langchain": [
-        "dist/esm/frameworks/langchain.d.ts"
+        "dist/esm/frameworks/langchain/index.d.ts"
       ],
       "frameworks/langgraph": [
         "dist/esm/frameworks/langgraph.d.ts"
@@ -242,7 +242,7 @@
       ".": 367500,
       "./core": 402500,
       "./sync": 226500,
-      "./runtime": 288500,
+      "./runtime": 296500,
       "./telemetry": 203000,
       "./testing": 85000,
       "./frameworks/contract": 10000,
@@ -250,7 +250,7 @@
       "./frameworks/anthropic": 15000,
       "./frameworks/ai-sdk": 30000,
       "./frameworks/openai-agents": 40000,
-      "./frameworks/langchain": 34500,
+      "./frameworks/langchain": 54000,
       "./frameworks/langgraph": 40000,
       "./frameworks/mastra": 36000,
       "./frameworks/steps": 125000

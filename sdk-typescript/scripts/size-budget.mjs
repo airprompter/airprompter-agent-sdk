@@ -4,7 +4,7 @@
 // entry per `exports` key for the SDK): the bytes of the .js under dist/esm and
 // dist/cjs that belong to it. An export with no budget fails, so a new adapter
 // cannot arrive without one. An adapter (`src/frameworks/<name>.ts`, or the
-// files of a folder `src/frameworks/<name>/` together) over 300 lines fails
+// files of a folder `src/frameworks/<name>/` together) over its line limit fails
 // too: an adapter is translation only (CONTRIBUTING.md). Steps is not an adapter.
 // Exit 1 over budget; `--json` prints the numbers.
 //
@@ -69,6 +69,8 @@ for (const name of SATELLITES) {
 
 // An adapter is one file of translation: past 300 lines it is doing the run's job.
 const ADAPTER_MAX_LINES = 300;
+// LangChain's also offers prompts as tools (`langchain/tools.ts`), a second job kept in its own file.
+const LONGER_ADAPTERS = { langchain: 480 };
 const frameworks = join(sdkDir, "src", "frameworks");
 const longAdapters = [];
 const linesOf = (path) => readFileSync(path, "utf8").trimEnd().split("\n").length;
@@ -77,7 +79,8 @@ for (const entry of readdirSync(frameworks)) {
   const path = join(frameworks, entry);
   if (entry === "steps") continue;
   const lines = statSync(path).isDirectory() ? tsUnder(path).reduce((total, file) => total + linesOf(join(path, file)), 0) : entry.endsWith(".ts") ? linesOf(path) : 0;
-  if (lines > ADAPTER_MAX_LINES) longAdapters.push(`src/frameworks/${entry}: ${lines} lines, over ${ADAPTER_MAX_LINES}`);
+  const most = LONGER_ADAPTERS[entry] ?? ADAPTER_MAX_LINES;
+  if (lines > most) longAdapters.push(`src/frameworks/${entry}: ${lines} lines, over ${most}`);
 }
 if (longAdapters.length > 0) {
   over = true;

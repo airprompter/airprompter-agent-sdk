@@ -35,7 +35,7 @@ import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
 import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, placeFilled, settingsFor, swapOwnPrompt } from "../contract.js";
 import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "../contract.js";
-import { PromptToolError, buildTool, callersOf, checkTools, isBubbleUp, pause, refusal, sayFailed } from "./tools.js";
+import { PromptToolError, buildTool, callersOf, checkTools, isBubbleUp, refusal, sayFailed } from "./tools.js";
 import type { CallKey, CallModel, PromptTool, ToolCall } from "./tools.js";
 
 export type { PromptTool } from "./tools.js";
@@ -47,7 +47,7 @@ export interface AirPrompterMiddlewareOptions {
   ownPrompt?: string | SystemMessage | Readonly<Record<string, string | SystemMessage>>;
   /** Prompts of this agent the model may call as tools, by tool name. Every agent built with this middleware gets them. */
   tools?: Readonly<Record<string, PromptTool>>;
-  /** The chat model prompt tools run on, or a sync function of the runtime context answering one (a key per customer). Without it they run on the agent's own, held in this process for up to an hour while a call waits: an approval that may take longer, outlive a restart or be answered by another replica needs it. */
+  /** The chat model prompt tools run on, or a sync function of the runtime context answering one (a key per customer). Without it they run on the agent's own, held in this process for up to an hour while a call waits (the newest 1,000 approvals): an approval that may take longer, outlive a restart or be answered by another replica needs it. */
   toolModel?: object | ((context: any) => object | undefined);
   /** Builds the run's input from the agent's context and state, by default from `context.airprompter`. Read again before each model call, so tags a classifier step wrote to state reach a later slot. */
   input?: (context: unknown, state: Record<string, unknown>) => RunInput;
@@ -260,11 +260,12 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
     if (specs.size > 0) for (const message of (state.messages ?? []) as MessageLike[]) for (const key of callsOf(run, message)) callersOf(ap).drop(now(), key);
   };
   /** The model a prompt tool call runs on, or none, with what the log adds. `toolModel` decides alone when given. */
-  const modelOf = (run: RunSession, state: StateLike, id: string | undefined): CallModel => {
+  const modelOf = (run: RunSession, state: StateLike, id: string | undefined): CallModel & { stop?: (paused: boolean) => void } => {
     if (toolModel === undefined) {
       const asked = [...((state.messages ?? []) as MessageLike[])].reverse().find((message) => message.tool_calls?.some((each) => each.id === id));
       const key = callsOf(run, asked).find(({ call }) => call === id);
-      return { model: key && callersOf(ap).of(now(), key) };
+      const model = key && callersOf(ap).start(now(), key);
+      return model ? { model, stop: (paused) => callersOf(ap).stop(now(), key!, model, paused) } : {};
     }
     try {
       const given = (typeof toolModel === "function" ? (toolModel as (context: unknown) => unknown)(runConfig().context) : toolModel) as { invoke?: unknown } | undefined;
@@ -348,11 +349,18 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
       const count = (ok: boolean) => slot !== undefined && run.recordToolCall(slot, { ok, ...(step ? { step } : {}) });
       try {
         // Inside the run's scope, so a nested agent in this tool joins it.
-        const result = await ap.withRun(run, () => {
+        const result = await ap.withRun(run, async () => {
           if (!spec) return handler(request);
-          const on = modelOf(run, state, toolCall.id);
-          if (!on.model) pause(runtime?.interrupt, toolCall.name, () => sayFailed(ap, toolCall.name, spec, "caller_model_unknown", on.why));
-          return handler({ ...(request as object), tool: toolFor(toolCall.name, on) } as never);
+          const { stop, ...on } = modelOf(run, state, toolCall.id);
+          let paused = false;
+          try {
+            return await handler({ ...(request as object), tool: toolFor(toolCall.name, { ...on, interrupt: runtime?.interrupt }) } as never);
+          } catch (error) {
+            paused = isBubbleUp(error);
+            throw error;
+          } finally {
+            stop?.(paused);
+          }
         });
         count((result as { status?: unknown }).status !== "error");
         return result;

@@ -474,28 +474,67 @@ test("an approval answered on another host runs on toolModel, a model or a funct
 
 /** What this process held is gone, as in another one. */
 const anotherProcess = (ap: AirPrompterAgent) => {
-  const held = callersOf(ap) as unknown as { held: unknown[] };
-  held.held = [];
+  (callersOf(ap) as unknown as { held: Map<string, unknown> }).held.clear();
 };
 const isPaused = (state: State) => ((state.__interrupt__ ?? []) as Array<{ value: { airprompter?: string } }>).map(({ value }) => value.airprompter).join() === "tool_model_needed";
 
+/** A prompt tool with nothing of its own, approved in one process and run in another. `go(request, ...)` is one process. */
+async function approvedWithoutAModel(...around: unknown[]) {
+  const all = await host({ text: "Bill.", versionId: "ver_b" });
+  const from = provider(asks());
+  const checkpointer = new MemorySaver();
+  const go = async (request: unknown, options: Partial<AirPrompterMiddlewareOptions> = {}) => {
+    const middleware = [approve("billing_help"), ...around, airprompter(all.ap, { slots: ROUTER, tools: { billing_help: { slot: BILLING, description: DESCRIPTION } }, ...options })];
+    return (await createAgent({ model: from.model(), tools: [], middleware: middleware as never, checkpointer }).invoke(request as never, { ...THREAD, context: CONTEXT } as never)) as unknown as State;
+  };
+  await go(ask0());
+  anotherProcess(all.ap);
+  return { ...all, from, go };
+}
+
 test("with no model to run on, the thread pauses, and goes on with the same approval once there is one", async () => {
   const cases: Array<Partial<AirPrompterMiddlewareOptions>> = [{}, { toolModel: () => undefined }, { toolModel: () => { throw new Error("CANARY-TENANT"); } }, { toolModel: (async () => Promise.reject(new Error("CANARY-TENANT"))) as never }];
+  for (const options of cases) {
+    const { events, from, go, named, rows } = await approvedWithoutAModel();
+    const asked = from.requests.length;
+    assert.ok(isPaused(await go(YES, options)));
+    assert.ok(isPaused(await go(null, options)), "again, until there is one");
+    assert.equal(from.requests.length, asked, "nothing ran, and no other model was borrowed");
+    const said = named("adapter_prompt_tool_failed");
+    assert.ok(said.length === 2 && said.every((event) => event.tool === "billing_help" && event.reason === "caller_model_unknown" && typeof event.runId === "string"));
+    assert.doesNotMatch(JSON.stringify(events), /CANARY/);
+    const state = await go(null, { toolModel: from.model() });
+    assert.deepEqual([resultOf(state).content, state.messages.at(-1)!.content], ["Refunded.", "Done."]);
+    assert.deepEqual((await rows()).byTag[ROUTER]!.tools, { calls: 1, errors: 0 }, "a pause is not a tool call");
+  }
+});
+
+const NO = new Command({ resume: { decisions: [{ type: "reject", message: "no" }] } });
+
+test("an answer to the pause is not a model, and changes nothing", async () => {
+  for (const answer of [YES, NO, new Command({ resume: true })]) {
+    const { from, go, rows } = await approvedWithoutAModel();
+    assert.ok(isPaused(await go(YES)));
+    assert.ok(isPaused(await go(answer)));
+    const state = await go(answer, { toolModel: from.model() });
+    assert.deepEqual([resultOf(state).content, state.messages.at(-1)!.content], ["Refunded.", "Done."]);
+    await rows();
+  }
+});
+
+test("a prompt with tools of its own never pauses for a model", async () => {
+  // Its answer could be taken for the approval of a refund nobody was shown, now or once there is a model.
   for (const position of POSITIONS) {
-    for (const options of cases) {
-      const { ap, events, refunds, from, onHost, resume, named, rows } = await approvals(position);
+    for (const answer of [YES, NO]) {
+      const { ap, refunds, from, onHost, resume, rows } = await approvals(position);
       await ask(onHost(), CONTEXT, THREAD);
       anotherProcess(ap);
-      const asked = from.requests.length;
-      assert.ok(isPaused(await resume(onHost(options))));
-      assert.ok(isPaused(await resume(onHost(options), null)), "again, until there is one");
-      assert.deepEqual([refunds, from.requests.length], [[], asked], "nothing ran, and no other model was borrowed");
-      const said = named("adapter_prompt_tool_failed");
-      assert.ok(said.length === 2 && said.every((event) => event.tool === "billing_help" && event.reason === "caller_model_unknown" && typeof event.runId === "string"));
-      assert.doesNotMatch(JSON.stringify(events), /CANARY/);
-      const state = await resume(onHost({ toolModel: from.model() }), null);
-      assert.deepEqual([refunds, state.messages.at(-1)!.content], [["A-1"], "Done."], position);
-      assert.deepEqual((await rows()).byTag[ROUTER]!.tools, { calls: 1, errors: 0 }, "a pause is not a tool call");
+      const state = await resume(onHost({ toolModel: () => undefined }), answer);
+      assert.deepEqual([state.__interrupt__, refunds, state.messages.at(-1)!.content], [undefined, [], "Done."]);
+      if (position === "inside" || answer === YES) assert.equal(resultOf(state).content, "billing_help could not answer (caller_model_unknown). Some of its actions may have run: check before you call it again.");
+      const later = await resume(onHost({ toolModel: from.model() }), null);
+      assert.deepEqual([later.__interrupt__, refunds], [undefined, []]);
+      await rows();
     }
   }
 });
@@ -597,23 +636,79 @@ test("two agents answering at once in one run never lend each other a model", as
   await rows();
 });
 
-test("what is held is told apart by message, and goes with its hour, its answer or the oldest", () => {
+test("what is held is told apart by message, and goes with its hour or its answer", () => {
   const [a, b] = [{ name: "a" }, { name: "b" }];
   const key = (call: string, message: string | undefined, run = "run", thread = "t") => ({ thread, call, message, run });
-  const held = new CallerModels(3, 100);
+  const held = new CallerModels(1000, 100);
   held.keep(0, key("c", "m1"), a);
-  assert.equal(held.of(0, key("c", "rewritten")), a, "a message rewritten under another id");
-  assert.equal(held.of(0, key("c", "m1", "another run")), a, "a resume inside another ap.run");
-  assert.deepEqual([held.of(0, key("c", "other", "another run")), held.of(0, key("c", "m1", "run", "u"))], [undefined, undefined], "somebody else's call");
+  assert.equal(held.start(0, key("c", "rewritten")), a, "a message rewritten under another id");
+  assert.equal(held.start(0, key("c", "m1", "another run")), a, "a resume inside another ap.run");
+  assert.deepEqual([held.start(0, key("c", "other", "another run")), held.start(0, key("c", "m1", "run", "u"))], [undefined, undefined], "somebody else's call");
   held.keep(0, key("c", "m2"), b);
-  assert.deepEqual([held.of(0, key("c", "m1")), held.of(0, key("c", "m2")), held.of(0, key("c", undefined))], [a, b, undefined], "two, and no id: neither");
+  assert.deepEqual([held.start(0, key("c", "m1")), held.start(0, key("c", "m2")), held.start(0, key("c", undefined))], [a, b, undefined], "two, and no id: neither");
   held.keep(0, key("c", "m1"), b);
-  assert.equal(held.of(0, key("c", "m1")), undefined, "one id for two models: neither");
+  assert.equal(held.start(0, key("c", "m1")), undefined, "one id for two models: neither");
   held.drop(0, key("c", "m2"));
   held.keep(50, key("d", "m"), a);
-  assert.deepEqual([held.of(99, key("d", "m")), held.of(150, key("d", "m"))], [a, undefined], "the hour");
-  for (const call of ["w", "x", "y", "z"]) held.keep(200, key(call, "m"), a);
-  assert.deepEqual(["w", "x", "y", "z"].map((call) => held.of(200, key(call, "m"))), [undefined, a, a, a], "the oldest goes first");
+  assert.deepEqual([held.start(99, key("d", "m")), held.start(150, key("d", "m"))], [a, undefined], "the hour");
+});
+
+test("the limit drops the oldest approval, and never a call in progress", () => {
+  const model = {};
+  const held = new CallerModels(2, 1000, 100);
+  const key = (call: string) => ({ thread: "t", call, message: "m", run: "run" });
+  const left = (now: number) => [..."abcdefghij"].filter((call) => (held as unknown as { found(now: number, key: object): unknown[] }).found(now, key(call)).length > 0).join("");
+  for (const call of "abcdef") held.keep(0, key(call), model);
+  assert.equal(left(0), "abcdef", "just asked for: all in progress");
+  assert.deepEqual([held.start(0, key("a")), held.start(0, key("b"))], [model, model]);
+  held.keep(100, key("g"), model);
+  assert.equal(left(100), "abefg", "c to f have not started for so long that they wait on an approval; a and b are running");
+  held.stop(100, key("a"), model, true);
+  assert.equal(left(100), "abfg", "a paused inside its tool, so it waits too, and is the newest that does");
+  held.stop(100, key("b"), model, false);
+  assert.equal(left(100), "abfg", "b is done, and its agent goes on");
+  held.stop(5000, key("z"), model, true);
+  assert.deepEqual([left(5000), held.start(5000, key("z"))], ["", model], "a call that ran past the hour before it paused");
+});
+
+test("two thousand calls at once all find their model, and leave nothing", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  const { ap, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  let open = () => {};
+  let everyone = Promise.resolve();
+  const inside: number[] = [];
+  const from = provider(async (system, _seen, asked) => {
+    if (system === "Route.") return asked.messages.at(-1)!.role === "user" ? [["billing_help", { request: "x" }]] : "Done.";
+    if (inside.push(callersOf(ap).size) === calls) open();
+    await everyone; // all of them are inside their tool together
+    return "ok";
+  });
+  const agent = agentOf(ap, from);
+  const heap: number[] = [];
+  let calls = 0;
+  for (const count of [100, 2000]) {
+    everyone = new Promise((go) => (open = go));
+    const giveUp = setTimeout(open, 60_000); // a call that found no model never gets there
+    inside.length = 0;
+    calls = count;
+    const states = await Promise.all(Array.from({ length: count }, (_, index) => ask(agent, { airprompter: { subject: `user-${index}` } })));
+    assert.ok(states.every((state) => resultOf(state).content === "ok"));
+    clearTimeout(giveUp);
+    states.length = 0;
+    assert.equal(inside.at(-1), count, "twice the limit on approvals, and none was dropped");
+    assert.equal(callersOf(ap).size, 0);
+    from.requests.length = 0;
+    await rows();
+    // LangGraph lets go of its last tasks a little later.
+    for (let wait = 0; wait < 50; wait += 1) {
+      await new Promise((go) => setTimeout(go, 200));
+      gc();
+      heap[calls] = process.memoryUsage().heapUsed / 1e6;
+      if (calls === 100 || heap[2000]! - heap[100]! < 25) break;
+    }
+  }
+  assert.ok(heap[2000]! - heap[100]! < 25, `back to where it was: ${heap[100]} MB, then ${heap[2000]} MB`);
 });
 
 test("a middleware that rewrites the answer does not lose the model", async () => {

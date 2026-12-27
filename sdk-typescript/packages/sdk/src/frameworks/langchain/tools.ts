@@ -59,45 +59,91 @@ export interface CallKey {
   run: string | undefined;
 }
 
+interface Held {
+  message: string | undefined;
+  run: string | undefined;
+  model: object | undefined;
+  /** Dropped from here on. */
+  until: number;
+  /** From here on it counts as waiting on an approval, and only then may the limit drop it. */
+  waits: number;
+}
+
 /**
  * The models whose answers asked for prompt tool calls not yet answered, for every middleware on one `ap`, so an agent built
- * anew per request finds its own. Short-lived: a call's model goes at its agent's next model call or end, after an hour, or
- * by the oldest. An approval that may outlive that needs `toolModel`.
+ * anew per request finds its own. A call's model goes at its agent's next model call or end, or after an hour. Of the calls
+ * that wait on an approval, only the newest `most` are kept: one that paused inside its tool waits at once, one whose tool has
+ * not started after `graceMs` is taken to wait. A call in progress is never dropped for the limit. An approval that may
+ * outlive this needs `toolModel`.
  */
 export class CallerModels {
-  private held: Array<CallKey & { until: number; model: object | undefined }> = [];
-  constructor(private readonly most = 256, private readonly forMs = 3_600_000) {}
+  /** By thread and call id, the last touched last. */
+  private readonly held = new Map<string, Held[]>();
+  constructor(private readonly most = 1000, private readonly forMs = 3_600_000, private readonly graceMs = 300_000) {}
 
   get size(): number {
-    return this.held.length;
+    let size = 0;
+    for (const entries of this.held.values()) size += entries.length;
+    return size;
   }
 
   /** The entries of one call. A middleware may have rewritten its message under another id, so the run is enough; the message's own id tells two apart. */
-  private found(now: number, { thread, call, message, run }: CallKey) {
-    this.held = this.held.filter(({ until }) => until > now);
-    const near = this.held.filter((each) => each.thread === thread && each.call === call && ((run !== undefined && each.run === run) || (message !== undefined && each.message === message)));
+  private found(now: number, key: CallKey): Held[] {
+    const { message, run } = key;
+    const near = (this.held.get(idOf(key)) ?? []).filter((each) => each.until > now && ((run !== undefined && each.run === run) || (message !== undefined && each.message === message)));
     const own = near.filter((each) => message !== undefined && each.message === message);
     return own.length > 0 ? own : near;
   }
 
-  keep(now: number, key: CallKey, model: object): void {
-    // One id for two models: neither is certain, so neither is used.
-    const same = this.found(now, key).find((each) => each.message === key.message && each.run === key.run);
-    this.held = [...this.held.filter((each) => each !== same), { ...key, until: now + this.forMs, model: same && same.model !== model ? undefined : model }].slice(-this.most);
+  private put(now: number, key: CallKey, entries: Held[], waits: number): void {
+    const id = idOf(key);
+    const kept = (this.held.get(id) ?? []).filter((each) => each.until > now && !entries.includes(each));
+    for (const each of entries) Object.assign(each, { until: now + this.forMs, waits });
+    this.held.delete(id);
+    this.held.set(id, [...kept, ...entries]);
+    for (const [old, each] of this.held) {
+      if (each.at(-1)!.until > now) break;
+      this.held.delete(old);
+    }
+    if (this.size <= this.most) return;
+    const waiting = [...this.held].flatMap(([old, each]) => each.filter((entry) => entry.waits <= now).map((entry) => [old, entry] as const));
+    for (const [old, entry] of waiting.slice(0, Math.max(0, waiting.length - this.most))) this.remove(old, [entry]);
   }
 
-  /** The model, or undefined when there is none or more than one: a key never crosses to another customer's call. */
-  of(now: number, key: CallKey): object | undefined {
-    const models = new Set(this.found(now, key).map(({ model }) => model));
-    return models.size === 1 ? [...models][0] : undefined;
+  private remove(id: string, entries: Held[]): void {
+    const left = (this.held.get(id) ?? []).filter((each) => !entries.includes(each));
+    if (left.length > 0) this.held.set(id, left);
+    else this.held.delete(id);
+  }
+
+  keep(now: number, key: CallKey, model: object): void {
+    const { message, run } = key;
+    const same = this.found(now, key).find((each) => each.message === message && each.run === run);
+    // One id for two models: neither is certain, so neither is used.
+    if (same && same.model !== model) same.model = undefined;
+    this.put(now, key, [same ?? { message, run, model, until: 0, waits: 0 }], now + this.graceMs);
+  }
+
+  /** The model, for a tool call that starts now, or undefined when there is none or more than one: a key never crosses to another customer's call. */
+  start(now: number, key: CallKey): object | undefined {
+    const found = this.found(now, key);
+    for (const each of found) each.waits = Infinity;
+    return found.every(({ model }) => model === found[0]!.model) ? found[0]?.model : undefined;
+  }
+
+  /** The tool call left: `paused` on an approval inside it, which its model is kept for, or done. */
+  stop(now: number, key: CallKey, model: object, paused: boolean): void {
+    const found = this.found(now, key);
+    if (found.length === 0 && paused) found.push({ message: key.message, run: key.run, model, until: 0, waits: 0 });
+    if (found.length > 0) this.put(now, key, found, paused ? now : now + this.graceMs);
   }
 
   drop(now: number, key: CallKey): void {
-    const gone = this.found(now, key);
-    this.held = this.held.filter((each) => !gone.includes(each));
+    this.remove(idOf(key), this.found(now, key));
   }
 }
 
+const idOf = ({ thread, call }: CallKey) => JSON.stringify([thread, call]);
 const callers = new WeakMap<AgentRuntime, CallerModels>();
 export function callersOf(ap: AgentRuntime): CallerModels {
   if (!callers.has(ap)) callers.set(ap, new CallerModels());
@@ -158,12 +204,13 @@ export const refusal = (name: string, reason: string, id: string | undefined, ac
 
 /**
  * Waits, as an interrupt, for a model to run a call on: the other tools of the answer finish and are kept, and the call stays
- * pending with any approval it had. Without a checkpointer nothing can resume, so it returns and the tool answers with an error.
+ * pending with the approval it had. Never for a prompt with tools or middleware of its own: there an answer to the pause could be
+ * taken for the approval of an action nobody was shown. Without a checkpointer nothing can resume, so it returns and the tool answers with an error.
  */
 export function pause(interrupt: ((value: unknown) => unknown) | undefined, tool: string, say: () => void): void {
   try {
     // A resume value is not a model.
-    for (;;) interrupt!({ airprompter: "tool_model_needed", tool, message: `The prompt tool "${tool}" has no model to run on. Pass toolModel to airprompter(...), then invoke the thread again with null, not with an approval.` });
+    for (;;) interrupt!({ airprompter: "tool_model_needed", tool, message: `The prompt tool "${tool}" has no model to run on. Pass toolModel to airprompter(...), then invoke the thread again with null, once, not with an approval.` });
   } catch (error) {
     if (!isBubbleUp(error)) return;
     say();
@@ -175,6 +222,8 @@ export function pause(interrupt: ((value: unknown) => unknown) | undefined, tool
 export interface CallModel {
   model?: object | undefined;
   why?: Record<string, unknown>;
+  /** LangGraph's own, to wait for a model with. */
+  interrupt?: ((value: unknown) => unknown) | undefined;
 }
 
 /** The LangChain tool for one prompt. The parent middleware lists it as built with no `on`, and runs each call on one built with the model it runs on. */
@@ -184,8 +233,13 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
   const run = async (given: Record<string, string>, config: { context?: unknown; signal?: AbortSignal; toolCall?: { id?: string } } | undefined) => {
     const { [REQUEST]: request, ...values } = given;
     const call = new ToolCall(spec, values);
+    const say = (reason: string, errorClass?: string) => sayFailed(ap, name, spec, reason, { ...(errorClass ? { errorClass } : {}), ...(on.model ? {} : on.why) });
     try {
-      if (!on.model) throw new PromptToolError("caller_model_unknown");
+      if (!on.model) {
+        call.acted = [spec.tools, spec.middleware].some((own) => own && own.length > 0); // this may be a resume, after some of its tools ran
+        if (!call.acted) pause(on.interrupt, name, () => say("caller_model_unknown"));
+        throw new PromptToolError("caller_model_unknown");
+      }
       const own = forTool(spec.slot, call);
       // Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
       // hands it the parent's and an interrupt inside it resumes.
@@ -200,7 +254,7 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
       let cause: unknown = error;
       while (MiddlewareError.isInstance(cause)) cause = cause.cause;
       const { reason, errorClass } = (cause as Error | null)?.name === "PromptToolError" ? (cause as PromptToolError) : new PromptToolError("call_failed", classifyError(cause));
-      sayFailed(ap, name, spec, reason, { ...(errorClass ? { errorClass } : {}), ...(on.model ? {} : on.why) });
+      say(reason, errorClass);
       return refusal(name, reason, config?.toolCall?.id, call.acted);
     }
   };

@@ -209,6 +209,9 @@ export class RunRegistry {
 
   endAll(): void {
     for (const session of [...this.live.values()]) session.endIdle();
+    // Node 22 copies a field onto every promise of the process for each scope ever entered, so a stopped agent's goes. No
+    // run is open for it to name, and a later `withRun` turns it on again.
+    this.scope.disable();
   }
 
   get openRuns(): number {

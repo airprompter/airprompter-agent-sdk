@@ -44,6 +44,12 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 - With `tools`, each prompt of the run takes the variables it declares. Without `tools` nothing changes: a variable the
   prompt does not declare is still refused.
 
+### Memory after `stop()` (TypeScript)
+
+- **`stop()` releases the agent's run scope.** On Node 22 every scope a process has used adds a field to each later promise
+  in it, also for an agent that was stopped. A process that starts and stops many agents, such as a test suite, used many
+  times the memory it needed. Node 24 was not affected.
+
 ### Azure Blob Storage and Google Cloud Storage datastores
 
 - **Two new optional adapters, in both languages**, for keeping sealed releases in your own store

@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { AsyncResource } from "node:async_hooks";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -469,6 +470,19 @@ test("openRun with resume is get-or-create: after a sweep, repeated resumes are 
   assert.equal(ap.openRun({ resume: old, subject: "ann" }), resumed);
   assert.deepEqual(await resumed.place(TAG), before, "sticky assignment keeps the arm");
   await ap.stop();
+});
+
+test("a stopped agent leaves nothing on the process's promises", async () => {
+  // Node 22 writes a field per scope onto every async resource; Node 24 keeps none, so there this always holds.
+  const fields = () => Object.getOwnPropertySymbols(new AsyncResource("PROBE")).length;
+  const { plane, start, slotOf } = fixture();
+  plane.promote([slotOf("Version A", "ver_a")]);
+  const before = fields();
+  const ap = await start();
+  await ap.run({}, (run) => run.place(TAG));
+  await ap.stop();
+  assert.equal(fields(), before);
+  await ap.run({}, async (run) => assert.equal(ap.currentRun(), run, "a run after stop() still has its scope"));
 });
 
 test("stop() ends open runs before the windows close", async () => {

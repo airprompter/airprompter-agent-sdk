@@ -11,7 +11,7 @@
    reaches the promise on purpose; the root is lazy, so a layer never loads the agent.
 6. Framework adapters (AIR-2231): an adapter imports only the contract, its own folder and its framework; the layers
    below import no framework; only the contract reaches ``runtime.adapter``; ``agent.py`` is pinned at its line count and
-   no adapter passes 300 lines (LangChain's 690: it also offers prompts as tools).
+   no adapter passes 300 lines (LangChain's 735: it also offers prompts as tools).
 """
 
 from __future__ import annotations
@@ -862,5 +862,5 @@ def test_agent_py_is_pinned_and_no_adapter_passes_300_lines():
         for file in files:
             with open(file, encoding="utf-8") as f:
                 lines += len(f.read().rstrip().split("\n"))
-        most = 690 if entry == "langchain" else 300  # LangChain's also offers prompts as tools (``_tools.py``), a second job in its own file
+        most = 735 if entry == "langchain" else 300  # LangChain's also offers prompts as tools (``_tools.py``), a second job in its own file
         assert lines <= most, f"frameworks/{entry}: {lines} lines, over {most}"

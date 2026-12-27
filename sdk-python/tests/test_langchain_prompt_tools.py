@@ -517,24 +517,137 @@ NO = Command(resume={"decisions": [{"type": "reject", "message": "no"}]})
 @pytest.mark.parametrize("position", ["before", "inside"])
 @pytest.mark.parametrize("answer", [YES, NO], ids=["approve", "reject"])
 @pytest.mark.parametrize("tool_model", [None, lambda _context: None, failing, awaited])
-def test_an_approval_answered_where_there_is_no_model_runs_nothing_and_the_agent_is_told(fx, mode, position, answer, tool_model):
+def test_an_approval_answered_where_there_is_no_model_runs_that_action_alone_and_the_agent_is_told(fx, mode, position, answer, tool_model):
     ap, provider, host, refunds = approvals(fx, position)
     ask(host(), config=THREAD)
     callers_of(ap)._held.clear()  # another process
     asked = len(provider.requests)
     agent = host(tool_model=tool_model)
     state = agent.invoke(answer, THREAD, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(answer, THREAD, context=CONTEXT))
-    assert "__interrupt__" not in state and refunds == [] and state["messages"][-1].content == "Done."
+    approved = ["A-1"] if position == "inside" and answer is YES else []  # the very action the human was shown
+    assert "__interrupt__" not in state and refunds == approved and state["messages"][-1].content == "Done."
     assert [request["system"] for request in provider.requests[asked:]] == ["Route."], "the agent alone was asked again"
     said = fx.named("adapter_prompt_tool_failed")
     if position == "before" and answer is NO:
         assert said == [], "a rejected call never reaches the tool"
     else:
-        assert result_of(state).content == "billing_help could not answer (caller_model_unknown). Some of its actions may have run: check before you call it again."
+        assert result_of(state).content == "billing_help could not answer (caller_model_unknown). " + ("Some of its actions may have run: check before you call it again." if approved else "Continue without it.")
         assert [(e["tool"], e["reason"], e.get("error")) for e in said] == [("billing_help", "caller_model_unknown", {failing: "KeyError", None: None}.get(tool_model, said[0].get("error")))]
     assert "CANARY" not in json.dumps(fx.events, default=str)
     later = host(tool_model=provider.model()).invoke(None, THREAD, context=CONTEXT)
-    assert refunds == [] and "__interrupt__" not in later
+    assert refunds == approved and "__interrupt__" not in later
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+@pytest.mark.parametrize("topology", ["flat", "nested"])
+@pytest.mark.parametrize("model", ["held", "lost", "raising", "given"])
+@pytest.mark.parametrize("answer", [YES, NO], ids=["approve", "reject"])
+def test_an_answer_reaches_the_refund_it_was_given_to_and_never_the_next_one(fx, mode, topology, model, answer):
+    """A support agent, or a supervisor's tool that runs one: the prompt tool's own refund of 10 waits, then the agent's of 9999."""
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    refunds: list = []
+    approval = HumanInTheLoopMiddleware(interrupt_on={"refund": True})
+
+    @tool
+    def refund(amount: int) -> str:
+        """refunds"""
+        refunds.append(amount)
+        return "refunded"
+
+    def script(system: str, _seen: int, body: dict) -> Any:
+        done = sum(message["role"] == "tool" for message in body["messages"])
+        if system == "Lead.":
+            return "Done." if done else [("support", {})]
+        if system == "Bill.":
+            return "Billed." if done else [("refund", {"amount": 10})]
+        return ([("billing_help", {"request": "x"})], [("refund", {"amount": 9999})], "Done.")[min(done, 2)]
+
+    provider, saver, options = Provider(script), InMemorySaver(), {}
+
+    def agent() -> Any:
+        ours = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION, tools=[refund], middleware=[approval])}, **options)
+        return create_agent(provider.model(), tools=[refund], middleware=[approval, ours], checkpointer=saver if topology == "flat" else None)
+
+    @tool
+    def support() -> str:
+        """asks support"""
+        return agent().invoke({"messages": [HumanMessage("hi")]}, context=CONTEXT)["messages"][-1].text
+
+    async def asupport() -> str:
+        """asks support"""
+        return (await agent().ainvoke({"messages": [HumanMessage("hi")]}, context=CONTEXT))["messages"][-1].text
+
+    def go(request: Any) -> list:
+        top = agent() if topology == "flat" else create_agent(provider.model(), tools=[support if mode == "invoke" else tool("support")(asupport)], system_prompt="Lead.", checkpointer=saver)
+        given = {"context": CONTEXT} if topology == "flat" else {}
+        state = top.invoke(request, THREAD, **given) if mode == "invoke" else asyncio.run(top.ainvoke(request, THREAD, **given))
+        return [action["args"]["amount"] for each in state.get("__interrupt__", []) for action in each.value["action_requests"]]
+
+    assert (go({"messages": [HumanMessage("hi")]}), refunds) == ([10], [])
+    if model != "held":
+        callers_of(ap)._held.clear()  # another process
+    options.update({"raising": {"tool_model": failing}, "given": {"tool_model": provider.model()}}.get(model, {}))
+    ran = [10] if answer is YES else []
+    assert (go(answer), refunds) == ([9999], ran), "the second refund is asked for, not run"
+    assert [e["reason"] for e in fx.named("adapter_prompt_tool_failed")] == (["caller_model_unknown"] if model in ("lost", "raising") else [])
+    assert (go(NO), refunds) == ([], ran)
+
+
+class Review(AgentMiddleware):
+    """Asks a human about the tool's answer, inside the same tool step."""
+
+    def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+        answer = handler(request)
+        interrupt("send it?")
+        return answer
+
+
+def test_a_middleware_that_asks_after_the_tool_still_asks(fx):
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    refunds: list = []
+
+    @tool
+    def refund() -> str:
+        """refunds"""
+        refunds.append(1)
+        return "refunded"
+
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else [("refund", {})])
+    ours = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION, tools=[refund], middleware=[HumanInTheLoopMiddleware(interrupt_on={"refund": True})])})
+    agent = create_agent(provider.model(), middleware=[Review(), ours], checkpointer=InMemorySaver())
+    ask(agent, config=THREAD)
+    callers_of(ap)._held.clear()  # another process
+    state = agent.invoke(YES, THREAD, context=CONTEXT)
+    assert ([each.value for each in state["__interrupt__"]], refunds) == (["send it?"], [1])
+
+
+def test_with_no_model_a_retry_middleware_makes_no_answer_of_the_refusal_and_an_earlier_action_is_told(fx):
+    from langchain.agents.middleware import HumanInTheLoopMiddleware, ModelRetryMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+
+    @tool
+    def note() -> str:
+        """notes"""
+        return "noted"
+
+    @tool
+    def refund() -> str:
+        """refunds"""
+        raise AssertionError("rejected")
+
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else [("note", {})] if seen == 0 else [("refund", {})])
+    spec = PromptTool(BILLING, description=DESCRIPTION, tools=[note, refund], middleware=[ModelRetryMiddleware(max_retries=1, initial_delay=0), HumanInTheLoopMiddleware(interrupt_on={"refund": True})])
+    agent = agent_of(ap, provider, spec, checkpointer=InMemorySaver())
+    ask(agent, config=THREAD)
+    callers_of(ap)._held.clear()  # another process
+    state = agent.invoke(NO, THREAD, context=CONTEXT)
+    assert result_of(state).content == "billing_help could not answer (caller_model_unknown). Some of its actions may have run: check before you call it again."
+    assert len(fx.named("adapter_prompt_tool_failed")) == 1
 
 
 @pytest.mark.parametrize("mode", ["invoke", "ainvoke"])

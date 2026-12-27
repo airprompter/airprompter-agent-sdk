@@ -30,14 +30,14 @@ import dataclasses
 import inspect
 import time
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, Mapping, Optional, Union
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence, Union
 
 from ..contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, _own_prompt_of, _place_filled, _place_filled_async, _SlotFill, _system_for, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
 
 try:
     from langchain.agents.middleware import AgentMiddleware, AgentState
     from langchain.chat_models import init_chat_model
-    from langchain_core.messages import SystemMessage, ToolMessage
+    from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
     from langchain_core.runnables import Runnable
     from langgraph.config import get_config
     from langgraph.errors import GraphBubbleUp
@@ -127,6 +127,13 @@ def _message_of(result: Any) -> Any:
     return (getattr(message, "result", None) or [message])[0]
 
 
+def _acted_before(messages: Sequence[Any]) -> bool:
+    """Whether a prompt's own tool ran before this process resumed it. A rejected call reads as an error too: that is an
+    error among the latest answers, which this process would have seen run."""
+    latest = max((at for at, message in enumerate(messages) if isinstance(message, AIMessage)), default=0)
+    return any(isinstance(message, ToolMessage) and (at < latest or message.status != "error") for at, message in enumerate(messages))
+
+
 class AirPrompterMiddleware(AgentMiddleware):
     state_schema = AirPrompterState
 
@@ -170,8 +177,8 @@ class AirPrompterMiddleware(AgentMiddleware):
 
     def _before_model(self, request: Any, run: RunSession) -> None:
         if self._call is not None:
+            self._call.acted = self._call.acted or _acted_before(request.messages)
             self._call.spend()
-            self._call.acted = self._call.acted or any(isinstance(message, ToolMessage) for message in request.messages)  # also before a pause
         if not self._specs:
             return
         offered = [tool.get("name") if isinstance(tool, Mapping) else tool.name for tool in request.tools]

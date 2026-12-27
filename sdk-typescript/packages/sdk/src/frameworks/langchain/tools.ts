@@ -8,12 +8,17 @@
  * One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
  * placed never reaches a model; the parent's model reads an error result instead (`PromptToolError`), and the event
  * `adapter_prompt_tool_failed` says why, in ids and reasons only. A call with no model to run on is
- * one of these, also after a human approved it: a question of our own there could take, or be given, another one's answer.
+ * one of these. When the prompt has tools or middleware of its own it stops at its next model call, not before: the call may
+ * be a resume, and the answer a human gave must reach the question it was given to, never the next one.
+ *
+ * @example
+ *   const middleware = airprompter(ap, { slots: "support-routing", tools: { billing_help: { slot: "billing-reply", description: "Helps with a charge." } } });
  */
 
 import { HumanMessage, MiddlewareError, ToolMessage, createAgent, tool } from "langchain";
 import type { AgentMiddleware } from "langchain";
 import type { ClientTool, ServerTool } from "@langchain/core/tools";
+import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { z } from "zod";
 import { ADAPTER_EVENTS, classifyError } from "../contract.js";
 import type { AgentRuntime, SlotFill } from "../contract.js";
@@ -65,7 +70,7 @@ interface Held {
   model: object | undefined;
   /** Dropped from here on. */
   until: number;
-  /** From here on it counts as waiting on an approval, and only then may the limit drop it. */
+  /** Asked for and not started by then, it is taken to wait on an approval. */
   waits: number;
 }
 
@@ -79,6 +84,9 @@ interface Held {
 export class CallerModels {
   /** By thread and call id, the last touched last. */
   private readonly held = new Map<string, Held[]>();
+  /** Those of them no tool is running for, with their ids, the oldest first: the limit is on the second alone. */
+  private readonly asked = new Map<Held, string>();
+  private readonly waiting = new Map<Held, string>();
   constructor(private readonly most = 1000, private readonly forMs = 3_600_000, private readonly graceMs = 300_000) {}
 
   get size(): number {
@@ -95,22 +103,40 @@ export class CallerModels {
     return own.length > 0 ? own : near;
   }
 
-  private put(now: number, key: CallKey, entries: Held[], waits: number): void {
+  private put(now: number, key: CallKey, entries: Held[], paused = false): void {
     const id = idOf(key);
-    const kept = (this.held.get(id) ?? []).filter((each) => each.until > now && !entries.includes(each));
-    for (const each of entries) Object.assign(each, { until: now + this.forMs, waits });
+    this.remove(id, [...entries, ...(this.held.get(id) ?? []).filter(({ until }) => until <= now)]);
+    const kept = this.held.get(id) ?? [];
     this.held.delete(id);
     this.held.set(id, [...kept, ...entries]);
+    for (const each of entries) {
+      Object.assign(each, { until: now + this.forMs, waits: now + this.graceMs });
+      (paused ? this.waiting : this.asked).set(each, id);
+    }
     for (const [old, each] of this.held) {
       if (each.at(-1)!.until > now) break;
-      this.held.delete(old);
+      this.remove(old, each);
     }
-    if (this.size <= this.most) return;
-    const waiting = [...this.held].flatMap(([old, each]) => each.filter((entry) => entry.waits <= now).map((entry) => [old, entry] as const));
-    for (const [old, entry] of waiting.slice(0, Math.max(0, waiting.length - this.most))) this.remove(old, [entry]);
+    for (const [each, old] of this.asked) {
+      if (each.waits > now) break;
+      this.asked.delete(each);
+      this.waiting.set(each, old);
+    }
+    for (const [each, old] of this.waiting) {
+      if (this.waiting.size <= this.most) break;
+      this.remove(old, [each]);
+    }
+  }
+
+  private running(entries: Held[]): void {
+    for (const each of entries) {
+      this.asked.delete(each);
+      this.waiting.delete(each);
+    }
   }
 
   private remove(id: string, entries: Held[]): void {
+    this.running(entries);
     const left = (this.held.get(id) ?? []).filter((each) => !entries.includes(each));
     if (left.length > 0) this.held.set(id, left);
     else this.held.delete(id);
@@ -121,13 +147,13 @@ export class CallerModels {
     const same = this.found(now, key).find((each) => each.message === message && each.run === run);
     // One id for two models: neither is certain, so neither is used.
     if (same && same.model !== model) same.model = undefined;
-    this.put(now, key, [same ?? { message, run, model, until: 0, waits: 0 }], now + this.graceMs);
+    this.put(now, key, [same ?? { message, run, model, until: 0, waits: 0 }]);
   }
 
   /** The model, for a tool call that starts now, or undefined when there is none or more than one: a key never crosses to another customer's call. */
   start(now: number, key: CallKey): object | undefined {
     const found = this.found(now, key);
-    for (const each of found) each.waits = Infinity;
+    this.running(found);
     return found.every(({ model }) => model === found[0]!.model) ? found[0]?.model : undefined;
   }
 
@@ -135,7 +161,7 @@ export class CallerModels {
   stop(now: number, key: CallKey, model: object, paused: boolean): void {
     const found = this.found(now, key);
     if (found.length === 0 && paused) found.push({ message: key.message, run: key.run, model, until: 0, waits: 0 });
-    if (found.length > 0) this.put(now, key, found, paused ? now : now + this.graceMs);
+    if (found.length > 0) this.put(now, key, found, paused);
   }
 
   drop(now: number, key: CallKey): void {
@@ -150,18 +176,39 @@ export function callersOf(ap: AgentRuntime): CallerModels {
   return callers.get(ap)!;
 }
 
+/** Stands in for the model of a call that has none, so the prompt's agent can be built and resumed. Nothing asks it. */
+class NoModel extends BaseChatModel {
+  _llmType(): string {
+    return "airprompter-no-model";
+  }
+
+  override bindTools(): this {
+    return this;
+  }
+
+  async _generate(): Promise<never> {
+    throw new PromptToolError("caller_model_unknown");
+  }
+}
+
 /** One call of a prompt tool, on the middleware that serves it: its variables, and the model calls it has left. */
 export class ToolCall {
   readonly fill: SlotFill;
   /** One of the prompt's own tools was called, so a failure after it may leave something done. */
   acted = false;
+  /** It has no model to run on, and got as far as needing one. */
+  stopped = false;
   private left: number;
-  constructor(spec: PromptTool, values: Readonly<Record<string, string>>) {
+  constructor(spec: PromptTool, values: Readonly<Record<string, string>>, private readonly modelless = false) {
     this.fill = { values, wins: spec.modelWins ?? [], retries: true };
     this.left = spec.maxModelCalls ?? 10;
   }
 
   spend(): void {
+    if (this.modelless) {
+      this.stopped = true;
+      throw new PromptToolError("caller_model_unknown");
+    }
     if (this.left <= 0) throw new PromptToolError("model_call_limit");
     this.left -= 1;
   }
@@ -214,17 +261,16 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
   const schema = z.object(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, z.string().describe(text)])));
   const run = async (given: Record<string, string>, config: { context?: unknown; signal?: AbortSignal; toolCall?: { id?: string } } | undefined) => {
     const { [REQUEST]: request, ...values } = given;
-    const call = new ToolCall(spec, values);
+    const call = new ToolCall(spec, values, !on.model);
     try {
-      if (!on.model) {
-        call.acted = [spec.tools, spec.middleware].some((own) => own && own.length > 0); // this may be a resume, after some of its tools ran
-        throw new PromptToolError("caller_model_unknown");
-      }
+      // Without tools or middleware of its own, nothing in it can be waiting for an answer.
+      if (!on.model && !spec.tools?.length && !spec.middleware?.length) throw new PromptToolError("caller_model_unknown");
       const own = forTool(spec.slot, call);
       // Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
       // hands it the parent's and an interrupt inside it resumes.
-      const agent = createAgent({ model: on.model as never, tools: [...(spec.tools ?? [])], middleware: [...(spec.middleware ?? []), own] as AgentMiddleware[], name });
+      const agent = createAgent({ model: (on.model ?? new NoModel({})) as never, tools: [...(spec.tools ?? [])], middleware: [...(spec.middleware ?? []), own] as AgentMiddleware[], name });
       const { messages } = (await agent.invoke({ messages: [new HumanMessage(request!)] }, { tags: [`airprompter:tool:${name}`], runName: name, ...(config?.context !== undefined ? { context: config.context } : {}), ...(config?.signal ? { signal: config.signal } : {}) } as never)) as unknown as { messages: Array<{ text: string }> };
+      if (call.stopped) throw new PromptToolError("caller_model_unknown"); // one of the prompt's own middleware made an answer of the refusal
       const { text } = messages.at(-1)!;
       if (!isText(text)) throw new PromptToolError("empty_answer");
       return text;

@@ -28,7 +28,7 @@
  * ```
  */
 
-import { ToolInvocationError, SystemMessage, ToolMessage, createMiddleware, initChatModel } from "langchain";
+import { AIMessage, ToolInvocationError, SystemMessage, ToolMessage, createMiddleware, initChatModel } from "langchain";
 import { MODEL_PROVIDER_CONFIG, _inferModelProvider } from "langchain/chat_models/universal";
 import type { AgentMiddleware } from "langchain";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
@@ -172,6 +172,12 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
   return governed(ap, options, sharedState());
 }
 
+/** Whether a prompt's own tool ran before this process resumed it. A rejected call reads as an error too: that is an error among the latest answers, which this process would have seen run. */
+const actedBefore = (messages: unknown[]) => {
+  const latest = messages.map((message) => AIMessage.isInstance(message)).lastIndexOf(true);
+  return messages.some((message, at) => ToolMessage.isInstance(message) && (at < latest || message.status !== "error"));
+};
+
 /** `call` is set on the copy that serves one prompt tool call: it has no caller's prompt to pass through to, so it stops. */
 function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, shared: ReturnType<typeof sharedState>, call?: ToolCall): AgentMiddleware {
   const { slots, toolModel } = options;
@@ -297,8 +303,8 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
     wrapModelCall: async (request: never, handler: (request: never) => Promise<never>) => {
       const { state, runtime, model, modelSettings, systemMessage } = request as unknown as { state: StateLike; runtime?: RuntimeLike; model: ModelLike; modelSettings?: Record<string, unknown>; systemMessage?: unknown };
       if (call) {
+        call.acted ||= actedBefore((state.messages ?? []) as unknown[]);
         call.spend();
-        call.acted ||= ((state.messages ?? []) as unknown[]).some((message) => ToolMessage.isInstance(message)); // also before a pause
       }
       const run = findRun(state, runtime);
       const step = agentName();

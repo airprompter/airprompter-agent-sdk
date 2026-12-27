@@ -72,9 +72,9 @@ from airprompter_agent.runtime.adapter import (
     _begin_call,
     _elapsed_ms as _runtime_elapsed_ms,
     _one_sampling_chat as _runtime_one_sampling_chat,
-    _place_filled,  # with _SlotFill, internal: a slot placed for a prompt tool, with values its model wrote (LangChain)
-    _place_filled_async,
-    _SlotFill,
+    _place_filled as _runtime_place_filled,
+    _place_filled_async as _runtime_place_filled_async,
+    _SlotFill as _runtime_slot_fill,
     begin_measure,
     choose_model,
     instrument_client,
@@ -86,6 +86,9 @@ from airprompter_agent.runtime.adapter import (
     say_unsupported_once,
     settings_for,
 )
+
+# Internal, for the LangChain adapter: a slot placed for a prompt tool, with values its model wrote.
+_place_filled, _place_filled_async, _SlotFill = _runtime_place_filled, _runtime_place_filled_async, _runtime_slot_fill
 
 
 def _approved_of(target: Any) -> Optional[Approved]:

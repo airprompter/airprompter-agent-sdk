@@ -682,7 +682,7 @@ PromptTool("billing-reply", description="Helps with a charge, an invoice or a re
 ```
 
 **An approval that may take over an hour, outlive a restart or be answered by another replica needs `tool_model`**, the
-model prompt tools run on. Without it, the approved prompt tool does not run, and the agent is told so:
+model prompt tools run on. Without it, the prompt does not go on after the approval, and the agent is told so:
 
 ```python
 airprompter(ap, slots="support-routing", tools=tools,
@@ -713,8 +713,11 @@ airprompter(ap, slots="support-routing", tools=tools,
   always finds its model. Of the calls that wait on an approval (paused inside the tool, or not started for five
   minutes), a process keeps the newest 1,000.
 - **When there is none** (an approval past the hour or the 1,000, a restart, another replica, a finished thread replayed, a
-  `tool_model` that raises or answers no model), the prompt does not run and the approval is spent: the agent reads the
-  error result `caller_model_unknown`. The other tools of that answer run as usual, once.
+  `tool_model` that raises or answers no model), no model is asked, and the agent reads the error result
+  `caller_model_unknown`; `tool_model` is the remedy. An approved call of the prompt tool itself then does nothing. If the
+  approval was for one of the prompt's own tools, that action runs, once, and the prompt stops at its next model call; a
+  rejected one does not run. The answer never counts for another question, and the other tools of that answer run as
+  usual, once. The event's `error` says why `tool_model` gave none: the class of what it raised, or `not_a_chat_model`.
 - **Options.** `tools` gives the prompt LangChain tools of its own, at most `max_model_calls` model calls per call
   (10). That does not bound a prompt tool whose own tool calls the parent agent again: do not build that loop.
   `return_direct=True` ends the turn with its answer. LangChain ends it on an error too, so there the text is one a

@@ -36,7 +36,8 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 - A call runs on `tool_model` / `toolModel` when given, else on the model that asked for it, held in the process for an
   hour at most: an approval that may take longer, outlive a restart or be answered by another replica needs the option.
   A call in progress always finds its model; of the calls waiting on an approval a process keeps the newest 1,000. With no
-  model to run on, the approved prompt tool does not run, and the agent reads an error result.
+  model to run on, no model is asked and the agent reads an error result; an action of the prompt's own that a human
+  approved still runs, once, and the answer never counts for another action.
 - The agent's own middleware does not see inside a prompt tool: give the tool its approval, PII or limit middleware in
   `middleware`.
 - With `tools`, each prompt of the run takes the variables it declares. Without `tools` nothing changes: a variable the

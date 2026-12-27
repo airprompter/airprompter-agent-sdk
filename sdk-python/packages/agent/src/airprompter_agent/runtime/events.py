@@ -34,6 +34,8 @@ ADAPTER_EVENTS = MappingProxyType(
         "late_record": "adapter_late_record",
         #: LangChain: ``own_prompt`` was blank, not found or found twice (``reason``): the whole system message was replaced. Once per slot and reason.
         "own_prompt_not_found": "adapter_own_prompt_not_found",
+        #: LangChain: a prompt tool answered its agent with an error in place of a result (``tool``, ``reason``, and ``errorClass`` for a failed call). Once per call.
+        "prompt_tool_failed": "adapter_prompt_tool_failed",
     }
 )
 

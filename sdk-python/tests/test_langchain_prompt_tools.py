@@ -1,0 +1,504 @@
+"""Prompts as LangChain tools: ``airprompter(ap, slots=..., tools={name: PromptTool(...)})`` on the REAL ``create_agent`` and
+``ChatOpenAI``, over a recorded transport, so these tests read what a provider would receive and the rows that would upload.
+Twins of ``sdk-typescript/test/frameworks/langchainPromptTools.test.ts``.
+
+    pip install 'airprompter-agent[langchain]' langchain-openai && WRAP_LIVE=1 python -m pytest tests/test_langchain_prompt_tools.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+from typing import Any, Callable, Optional
+
+import pytest
+
+if os.environ.get("WRAP_LIVE") != "1":
+    pytest.importorskip("langchain")
+    pytest.importorskip("langchain_openai")
+
+try:  # the provider SDKs' own HTTP stack
+    import httpx2 as httpx  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover
+    import httpx
+
+from langchain.agents import create_agent
+from langchain.tools import ToolRuntime
+from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command, interrupt
+
+from airprompter_agent.core.protocol.trust import release_digest
+from airprompter_agent.frameworks.langchain import PromptTool, airprompter
+
+from .test_run_session import Fixture, disable
+
+ROUTER, BILLING = "support-routing", "billing-reply"
+DESCRIPTION = "Helps with a charge, an invoice or a refund."
+CONTEXT = {"airprompter": {"subject": "user-1"}}
+UNTRUSTED = {"required": False, "trust": "operator"}
+
+
+class Provider:
+    """OpenAI Chat Completions, answered by ``script(system text, how many times it was seen, body)``: a string is the
+    final answer, a list of ``(tool, arguments)`` asks for tools, an int is an HTTP failure."""
+
+    def __init__(self, script: Callable[[str, int, dict], Any]):
+        self.script, self.requests, self.keys, self.urls, self._lock = script, [], [], [], threading.Lock()
+
+    def handle(self, request: Any) -> Any:
+        body = json.loads(request.content)
+        system = "".join(m["content"] for m in body["messages"] if m["role"] in ("system", "developer"))
+        with self._lock:
+            seen = sum(r["system"] == system for r in self.requests)
+            n = len(self.requests)
+            self.requests.append({**body, "system": system})
+            self.keys.append(request.headers.get("authorization"))
+            self.urls.append(str(request.url))
+        turn = self.script(system, seen, body)
+        if isinstance(turn, int):
+            return httpx.Response(turn, json={"error": {"message": "failed", "type": "server_error"}})
+        calls = [{"id": f"call_{n}_{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}} for i, (name, arguments) in enumerate(turn)] if isinstance(turn, list) else []
+        content = "" if calls else turn
+        usage = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+        if body.get("stream"):
+            chunk = lambda delta, finish=None: {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": body["model"], "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}  # noqa: E731
+            events = [chunk({"role": "assistant", "content": content}), *[chunk({"tool_calls": [{"index": i, **c}]}) for i, c in enumerate(calls)], chunk({}, "tool_calls" if calls else "stop"), {**chunk({}), "choices": [], "usage": usage}]
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=("".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n").encode())
+        return httpx.Response(200, json={"id": "c", "object": "chat.completion", "created": 1, "model": body["model"], "choices": [{"index": 0, "finish_reason": "tool_calls" if calls else "stop", "message": {"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})}}], "usage": usage})
+
+    def model(self, model_id: str = "gpt-5", **extra: Any) -> ChatOpenAI:
+        transport = httpx.MockTransport(self.handle)
+        return ChatOpenAI(**{"model": model_id, "api_key": "test-only", "max_retries": 0, "http_client": httpx.Client(transport=transport), "http_async_client": httpx.AsyncClient(transport=transport), **extra})
+
+    def systems(self) -> list[str]:
+        return [r["system"] for r in self.requests]
+
+
+@pytest.fixture
+def fx():
+    fixture = Fixture()
+    yield fixture
+    for agent in fixture.agents:
+        try:
+            agent.stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def slot(fx: Fixture, tag: str, text: str, version_id: str, **extra: Any) -> dict:
+    variables = [{"name": name, **how} for name, how in extra.pop("variables", {}).items()]
+    return fx.plane.slot(tag=tag, text=text, version_id=version_id, model=extra.pop("model", "gpt-5"), variables=variables) | extra
+
+
+def start(fx: Fixture, billing: Optional[dict] = None, **options: Any) -> Any:
+    fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), *([billing] if billing else [])])
+    return fx.start(**options)
+
+
+def asks(arguments: Optional[dict] = None, times: int = 1, name: str = "billing_help", answer: str = "Refunded.") -> Callable[[str, int, dict], Any]:
+    """The router calls the tool ``times`` times, then answers; anything else answers ``answer``."""
+    return lambda system, seen, _body: ([(name, {"request": "Refund A-1", **(arguments or {})})] if seen < times else "Done.") if system == "Route." else answer
+
+
+def agent_of(ap: Any, provider: Provider, spec: Optional[PromptTool] = None, model: Any = None, caller: Any = (), checkpointer: Any = None, **options: Any) -> Any:
+    middleware = airprompter(ap, slots=ROUTER, tools={"billing_help": spec or PromptTool(BILLING, description=DESCRIPTION)}, **options)
+    return create_agent(model or provider.model(), tools=list(caller), middleware=[middleware], checkpointer=checkpointer)
+
+
+def ask(agent: Any, context: Any = CONTEXT, config: Any = None) -> dict:
+    return agent.invoke({"messages": [HumanMessage("hi")]}, config, context=context)
+
+
+def result_of(state: dict) -> ToolMessage:
+    return next(m for m in reversed(state["messages"]) if isinstance(m, ToolMessage))
+
+
+def rows(fx: Fixture, ap: Any) -> tuple[dict, list]:
+    ap.stop()
+    drained = ap.drain_memory_sink()
+    return {r["tag"]: r for r in drained if r.get("type") == "window" and r.get("count", 0) > 0}, [r for r in drained if r.get("type") == "step"]
+
+
+# ---------------------------------------------------------------- 1, 4: the release's prompt, one run
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+def test_a_prompt_tool_runs_its_approved_prompt_model_and_settings_inside_the_one_run(fx, mode):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b", model="gpt-5-mini", inference={"temperatureMilli": 200}))
+    provider = Provider(asks())
+    agent = agent_of(ap, provider)
+    state = ask(agent) if mode == "invoke" else asyncio.run(agent.ainvoke({"messages": [HumanMessage("hi")]}, context=CONTEXT))
+    assert [(r["system"], r["model"], r.get("temperature")) for r in provider.requests] == [("Route.", "gpt-5", None), ("Bill.", "gpt-5-mini", 0.2), ("Route.", "gpt-5", None)]
+    assert [m["content"] for m in provider.requests[1]["messages"] if m["role"] == "user"] == ["Refund A-1"], "the tool sees its request alone"
+    assert (result_of(state).content, result_of(state).status) == ("Refunded.", "success")
+    [offered] = provider.requests[0]["tools"]
+    assert offered["function"]["description"] == DESCRIPTION and list(offered["function"]["parameters"]["properties"]) == ["request"]
+    assert "tools" not in provider.requests[1], "the prompt does not get its own tool"
+    assert [entry["tag"] for entry in ap.explain(state["airprompter_run_ref"])] == [ROUTER, BILLING], "feedback on the run reaches both versions"
+    by_tag, steps = rows(fx, ap)
+    router, billing = by_tag[ROUTER], by_tag[BILLING]
+    assert (router["count"], router["agentRun"], router["modelCalls"], router["tools"], router["status"]) == (1, 1, 2, {"calls": 1, "errors": 0}, "ok")
+    assert (billing["count"], billing["agentRun"], billing["modelCalls"], billing["tools"], billing["status"], billing["versionId"]) == (1, 0, 1, {"calls": 0, "errors": 0}, "ok", "ver_b")
+    assert (router["tokens"]["input"], billing["tokens"]["input"], billing["tokens"]["output"]) == (20, 10, 2), "no call counted twice"
+    assert [(s["tag"], s["step"], s["modelCalls"]) for s in steps] == [(BILLING, "billing_help", 1)], "the step is the tool's name"
+
+
+def test_a_new_release_reaches_the_next_requests_tool_call_and_never_moves_a_run_that_placed_the_slot(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill v1.", "ver_1"))
+
+    def script(system: str, seen: int, _body: dict) -> Any:
+        if system == "Bill v1." and seen == 0:  # a release lands between this run's two tool calls
+            fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), slot(fx, BILLING, "Bill v2.", "ver_2", model="gpt-5-mini")])
+            ap.sync_now()
+        if system != "Route.":
+            return "ok"
+        return [("billing_help", {"request": "x"})] if seen in (0, 1, 3) else "Done."  # twice in the first request, once in the next
+
+    provider = Provider(script)
+    agent = agent_of(ap, provider)
+    ask(agent)
+    assert provider.systems() == ["Route.", "Bill v1.", "Route.", "Bill v1.", "Route."], "one run, one version"
+    ask(agent)
+    assert provider.systems()[5:] == ["Route.", "Bill v2.", "Route."] and provider.requests[6]["model"] == "gpt-5-mini", "no rebuild"
+
+
+# ---------------------------------------------------------------- 2: variables
+
+
+ARGUMENTS = {"order_id": "The order the customer names."}
+
+
+def test_the_runs_variables_and_the_sources_fill_the_tools_prompt_and_each_prompt_takes_what_it_declares(fx):
+    declared = {"name": {"required": True, "trust": "operator"}, "plan": {"required": True, "trust": "operator"}}
+    ap = start(fx, slot(fx, BILLING, "Bill {{name}} on {{plan}}.", "ver_b", variables=declared))
+    ap.variables.provide("plan", {"resolve": lambda context: f"pro/{context.subject}/{context.tag}", "trust": "operator"})
+    provider = Provider(asks())
+    ask(agent_of(ap, provider), {"airprompter": {"subject": "user-1", "variables": {"name": "Ann"}}})
+    assert provider.systems() == ["Route.", "Bill Ann on pro/user-1/billing-reply.", "Route."], "the router, which declares neither, is still approved"
+
+
+def test_a_variable_the_model_fills_joins_the_schema_renders_fenced_and_differs_per_call_on_one_version(fx):
+    ap = start(fx, slot(fx, BILLING, "Order {{order_id}}.", "ver_1", variables={"order_id": {"required": True, "trust": "operator"}}))
+
+    def script(system: str, seen: int, _body: dict) -> Any:
+        if system != "Route.":
+            if len(provider.requests) == 2:
+                fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), slot(fx, BILLING, "New {{order_id}}.", "ver_2", variables={"order_id": UNTRUSTED})])
+                ap.sync_now()
+            return "ok"
+        return [("billing_help", {"request": "x", "order_id": f"A-{seen}"})] if seen < 2 else "Done."
+
+    provider = Provider(script)
+    ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS)))
+    parameters = provider.requests[0]["tools"][0]["function"]["parameters"]
+    assert parameters["required"] == ["request", "order_id"] and parameters["properties"]["order_id"]["description"] == ARGUMENTS["order_id"]
+    first, second = provider.systems()[1], provider.systems()[3]
+    assert first.startswith("Order <") and "A-0" in first, "a model's value is fenced as end-user text, though the prompt trusts the variable"
+    assert second == first.replace("A-0", "A-1"), "the second call renders its own argument, on the version the run pinned before the release"
+    by_tag, _ = rows(fx, ap)
+    assert (by_tag[BILLING]["count"], by_tag[BILLING]["modelCalls"], by_tag[BILLING]["versionId"]) == (1, 2, "ver_1")
+
+
+@pytest.mark.parametrize("wins", [False, True])
+def test_the_callers_value_and_a_trusted_source_beat_the_models_unless_model_wins_names_them(fx, wins):
+    ap = start(fx, slot(fx, BILLING, "{{given}}/{{sourced}}", "ver_b", variables={"given": UNTRUSTED, "sourced": UNTRUSTED}))
+    ap.variables.provide("sourced", {"resolve": lambda _context: "source", "trust": "operator"})
+    names = ("given", "sourced")
+    provider = Provider(asks({name: "model" for name in names}))
+    ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=dict.fromkeys(names, "x"), model_wins=names if wins else ())), {"airprompter": {"variables": {"given": "caller"}}})
+    assert provider.systems()[1].count("model") == (2 if wins else 0)
+    assert wins or provider.systems()[1] == "caller/source"
+
+
+def test_a_source_that_answers_nothing_is_not_filled_by_the_model(fx):
+    ap = start(fx, slot(fx, BILLING, "Order {{order_id}}.", "ver_b", variables={"order_id": {"required": True, "trust": "operator"}}))
+    ap.variables.provide("order_id", {"resolve": lambda _context: None, "trust": "operator"})
+    provider = Provider(asks({"order_id": "A-1"}))
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS)))
+    assert "variables_unfilled" in result_of(state).content and provider.systems() == ["Route.", "Route."]
+
+
+def test_parallel_calls_of_one_tool_each_render_their_own_argument_on_one_version(fx):
+    ap = start(fx, slot(fx, BILLING, "Order {{order_id}}.", "ver_1", variables={"order_id": {"required": True, "trust": "operator"}}))
+    orders = ["A-1", "A-2", "A-3"]
+    provider = Provider(lambda system, seen, _body: next(f"re {order}" for order in orders if order in system) if system != "Route." else [("billing_help", {"request": "x", "order_id": order}) for order in orders] if seen == 0 else "Done.")
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS)))
+    assert [m.content for m in state["messages"] if isinstance(m, ToolMessage)] == ["re A-1", "re A-2", "re A-3"]
+    by_tag, _ = rows(fx, ap)
+    assert (by_tag[BILLING]["count"], by_tag[BILLING]["modelCalls"], by_tag[ROUTER]["tools"]["calls"]) == (1, 3, 3)
+
+
+# ---------------------------------------------------------------- 3: subject, segments, A/B
+
+
+def test_the_arm_follows_the_requests_subject_or_thread_and_a_model_cannot_set_it(fx):
+    router, a, b = slot(fx, ROUTER, "Route.", "ver_r"), slot(fx, BILLING, "Bill A.", "ver_a"), slot(fx, BILLING, "Bill B.", "ver_b")
+    fx.plane.promote([router, a], experiments=[{"experimentId": "exp_1", "tag": BILLING, "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [
+        {"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([router, a]), "overrides": []},
+        {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([router, b]), "overrides": [b]},
+    ]}])
+    ap = fx.start()
+    provider = Provider(lambda system, _seen, body: ([("billing_help", {"request": "x", "subject": "forced", "tags": {"tier": "x"}})] if body["messages"][-1]["role"] == "user" else "Done.") if system == "Route." else "ok")
+    agent = agent_of(ap, provider, checkpointer=InMemorySaver())
+    seen = set()
+    for i in range(16):
+        with ap.run(subject=f"user-{i}") as run:
+            expected = run.place(BILLING).instructions
+        ask(agent, {"airprompter": {"subject": f"user-{i}"}}, {"configurable": {"thread_id": f"s-{i}"}})
+        assert provider.systems()[-2] == expected, "the arm the subject gets anywhere else"
+        ask(agent, {}, {"configurable": {"thread_id": f"user-{i}"}})
+        assert provider.systems()[-2] == expected, "the thread stands in for the subject"
+        seen.add(expected)
+    assert seen == {"Bill A.", "Bill B."}
+
+
+def test_the_requests_tags_choose_the_tools_segment_never_the_models(fx):
+    gold = slot(fx, BILLING, "Bill gold.", "ver_g")
+    billing = slot(fx, BILLING, "Bill.", "ver_b", variants=[{"variantId": "gold", "when": {"key": "tier", "is": "gold"}, "pin": gold}])
+    fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), billing], required_capabilities=["segment_rules", "variant_rules"])
+    ap = fx.start()
+    provider = Provider(lambda system, _seen, body: ([("billing_help", {"request": "x", "tags": {"tier": "gold"}})] if body["messages"][-1]["role"] == "user" else "Done.") if system == "Route." else "ok")
+    agent = agent_of(ap, provider)
+    for tier in ("free", "gold"):
+        ask(agent, {"airprompter": {"subject": "user-1", "tags": {"tier": tier}}})
+    assert [system for system in provider.systems() if system != "Route."] == ["Bill.", "Bill gold."]
+
+
+# ---------------------------------------------------------------- 5: the model
+
+
+def test_the_tools_model_is_built_from_the_parent_requests_and_keeps_its_key_and_gateway(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b", model="gpt-5-mini"))
+    provider = Provider(asks())
+    ask(agent_of(ap, provider, model=provider.model("gpt-4.1", api_key="callers-key", base_url="https://gateway.test/v1")))
+    assert [r["model"] for r in provider.requests] == ["gpt-5", "gpt-5-mini", "gpt-5"]
+    assert set(provider.keys) == {"Bearer callers-key"} and all(url.startswith("https://gateway.test/v1/") for url in provider.urls)
+
+
+def test_model_for_maps_the_tools_model_from_the_callers(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b", model="gpt-5-mini"))
+    provider = Provider(asks())
+    given = provider.model("gpt-4.1")
+    seen: list = []
+    ask(agent_of(ap, provider, model=given, model_for=lambda release_id, caller: seen.append((release_id, caller is given)) or provider.model(f"mapped-{release_id}")))
+    assert [r["model"] for r in provider.requests] == ["mapped-gpt-5", "mapped-gpt-5-mini", "mapped-gpt-5"]
+    assert seen == [("gpt-5", True), ("gpt-5-mini", True)]
+
+
+# ---------------------------------------------------------------- 6: options, streaming, interrupts
+
+
+def test_return_direct_ends_the_turn_with_the_tools_answer(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    provider = Provider(asks())
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, return_direct=True)))
+    assert provider.systems() == ["Route.", "Bill."] and state["messages"][-1].content == "Refunded."
+    assert len(ap.explain(state["airprompter_run_ref"])) == 2, "the reference still names the tool's version"
+
+
+def test_return_direct_ends_the_turn_on_a_failure_too(fx):
+    ap = start(fx)
+    provider = Provider(asks())
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, return_direct=True)))
+    assert (state["messages"][-1].status, provider.systems()) == ("error", ["Route."]), "LangChain's own rule: the caller reads the error result"
+
+
+def test_the_prompts_own_tools_run_with_the_callers_context_and_count_on_its_slot(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    seen: list = []
+
+    @tool
+    def lookup(runtime: ToolRuntime) -> str:
+        """looks it up"""
+        seen.append(runtime.context)
+        return "found"
+
+    def script(system: str, seen_before: int, _body: dict) -> Any:
+        return asks()(system, seen_before, {}) if system == "Route." else ([("lookup", {})] if seen_before == 0 else "Refunded.")
+
+    provider = Provider(script)
+    ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, tools=[lookup])))
+    assert seen == [CONTEXT] and provider.systems() == ["Route.", "Bill.", "Bill.", "Route."]
+    by_tag, _ = rows(fx, ap)
+    assert (by_tag[ROUTER]["tools"], by_tag[BILLING]["tools"], by_tag[BILLING]["modelCalls"]) == ({"calls": 1, "errors": 0}, {"calls": 1, "errors": 0}, 2)
+
+
+def test_a_prompt_whose_tools_loop_stops_at_max_model_calls(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+
+    @tool
+    def lookup() -> str:
+        """looks it up"""
+        return "found"
+
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else [("lookup", {})])
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, tools=[lookup], max_model_calls=3)))
+    assert provider.systems().count("Bill.") == 3 and "model_call_limit" in result_of(state).content
+    assert state["messages"][-1].content == "Done."
+
+
+def test_streamed_tokens_name_the_tool_they_come_from(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    provider = Provider(asks())
+    agent = agent_of(ap, provider, model=provider.model(stream_usage=True))
+    seen = [(chunk.text, metadata.get("lc_agent_name"), metadata.get("tags") or []) for _ns, (chunk, metadata) in agent.stream({"messages": [HumanMessage("hi")]}, context=CONTEXT, stream_mode="messages", subgraphs=True) if chunk.type == "AIMessageChunk" and chunk.text]
+    assert [(text, name, "airprompter:tool:billing_help" in tags) for text, name, tags in seen] == [("Refunded.", "billing_help", True), ("Done.", None, False)]
+    by_tag, _ = rows(fx, ap)
+    assert by_tag[BILLING]["tokens"]["input"] == 10
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+def test_an_interrupt_inside_the_prompts_tool_pauses_the_parent_and_resumes_in_place_as_one_run(fx, mode):
+    ap = start(fx, slot(fx, BILLING, "Order {{order_id}}.", "ver_b", variables={"order_id": UNTRUSTED}))
+
+    @tool
+    def refund() -> str:
+        """asks a human"""
+        return f"approved: {interrupt('approve?')}"
+
+    provider = Provider(lambda system, seen, body: asks({"order_id": "A-1"})(system, seen, body) if system == "Route." else ([("refund", {})] if seen == 0 else "Refunded."))
+    agent = agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, tools=[refund], arguments=ARGUMENTS), checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "t1"}}
+
+    def go(request: Any) -> Any:
+        return agent.invoke(request, config, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(request, config, context=CONTEXT))
+
+    assert "__interrupt__" in go({"messages": [HumanMessage("hi")]}) and not fx.named("adapter_prompt_tool_failed")
+    state = go(Command(resume="yes"))
+    assert [s.split(" ")[0] for s in provider.systems()] == ["Route.", "Order", "Order", "Route."], "nothing the prompt did runs twice"
+    assert state["messages"][-1].content == "Done."
+    by_tag, _ = rows(fx, ap)
+    assert (by_tag[ROUTER]["count"], by_tag[ROUTER]["tools"], by_tag[BILLING]["count"], by_tag[BILLING]["tools"]) == (1, {"calls": 1, "errors": 0}, 1, {"calls": 1, "errors": 0})
+
+
+# ---------------------------------------------------------------- 7: failure
+
+
+def refused(fx: Fixture, state: dict, provider: Provider, reason: str, **event: Any) -> None:
+    message = result_of(state)
+    assert (message.status, message.content) == ("error", f"billing_help could not answer ({reason}). Continue without it.")
+    assert state["messages"][-1].content == "Done.", "the agent carries on"
+    [said] = fx.named("adapter_prompt_tool_failed")
+    assert {k: said[k] for k in ("adapter", "slot", "method", "tool", "reason")} == {"adapter": "langchain", "slot": BILLING, "method": "tool", "tool": "billing_help", "reason": reason}
+    assert {k: v for k, v in said.items() if k not in ("adapter", "slot", "method", "tool", "reason", "event", "sdk", "agentId", "target")} == event
+    assert all(system for system in provider.systems()), "no model was ever asked with no system prompt"
+
+
+@pytest.mark.parametrize("reason", ["slot_not_in_release", "slot_disabled", "variables_unfilled", "model_unresolved"])
+def test_a_prompt_that_cannot_be_placed_is_an_error_the_agent_reads_and_no_model_is_asked(fx, reason):
+    billing = {
+        "slot_not_in_release": None,
+        "variables_unfilled": slot(fx, BILLING, "Bill {{name}}.", "ver_b", variables={"name": {"required": True, "trust": "operator"}}),
+        "model_unresolved": slot(fx, BILLING, "Bill.", "ver_b", model="nobodys-model"),
+    }.get(reason, slot(fx, BILLING, "Bill.", "ver_b"))
+    fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), *([billing] if billing else [])], directives=[disable("slot", tag=BILLING)] if reason == "slot_disabled" else [])
+    ap = fx.start()
+    provider = Provider(asks())
+    state = ask(agent_of(ap, provider))
+    refused(fx, state, provider, reason)
+    assert provider.systems() == ["Route.", "Route."]
+    by_tag, _ = rows(fx, ap)
+    assert by_tag[ROUTER]["tools"] == {"calls": 1, "errors": 1} and by_tag[ROUTER]["status"] == "ok"
+    if reason in ("variables_unfilled", "model_unresolved"):
+        assert (by_tag[BILLING]["status"], by_tag[BILLING]["modelCalls"]) == ("error", 0), "one error row against the version it could not serve"
+
+
+def test_with_no_release_at_all_the_agent_runs_its_own_prompt_and_its_tools_say_why(fx):
+    ap = fx.start()
+    provider = Provider(lambda system, seen, _body: [("billing_help", {"request": "x"})] if seen == 0 else "Done.")
+    middleware = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION)})
+    state = ask(create_agent(provider.model(), system_prompt="Own.", middleware=[middleware]))
+    refused(fx, state, provider, "no_verified_release")
+    assert provider.systems() == ["Own.", "Own."]
+
+
+def test_a_provider_failure_inside_the_tool_never_fails_the_agent_and_is_counted_with_its_class(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else 500)
+    state = ask(agent_of(ap, provider))
+    refused(fx, state, provider, "call_failed", errorClass="provider_error")
+    by_tag, steps = rows(fx, ap)
+    assert (by_tag[ROUTER]["tools"], by_tag[BILLING]["modelCalls"]) == ({"calls": 1, "errors": 1}, 1)
+    assert [(s["step"], s["status"], s["errorClass"]) for s in steps] == [("billing_help", "error", "provider_error")]
+
+
+def test_arguments_that_are_not_text_are_an_error_the_model_can_correct(fx):
+    ap = start(fx, slot(fx, BILLING, "Order {{order_id}}.", "ver_b", variables={"order_id": UNTRUSTED}))
+    provider = Provider(asks({"order_id": 7}))
+    refused(fx, ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS))), provider, "arguments_invalid")
+
+
+def test_a_call_resumed_where_the_parents_model_was_never_seen_says_so_and_borrows_no_other(fx):
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    provider = Provider(asks())
+    saver, config = InMemorySaver(), {"configurable": {"thread_id": "t1"}}
+
+    def host() -> Any:  # a second host: a new middleware over the same checkpoints
+        middleware = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION)})
+        return create_agent(provider.model(), middleware=[HumanInTheLoopMiddleware(interrupt_on={"billing_help": True}), middleware], checkpointer=saver)
+
+    ask(host(), config=config)
+    state = host().invoke(Command(resume={"decisions": [{"type": "approve"}]}), config, context=CONTEXT)
+    refused(fx, state, provider, "caller_model_unknown")
+
+
+@pytest.mark.parametrize("tools, message", [
+    ({"billing help": PromptTool(BILLING, description="x")}, "not a tool name"),
+    ({"b": {"slot": BILLING}}, "takes a PromptTool"),
+    ({"b": PromptTool(BILLING, description=" ")}, "needs a slot and a description"),
+    ({"b": PromptTool(ROUTER, description="x")}, "the agent itself"),
+    ({"a": PromptTool(BILLING, description="x"), "b": PromptTool(BILLING, description="x")}, "already uses"),
+    ({"b": PromptTool(BILLING, description="x", arguments={"request": "x"})}, "the tool's own argument"),
+    ({"b": PromptTool(BILLING, description="x", model_wins=["order_id"])}, "names from its arguments"),
+    ({"b": PromptTool(BILLING, description="x", max_model_calls=0)}, "whole number from 1"),
+    ([PromptTool(BILLING, description="x")], "takes a map"),
+])
+def test_a_wrong_option_is_refused_at_construction(fx, tools, message):
+    with pytest.raises((TypeError, ValueError), match=message):
+        airprompter(object(), slots={"router": ROUTER}, tools=tools)
+
+
+def test_a_name_the_agents_own_tool_also_has_is_refused_before_any_model_is_asked(fx):
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+
+    @tool
+    def billing_help(request: str) -> str:
+        """the caller's own"""
+        return request
+
+    provider = Provider(asks())
+    with pytest.raises(ValueError, match="another tool named 'billing_help'"):
+        ask(agent_of(ap, provider, caller=[billing_help]))
+    assert provider.requests == []
+
+
+# ---------------------------------------------------------------- 8: nothing leaks, nothing changes without tools
+
+
+def test_no_prompt_text_or_variable_reaches_the_logs_the_checkpoints_the_reference_or_the_rows(fx):
+    ap = start(fx, slot(fx, BILLING, "CANARY-PROMPT {{order_id}}.", "ver_b", variables={"order_id": UNTRUSTED}))
+    saver = InMemorySaver()
+    provider = Provider(asks({"order_id": "CANARY-VALUE"}))
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, arguments=ARGUMENTS), checkpointer=saver), config={"configurable": {"thread_id": "t1"}})
+    assert "CANARY-PROMPT" in provider.systems()[1]
+    checkpoints = repr([entry for entry in saver.list(None)]) + repr(dict(saver.blobs)) + repr(dict(saver.writes))
+    assert "CANARY-PROMPT" not in checkpoints
+    ap.stop()
+    kept = json.dumps(fx.events, default=str) + state["airprompter_run_ref"] + json.dumps(ap.drain_memory_sink())
+    assert "CANARY" not in kept
+
+
+def test_without_tools_the_middleware_contributes_none_and_a_variable_no_prompt_declares_is_still_refused(fx):
+    ap = start(fx)
+    middleware = airprompter(ap, slots=ROUTER)
+    assert not hasattr(middleware, "tools")
+    provider = Provider(lambda *_: "Done.")
+    ask(create_agent(provider.model(), system_prompt="Own.", middleware=[middleware]), {"airprompter": {"variables": {"nobody": "x"}}})
+    assert provider.systems() == ["Own."] and "tools" not in provider.requests[0]

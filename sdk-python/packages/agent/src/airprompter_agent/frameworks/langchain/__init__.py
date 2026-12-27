@@ -25,12 +25,14 @@ Example::
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Mapping, Optional, Union
+from weakref import WeakKeyDictionary
 
-from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, _own_prompt_of, _system_for, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
+from ..contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, _own_prompt_of, _place_filled, _place_filled_async, _SlotFill, _system_for, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
 
 try:
     from langchain.agents.middleware import AgentMiddleware, AgentState
@@ -46,6 +48,8 @@ try:  # LangChain's own provider table, as init_chat_model reads an id; private,
     from langchain.chat_models.base import _BUILTIN_PROVIDERS, _attempt_infer_model_provider
 except ImportError:  # pragma: no cover
     _BUILTIN_PROVIDERS, _attempt_infer_model_provider = {}, lambda _id: None
+
+from ._tools import PromptTool, PromptToolError, ToolCall, build_tool, check_tools
 
 RUN_REF_KEY = "airprompter_run_ref"
 #: Sealed settings under LangChain's call-option names. ``create_agent`` binds ``model_settings`` onto the model, so they
@@ -100,25 +104,30 @@ def _build(model: Any, release_id: str) -> Any:
     return init_chat_model(bare, model_provider=provider)
 
 
-def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Any = None) -> "AirPrompterMiddleware":
+def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Any = None, tools: Optional[Mapping[str, PromptTool]] = None) -> "AirPrompterMiddleware":
     """``slots``: one slot, or a map from an agent's ``name`` to its slot (``"default"`` for the rest; an unmapped name
     passes through unmeasured). ``input(context, state)`` builds the run's input (default ``context["airprompter"]``),
     read again before each model call so a tag written to state reaches a later slot. ``model_for(release_model_id,
     caller_model)`` answers a chat model or an id for ``init_chat_model``; None declines. ``now``: the agent's clock.
-    ``own_prompt``: the agent's own prompt as one text block (Managed Agents: ``instructions.md``), or a map of them keyed like ``slots``."""
-    return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now, own_prompt=own_prompt)
+    ``own_prompt``: the agent's own prompt as one text block (Managed Agents: ``instructions.md``), or a map of them keyed like ``slots``.
+    ``tools``: prompts of this agent the model may call as tools, by tool name; every agent built with this middleware gets them."""
+    return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now, own_prompt=own_prompt, tools=tools)
 
 
 class AirPrompterMiddleware(AgentMiddleware):
     state_schema = AirPrompterState
 
-    def __init__(self, ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Any = None):
+    def __init__(self, ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input: Optional[Input] = None, model_for: Optional[Callable[[str, Any], Any]] = None, now: Optional[Callable[[], float]] = None, own_prompt: Any = None, tools: Optional[Mapping[str, PromptTool]] = None):
         super().__init__()
         # Shared across requests, so it holds no session: each hook finds its run.
         self._ap, self._slots, self._input, self._model_for, self._own = ap, slots, input, model_for, _own_prompt_of(own_prompt)
         self._now = now or (lambda: time.time() * 1000)
         self._built: dict[tuple[int, str], tuple[Any, Any]] = {}  # (caller model, release id) → (caller model, built)
         self._said: set[Any] = set()  # (slot, model) once per model_unresolved; (own_prompt, slot, reason) once each
+        self._call: Optional[ToolCall] = None  # set on the copy that serves one prompt tool call
+        self._models: WeakKeyDictionary[Any, dict] = WeakKeyDictionary()  # run → {agent name: the caller's model}, for its prompt tools
+        if tools:
+            self.tools = [build_tool(self, name, spec) for name, spec in check_tools(tools, slots).items()]
 
     name = "AirPrompter"  # type: ignore[assignment]  # the base's property: one name, so it may appear once per agent
 
@@ -136,6 +145,41 @@ class AirPrompterMiddleware(AgentMiddleware):
             return current
         resume = state.get(RUN_REF_KEY)
         return self._ap.open_run(dataclasses.replace(self._input_of(runtime, state), resume=resume if isinstance(resume, str) else None))
+
+    def _for_tool(self, slot: str, call: ToolCall) -> tuple[Any, "AirPrompterMiddleware"]:
+        """What a prompt tool runs on: the model its parent's request came with, and this middleware bound to its slot. A
+        run resumed on another host has asked no model here yet: the tool says so, and the parent's next call brings it.
+        Another request's model never stands in: its key may be another customer's."""
+        run = self._ap.current_run()
+        model = self._models.get(run, {}).get(_agent_name()) if run is not None else None
+        if model is None:
+            raise PromptToolError("caller_model_unknown")
+        nested = copy.copy(self)
+        nested._slots, nested._input, nested._own, nested._call, nested.tools = slot, None, None, call, []
+        return model, nested
+
+    def _before_model(self, request: Any, run: RunSession, step: Optional[str]) -> None:
+        """Keeps the parent's model for its prompt tools. Two tools of one name are a mistake in the agent's code: LangChain
+        would run the other one without a word, and LangChain.js refuses it, so it stops here, before the first model call."""
+        if self._call is not None:
+            self._call.spend()
+        ours = {tool.name: tool for tool in getattr(self, "tools", ())}
+        if not ours:
+            return
+        for tool in request.tools:
+            name = tool.get("name") if isinstance(tool, Mapping) else tool.name
+            if ours.get(name, tool) is not tool:
+                raise ValueError(f"airprompter: this agent has another tool named {name!r}: rename it, or the one in airprompter(tools=...)")
+        self._models.setdefault(run, {})[step] = request.model
+
+    def _fill(self) -> Optional[_SlotFill]:
+        """With prompt tools, the run's variables serve several prompts, so each takes those it declares."""
+        return self._call.fill if self._call is not None else _SlotFill() if getattr(self, "tools", ()) else None
+
+    def _unserved(self, reason: str) -> None:
+        """A prompt tool has no caller's prompt to pass through to: it stops here, before any model is called."""
+        if self._call is not None:
+            raise PromptToolError(reason)
 
     def _begin(self, request: Any) -> tuple[RunSession, Optional[str], Optional[str]]:
         run = self._open(request.state or {}, request.runtime)
@@ -232,13 +276,16 @@ class AirPrompterMiddleware(AgentMiddleware):
 
     def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
         run, slot, step = self._begin(request)
+        self._before_model(request, run, step)
         if slot is None:
+            self._unserved("slot_not_in_release")
             return handler(request)  # an unmapped agent passes through unmeasured
         self._late_tags(run, request)
-        placed = run.place(slot)  # sync variable sources only: a coroutine one answers variables_unfilled
+        placed = _place_filled(run, slot, self._fill())  # sync variable sources only: a coroutine one answers variables_unfilled
         override = self._override(request, run, slot, placed, step)
         with self._ap.with_run(run):
             if override is None:
+                self._unserved(getattr(placed, "reason", "model_unresolved"))
                 return handler(request)
             with self._measure(run, slot, placed, step) as box:
                 box.append(handler(override))
@@ -246,13 +293,16 @@ class AirPrompterMiddleware(AgentMiddleware):
 
     async def awrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
         run, slot, step = self._begin(request)
+        self._before_model(request, run, step)
         if slot is None:
+            self._unserved("slot_not_in_release")
             return await handler(request)
         self._late_tags(run, request)
-        placed = await run.place_async(slot)  # every variable source, coroutine ones awaited
+        placed = await _place_filled_async(run, slot, self._fill())  # every variable source, coroutine ones awaited
         override = self._override(request, run, slot, placed, step)
         async with self._ap.with_run(run):
             if override is None:
+                self._unserved(getattr(placed, "reason", "model_unresolved"))
                 return await handler(request)
             with self._measure(run, slot, placed, step) as box:
                 box.append(await handler(override))
@@ -296,5 +346,6 @@ class AirPrompterMiddleware(AgentMiddleware):
 __all__ = [
     "AirPrompterMiddleware",
     "AirPrompterState",
+    "PromptTool",
     "airprompter",
 ]

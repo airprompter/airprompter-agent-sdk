@@ -13,6 +13,7 @@ Example::
 
 from .forced import MAX_FORCED_RELEASES, ForcedRunInput, ForceVersionUnknownError, ReleaseUnderTest, forced_pin, forced_resolved, open_forced_run, open_forced_run_async
 from .pin import PinVerdict, pin_verdict
+from .placement import SlotFill
 from .ports import RunHost, RunRecorder
 from .registry import DEFAULT_RUN_IDLE_TIMEOUT_MS, MAX_OPEN_RUNS, Run, RunRegistry, RunScope
 from .session import Session
@@ -40,6 +41,7 @@ __all__ = [
     "ReleaseUnderTest",
     "RunSession",
     "Session",
+    "SlotFill",
     "forced_pin",
     "forced_resolved",
     "open_forced_run",

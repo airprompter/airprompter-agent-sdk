@@ -72,6 +72,9 @@ from airprompter_agent.runtime.adapter import (
     _begin_call,
     _elapsed_ms as _runtime_elapsed_ms,
     _one_sampling_chat as _runtime_one_sampling_chat,
+    _place_filled,  # with _SlotFill, internal: a slot placed for a prompt tool, with values its model wrote (LangChain)
+    _place_filled_async,
+    _SlotFill,
     begin_measure,
     choose_model,
     instrument_client,

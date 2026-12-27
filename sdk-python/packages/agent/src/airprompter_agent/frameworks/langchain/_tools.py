@@ -6,9 +6,9 @@ agent has, inside the parent's run.
 
 One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
 placed never reaches a model; the parent's model reads an error result instead (``PromptToolError``), and the event
-``adapter_prompt_tool_failed`` says why, in ids and reasons only. A call with no model to run on is
-one of these. When the prompt has tools or middleware of its own it stops at its next model call, not before: the call may
-be a resume, and the answer a human gave must reach the question it was given to, never the next one.
+``adapter_prompt_tool_failed`` says why, in ids and reasons only. No refusal comes before the prompt's agent is entered: it
+stops at its next model call, also for wrong arguments or no model to run on. The call may be a resume, and the answer a
+human gave must reach the question it was given to, never the next one.
 
 Example::
 
@@ -170,30 +170,42 @@ CALLER: ContextVar[tuple[Any, dict]] = ContextVar("airprompter_prompt_tool_model
 
 
 class NoModel(BaseChatModel):
-    """Stands in for the model of a call that has none, so the prompt's agent can be built and resumed. Nothing asks it."""
+    """Stands in for the model of a refused call, so the prompt's agent can be built and resumed. Whoever asks it, a middleware
+    of the prompt's own included, gets the refusal."""
+
+    call: Any = None
 
     @property
     def _llm_type(self) -> str:
         return "airprompter-no-model"
 
-    def _generate(self, *_args: Any, **_kwargs: Any) -> Any:
-        raise PromptToolError("caller_model_unknown")
+    def bind_tools(self, *_args: Any, **_kwargs: Any) -> Any:
+        self.call.spend()
+
+    with_structured_output = bind_tools
+    _generate = bind_tools
 
 
 class ToolCall:
     """One call of a prompt tool, on the middleware copy that serves it: its variables, and the model calls it has left."""
 
-    def __init__(self, spec: PromptTool, values: Mapping[str, Any], modelless: bool = False):
-        self.modelless, self.stopped = modelless, False  # no model to run on; and it got as far as needing one
-        self.fill, self._left = _SlotFill(values, frozenset(spec.model_wins), retries=True), spec.max_model_calls
+    def __init__(self, spec: PromptTool, given: Mapping[str, Any]):
+        texts = {key: given[key] for key in (REQUEST, *spec.arguments) if isinstance(given.get(key), str)}
+        self.request, self.model = texts.pop(REQUEST, None), CALLER.get()[0]
+        # Why it may ask no model at all; and why its latest try stopped before one.
+        self.refused = "arguments_invalid" if self.request is None or len(texts) < len(spec.arguments) else "caller_model_unknown" if self.model is None else None
+        self.stopped: Optional[str] = None
+        self.fill, self._left = _SlotFill(texts, frozenset(spec.model_wins), retries=True), spec.max_model_calls
         self.acted = False  # one of the prompt's own tools was called, so a failure after it may leave something done
 
+    def refuse(self, reason: str) -> None:
+        self.stopped = reason
+        raise PromptToolError(reason)
+
     def spend(self) -> None:
-        if self.modelless:
-            self.stopped = True
-            raise PromptToolError("caller_model_unknown")
-        if self._left <= 0:
-            raise PromptToolError("model_call_limit")
+        self.stopped = None
+        if self.refused or self._left <= 0:
+            self.refuse(self.refused or "model_call_limit")
         self._left -= 1
 
 
@@ -231,28 +243,28 @@ def say_failed(ap: Any, name: str, spec: PromptTool, reason: str, **extra: Any) 
 def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
     """The LangChain tool for one prompt. ``middleware`` is the parent's: it knows the run and the parent's model."""
 
-    def begin(given: Mapping[str, Any], serving: list) -> tuple[Any, dict, dict]:
-        if not all(isinstance(given.get(key), str) for key in (REQUEST, *spec.arguments)):
-            raise PromptToolError("arguments_invalid")
-        model, _why = CALLER.get()
-        if model is None and not (spec.tools or spec.middleware):
-            raise PromptToolError("caller_model_unknown")  # nothing in it can be waiting for an answer
-        serving.append(ToolCall(spec, {key: given[key] for key in spec.arguments}, modelless=model is None))
-        nested = middleware._for_tool(spec.slot, serving[0])
+    def agent_for(model: Any, *ours: Any) -> Any:
+        return create_agent(model, tools=list(spec.tools), middleware=[*spec.middleware, *ours], name=name)
+
+    if spec.tools or spec.middleware:
+        agent_for(NoModel())  # what LangChain refuses in them fails here, never a call that may hold a human's answer
+
+    def begin(serving: ToolCall) -> tuple[Any, dict, dict]:
         # Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
         # hands it the parent's and an interrupt inside it resumes.
-        agent = create_agent(NoModel() if model is None else model, tools=list(spec.tools), middleware=[*spec.middleware, nested], name=name)
-        return agent, {"messages": [HumanMessage(given[REQUEST])]}, {"tags": [f"airprompter:tool:{name}"], "run_name": name}
+        agent = agent_for(NoModel(call=serving) if serving.refused else serving.model, middleware._for_tool(spec.slot, serving))
+        return agent, {"messages": [HumanMessage(serving.request or "")]}, {"tags": [f"airprompter:tool:{name}"], "run_name": name}
 
-    def failed(error: Exception, serving: list) -> PromptToolError:
-        ours = error if isinstance(error, PromptToolError) else PromptToolError("call_failed", classify_error(error))
-        ours.acted = any(call.acted for call in serving)
-        say_failed(middleware._ap, name, spec, ours.reason, **({"errorClass": ours.error_class} if ours.error_class else {}), **(CALLER.get()[1] if ours.reason == "caller_model_unknown" else {}))
+    def failed(error: Exception, serving: ToolCall) -> PromptToolError:
+        # Refused, whatever one of the prompt's own middleware made of it.
+        ours = PromptToolError(serving.stopped) if serving.stopped else error if isinstance(error, PromptToolError) else PromptToolError("call_failed", classify_error(error))
+        ours.acted = serving.acted
+        say_failed(middleware._ap, name, spec, ours.reason, acted=ours.acted, **({"errorClass": ours.error_class} if ours.error_class else {}), **(CALLER.get()[1] if ours.reason == "caller_model_unknown" else {}))
         return ours
 
-    def answered(state: Mapping[str, Any], serving: list) -> str:
-        if serving[0].stopped:  # one of the prompt's own middleware made an answer of the refusal
-            raise PromptToolError("caller_model_unknown")
+    def answered(state: Mapping[str, Any], serving: ToolCall) -> str:
+        if serving.stopped:  # one of the prompt's own middleware made an answer of the refusal
+            serving.refuse(serving.stopped)
         text = state["messages"][-1].text
         if not text.strip():
             raise PromptToolError("empty_answer")
@@ -260,9 +272,9 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
 
     # One dict, never keyword arguments: a variable may be named ``self`` or ``config``, which LangChain's own call takes.
     def call(given: Mapping[str, Any]) -> str:
-        serving: list = []
+        serving = ToolCall(spec, given)
         try:
-            agent, asked, config = begin(given, serving)
+            agent, asked, config = begin(serving)
             return answered(agent.invoke(asked, config), serving)
         except GraphBubbleUp:
             raise  # an interrupt on its way up: the tool runs again on resume
@@ -270,9 +282,9 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
             raise failed(error, serving) from None
 
     async def acall(given: Mapping[str, Any]) -> str:
-        serving: list = []
+        serving = ToolCall(spec, given)
         try:
-            agent, asked, config = begin(given, serving)
+            agent, asked, config = begin(serving)
             return answered(await agent.ainvoke(asked, config), serving)
         except GraphBubbleUp:
             raise

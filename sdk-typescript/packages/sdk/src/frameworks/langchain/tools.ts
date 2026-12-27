@@ -7,9 +7,9 @@
  *
  * One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
  * placed never reaches a model; the parent's model reads an error result instead (`PromptToolError`), and the event
- * `adapter_prompt_tool_failed` says why, in ids and reasons only. A call with no model to run on is
- * one of these. When the prompt has tools or middleware of its own it stops at its next model call, not before: the call may
- * be a resume, and the answer a human gave must reach the question it was given to, never the next one.
+ * `adapter_prompt_tool_failed` says why, in ids and reasons only. No refusal comes before the prompt's agent is entered: it
+ * stops at its next model call, also for wrong arguments or no model to run on. The call may be a resume, and the answer a
+ * human gave must reach the question it was given to, never the next one.
  *
  * @example
  *   const middleware = airprompter(ap, { slots: "support-routing", tools: { billing_help: { slot: "billing-reply", description: "Helps with a charge." } } });
@@ -176,40 +176,53 @@ export function callersOf(ap: AgentRuntime): CallerModels {
   return callers.get(ap)!;
 }
 
-/** Stands in for the model of a call that has none, so the prompt's agent can be built and resumed. Nothing asks it. */
+/** Stands in for the model of a refused call, so the prompt's agent can be built and resumed. Whoever asks it, a middleware of the prompt's own included, gets the refusal. */
 class NoModel extends BaseChatModel {
+  constructor(private readonly call?: ToolCall) {
+    super({});
+  }
+
   _llmType(): string {
     return "airprompter-no-model";
   }
 
-  override bindTools(): this {
-    return this;
+  override bindTools(): never {
+    return this.call!.refuse(this.call!.refused!);
   }
 
   async _generate(): Promise<never> {
-    throw new PromptToolError("caller_model_unknown");
+    return this.call!.refuse(this.call!.refused!);
   }
 }
 
 /** One call of a prompt tool, on the middleware that serves it: its variables, and the model calls it has left. */
 export class ToolCall {
   readonly fill: SlotFill;
+  readonly request: string;
+  /** Why it may ask no model at all. */
+  readonly refused: string | undefined;
+  /** Why its latest try stopped before a model. */
+  stopped: string | undefined;
   /** One of the prompt's own tools was called, so a failure after it may leave something done. */
   acted = false;
-  /** It has no model to run on, and got as far as needing one. */
-  stopped = false;
   private left: number;
-  constructor(spec: PromptTool, values: Readonly<Record<string, string>>, private readonly modelless = false) {
+  constructor(spec: PromptTool, given: unknown, model: object | undefined) {
+    const texts = [REQUEST, ...Object.keys(spec.arguments ?? {})].map((key) => [key, isMap(given) && Object.hasOwn(given, key) ? given[key] : undefined] as const);
+    const { [REQUEST]: request, ...values } = Object.fromEntries(texts.filter(([, text]) => typeof text === "string")) as Record<string, string>;
+    this.refused = texts.some(([, text]) => typeof text !== "string") ? "arguments_invalid" : model ? undefined : "caller_model_unknown";
+    this.request = request ?? "";
     this.fill = { values, wins: spec.modelWins ?? [], retries: true };
     this.left = spec.maxModelCalls ?? 10;
   }
 
+  refuse(reason: string): never {
+    this.stopped = reason;
+    throw new PromptToolError(reason);
+  }
+
   spend(): void {
-    if (this.modelless) {
-      this.stopped = true;
-      throw new PromptToolError("caller_model_unknown");
-    }
-    if (this.left <= 0) throw new PromptToolError("model_call_limit");
+    this.stopped = undefined;
+    if (this.refused || this.left <= 0) this.refuse(this.refused ?? "model_call_limit");
     this.left -= 1;
   }
 }
@@ -240,13 +253,13 @@ export function checkTools(tools: unknown, slots: string | Readonly<Record<strin
 export const isBubbleUp = (error: unknown): boolean => (error as { is_bubble_up?: unknown } | null)?.is_bubble_up === true;
 
 /** A prompt tool's one log line: ids and reasons, never text. */
-export function sayFailed(ap: AgentRuntime, name: string, { slot }: PromptTool, reason: string, extra: Record<string, unknown> = {}): void {
+function sayFailed(ap: AgentRuntime, name: string, { slot }: PromptTool, reason: string, extra: Record<string, unknown> = {}): void {
   const { runId } = (ap.currentRun() ?? {}) as { runId?: string };
   ap.log({ event: ADAPTER_EVENTS.promptToolFailed, adapter: "langchain", slot, method: "tool", tool: name, reason, ...(runId ? { runId } : {}), ...extra });
 }
 
 /** What the parent's model reads in place of an answer. Returned, not thrown: a tool that fails never fails its agent, and the provider's words stay out of the conversation. */
-export const refusal = (name: string, reason: string, id: string | undefined, acted = false) =>
+const refusal = (name: string, reason: string, id: string | undefined, acted = false) =>
   new ToolMessage({ content: `${name} could not answer (${reason}). ${acted ? "Some of its actions may have run: check before you call it again." : "Continue without it."}`, name, status: "error", tool_call_id: id ?? "" });
 
 /** The model a prompt tool call runs on, or none, with what the log adds. */
@@ -256,21 +269,21 @@ export interface CallModel {
 }
 
 /** The LangChain tool for one prompt. The parent middleware lists it as built with no `on`, and runs each call on one built with the model it runs on. */
-export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forTool: (slot: string, call: ToolCall) => AgentMiddleware, on: CallModel = {}): ClientTool {
+export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forTool: (slot: string, call: ToolCall) => AgentMiddleware, on?: CallModel): ClientTool {
+  const agentFor = (model: object, ...ours: AgentMiddleware[]) => createAgent({ model: model as never, tools: [...(spec.tools ?? [])], middleware: [...(spec.middleware ?? []), ...ours] as AgentMiddleware[], name });
+  // What LangChain refuses in them fails here, never a call that may hold a human's answer.
+  if (!on && (spec.tools?.length || spec.middleware?.length)) agentFor(new NoModel());
   const texts = { [REQUEST]: "What to do, with every detail needed: this is all the tool sees of the conversation.", ...spec.arguments };
-  const schema = z.object(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, z.string().describe(text)])));
-  const run = async (given: Record<string, string>, config: { context?: unknown; signal?: AbortSignal; toolCall?: { id?: string } } | undefined) => {
-    const { [REQUEST]: request, ...values } = given;
-    const call = new ToolCall(spec, values, !on.model);
+  // The schema is for the model. A call checks its arguments itself: LangChain would refuse them before the prompt's agent is entered.
+  const schema = on ? z.any() : z.object(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, z.string().describe(text)])));
+  const run = async (given: unknown, config: { context?: unknown; signal?: AbortSignal; toolCall?: { id?: string } } | undefined) => {
+    const call = new ToolCall(spec, given, on?.model);
     try {
-      // Without tools or middleware of its own, nothing in it can be waiting for an answer.
-      if (!on.model && !spec.tools?.length && !spec.middleware?.length) throw new PromptToolError("caller_model_unknown");
-      const own = forTool(spec.slot, call);
       // Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
       // hands it the parent's and an interrupt inside it resumes.
-      const agent = createAgent({ model: (on.model ?? new NoModel({})) as never, tools: [...(spec.tools ?? [])], middleware: [...(spec.middleware ?? []), own] as AgentMiddleware[], name });
-      const { messages } = (await agent.invoke({ messages: [new HumanMessage(request!)] }, { tags: [`airprompter:tool:${name}`], runName: name, ...(config?.context !== undefined ? { context: config.context } : {}), ...(config?.signal ? { signal: config.signal } : {}) } as never)) as unknown as { messages: Array<{ text: string }> };
-      if (call.stopped) throw new PromptToolError("caller_model_unknown"); // one of the prompt's own middleware made an answer of the refusal
+      const agent = agentFor(call.refused ? new NoModel(call) : on!.model!, forTool(spec.slot, call));
+      const { messages } = (await agent.invoke({ messages: [new HumanMessage(call.request)] }, { tags: [`airprompter:tool:${name}`], runName: name, ...(config?.context !== undefined ? { context: config.context } : {}), ...(config?.signal ? { signal: config.signal } : {}) } as never)) as unknown as { messages: Array<{ text: string }> };
+      if (call.stopped) call.refuse(call.stopped); // one of the prompt's own middleware made an answer of the refusal
       const { text } = messages.at(-1)!;
       if (!isText(text)) throw new PromptToolError("empty_answer");
       return text;
@@ -279,10 +292,11 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
       if (isBubbleUp(error) || config?.signal?.aborted) throw error;
       let cause: unknown = error;
       while (MiddlewareError.isInstance(cause)) cause = cause.cause;
-      const { reason, errorClass } = (cause as Error | null)?.name === "PromptToolError" ? (cause as PromptToolError) : new PromptToolError("call_failed", classifyError(cause));
-      sayFailed(ap, name, spec, reason, { ...(errorClass ? { errorClass } : {}), ...(on.model ? {} : on.why) });
+      // Refused, whatever one of the prompt's own middleware made of it.
+      const { reason, errorClass } = call.stopped ? new PromptToolError(call.stopped) : (cause as Error | null)?.name === "PromptToolError" ? (cause as PromptToolError) : new PromptToolError("call_failed", classifyError(cause));
+      sayFailed(ap, name, spec, reason, { acted: call.acted, ...(errorClass ? { errorClass } : {}), ...(reason === "caller_model_unknown" ? on?.why : {}) });
       return refusal(name, reason, config?.toolCall?.id, call.acted);
     }
   };
-  return tool(run as never, { name, description: spec.description, schema, ...(spec.returnDirect ? { returnDirect: true } : {}) }) as unknown as ClientTool;
+  return tool(run as never, { name, description: spec.description, schema: schema as never, ...(spec.returnDirect ? { returnDirect: true } : {}) }) as unknown as ClientTool;
 }

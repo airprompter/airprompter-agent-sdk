@@ -703,21 +703,26 @@ airprompter(ap, slots="support-routing", tools=tools,
   fenced, as end-user text. A model can never set the subject or the tags. An argument the served version does not
   declare, and a run's variable no prompt of the agent declares, is logged once as `run_variable_undeclared`.
 - **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model for
-  the release's id, an empty answer, a provider error) no model runs without a prompt: the agent reads an error result,
-  "billing_help could not answer (slot_disabled). Continue without it.", and `adapter_prompt_tool_failed` logs the
-  slot, the tool, the reason and the run. A lookup that fails once fails that call, not the next one. If one of the
-  prompt's own tools had already been called, the result says that some of its actions may have run.
+  the release's id, arguments that are missing or not text, an empty answer, a provider error) no model runs without a
+  prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). Continue without it.", and
+  `adapter_prompt_tool_failed` logs the slot, the tool, the reason, the run and `acted`. A lookup that fails once fails
+  that call, not the next one. `acted` is true, and the result says that some of its actions may have run, if one of the
+  prompt's own tools had already been called; one a human rejected does not count. The prompt's agent stops at its next
+  model call: its middleware's start hooks still run, and a `ModelRetryMiddleware` among them tries the refusal again,
+  with its delays, before the agent reads it.
+- **An approval inside the prompt** always gets its own answer, whatever a release or a deploy changed meanwhile: an
+  approved action runs, once, a rejected one does not, and the answer never counts for another question. Keep the tool's
+  name and the approval middleware through a deploy, though. As with any LangChain tool, an answer whose question is no
+  longer in your code goes to the agent's next one.
 - **The model a call runs on.** With `tool_model`, always that one: a chat model, or a function (not async) of the runtime
   context, so each customer keeps its own key. Without it, the model whose answer asked for the tool, held in this
   process until the agent goes on or ends, for an hour at most, and never lent to another request. A call in progress
   always finds its model. Of the calls that wait on an approval (paused inside the tool, or not started for five
   minutes), a process keeps the newest 1,000.
 - **When there is none** (an approval past the hour or the 1,000, a restart, another replica, a finished thread replayed, a
-  `tool_model` that raises or answers no model), no model is asked, and the agent reads the error result
-  `caller_model_unknown`; `tool_model` is the remedy. An approved call of the prompt tool itself then does nothing. If the
-  approval was for one of the prompt's own tools, that action runs, once, and the prompt stops at its next model call; a
-  rejected one does not run. The answer never counts for another question, and the other tools of that answer run as
-  usual, once. The event's `error` says why `tool_model` gave none: the class of what it raised, or `not_a_chat_model`.
+  `tool_model` that raises or answers no model), the prompt's model is not asked, and the agent reads the error result
+  `caller_model_unknown`; `tool_model` is the remedy. An approved call of the prompt tool itself then calls no model and
+  none of the prompt's tools. The other tools of that answer run as usual, once. The event's `error` says why `tool_model` gave none: the class of what it raised, or `not_a_chat_model`.
 - **Options.** `tools` gives the prompt LangChain tools of its own, at most `max_model_calls` model calls per call
   (10). That does not bound a prompt tool whose own tool calls the parent agent again: do not build that loop.
   `return_direct=True` ends the turn with its answer. LangChain ends it on an error too, so there the text is one a

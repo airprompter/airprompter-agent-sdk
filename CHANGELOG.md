@@ -32,12 +32,13 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 - `arguments` names the prompt variables the model fills. Your own values and the registered sources win over the model's
   unless `model_wins` / `modelWins` names them, and a model's value always renders fenced.
 - A prompt that cannot be served never reaches a model without its text: the agent reads an error result, and
-  `adapter_prompt_tool_failed` says why.
+  `adapter_prompt_tool_failed` says why, and in `acted` whether one of the prompt's own tools may have run.
 - A call runs on `tool_model` / `toolModel` when given, else on the model that asked for it, held in the process for an
   hour at most: an approval that may take longer, outlive a restart or be answered by another replica needs the option.
-  A call in progress always finds its model; of the calls waiting on an approval a process keeps the newest 1,000. With no
-  model to run on, no model is asked and the agent reads an error result; an action of the prompt's own that a human
-  approved still runs, once, and the answer never counts for another action.
+  A call in progress always finds its model; of the calls waiting on an approval a process keeps the newest 1,000. With none
+  to run on, the prompt's model is not asked and the agent reads an error result.
+- An approval that waits inside a prompt gets its own answer whatever changed meanwhile (no model, new arguments, a
+  disabled slot): the approved action runs, once, and the answer never counts for another action.
 - The agent's own middleware does not see inside a prompt tool: give the tool its approval, PII or limit middleware in
   `middleware`.
 - With `tools`, each prompt of the run takes the variables it declares. Without `tools` nothing changes: a variable the

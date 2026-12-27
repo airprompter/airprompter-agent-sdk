@@ -28,14 +28,14 @@
  * ```
  */
 
-import { AIMessage, ToolInvocationError, SystemMessage, ToolMessage, createMiddleware, initChatModel } from "langchain";
+import { ToolInvocationError, SystemMessage, ToolMessage, createMiddleware, initChatModel } from "langchain";
 import { MODEL_PROVIDER_CONFIG, _inferModelProvider } from "langchain/chat_models/universal";
 import type { AgentMiddleware } from "langchain";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
 import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, placeFilled, settingsFor, swapOwnPrompt } from "../contract.js";
 import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "../contract.js";
-import { PromptToolError, buildTool, callersOf, checkTools, isBubbleUp, refusal, sayFailed } from "./tools.js";
+import { buildTool, callersOf, checkTools, isBubbleUp } from "./tools.js";
 import type { CallKey, CallModel, PromptTool, ToolCall } from "./tools.js";
 
 export type { PromptTool } from "./tools.js";
@@ -172,11 +172,8 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
   return governed(ap, options, sharedState());
 }
 
-/** Whether a prompt's own tool ran before this process resumed it. A rejected call reads as an error too: that is an error among the latest answers, which this process would have seen run. */
-const actedBefore = (messages: unknown[]) => {
-  const latest = messages.map((message) => AIMessage.isInstance(message)).lastIndexOf(true);
-  return messages.some((message, at) => ToolMessage.isInstance(message) && (at < latest || message.status !== "error"));
-};
+/** Whether a prompt's own tool ran before this process resumed it: any tool answer but a human's, which LangChain marks. One it did not mark counts as an action: better one warning too many. */
+const actedBefore = (messages: unknown[]) => messages.some((message) => ToolMessage.isInstance(message) && message.additional_kwargs?.["lc_source"] !== "hitl_interrupt_decision");
 
 /** `call` is set on the copy that serves one prompt tool call: it has no caller's prompt to pass through to, so it stops. */
 function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, shared: ReturnType<typeof sharedState>, call?: ToolCall): AgentMiddleware {
@@ -312,7 +309,7 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
       refuseTwins(request);
       letGo(run, state);
       const passThrough = async (reason: string) => {
-        if (call) throw new PromptToolError(reason);
+        if (call) call.refuse(reason);
         return answered(run, model, await handler(request));
       };
       // An unmapped agent passes through unmeasured.
@@ -374,11 +371,6 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
         // It runs again on resume, so it is not counted.
         if (isBubbleUp(error)) throw error;
         count(false);
-        if (spec && ToolInvocationError.isInstance(error)) {
-          // The schema refused what the model wrote, before the tool ran. LangChain's own text would show the model a stack trace.
-          ap.withRun(run, () => sayFailed(ap, toolCall.name, spec, "arguments_invalid"));
-          return refusal(toolCall.name, "arguments_invalid", toolCall.id) as never;
-        }
         if (ToolInvocationError.isInstance(error)) throw error;
         // A plain rethrow here would turn a recoverable tool error fatal. The model sees LangChain's own text.
         const wrapped = new ToolInvocationError(error, toolCall);

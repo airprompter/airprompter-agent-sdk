@@ -395,7 +395,7 @@ def refused(fx: Fixture, state: dict, provider: Provider, reason: str, **event: 
     [said] = fx.named("adapter_prompt_tool_failed")
     assert {k: said[k] for k in ("adapter", "slot", "method", "tool", "reason")} == {"adapter": "langchain", "slot": BILLING, "method": "tool", "tool": "billing_help", "reason": reason}
     assert said["runId"] == fx.named("run_placed")[0]["runId"] if fx.named("run_placed") else said["runId"]
-    assert {k: v for k, v in said.items() if k not in ("adapter", "slot", "method", "tool", "reason", "event", "sdk", "agentId", "target", "runId")} == event
+    assert {k: v for k, v in said.items() if k not in ("adapter", "slot", "method", "tool", "reason", "event", "sdk", "agentId", "target", "runId")} == {"acted": False, **event}
     assert all(system for system in provider.systems()), "no model was ever asked with no system prompt"
 
 
@@ -538,12 +538,16 @@ def test_an_approval_answered_where_there_is_no_model_runs_that_action_alone_and
     assert refunds == approved and "__interrupt__" not in later
 
 
+REASONS = ["arguments_invalid", "slot_not_in_release", "slot_disabled", "variables_unfilled", "model_unresolved", "model_call_limit", "empty_answer", "call_failed"]
+
+
 @pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
 @pytest.mark.parametrize("topology", ["flat", "nested"])
-@pytest.mark.parametrize("model", ["held", "lost", "raising", "given"])
+@pytest.mark.parametrize("meanwhile", ["held", "lost", "raising", "given", *REASONS])
 @pytest.mark.parametrize("answer", [YES, NO], ids=["approve", "reject"])
-def test_an_answer_reaches_the_refund_it_was_given_to_and_never_the_next_one(fx, mode, topology, model, answer):
-    """A support agent, or a supervisor's tool that runs one: the prompt tool's own refund of 10 waits, then the agent's of 9999."""
+def test_an_answer_reaches_the_refund_it_was_given_to_and_never_the_next_one(fx, mode, topology, meanwhile, answer):
+    """A support agent, or a supervisor's tool that runs one: the prompt tool's own refund of 10 waits, then the agent's of 9999.
+    What happened ``meanwhile`` is where its model is, or every reason a prompt tool has to give no answer."""
     from langchain.agents.middleware import HumanInTheLoopMiddleware
 
     ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
@@ -561,13 +565,18 @@ def test_an_answer_reaches_the_refund_it_was_given_to_and_never_the_next_one(fx,
         if system == "Lead.":
             return "Done." if done else [("support", {})]
         if system == "Bill.":
-            return "Billed." if done else [("refund", {"amount": 10})]
+            return {"model_call_limit": [("note", {})], "empty_answer": "", "call_failed": 500}.get(meanwhile, "Billed.") if done else [("refund", {"amount": 10})]
         return ([("billing_help", {"request": "x"})], [("refund", {"amount": 9999})], "Done.")[min(done, 2)]
 
-    provider, saver, options = Provider(script), InMemorySaver(), {}
+    @tool
+    def note() -> str:
+        """notes"""
+        return "noted"
+
+    provider, saver, options, given = Provider(script), InMemorySaver(), {}, {}
 
     def agent() -> Any:
-        ours = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION, tools=[refund], middleware=[approval])}, **options)
+        ours = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION, tools=[refund, note], middleware=[approval], max_model_calls=1, **given)}, **options)
         return create_agent(provider.model(), tools=[refund], middleware=[approval, ours], checkpointer=saver if topology == "flat" else None)
 
     @tool
@@ -586,12 +595,26 @@ def test_an_answer_reaches_the_refund_it_was_given_to_and_never_the_next_one(fx,
         return [action["args"]["amount"] for each in state.get("__interrupt__", []) for action in each.value["action_requests"]]
 
     assert (go({"messages": [HumanMessage("hi")]}), refunds) == ([10], [])
-    if model != "held":
+    if meanwhile in ("lost", "raising", "given"):
         callers_of(ap)._held.clear()  # another process
-    options.update({"raising": {"tool_model": failing}, "given": {"tool_model": provider.model()}}.get(model, {}))
+    options.update({"raising": {"tool_model": failing}, "given": {"tool_model": provider.model()}}.get(meanwhile, {}))
+    if meanwhile == "arguments_invalid":
+        given["arguments"] = ARGUMENTS  # a deploy gave the prompt an argument the waiting call does not have
+    released = {
+        "slot_not_in_release": [],
+        "slot_disabled": [slot(fx, BILLING, "Bill.", "ver_b")],
+        "variables_unfilled": [slot(fx, BILLING, "Bill {{name}}.", "ver_c", variables={"name": {"required": True, "trust": "operator"}})],
+        "model_unresolved": [slot(fx, BILLING, "Bill.", "ver_c", model="nobodys-model")],
+    }.get(meanwhile)
+    if released is not None:
+        fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), *released], directives=[disable("slot", tag=BILLING)] if meanwhile == "slot_disabled" else [])
+        ap.sync_now()
+        fx.advance(16 * 60_000)
+        ap.open_run().end()  # the idle sweep: the resume is a new run, on the new release
     ran = [10] if answer is YES else []
     assert (go(answer), refunds) == ([9999], ran), "the second refund is asked for, not run"
-    assert [e["reason"] for e in fx.named("adapter_prompt_tool_failed")] == (["caller_model_unknown"] if model in ("lost", "raising") else [])
+    reason = {"lost": "caller_model_unknown", "raising": "caller_model_unknown", "held": None, "given": None}.get(meanwhile, meanwhile)
+    assert [(e["reason"], e["acted"]) for e in fx.named("adapter_prompt_tool_failed")] == ([(reason, bool(ran) or reason == "model_call_limit")] if reason else [])
     assert (go(NO), refunds) == ([], ran)
 
 
@@ -648,6 +671,58 @@ def test_with_no_model_a_retry_middleware_makes_no_answer_of_the_refusal_and_an_
     state = agent.invoke(NO, THREAD, context=CONTEXT)
     assert result_of(state).content == "billing_help could not answer (caller_model_unknown). Some of its actions may have run: check before you call it again."
     assert len(fx.named("adapter_prompt_tool_failed")) == 1
+
+
+@pytest.mark.parametrize("first, acted", [("note", True), ("refund", False)])
+def test_only_what_a_human_rejected_counts_as_not_done(fx, first, acted):
+    """The refund is rejected where there is no model, after the prompt's own tool failed beside it, or a rejection before it."""
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+
+    @tool
+    def note() -> ToolMessage:
+        """notes, and fails after it did"""
+        return ToolMessage("timed out", tool_call_id="call_1_0", status="error")
+
+    @tool
+    def refund() -> str:
+        """refunds"""
+        raise AssertionError("rejected")
+
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else [("note", {}), ("refund", {})] if first == "note" else [("refund", {})])
+    spec = PromptTool(BILLING, description=DESCRIPTION, tools=[note, refund], middleware=[HumanInTheLoopMiddleware(interrupt_on={"refund": True}, interrupt_mode="per_call")])
+    agent, no = agent_of(ap, provider, spec, checkpointer=InMemorySaver()), Command(resume={"type": "reject", "message": "no"})
+    ask(agent, config=THREAD)
+    if first == "refund":
+        assert "__interrupt__" in agent.invoke(no, THREAD, context=CONTEXT)
+    callers_of(ap)._held.clear()  # another process
+    state = agent.invoke(no, THREAD, context=CONTEXT)
+    assert result_of(state).content == "billing_help could not answer (caller_model_unknown). " + ("Some of its actions may have run: check before you call it again." if acted else "Continue without it.")
+    assert [e["acted"] for e in fx.named("adapter_prompt_tool_failed")] == [acted]
+
+
+@pytest.mark.parametrize("reason", ["caller_model_unknown", "slot_disabled"])
+def test_a_middleware_of_the_prompt_that_asks_or_retries_the_model_gets_the_refusal(fx, reason):
+    from langchain.agents.middleware import LLMToolSelectorMiddleware, ModelRetryMiddleware
+
+    @tool
+    def refund() -> str:
+        """refunds"""
+        raise AssertionError("no model asked for it")
+
+    fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), slot(fx, BILLING, "Bill.", "ver_b")], directives=[disable("slot", tag=BILLING)] if reason == "slot_disabled" else [])
+    ap, provider = fx.start(), Provider(asks())
+    own = LLMToolSelectorMiddleware() if reason == "caller_model_unknown" else ModelRetryMiddleware(max_retries=1, initial_delay=0)
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, tools=[refund], middleware=[own]), **({"tool_model": lambda _context: None} if reason == "caller_model_unknown" else {})))
+    refused(fx, state, provider, reason, **({"error": "not_a_chat_model"} if reason == "caller_model_unknown" else {}))
+    assert provider.systems() == ["Route.", "Route."]
+
+
+def test_middleware_langchain_refuses_is_refused_at_construction(fx):
+    own = Review()
+    with pytest.raises(AssertionError, match="duplicate"):
+        airprompter(start(fx), slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION, middleware=[own, own])})
 
 
 @pytest.mark.parametrize("mode", ["invoke", "ainvoke"])

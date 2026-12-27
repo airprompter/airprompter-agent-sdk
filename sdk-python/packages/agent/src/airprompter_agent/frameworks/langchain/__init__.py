@@ -37,7 +37,7 @@ from ..contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSess
 try:
     from langchain.agents.middleware import AgentMiddleware, AgentState
     from langchain.chat_models import init_chat_model
-    from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+    from langchain_core.messages import SystemMessage, ToolMessage
     from langchain_core.runnables import Runnable
     from langgraph.config import get_config
     from langgraph.errors import GraphBubbleUp
@@ -50,7 +50,7 @@ try:  # LangChain's own provider table, as init_chat_model reads an id; private,
 except ImportError:  # pragma: no cover
     _BUILTIN_PROVIDERS, _attempt_infer_model_provider = {}, lambda _id: None
 
-from ._tools import CALLER, REQUEST, PromptTool, PromptToolError, ToolCall, build_tool, callers_of, check_tools
+from ._tools import CALLER, REQUEST, PromptTool, ToolCall, build_tool, callers_of, check_tools
 
 RUN_REF_KEY = "airprompter_run_ref"
 #: Sealed settings under LangChain's call-option names. ``create_agent`` binds ``model_settings`` onto the model, so they
@@ -128,10 +128,9 @@ def _message_of(result: Any) -> Any:
 
 
 def _acted_before(messages: Sequence[Any]) -> bool:
-    """Whether a prompt's own tool ran before this process resumed it. A rejected call reads as an error too: that is an
-    error among the latest answers, which this process would have seen run."""
-    latest = max((at for at, message in enumerate(messages) if isinstance(message, AIMessage)), default=0)
-    return any(isinstance(message, ToolMessage) and (at < latest or message.status != "error") for at, message in enumerate(messages))
+    """Whether a prompt's own tool ran before this process resumed it: any tool answer but a human's rejection, which LangChain
+    marks by its words alone. An answer it may have written another way counts as an action: better one warning too many."""
+    return any(isinstance(message, ToolMessage) and not (message.status == "error" and message.text.startswith("User rejected the tool call for ")) for message in messages)
 
 
 class AirPrompterMiddleware(AgentMiddleware):
@@ -266,7 +265,7 @@ class AirPrompterMiddleware(AgentMiddleware):
     def _unserved(self, reason: str) -> None:
         """A prompt tool has no caller's prompt to pass through to: it stops here, before any model is called."""
         if self._call is not None:
-            raise PromptToolError(reason)
+            self._call.refuse(reason)
 
     def _begin(self, request: Any) -> tuple[RunSession, Optional[str], Optional[str]]:
         run = self._open(request.state or {}, request.runtime)

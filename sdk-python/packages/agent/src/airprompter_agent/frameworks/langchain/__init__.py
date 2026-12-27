@@ -50,7 +50,7 @@ try:  # LangChain's own provider table, as init_chat_model reads an id; private,
 except ImportError:  # pragma: no cover
     _BUILTIN_PROVIDERS, _attempt_infer_model_provider = {}, lambda _id: None
 
-from ._tools import CALLER, REQUEST, PromptTool, PromptToolError, ToolCall, build_tool, callers_of, check_tools, pausable, pause, say_failed
+from ._tools import CALLER, REQUEST, PromptTool, PromptToolError, ToolCall, build_tool, callers_of, check_tools
 
 RUN_REF_KEY = "airprompter_run_ref"
 #: Sealed settings under LangChain's call-option names. ``create_agent`` binds ``model_settings`` onto the model, so they
@@ -113,8 +113,8 @@ def airprompter(ap: AgentRuntime, *, slots: Union[str, Mapping[str, str]], input
     ``own_prompt``: the agent's own prompt as one text block (Managed Agents: ``instructions.md``), or a map of them keyed like ``slots``.
     ``tools``: prompts of this agent the model may call as tools, by tool name; every agent built with this middleware gets them.
     ``tool_model``: the chat model prompt tools run on, or a sync function of the runtime context answering one (a key per
-    customer). Without it they run on the agent's own, held in this process for up to an hour while a call waits: an
-    approval that may take longer, outlive a restart or be answered by another replica needs it."""
+    customer). Without it they run on the agent's own, held in this process for up to an hour while a call waits (the
+    newest 1,000 approvals): an approval that may take longer, outlive a restart or be answered by another replica needs it."""
     return AirPrompterMiddleware(ap, slots=slots, input=input, model_for=model_for, now=now, own_prompt=own_prompt, tools=tools, tool_model=tool_model)
 
 
@@ -203,12 +203,26 @@ class AirPrompterMiddleware(AgentMiddleware):
             for key in self._calls_of(run, message):
                 self._callers.drop(self._now(), *key)
 
-    def _model_of(self, request: Any, run: RunSession) -> tuple[Any, dict]:
+    @contextmanager
+    def _model_of(self, request: Any, run: RunSession) -> Iterator[tuple[Any, dict]]:
         """The model a prompt tool call runs on, or None, with what the log adds. ``tool_model`` decides alone when given."""
-        if self._tool_model is None:
-            call_id = request.tool_call["id"]
-            asked = next((m for m in reversed(request.state["messages"]) if any(c["id"] == call_id for c in getattr(m, "tool_calls", None) or ())), None)
-            return next((self._callers.of(self._now(), *key) for key in self._calls_of(run, asked) if key[1] == call_id), None), {}
+        if self._tool_model is not None:
+            yield self._given_model(request)
+            return
+        call_id = request.tool_call["id"]
+        asked = next((m for m in reversed(request.state["messages"]) if any(c["id"] == call_id for c in getattr(m, "tool_calls", None) or ())), None)
+        key = next((key for key in self._calls_of(run, asked) if key[1] == call_id), None)
+        model, paused = self._callers.start(self._now(), *key) if key else None, False
+        try:
+            yield model, {}
+        except GraphBubbleUp:
+            paused = True
+            raise
+        finally:
+            if model is not None:
+                self._callers.stop(self._now(), *key, model, paused)
+
+    def _given_model(self, request: Any) -> tuple[Any, dict]:
         given = self._tool_model
         try:
             given = given if isinstance(given, Runnable) else given(getattr(request.runtime, "context", None))
@@ -230,16 +244,13 @@ class AirPrompterMiddleware(AgentMiddleware):
         if getattr(request.tool, "func", None) is not ours.func:
             # LangChain keeps one tool per name, the agent's own, and would run it here without a word (LangChain.js refuses both).
             raise ValueError(_TWO_TOOLS.format(name))
-        model, why = self._model_of(request, run)
-        if model is None and pausable():
-            say_failed(self._ap, name, spec, "caller_model_unknown", **why)
-            pause(name)
-        token = CALLER.set((model, why))
-        try:
-            args = request.tool_call["args"]
-            yield request.override(tool_call={**request.tool_call, "args": {"given": {key: args[key] for key in (REQUEST, *spec.arguments) if key in args}}})
-        finally:
-            CALLER.reset(token)
+        with self._model_of(request, run) as found:
+            token = CALLER.set(found)
+            try:
+                args = request.tool_call["args"]
+                yield request.override(tool_call={**request.tool_call, "args": {"given": {key: args[key] for key in (REQUEST, *spec.arguments) if key in args}}})
+            finally:
+                CALLER.reset(token)
 
     def _fill(self) -> Optional[_SlotFill]:
         """With prompt tools, the run's variables serve several prompts, so each takes those it declares."""

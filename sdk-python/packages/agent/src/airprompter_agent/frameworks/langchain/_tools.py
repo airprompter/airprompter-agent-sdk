@@ -7,13 +7,15 @@ agent has, inside the parent's run.
 One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
 placed never reaches a model; the parent's model reads an error result instead (``PromptToolError``), and the event
 ``adapter_prompt_tool_failed`` says why, in ids and reasons only. A call with no model to run on can follow a human's
-approval, which an error result would spend: with a checkpointer it pauses the thread instead (``pause``).
+approval, which an error result would spend: with a checkpointer it pauses the thread instead (``pause``), unless the prompt has
+tools or middleware of its own: there an answer to the pause could be taken for the approval of an action nobody was shown.
 """
 
 from __future__ import annotations
 
 import re
 import threading
+import uuid
 import weakref
 from collections import OrderedDict
 from contextvars import ContextVar
@@ -24,8 +26,8 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool, ToolException
 from langgraph.config import get_config
-from langgraph.errors import GraphBubbleUp
-from langgraph.types import interrupt
+from langgraph.errors import GraphBubbleUp, GraphInterrupt
+from langgraph.types import Interrupt
 
 from ..contract import ADAPTER_EVENTS, _SlotFill, classify_error
 
@@ -64,45 +66,80 @@ class PromptToolError(ToolException):
         self.reason, self.error_class, self.acted = reason, error_class, acted
 
 
+@dataclass(eq=False)
+class _Held:
+    message: Any
+    run: Any
+    model: Any
+    until: float = 0  # dropped from here on
+    waits: float = 0  # from here on it counts as waiting on an approval, and only then may the limit drop it
+
+
 class CallerModels:
     """The models whose answers asked for prompt tool calls not yet answered, for every middleware on one ``ap``, so an agent
-    built anew per request finds its own. Short-lived: a call's model goes at its agent's next model call or end, after an
-    hour, or by the oldest. An approval that may outlive that needs ``tool_model``."""
+    built anew per request finds its own. A call's model goes at its agent's next model call or end, or after an hour. Of the
+    calls that wait on an approval, only the newest ``most`` are kept: one that paused inside its tool waits at once, one whose
+    tool has not started after ``grace_ms`` is taken to wait. A call in progress is never dropped for the limit. An approval
+    that may outlive this needs ``tool_model``."""
 
-    def __init__(self, most: int = 256, for_ms: float = 3_600_000) -> None:
-        self._held: OrderedDict[tuple, tuple[float, Any]] = OrderedDict()
-        self._most, self._for_ms, self._lock = most, for_ms, threading.Lock()
+    def __init__(self, most: int = 1000, for_ms: float = 3_600_000, grace_ms: float = 300_000) -> None:
+        self._held: OrderedDict[tuple, list[_Held]] = OrderedDict()  # (thread, call id) → its entries, the last touched last
+        self._most, self._for_ms, self._grace_ms, self._lock = most, for_ms, grace_ms, threading.Lock()
 
-    def _found(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> list[tuple]:
+    def __len__(self) -> int:
+        return sum(map(len, self._held.values()))
+
+    def _found(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> list[_Held]:
         """The entries of one call. A middleware may have rewritten its message under another id, so the run is enough;
         the message's own id tells two apart."""
-        self._expire(now)
-        near = [key for key in self._held if key[:2] == (thread, call) and ((run is not None and key[3] == run) or (message is not None and key[2] == message))]
-        return [key for key in near if message is not None and key[2] == message] or near
+        near = [each for each in self._held.get((thread, call), ()) if each.until > now and ((run is not None and each.run == run) or (message is not None and each.message == message))]
+        return [each for each in near if message is not None and each.message == message] or near
 
-    def _expire(self, now: float) -> None:
-        while self._held and next(iter(self._held.values()))[0] <= now:
+    def _put(self, now: float, thread: Any, call: Any, entries: list[_Held], waits: float) -> None:
+        for each in entries:
+            each.until, each.waits = now + self._for_ms, waits
+        kept = [each for each in self._held.pop((thread, call), ()) if each.until > now and each not in entries]
+        self._held[(thread, call)] = [*kept, *entries]
+        while next(iter(self._held.values()))[-1].until <= now:
             self._held.popitem(last=False)
+        if len(self) > self._most:
+            waiting = [(key, each) for key, held in self._held.items() for each in held if each.waits <= now]
+            for key, each in waiting[: max(0, len(waiting) - self._most)]:
+                self._remove(key, [each])
+
+    def _remove(self, key: tuple, entries: list[_Held]) -> None:
+        left = [each for each in self._held.get(key, ()) if each not in entries]
+        if left:
+            self._held[key] = left
+        else:
+            self._held.pop(key, None)
 
     def keep(self, now: float, thread: Any, call: Any, message: Any, run: Any, model: Any) -> None:
         with self._lock:
-            self._expire(now)
-            key = (thread, call, message, run)
-            _until, held = self._held.pop(key, (0, model))
-            self._held[key] = (now + self._for_ms, model if held is model else None)  # one id, two models: neither is used
-            if len(self._held) > self._most:
-                self._held.popitem(last=False)
+            held = next((each for each in self._found(now, thread, call, message, run) if (each.message, each.run) == (message, run)), None)
+            if held is not None and held.model is not model:
+                held.model = None  # one id, two models: neither is used
+            self._put(now, thread, call, [held or _Held(message, run, model)], now + self._grace_ms)
 
-    def of(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> Any:
-        """The model, or None when there is none or more than one: a key never crosses to another customer's call."""
+    def start(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> Any:
+        """The model, for a tool call that starts now, or None when there is none or more than one: a key never crosses to
+        another customer's call."""
         with self._lock:
-            first, *others = [self._held[key][1] for key in self._found(now, thread, call, message, run)] or [None]
-            return first if all(other is first for other in others) else None
+            found = self._found(now, thread, call, message, run)
+            for each in found:
+                each.waits = float("inf")
+            return found[0].model if found and all(each.model is found[0].model for each in found) else None
+
+    def stop(self, now: float, thread: Any, call: Any, message: Any, run: Any, model: Any, paused: bool) -> None:
+        """The tool call left: ``paused`` on an approval inside it, which its model is kept for, or done."""
+        with self._lock:
+            found = self._found(now, thread, call, message, run) or ([_Held(message, run, model)] if paused else [])
+            if found:
+                self._put(now, thread, call, found, now if paused else now + self._grace_ms)
 
     def drop(self, now: float, thread: Any, call: Any, message: Any, run: Any) -> None:
         with self._lock:
-            for key in self._found(now, thread, call, message, run):
-                del self._held[key]
+            self._remove((thread, call), self._found(now, thread, call, message, run))
 
 
 _CALLERS: "weakref.WeakKeyDictionary[Any, CallerModels]" = weakref.WeakKeyDictionary()
@@ -118,9 +155,10 @@ def pausable() -> bool:
 
 def pause(tool: str) -> None:
     """Waits, as an interrupt, for a model to run ``tool`` on: the other tools of the answer finish and are kept, and the call
-    stays pending with any approval it had. Never returns: a resume value is not a model."""
-    while True:
-        interrupt({"airprompter": "tool_model_needed", "tool": tool, "message": f"The prompt tool {tool!r} has no model to run on. Pass tool_model to airprompter(...), then invoke the thread again with None, not with an approval."})
+    stays pending with the approval it had. No answer to it can reach another question: it is raised as two interrupts, because
+    LangGraph refuses one resume value while two are pending, and gives a value sent by id to the task of that id, here none."""
+    value = {"airprompter": "tool_model_needed", "tool": tool, "message": f"The prompt tool {tool!r} has no model to run on. Pass tool_model to airprompter(...), then invoke the thread again with None, once. It takes no other answer."}
+    raise GraphInterrupt([Interrupt(value, id=uuid.uuid4().hex) for _ in range(2)])
 
 
 #: The model the prompt tool being called runs on, or None with what the log adds, set by the middleware around the call.
@@ -175,11 +213,15 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
     """The LangChain tool for one prompt. ``middleware`` is the parent's: it knows the run and the parent's model."""
 
     def begin(given: Mapping[str, Any], serving: list) -> tuple[Any, dict, dict]:
-        model, _why = CALLER.get()
-        if model is None:
-            raise PromptToolError("caller_model_unknown")
         if not all(isinstance(given.get(key), str) for key in (REQUEST, *spec.arguments)):
             raise PromptToolError("arguments_invalid")
+        model, why = CALLER.get()
+        if model is None:
+            own = bool(spec.tools or spec.middleware)
+            if own or not pausable():
+                raise PromptToolError("caller_model_unknown", acted=own)  # this may be a resume, after some of its tools ran
+            say_failed(middleware._ap, name, spec, "caller_model_unknown", **why)
+            pause(name)
         serving.append(ToolCall(spec, {key: given[key] for key in spec.arguments}))
         nested = middleware._for_tool(spec.slot, serving[0])
         # Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
@@ -189,7 +231,7 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
 
     def failed(error: Exception, serving: list) -> PromptToolError:
         ours = error if isinstance(error, PromptToolError) else PromptToolError("call_failed", classify_error(error))
-        ours.acted = any(call.acted for call in serving)
+        ours.acted = ours.acted or any(call.acted for call in serving)
         say_failed(middleware._ap, name, spec, ours.reason, **({"errorClass": ours.error_class} if ours.error_class else {}), **(CALLER.get()[1] if ours.reason == "caller_model_unknown" else {}))
         return ours
 

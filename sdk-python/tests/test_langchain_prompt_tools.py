@@ -14,6 +14,7 @@ import json
 import os
 import threading
 import time
+import uuid
 import weakref
 from typing import Any, Callable, Optional
 
@@ -502,7 +503,7 @@ def test_an_approval_answered_on_another_host_runs_on_tool_model(fx, position, g
 
 
 def paused(state: dict) -> bool:
-    return [i.value["airprompter"] for i in state.get("__interrupt__", []) if "airprompter" in i.value] == ["tool_model_needed"]
+    return [i.value["airprompter"] for i in state.get("__interrupt__", []) if "airprompter" in i.value] == ["tool_model_needed"] * 2
 
 
 def failing(_context: Any) -> Any:
@@ -513,24 +514,116 @@ async def awaited(_context: Any) -> Any:
     return None
 
 
-@pytest.mark.parametrize("position", ["before", "inside"])
-@pytest.mark.parametrize("tool_model", [None, lambda _context: None, failing, awaited])
-def test_with_no_model_to_run_on_the_thread_pauses_and_goes_on_with_the_same_approval_once_there_is_one(fx, position, tool_model):
-    ap, provider, host, refunds = approvals(fx, position)
-    ask(host(), config=THREAD)
+class AsyncSaver(InMemorySaver):
+    """A checkpointer with no synchronous side, as a database's async one."""
+
+    def get_tuple(self, config: Any) -> Any:
+        raise NotImplementedError
+
+    def put(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    def put_writes(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    async def aget_tuple(self, config: Any) -> Any:
+        return super().get_tuple(config)
+
+    async def aput(self, *args: Any, **kwargs: Any) -> Any:
+        return super().put(*args, **kwargs)
+
+    async def aput_writes(self, *args: Any, **kwargs: Any) -> Any:
+        return super().put_writes(*args, **kwargs)
+
+
+class Review(AgentMiddleware):
+    """Asks a human about the tool's answer, inside the same tool step."""
+
+    def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+        answer = handler(request)
+        interrupt("send it?")
+        return answer
+
+    async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
+        answer = await handler(request)
+        interrupt("send it?")
+        return answer
+
+
+def approved_without_a_model(fx: Fixture, mode: str, *around: Any) -> tuple[Any, Provider, Callable[..., Any]]:
+    """A prompt tool with nothing of its own, approved in one process and run in another. ``go(request, ...)`` is one process."""
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    provider, saver = Provider(asks()), InMemorySaver() if mode == "invoke" else AsyncSaver()
+
+    def go(request: Any, **options: Any) -> Any:
+        middleware = [HumanInTheLoopMiddleware(interrupt_on={"billing_help": True}), *around, airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION)}, **options)]
+        agent = create_agent(provider.model(), middleware=middleware, checkpointer=saver)
+        return agent.invoke(request, THREAD, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(request, THREAD, context=CONTEXT))
+
+    go({"messages": [HumanMessage("hi")]})
     callers_of(ap)._held.clear()  # another process
+    return ap, provider, go
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+@pytest.mark.parametrize("tool_model", [None, lambda _context: None, failing, awaited])
+def test_with_no_model_to_run_on_the_thread_pauses_and_goes_on_with_the_same_approval_once_there_is_one(fx, mode, tool_model):
+    ap, provider, go = approved_without_a_model(fx, mode)
     asked = len(provider.requests)
-    assert paused(host(tool_model=tool_model).invoke(YES, THREAD, context=CONTEXT))
-    assert paused(host(tool_model=tool_model).invoke(None, THREAD, context=CONTEXT)), "again, until there is one"
-    assert (refunds, len(provider.requests)) == ([], asked), "nothing ran, and no other model was borrowed"
+    assert paused(go(YES, tool_model=tool_model))
+    assert paused(go(None, tool_model=tool_model)), "again, until there is one"
+    assert len(provider.requests) == asked, "nothing ran, and no other model was borrowed"
     said = fx.named("adapter_prompt_tool_failed")
     assert {(e["tool"], e["reason"], bool(e["runId"])) for e in said} == {("billing_help", "caller_model_unknown", True)}
     assert tool_model is not failing or {e["error"] for e in said} == {"KeyError"}
     assert "CANARY" not in json.dumps(fx.events, default=str)
-    state = host(tool_model=provider.model()).invoke(None, THREAD, context=CONTEXT)
-    assert (refunds, state["messages"][-1].content) == (["A-1"], "Done.")
+    state = go(None, tool_model=provider.model())
+    assert (result_of(state).content, state["messages"][-1].content) == ("Refunded.", "Done.")
     by_tag, _ = rows(fx, ap)
     assert by_tag[ROUTER]["tools"] == {"calls": 1, "errors": 0}, "a pause is not a tool call"
+
+
+NO = Command(resume={"decisions": [{"type": "reject", "message": "no"}]})
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+@pytest.mark.parametrize("there_is_one", [False, True])
+@pytest.mark.parametrize("answer", ["approve", "reject", "true", "by id"])
+def test_an_answer_to_the_pause_answers_nothing_else(fx, mode, there_is_one, answer):
+    _ap, provider, go = approved_without_a_model(fx, mode, Review())
+    waiting = go(YES)
+    assert paused(waiting)
+    options = {"tool_model": provider.model()} if there_is_one else {}
+    if answer == "by id":
+        state = go(Command(resume={each.id: {"decisions": [{"type": "approve"}]} for each in waiting["__interrupt__"]}), **options)
+    else:
+        with pytest.raises(RuntimeError, match="multiple pending interrupts"):
+            go({"approve": YES, "reject": NO, "true": Command(resume=True)}[answer], **options)
+        state = go(None, **options)
+    if not there_is_one:
+        assert paused(state)
+        state = go(None, tool_model=provider.model())
+    assert [each.value for each in state["__interrupt__"]] == ["send it?"], "the question about the answer is still asked"
+    assert go(Command(resume="yes"), tool_model=provider.model())["messages"][-1].content == "Done."
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+@pytest.mark.parametrize("position", ["before", "inside"])
+@pytest.mark.parametrize("answer", [YES, NO], ids=["approve", "reject"])
+def test_a_prompt_with_tools_of_its_own_never_pauses_for_a_model(fx, mode, position, answer):
+    """Its answer could be taken for the approval of a refund nobody was shown, now or once there is a model."""
+    ap, provider, host, refunds = approvals(fx, position)
+    ask(host(), config=THREAD)
+    callers_of(ap)._held.clear()  # another process
+    agent = host(tool_model=failing)
+    state = agent.invoke(answer, THREAD, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(answer, THREAD, context=CONTEXT))
+    assert "__interrupt__" not in state and refunds == [] and state["messages"][-1].content == "Done."
+    if position == "inside" or answer is YES:
+        assert result_of(state).content == "billing_help could not answer (caller_model_unknown). Some of its actions may have run: check before you call it again."
+    later = host(tool_model=provider.model()).invoke(None, THREAD, context=CONTEXT)
+    assert refunds == [] and "__interrupt__" not in later
 
 
 @pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
@@ -689,23 +782,101 @@ def test_two_agents_answering_at_once_in_one_run_never_lend_each_other_a_model(f
     assert keys_by_request(provider) == {("for a", "Bearer key-a"), ("for b", "Bearer key-b")}
 
 
-def test_what_is_held_is_told_apart_by_message_and_goes_with_its_hour_its_answer_or_the_oldest():
+def test_what_is_held_is_told_apart_by_message_and_goes_with_its_hour_or_its_answer():
     a, b = object(), object()
-    held = CallerModels(most=3, for_ms=100)
+    held = CallerModels(for_ms=100)
     held.keep(0, "t", "c", "m1", "run", a)
-    assert held.of(0, "t", "c", "rewritten", "run") is a, "a message rewritten under another id"
-    assert held.of(0, "t", "c", "m1", "another run") is a, "a resume inside another ap.run"
-    assert held.of(0, "t", "c", "other", "another run") is None and held.of(0, "u", "c", "m1", "run") is None, "somebody else's call"
+    assert held.start(0, "t", "c", "rewritten", "run") is a, "a message rewritten under another id"
+    assert held.start(0, "t", "c", "m1", "another run") is a, "a resume inside another ap.run"
+    assert held.start(0, "t", "c", "other", "another run") is None and held.start(0, "u", "c", "m1", "run") is None, "somebody else's call"
     held.keep(0, "t", "c", "m2", "run", b)
-    assert (held.of(0, "t", "c", "m1", "run"), held.of(0, "t", "c", "m2", "run"), held.of(0, "t", "c", None, "run")) == (a, b, None), "two, and no id: neither"
+    assert (held.start(0, "t", "c", "m1", "run"), held.start(0, "t", "c", "m2", "run"), held.start(0, "t", "c", None, "run")) == (a, b, None), "two, and no id: neither"
     held.keep(0, "t", "c", "m1", "run", b)
-    assert held.of(0, "t", "c", "m1", "run") is None, "one id for two models: neither"
+    assert held.start(0, "t", "c", "m1", "run") is None, "one id for two models: neither"
     held.drop(0, "t", "c", "m2", "run")
     held.keep(50, "t", "d", "m", "run", a)
-    assert (held.of(99, "t", "d", "m", "run"), held.of(150, "t", "d", "m", "run")) == (a, None), "the hour"
-    for call in "wxyz":
-        held.keep(200, "t", call, "m", "run", a)
-    assert [held.of(200, "t", call, "m", "run") for call in "wxyz"] == [None, a, a, a], "the oldest goes first"
+    assert (held.start(99, "t", "d", "m", "run"), held.start(150, "t", "d", "m", "run")) == (a, None), "the hour"
+
+
+def test_the_limit_drops_the_oldest_approval_and_never_a_call_in_progress():
+    model = object()
+    held = CallerModels(most=2, for_ms=1000, grace_ms=100)
+
+    def left(now: float) -> str:
+        with held._lock:
+            return "".join(call for call in "abcdefghij" if held._found(now, "t", call, "m", "run"))
+
+    for call in "abcdef":
+        held.keep(0, "t", call, "m", "run", model)
+    assert left(0) == "abcdef", "just asked for: all in progress"
+    assert held.start(0, "t", "a", "m", "run") is model and held.start(0, "t", "b", "m", "run") is model
+    held.keep(100, "t", "g", "m", "run", model)
+    assert left(100) == "abefg", "c to f have not started for so long that they wait on an approval; a and b are running"
+    held.stop(100, "t", "a", "m", "run", model, True)
+    assert left(100) == "abfg", "a paused inside its tool, so it waits too, and is the newest that does"
+    held.stop(100, "t", "b", "m", "run", model, False)
+    assert left(100) == "abfg", "b is done, and its agent goes on"
+    held.stop(5000, "t", "z", "m", "run", model, True)
+    assert left(5000) == "" and held.start(5000, "t", "z", "m", "run") is model, "a call that ran past the hour before it paused"
+
+
+def test_two_thousand_calls_at_once_all_find_their_model_and_leave_nothing(fx):
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class Slow(BaseChatModel):
+        model_name: str = "gpt-5"
+
+        @property
+        def _llm_type(self) -> str:
+            return "slow"
+
+        def bind_tools(self, *_args: Any, **_kwargs: Any) -> Any:
+            return self
+
+        def _generate(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise NotImplementedError
+
+        async def _agenerate(self, messages: Any, *_args: Any, **_kwargs: Any) -> Any:
+            if messages[0].text != "Route.":
+                inside.append(len(callers_of(ap)))
+                if len(inside) == 2000:
+                    everyone.set()
+                await everyone.wait()  # all of them are inside their tool together
+                answer = AIMessage("ok")
+            else:
+                answer = AIMessage("Done.") if isinstance(messages[-1], ToolMessage) else AIMessage("", tool_calls=[{"name": "billing_help", "args": {"request": "x"}, "id": uuid.uuid4().hex}])
+            return ChatResult(generations=[ChatGeneration(message=answer)])
+
+    class OwnModel(AgentMiddleware):
+        """Each request brings its customer's model."""
+
+        async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+            model = Slow()
+            alive.append(weakref.ref(model))
+            return await handler(request.override(model=model))
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    ours = airprompter(ap, slots=ROUTER, tools={"billing_help": PromptTool(BILLING, description=DESCRIPTION)}, model_for=lambda _id, model: model)
+    agent = create_agent(Slow(), middleware=[OwnModel(), ours])
+    alive: list = []
+    inside: list = []
+
+    async def one(index: int) -> Any:
+        return result_of(await agent.ainvoke({"messages": [HumanMessage("hi")]}, context={"airprompter": {"subject": f"user-{index}"}}))
+
+    async def burst() -> list:
+        nonlocal everyone
+        everyone = asyncio.Event()
+        return await asyncio.wait_for(asyncio.gather(*[one(index) for index in range(2000)]), 120)
+
+    everyone: Any = None
+    assert [answer.content for answer in asyncio.run(burst())] == ["ok"] * 2000
+    assert inside[-1] == 2000, "twice the limit on approvals, and none was dropped"
+    assert len(callers_of(ap)) == 0
+    ours._built.clear()  # every adapter's cache of built models, bounded on its own
+    gc.collect()
+    assert sum(model() is not None for model in alive) == 0
 
 
 class Rewrite(AgentMiddleware):

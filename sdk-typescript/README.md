@@ -623,11 +623,23 @@ const agent = createAgent({
 });
 ```
 
+> **Warning: your agent's middleware does not cover a prompt tool.** It sees the call to `billing_help`, and nothing inside it: not the prompt's model calls, and not the calls of the tools you give the prompt. An approval, PII, call-limit or audit middleware on the agent does not apply there. Put it on the prompt tool as well, in `middleware`; it runs before AirPrompter's own.
+
+```ts
+import { humanInTheLoopMiddleware } from "langchain";
+
+billing_help: {
+  slot: "billing-reply", description: "Helps with a charge, an invoice or a refund.", tools: [refund],
+  middleware: [humanInTheLoopMiddleware({ interruptOn: { refund: true } })], // a refund waits for a person
+},
+```
+
 - **What a call does.** It runs the slot's approved prompt on its own model and settings, with the `request` the model writes as the user message, and answers with the prompt's text. The tool sees none of the rest of the conversation. The version is read at the call: a new release reaches the next request with no rebuild, and a run that has placed the slot stays on its version. The model is built from the parent request's, by the same rules (your key, your gateway, `modelFor`).
-- **One run.** The call joins the request's run, with its subject, tags and arm. The prompt has its own row, its step is the tool's name, and the parent counts one tool call.
-- **Variables.** Each prompt takes, from the run's variables, those it declares. `arguments` names the ones the model fills, as required text in the tool's schema. Your own value and a registered source win over the model's, also when the source finds nothing; `modelWins: ["order_id"]` turns that round for a name. A model's value always renders fenced, as end-user text. A model can never set the subject or the tags.
-- **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model, a provider error) no model runs without a prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). Continue without it.", and `adapter_prompt_tool_failed` logs the slot, the tool and the reason. A resume on another host, before the agent's model has run there, gives `caller_model_unknown` once.
-- **Options.** `tools: [...]` gives the prompt LangChain tools of its own, at most `maxModelCalls` model calls per call (10). `returnDirect: true` ends the turn with its answer; an error result still goes back to the agent. Streamed tokens carry the tool's name as `lc_agent_name` and the tag `airprompter:tool:<name>`.
+- **One run.** The call joins the request's run, with its subject, tags and arm. The prompt has its own row, its step is the tool's name, and the parent counts one tool call. A run reference holds 8 slots: with more prompts in one run, the later ones are counted but take no feedback.
+- **Variables.** Each prompt takes, from the run's variables, those it declares. `arguments` names the ones the model fills, as required text in the tool's schema. Your own value and a registered source win over the model's, also when the source finds nothing; `modelWins: ["order_id"]` turns that round for a name. A model's value always renders fenced, as end-user text. A model can never set the subject or the tags. A name the served version does not declare is dropped, and logged once as `run_variable_undeclared`.
+- **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model for the release's id, an empty answer, a provider error) no model runs without a prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). Continue without it.", and `adapter_prompt_tool_failed` logs the slot, the tool and the reason. A lookup that fails once fails that call, not the next one.
+- **Approvals, and `toolModel`.** A call runs on the model whose answer asked for it, kept in this process however long an approval takes. On another host, or after a restart, that model is not known: pass `toolModel`, a chat model or a (not async) function of the runtime context, so each customer keeps its own key: `airprompter(ap, { slots, tools, toolModel: (context) => new ChatOpenAI({ model: "gpt-5", apiKey: keyOf(context.tenant) }) })`. With neither, the call never borrows another request's model and never spends the approval: `PromptToolModelError` leaves `invoke` (as the `cause` of LangChain's `MiddlewareError`), the call stays pending in your checkpoint, and once there is a model you invoke the thread again with `null` or the same resume. A middleware of yours that turns tool errors into messages, such as LangChain's tool retry, catches it first and does spend the approval.
+- **Options.** `tools` gives the prompt LangChain tools of its own, at most `maxModelCalls` model calls per call (10). That does not bound a prompt tool whose own tool calls the parent agent again: do not build that loop. `returnDirect: true` ends the turn with its answer; an error result still goes back to the agent. Streamed tokens carry the tool's name as `lc_agent_name` and the tag `airprompter:tool:<name>`.
 - **Names.** One tool per slot, and never a slot in `slots`: `airprompter(...)` refuses it, and a name that is not a tool name. A tool of your own with the same name throws at the agent's first model call.
 - **The description lives in your code.** A release does not carry it.
 

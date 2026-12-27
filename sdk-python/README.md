@@ -681,6 +681,14 @@ PromptTool("billing-reply", description="Helps with a charge, an invoice or a re
            middleware=[HumanInTheLoopMiddleware(interrupt_on={"refund": True})])  # a refund waits for a person
 ```
 
+**An approval that may take over an hour, outlive a restart or be answered by another replica needs `tool_model`**, the
+model prompt tools run on:
+
+```python
+airprompter(ap, slots="support-routing", tools=tools,
+            tool_model=lambda context: ChatOpenAI(model="gpt-5", api_key=key_of(context["tenant"])))
+```
+
 - **What a call does.** It runs the slot's approved prompt on its own model and settings, with the `request` the model
   writes as the user message, and answers with the prompt's text. The tool sees none of the rest of the conversation.
   The version is read at the call: a new release reaches the next request with no rebuild, and a run that has placed the
@@ -692,20 +700,21 @@ PromptTool("billing-reply", description="Helps with a charge, an invoice or a re
 - **Variables.** Each prompt takes, from the run's variables, those it declares. `arguments` names the ones the model
   fills, as required text in the tool's schema. Your own value and a registered source win over the model's, also when
   the source finds nothing; `model_wins=["order_id"]` turns that round for a name. A model's value always renders
-  fenced, as end-user text. A model can never set the subject or the tags. A name the served version does not declare
-  is dropped, and logged once as `run_variable_undeclared`.
+  fenced, as end-user text. A model can never set the subject or the tags. An argument the served version does not
+  declare, and a run's variable no prompt of the agent declares, is logged once as `run_variable_undeclared`.
 - **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model for
   the release's id, an empty answer, a provider error) no model runs without a prompt: the agent reads an error result,
   "billing_help could not answer (slot_disabled). Continue without it.", and `adapter_prompt_tool_failed` logs the
-  slot, the tool and the reason. A lookup that fails once fails that call, not the next one.
-- **Approvals, and `tool_model`.** A call runs on the model whose answer asked for it, kept in this process however
-  long an approval takes. On another host, or after a restart, that model is not known: pass `tool_model`, a chat model
-  or a (not async) function of the runtime context, so each customer keeps its own key: `airprompter(ap, slots=...,
-  tools=..., tool_model=lambda context: ChatOpenAI(model="gpt-5", api_key=key_of(context["tenant"])))`. With neither,
-  the call never borrows another request's model and never spends the approval: `PromptToolModelError` leaves `invoke`,
-  the call stays pending in your checkpoint, and once there is a model you invoke the thread again with `None` or the
-  same resume. A middleware of yours that turns tool errors into messages, such as LangChain's tool retry, catches it
-  first and does spend the approval.
+  slot, the tool, the reason and the run. A lookup that fails once fails that call, not the next one. If one of the
+  prompt's own tools had already been called, the result says that some of its actions may have run.
+- **The model a call runs on.** With `tool_model`, always that one: a chat model, or a function (not async) of the runtime
+  context, so each customer keeps its own key. Without it, the model whose answer asked for the tool, held in this
+  process until the agent goes on or ends, for an hour at most, and never lent to another request.
+- **When there is none** (an approval past the hour, a restart, another replica, a finished thread replayed, a
+  `tool_model` that raises or answers no model), nothing runs and no approval is spent. With a checkpointer the thread
+  pauses: `__interrupt__` holds `{"airprompter": "tool_model_needed", ...}`, and the other tools of that answer finish,
+  once. Pass `tool_model`, then invoke the thread again with `None`, not with an approval: one sent here could answer a
+  later question. Without a checkpointer the agent reads an ordinary error result.
 - **Options.** `tools` gives the prompt LangChain tools of its own, at most `max_model_calls` model calls per call
   (10). That does not bound a prompt tool whose own tool calls the parent agent again: do not build that loop.
   `return_direct=True` ends the turn with its answer. LangChain ends it on an error too, so there the text is one a

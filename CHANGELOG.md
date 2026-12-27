@@ -33,8 +33,9 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   unless `model_wins` / `modelWins` names them, and a model's value always renders fenced.
 - A prompt that cannot be served never reaches a model without its text: the agent reads an error result, and
   `adapter_prompt_tool_failed` says why.
-- An approval may take longer than a run: the call still runs on the model that asked for it. `tool_model` / `toolModel` is
-  the model for a resume on another host; without one `PromptToolModelError` leaves the call and its approval pending.
+- A call runs on `tool_model` / `toolModel` when given, else on the model that asked for it, held in the process for an
+  hour at most: an approval that may take longer, outlive a restart or be answered by another replica needs the option.
+  With no model to run on, a thread with a checkpointer pauses and keeps the approval; the tools beside the call act once.
 - The agent's own middleware does not see inside a prompt tool: give the tool its approval, PII or limit middleware in
   `middleware`.
 - With `tools`, each prompt of the run takes the variables it declares. Without `tools` nothing changes: a variable the

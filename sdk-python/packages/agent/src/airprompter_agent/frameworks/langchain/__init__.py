@@ -50,7 +50,7 @@ try:  # LangChain's own provider table, as init_chat_model reads an id; private,
 except ImportError:  # pragma: no cover
     _BUILTIN_PROVIDERS, _attempt_infer_model_provider = {}, lambda _id: None
 
-from ._tools import CALLER, REQUEST, PromptTool, ToolCall, build_tool, callers_of, check_tools
+from ._tools import ACTED_KEY, CALLER, REQUEST, PromptTool, ToolCall, build_tool, callers_of, check_tools
 
 RUN_REF_KEY = "airprompter_run_ref"
 #: Sealed settings under LangChain's call-option names. ``create_agent`` binds ``model_settings`` onto the model, so they
@@ -183,7 +183,7 @@ class AirPrompterMiddleware(AgentMiddleware):
 
     def _before_tool(self) -> None:
         if self._call is not None:
-            self._call.acted = True
+            self._call.acted, self._call.resuming = True, False
 
     def _calls_of(self, run: RunSession, message: Any) -> Iterator[tuple]:
         """Each prompt tool call in a message, as its model is looked up: its thread, if any, its id, the message's, the run's."""
@@ -388,7 +388,9 @@ class AirPrompterMiddleware(AgentMiddleware):
 
     def after_model(self, state: Any, runtime: Any) -> dict[str, Any]:
         # The reference grows as slots pin, and wrap_model_call cannot write state: saved here, before an approval interrupt.
-        return {RUN_REF_KEY: self._open(state, runtime).run_ref}
+        if self._call is not None:
+            self._call.settle()
+        return {RUN_REF_KEY: self._open(state, runtime).run_ref, **({ACTED_KEY: self._call.acted is not False} if self._call is not None else {})}
 
     def wrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
         run, slot, step = self._begin(request)
@@ -406,6 +408,8 @@ class AirPrompterMiddleware(AgentMiddleware):
         return box[0]
 
     def after_agent(self, state: Any, runtime: Any) -> dict[str, Any]:
+        if self._call is not None:
+            self._call.see(state)
         run = self._open(state, runtime)
         # Inside a scope this agent is nested, and the run belongs to its parent or to ``ap.run``: ending it would end theirs.
         if self._ap.current_run() is None:

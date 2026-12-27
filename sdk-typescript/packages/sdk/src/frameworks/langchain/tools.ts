@@ -8,8 +8,10 @@
  * One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
  * placed never reaches a model; the parent's model reads an error result instead (`PromptToolError`), and the event
  * `adapter_prompt_tool_failed` says why, in ids and reasons only. No refusal comes before the prompt's agent is entered: it
- * stops at its next model call, also for wrong arguments or no model to run on, with an empty message for the prompt's middleware and never an
- * error. The call may be a resume, and the answer a human gave must reach the question it was given to, never the next one.
+ * stops at its next model call, also for wrong arguments or no model to run on. The call may be a resume, and the answer a
+ * human gave must reach the question it was given to, never the next one: a middleware that asks after its model call gets
+ * it, with an empty message. The refusal itself is thrown right after that, before any other middleware could ask about the
+ * empty message.
  *
  * @example
  *   const middleware = airprompter(ap, { slots: "support-routing", tools: { billing_help: { slot: "billing-reply", description: "Helps with a charge." } } });
@@ -206,24 +208,33 @@ export class ToolCall {
   stopped: string | undefined;
   /** One of the prompt's own tools was called, so a failure may leave something done. Unset until a hook of this call has looked: a resumed call that fails before that counts as acted. */
   acted: boolean | undefined;
+  /** A human's answer may still wait in this step: until the agent starts, or a step is done. */
+  resuming = true;
   private left: number;
-  private refusals: number;
   constructor(spec: PromptTool, given: unknown, model: object | undefined) {
     const texts = [REQUEST, ...Object.keys(spec.arguments ?? {})].map((key) => [key, isMap(given) && Object.hasOwn(given, key) ? given[key] : undefined] as const);
     const { [REQUEST]: request, ...values } = Object.fromEntries(texts.filter(([, text]) => typeof text === "string")) as Record<string, string>;
     this.refused = texts.some(([, text]) => typeof text !== "string") ? "arguments_invalid" : model ? undefined : "caller_model_unknown";
     this.request = request ?? "";
     this.fill = { values, wins: spec.modelWins ?? [], retries: true };
-    this.left = this.refusals = spec.maxModelCalls ?? 10;
+    this.left = spec.maxModelCalls ?? 10;
   }
 
-  /** In place of the model's answer, and never shown: an error here would skip an `interrupt()` that one of the prompt's middleware raises after its model call, which a human may have answered. */
+  /** An error, or on a resume an empty message in place of the model's: an error would skip an `interrupt()` that one of the prompt's middleware raises after its model call, which a human may have answered. `settle` throws it then. */
   refuse(reason: string): AIMessage {
     this.stopped = reason;
-    this.refusals -= 1;
-    // A middleware that asks again for as long as the answer is empty.
-    if (this.refusals < 0) throw new PromptToolError(reason);
-    return new AIMessage("");
+    if (this.resuming) return new AIMessage("");
+    throw new PromptToolError(reason);
+  }
+
+  settle(): void {
+    this.resuming = false;
+    if (this.stopped) throw new PromptToolError(this.stopped);
+  }
+
+  /** What the prompt's tools did before this process resumed the call: as its last model call noted, and since then any tool answer but a human's rejection, which LangChain marks. One it did not mark, or a human's own answer, counts as an action: better one warning too many. */
+  see(state: { messages?: unknown; _airprompterActed?: unknown }): void {
+    this.acted = this.acted === true || state._airprompterActed === true || ((state.messages ?? []) as unknown[]).some((message) => ToolMessage.isInstance(message) && !(message.status === "error" && message.additional_kwargs?.["lc_source"] === "hitl_interrupt_decision"));
   }
 
   spend(): AIMessage | undefined {
@@ -234,23 +245,23 @@ export class ToolCall {
   }
 }
 
-/** First in the prompt's agent: what its tools did before this process resumed it, seen before another middleware can fail or shorten the messages. */
-const witness = (call: ToolCall): AgentMiddleware => {
-  // Any tool answer but a human's rejection, which LangChain marks. One it did not mark, or a human's own answer, counts as an action: better one warning too many.
-  const see = (messages: unknown[]) => {
-    call.acted = call.acted === true || messages.some((message) => ToolMessage.isInstance(message) && !(message.status === "error" && message.additional_kwargs?.["lc_source"] === "hitl_interrupt_decision"));
-  };
-  return createMiddleware({
+/** In the state of the prompt's own agent alone: one of its tools was called. A middleware may shorten the messages that show it. The `_` keeps it out of what the agent answers. */
+export const actedSchema = z.object({ _airprompterActed: z.boolean().optional() });
+
+/** First in the prompt's agent, so it knows what the prompt's tools did before another middleware can fail. It adds no step to a model turn. */
+const witness = (call: ToolCall): AgentMiddleware =>
+  createMiddleware({
     name: "AirPrompterWitness",
+    stateSchema: actedSchema,
     // A new call: a resume does not come here.
-    beforeAgent: () => void (call.acted = false),
-    beforeModel: ({ messages }: { messages: unknown[] }) => see(messages),
-    wrapModelCall: (request: { messages: unknown[] }, handler: (request: never) => unknown) => {
-      see(request.messages);
-      return handler(request as never);
+    beforeAgent: () => {
+      call.acted = call.resuming = false;
     },
-  } as never) as unknown as AgentMiddleware;
-};
+    wrapModelCall: (request, handler) => {
+      call.see(request.state);
+      return handler(request);
+    },
+  }) as unknown as AgentMiddleware;
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const isMap = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -301,13 +312,16 @@ export function buildTool(ap: AgentRuntime, name: string, spec: PromptTool, forT
   const texts = { [REQUEST]: "What to do, with every detail needed: this is all the tool sees of the conversation.", ...spec.arguments };
   // The schema is for the model. A call checks its arguments itself: LangChain would refuse them before the prompt's agent is entered.
   const schema = on ? z.any() : z.object(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, z.string().describe(text)])));
-  const run = async (given: unknown, config: { context?: unknown; signal?: AbortSignal; toolCall?: { id?: string } } | undefined) => {
+  const run = async (given: unknown, config: { context?: unknown; signal?: AbortSignal; recursionLimit?: number; toolCall?: { id?: string } } | undefined) => {
     const call = new ToolCall(spec, given, on?.model);
     try {
       // Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
       // hands it the parent's and an interrupt inside it resumes.
       const agent = agentFor(call.refused ? new NoModel(call) : on!.model!, [witness(call)], [forTool(spec.slot, call)]);
-      const { messages } = (await agent.invoke({ messages: [new HumanMessage(call.request)] }, { tags: [`airprompter:tool:${name}`], runName: name, ...(config?.context !== undefined ? { context: config.context } : {}), ...(config?.signal ? { signal: config.signal } : {}) } as never)) as unknown as { messages: Array<{ text: string }> };
+      // Every model call it may make, with a step for each hook of each middleware around it; or the caller's limit, if higher.
+      const hooks = 2 * ((spec.middleware?.length ?? 0) + 2);
+      const recursionLimit = Math.max(config?.recursionLimit ?? 0, ((spec.maxModelCalls ?? 10) + 1) * (hooks + 2) + hooks);
+      const { messages } = (await agent.invoke({ messages: [new HumanMessage(call.request)] }, { tags: [`airprompter:tool:${name}`], runName: name, recursionLimit, ...(config?.context !== undefined ? { context: config.context } : {}), ...(config?.signal ? { signal: config.signal } : {}) } as never)) as unknown as { messages: Array<{ text: string }> };
       if (call.stopped) throw new PromptToolError(call.stopped);
       const { text } = messages.at(-1)!;
       if (!isText(text)) throw new PromptToolError("empty_answer");

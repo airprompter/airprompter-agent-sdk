@@ -35,7 +35,7 @@ import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
 import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, placeFilled, settingsFor, swapOwnPrompt } from "../contract.js";
 import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "../contract.js";
-import { buildTool, callersOf, checkTools, isBubbleUp } from "./tools.js";
+import { actedSchema, buildTool, callersOf, checkTools, isBubbleUp } from "./tools.js";
 import type { CallKey, CallModel, PromptTool, ToolCall } from "./tools.js";
 
 export type { PromptTool } from "./tools.js";
@@ -288,7 +288,7 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
     name: "AirPrompter",
     ...(tools.length > 0 ? { tools } : {}),
     contextSchema: options.contextSchema ? contextSchema.extend(options.contextSchema.shape) : contextSchema,
-    stateSchema: options.stateSchema ? stateSchema.extend(options.stateSchema.shape) : stateSchema,
+    stateSchema: stateSchema.extend({ ...options.stateSchema?.shape, ...(call ? actedSchema.shape : {}) }),
     beforeAgent: (state: StateLike, runtime: unknown) => {
       // Always a new run, or the enclosing one: a resume re-enters at the interrupted node and this hook does not fire.
       const run = ap.currentRun() ?? ap.openRun(inputOf(runtime as RuntimeLike, state));
@@ -337,14 +337,17 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
       }
     },
     // The reference grows as slots pin, and wrapModelCall cannot write state: saved here, before an approval interrupt.
-    afterModel: (state: StateLike, runtime: unknown) => ({ airprompter_run_ref: findRun(state, runtime as RuntimeLike).runRef }),
+    afterModel: (state: StateLike, runtime: unknown) => {
+      call?.settle();
+      return { airprompter_run_ref: findRun(state, runtime as RuntimeLike).runRef, ...(call ? { _airprompterActed: call.acted !== false } : {}) };
+    },
     wrapToolCall: async (request: never, handler: (request: never) => Promise<never>) => {
       const { state, runtime, toolCall } = request as unknown as { state: StateLike; runtime?: RuntimeLike; toolCall: ConstructorParameters<typeof ToolInvocationError>[1] & { id?: string } };
       const run = findRun(state, runtime);
       const step = agentName();
       const slot = run.slotFor(slots, step);
       const spec = specs.get(toolCall.name);
-      if (call) call.acted = true;
+      if (call) [call.acted, call.resuming] = [true, false];
       const count = (ok: boolean) => slot !== undefined && run.recordToolCall(slot, { ok, ...(step ? { step } : {}) });
       try {
         // Inside the run's scope, so a nested agent in this tool joins it.
@@ -375,6 +378,7 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
       }
     },
     afterAgent: (state: StateLike, runtime: unknown) => {
+      call?.see(state as Parameters<ToolCall["see"]>[0]);
       const run = findRun(state, runtime as RuntimeLike);
       // Inside a scope this agent is nested, and the run belongs to its parent, or to `ap.run`.
       if (!ap.currentRun()) run.end();

@@ -708,8 +708,9 @@ airprompter(ap, slots="support-routing", tools=tools,
   `adapter_prompt_tool_failed` logs the slot, the tool, the reason, the run and `acted`. A lookup that fails once fails
   that call, not the next one. `acted` is true, and the result says that some of its actions may have run, if one of the
   prompt's own tools had already been called; one a human rejected does not count, and when in doubt it is true. The
-  prompt's agent stops at its next model call: its middleware's hooks still run, and see an empty answer there, not an
-  error, so a `ModelRetryMiddleware` does not retry it.
+  prompt's agent stops at its next model call: its middleware's start hooks still run, and a `ModelRetryMiddleware`
+  among them retries the refusal, with its delays, before the agent reads it. Nobody is asked to review an answer that
+  is not there.
 - **An approval inside the prompt** always gets its own answer, whatever a release or a deploy changed meanwhile: an
   approved action runs, once, a rejected one does not, and the answer never counts for another question. Keep the tool's
   name and the approval middleware through a deploy, though. As with any LangChain tool, an answer whose question is no

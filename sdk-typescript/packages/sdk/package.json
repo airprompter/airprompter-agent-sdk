@@ -250,7 +250,7 @@
       "./frameworks/anthropic": 15000,
       "./frameworks/ai-sdk": 30000,
       "./frameworks/openai-agents": 40000,
-      "./frameworks/langchain": 79500,
+      "./frameworks/langchain": 82000,
       "./frameworks/langgraph": 40000,
       "./frameworks/mastra": 36000,
       "./frameworks/steps": 125000

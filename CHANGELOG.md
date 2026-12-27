@@ -22,6 +22,20 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### Prompts as LangChain tools
+
+- **`airprompter(ap, slots=..., tools={"billing_help": PromptTool("billing-reply", description="...")})`**, and in
+  TypeScript `airprompter(ap, { slots, tools: { billing_help: { slot, description } } })`: a prompt of your agent is a tool
+  the model calls, with no tool function and no second agent in your code. Each call runs the slot's approved prompt, model
+  and settings, read at the call, inside the request's run: the same subject, tags and arm, a row of its own with the
+  tool's name as its step.
+- `arguments` names the prompt variables the model fills. Your own values and the registered sources win over the model's
+  unless `model_wins` / `modelWins` names them, and a model's value always renders fenced.
+- A prompt that cannot be served never reaches a model without its text: the agent reads an error result, and
+  `adapter_prompt_tool_failed` says why.
+- With `tools`, each prompt of the run takes the variables it declares. Without `tools` nothing changes: a variable the
+  prompt does not declare is still refused.
+
 ### Azure Blob Storage and Google Cloud Storage datastores
 
 - **Two new optional adapters, in both languages**, for keeping sealed releases in your own store

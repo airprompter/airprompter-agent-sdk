@@ -608,6 +608,29 @@ await agent.invoke({ messages }, { context: { airprompter: { subject: userId, ta
 - **Tool errors** recover exactly as they do without AirPrompter, with LangChain's own text to the model, and count as failed tool calls.
 - **Checkpoints.** AirPrompter writes only the run reference (`airprompter_run_ref`, ids only) into graph state. What LangChain itself stores in your own checkpoint stays yours. Nothing crosses to AirPrompter.
 
+**Prompts as tools.** A prompt of your agent can be a tool the model calls. Name it in `tools`; you write no tool function and no second agent:
+
+```ts
+const agent = createAgent({
+  model: "openai:gpt-5",
+  middleware: [airprompter(ap, {
+    slots: "support-routing",
+    tools: {
+      billing_help: { slot: "billing-reply", description: "Helps with a charge, an invoice or a refund.", arguments: { order_id: "The order the customer names." } },
+      technical_help: { slot: "technical-reply", description: "Helps when the product does not work." },
+    },
+  })],
+});
+```
+
+- **What a call does.** It runs the slot's approved prompt on its own model and settings, with the `request` the model writes as the user message, and answers with the prompt's text. The tool sees none of the rest of the conversation. The version is read at the call: a new release reaches the next request with no rebuild, and a run that has placed the slot stays on its version. The model is built from the parent request's, by the same rules (your key, your gateway, `modelFor`).
+- **One run.** The call joins the request's run, with its subject, tags and arm. The prompt has its own row, its step is the tool's name, and the parent counts one tool call.
+- **Variables.** Each prompt takes, from the run's variables, those it declares. `arguments` names the ones the model fills, as required text in the tool's schema. Your own value and a registered source win over the model's, also when the source finds nothing; `modelWins: ["order_id"]` turns that round for a name. A model's value always renders fenced, as end-user text. A model can never set the subject or the tags.
+- **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model, a provider error) no model runs without a prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). Continue without it.", and `adapter_prompt_tool_failed` logs the slot, the tool and the reason. A resume on another host, before the agent's model has run there, gives `caller_model_unknown` once.
+- **Options.** `tools: [...]` gives the prompt LangChain tools of its own, at most `maxModelCalls` model calls per call (10). `returnDirect: true` ends the turn with its answer; an error result still goes back to the agent. Streamed tokens carry the tool's name as `lc_agent_name` and the tag `airprompter:tool:<name>`.
+- **Names.** One tool per slot, and never a slot in `slots`: `airprompter(...)` refuses it, and a name that is not a tool name. A tool of your own with the same name throws at the agent's first model call.
+- **The description lives in your code.** A release does not carry it.
+
 Inside `ap.run(...)`, the middleware joins that run and `ap.run` ends it. Two agents called inside one `ap.run`, each with its own slot, are one run under one reference. Finish the work inside it, draining a stream there too: anything still going after `ap.run` returns is not part of that run. Python LangChain is the same middleware: see the Python SDK's README.
 
 ### LangGraph

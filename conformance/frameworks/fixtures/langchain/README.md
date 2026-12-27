@@ -12,7 +12,8 @@ exempt.
 `fixture.agent`, in both drivers: `slots` (a slot, or a map from agent name
 to slot); `name`; `model` and `modelParams` (the caller's model and its
 constructor options); `systemPrompt`; `tools`; `agents` (nested agents by
-key, invoked from a tool and sharing the one middleware); `modelFor`;
+key, invoked from a tool and sharing the one middleware); `promptTools` (the
+`tools` option as given, name to `{ slot, description }`); `modelFor`;
 `tagsFrom` (state keys a custom `input` reads as tags); `stream`;
 `checkpointer` with `resume` (`{ value, advanceMs? }`: resumed on its thread
 after the clock moves); `runs` (one invocation per entry, each overriding the

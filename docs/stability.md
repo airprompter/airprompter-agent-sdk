@@ -43,7 +43,7 @@ TypeScript, one package and six beside it, each on the same version:
 | `@airprompter/agent-sdk/frameworks/openai` | The OpenAI client adapter. |
 | `@airprompter/agent-sdk/frameworks/anthropic` | The Anthropic client adapter. |
 | `@airprompter/agent-sdk/frameworks/ai-sdk` | The AI SDK middleware. |
-| `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware. |
+| `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware, and prompts as tools (`PromptTool`). |
 | `@airprompter/agent-sdk/frameworks/mastra` | The Mastra processor. |
 | `@airprompter/agent-otel/exporter` | The spool as OTLP metrics, to any collector. |
 | `@airprompter/datastore-s3` | A `KvStore` over S3. |
@@ -70,7 +70,7 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_agent.frameworks.openai` | The openai client adapter, sync and async. |
 | `airprompter_agent.frameworks.anthropic` | The anthropic client adapter, sync and async. |
 | `airprompter_agent.frameworks.litellm` | LiteLLM as an adapter (`instrument`), and its callback for calls outside a run. |
-| `airprompter_agent.frameworks.langchain` | The LangChain middleware, sync and async. |
+| `airprompter_agent.frameworks.langchain` | The LangChain middleware, sync and async, and prompts as tools (`PromptTool`). |
 | `airprompter_agent_otel.exporter` | The spool as OTLP metrics, to any collector. |
 | `airprompter_datastore_s3` | A `KvStore` over S3. |
 | `airprompter_datastore_postgres` | A `KvStore` over Postgres. |

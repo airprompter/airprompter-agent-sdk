@@ -7,8 +7,8 @@ agent has, inside the parent's run.
 One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
 placed never reaches a model; the parent's model reads an error result instead (``PromptToolError``), and the event
 ``adapter_prompt_tool_failed`` says why, in ids and reasons only. No refusal comes before the prompt's agent is entered: it
-stops at its next model call, also for wrong arguments or no model to run on. The call may be a resume, and the answer a
-human gave must reach the question it was given to, never the next one.
+stops at its next model call, also for wrong arguments or no model to run on, with an empty message for the prompt's middleware and never an error.
+The call may be a resume, and the answer a human gave must reach the question it was given to, never the next one.
 
 Example::
 
@@ -28,8 +28,9 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Sequence, Union
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool, ToolException
 from langgraph.errors import GraphBubbleUp
 
@@ -180,7 +181,8 @@ class NoModel(BaseChatModel):
         return "airprompter-no-model"
 
     def bind_tools(self, *_args: Any, **_kwargs: Any) -> Any:
-        self.call.spend()
+        self.call.stopped = self.call.refused
+        raise PromptToolError(self.call.refused)
 
     with_structured_output = bind_tools
     _generate = bind_tools
@@ -196,17 +198,55 @@ class ToolCall:
         self.refused = "arguments_invalid" if self.request is None or len(texts) < len(spec.arguments) else "caller_model_unknown" if self.model is None else None
         self.stopped: Optional[str] = None
         self.fill, self._left = _SlotFill(texts, frozenset(spec.model_wins), retries=True), spec.max_model_calls
-        self.acted = False  # one of the prompt's own tools was called, so a failure after it may leave something done
+        # One of the prompt's own tools was called, so a failure may leave something done. None until a hook of this call has
+        # looked: a resumed call that fails before that counts as acted.
+        self.acted: Optional[bool] = None
+        self._refusals = spec.max_model_calls
 
-    def refuse(self, reason: str) -> None:
-        self.stopped = reason
-        raise PromptToolError(reason)
+    def refuse(self, reason: str) -> AIMessage:
+        """In place of the model's answer, and never shown: an error here would skip an ``interrupt()`` that one of the prompt's
+        middleware raises after its model call, which a human may have answered."""
+        self.stopped, self._refusals = reason, self._refusals - 1
+        if self._refusals < 0:  # a middleware that asks again for as long as the answer is empty
+            raise PromptToolError(reason)
+        return AIMessage("")
 
-    def spend(self) -> None:
+    def spend(self) -> Optional[AIMessage]:
         self.stopped = None
         if self.refused or self._left <= 0:
-            self.refuse(self.refused or "model_call_limit")
+            return self.refuse(self.refused or "model_call_limit")
         self._left -= 1
+        return None
+
+
+class Witness(AgentMiddleware):
+    """First in the prompt's agent: what its tools did before this process resumed it, seen before another middleware can fail
+    or shorten the messages."""
+
+    name = "AirPrompterWitness"  # type: ignore[assignment]
+
+    def __init__(self, call: ToolCall):
+        super().__init__()
+        self._call = call
+
+    def _see(self, messages: Sequence[Any]) -> None:
+        """Any tool answer but a human's rejection, which LangChain marks by its words alone. A rejection it may have written
+        another way, or a human's own answer, counts as an action: better one warning too many."""
+        self._call.acted = bool(self._call.acted) or any(isinstance(message, ToolMessage) and not (message.status == "error" and message.text.startswith("User rejected the tool call for ")) for message in messages)
+
+    def before_agent(self, state: Any, runtime: Any) -> None:
+        self._call.acted = False  # a new call: a resume does not come here
+
+    def before_model(self, state: Any, runtime: Any) -> None:
+        self._see(state["messages"])
+
+    def wrap_model_call(self, request: Any, handler: Any) -> Any:
+        self._see(request.messages)
+        return handler(request)
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        self._see(request.messages)
+        return await handler(request)
 
 
 def check_tools(tools: Any, slots: Union[str, Mapping[str, str]]) -> dict[str, PromptTool]:
@@ -243,8 +283,8 @@ def say_failed(ap: Any, name: str, spec: PromptTool, reason: str, **extra: Any) 
 def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
     """The LangChain tool for one prompt. ``middleware`` is the parent's: it knows the run and the parent's model."""
 
-    def agent_for(model: Any, *ours: Any) -> Any:
-        return create_agent(model, tools=list(spec.tools), middleware=[*spec.middleware, *ours], name=name)
+    def agent_for(model: Any, first: Sequence[Any] = (), last: Sequence[Any] = ()) -> Any:
+        return create_agent(model, tools=list(spec.tools), middleware=[*first, *spec.middleware, *last], name=name)
 
     if spec.tools or spec.middleware:
         agent_for(NoModel())  # what LangChain refuses in them fails here, never a call that may hold a human's answer
@@ -252,19 +292,20 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
     def begin(serving: ToolCall) -> tuple[Any, dict, dict]:
         # Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
         # hands it the parent's and an interrupt inside it resumes.
-        agent = agent_for(NoModel(call=serving) if serving.refused else serving.model, middleware._for_tool(spec.slot, serving))
+        agent = agent_for(NoModel(call=serving) if serving.refused else serving.model, [Witness(serving)], [middleware._for_tool(spec.slot, serving)])
         return agent, {"messages": [HumanMessage(serving.request or "")]}, {"tags": [f"airprompter:tool:{name}"], "run_name": name}
 
     def failed(error: Exception, serving: ToolCall) -> PromptToolError:
-        # Refused, whatever one of the prompt's own middleware made of it.
-        ours = PromptToolError(serving.stopped) if serving.stopped else error if isinstance(error, PromptToolError) else PromptToolError("call_failed", classify_error(error))
-        ours.acted = serving.acted
+        # Refused, whatever one of the prompt's own middleware made of it, or of a model that is not there.
+        refused = serving.stopped or serving.refused
+        ours = PromptToolError(refused) if refused else error if isinstance(error, PromptToolError) else PromptToolError("call_failed", classify_error(error))
+        ours.acted = serving.acted is not False
         say_failed(middleware._ap, name, spec, ours.reason, acted=ours.acted, **({"errorClass": ours.error_class} if ours.error_class else {}), **(CALLER.get()[1] if ours.reason == "caller_model_unknown" else {}))
         return ours
 
     def answered(state: Mapping[str, Any], serving: ToolCall) -> str:
-        if serving.stopped:  # one of the prompt's own middleware made an answer of the refusal
-            serving.refuse(serving.stopped)
+        if serving.stopped:
+            raise PromptToolError(serving.stopped)
         text = state["messages"][-1].text
         if not text.strip():
             raise PromptToolError("empty_answer")

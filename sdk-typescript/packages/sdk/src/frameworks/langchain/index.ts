@@ -172,9 +172,6 @@ export function airprompter(ap: AgentRuntime, options: AirPrompterMiddlewareOpti
   return governed(ap, options, sharedState());
 }
 
-/** Whether a prompt's own tool ran before this process resumed it: any tool answer but a human's, which LangChain marks. One it did not mark counts as an action: better one warning too many. */
-const actedBefore = (messages: unknown[]) => messages.some((message) => ToolMessage.isInstance(message) && message.additional_kwargs?.["lc_source"] !== "hitl_interrupt_decision");
-
 /** `call` is set on the copy that serves one prompt tool call: it has no caller's prompt to pass through to, so it stops. */
 function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, shared: ReturnType<typeof sharedState>, call?: ToolCall): AgentMiddleware {
   const { slots, toolModel } = options;
@@ -299,17 +296,16 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
     },
     wrapModelCall: async (request: never, handler: (request: never) => Promise<never>) => {
       const { state, runtime, model, modelSettings, systemMessage } = request as unknown as { state: StateLike; runtime?: RuntimeLike; model: ModelLike; modelSettings?: Record<string, unknown>; systemMessage?: unknown };
-      if (call) {
-        call.acted ||= actedBefore((state.messages ?? []) as unknown[]);
-        call.spend();
-      }
+      // A prompt tool's call that may ask no model gets an answer in its place.
+      const stopped = call?.spend();
+      if (stopped) return stopped;
       const run = findRun(state, runtime);
       const step = agentName();
       const slot = run.slotFor(slots, step);
       refuseTwins(request);
       letGo(run, state);
       const passThrough = async (reason: string) => {
-        if (call) call.refuse(reason);
+        if (call) return call.refuse(reason);
         return answered(run, model, await handler(request));
       };
       // An unmapped agent passes through unmeasured.

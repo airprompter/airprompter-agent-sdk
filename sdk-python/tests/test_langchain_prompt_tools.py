@@ -673,9 +673,10 @@ def test_with_no_model_a_retry_middleware_makes_no_answer_of_the_refusal_and_an_
     assert len(fx.named("adapter_prompt_tool_failed")) == 1
 
 
-@pytest.mark.parametrize("first, acted", [("note", True), ("refund", False)])
+@pytest.mark.parametrize("first, acted", [("note", True), ("refund", False), ("respond", True)])
 def test_only_what_a_human_rejected_counts_as_not_done(fx, first, acted):
-    """The refund is rejected where there is no model, after the prompt's own tool failed beside it, or a rejection before it."""
+    """The refund is rejected where there is no model, after the prompt's own tool failed beside it, or a rejection or a human's
+    own answer before it."""
     from langchain.agents.middleware import HumanInTheLoopMiddleware
 
     ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
@@ -694,16 +695,149 @@ def test_only_what_a_human_rejected_counts_as_not_done(fx, first, acted):
     spec = PromptTool(BILLING, description=DESCRIPTION, tools=[note, refund], middleware=[HumanInTheLoopMiddleware(interrupt_on={"refund": True}, interrupt_mode="per_call")])
     agent, no = agent_of(ap, provider, spec, checkpointer=InMemorySaver()), Command(resume={"type": "reject", "message": "no"})
     ask(agent, config=THREAD)
-    if first == "refund":
-        assert "__interrupt__" in agent.invoke(no, THREAD, context=CONTEXT)
+    if first != "note":
+        assert "__interrupt__" in agent.invoke(no if first == "refund" else Command(resume={"type": "respond", "message": "done by hand"}), THREAD, context=CONTEXT)
     callers_of(ap)._held.clear()  # another process
     state = agent.invoke(no, THREAD, context=CONTEXT)
     assert result_of(state).content == "billing_help could not answer (caller_model_unknown). " + ("Some of its actions may have run: check before you call it again." if acted else "Continue without it.")
     assert [e["acted"] for e in fx.named("adapter_prompt_tool_failed")] == [acted]
 
 
+class Own(AgentMiddleware):
+    """The prompt's own middleware, doing one thing: ask a human after the model call, or fail at a hook once ``on``."""
+
+    on = False
+
+    def __init__(self, does: str):
+        super().__init__()
+        self.does = does
+
+    def _before(self) -> None:
+        if self.does == "wrap" and Own.on:
+            raise RuntimeError("audit store down")
+
+    def _after(self, answer: Any) -> Any:
+        if self.does == "publish":
+            interrupt("publish?")
+        return answer
+
+    def before_model(self, state: Any, runtime: Any) -> None:
+        if self.does == "before" and Own.on:
+            raise RuntimeError("audit store down")
+
+    def after_model(self, state: Any, runtime: Any) -> None:
+        if self.does == "after" and Own.on:
+            raise RuntimeError("audit store down")
+
+    def wrap_model_call(self, request: Any, handler: Any) -> Any:
+        self._before()
+        return self._after(handler(request))
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        self._before()
+        return self._after(await handler(request))
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+@pytest.mark.parametrize("meanwhile", ["held", "lost", "arguments_invalid"])
+def test_a_question_asked_after_the_prompts_model_call_still_gets_its_answer(fx, mode, meanwhile):
+    """In a sub-agent, where LangGraph would hand an answer nobody took to the next question: the refund of 9999."""
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+    refunds, given = [], {}
+
+    @tool
+    def refund(amount: int) -> str:
+        """refunds"""
+        refunds.append(amount)
+        return "refunded"
+
+    def script(system: str, _seen: int, body: dict) -> Any:
+        done = sum(message["role"] == "tool" for message in body["messages"])
+        if system == "Lead.":
+            return "Done." if done else [("support", {})]
+        return "Billed." if system == "Bill." else ([("billing_help", {"request": "x"})], [("refund", {"amount": 9999})], "Done.")[min(done, 2)]
+
+    provider = Provider(script)
+
+    def agent() -> Any:
+        spec = PromptTool(BILLING, description=DESCRIPTION, middleware=[Own("publish")], **given)
+        return create_agent(provider.model(), tools=[refund], middleware=[HumanInTheLoopMiddleware(interrupt_on={"refund": True}), airprompter(ap, slots=ROUTER, tools={"billing_help": spec})])
+
+    @tool("support")
+    def support() -> str:
+        """asks support"""
+        return agent().invoke({"messages": [HumanMessage("hi")]}, context=CONTEXT)["messages"][-1].text
+
+    @tool("support")
+    async def asupport() -> str:
+        """asks support"""
+        return (await agent().ainvoke({"messages": [HumanMessage("hi")]}, context=CONTEXT))["messages"][-1].text
+
+    lead = create_agent(provider.model(), tools=[support if mode == "invoke" else asupport], system_prompt="Lead.", checkpointer=InMemorySaver())
+    go = lambda request: [each.value for each in (lead.invoke(request, THREAD) if mode == "invoke" else asyncio.run(lead.ainvoke(request, THREAD)))["__interrupt__"]]  # noqa: E731
+    assert go({"messages": [HumanMessage("hi")]}) == ["publish?"]
+    if meanwhile == "lost":
+        callers_of(ap)._held.clear()  # another process
+    if meanwhile == "arguments_invalid":
+        given["arguments"] = ARGUMENTS
+    assert [each["action_requests"][0]["args"] for each in go(YES)] == [{"amount": 9999}] and refunds == []
+    assert [e["reason"] for e in fx.named("adapter_prompt_tool_failed")] == {"held": [], "lost": ["caller_model_unknown"]}.get(meanwhile, [meanwhile])
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+@pytest.mark.parametrize("fails", ["selector", "lost", "limit", "before", "wrap", "after"])
+def test_an_earlier_action_is_told_when_the_prompts_middleware_fails_first(fx, mode, fails):
+    from langchain.agents.middleware import HumanInTheLoopMiddleware, LLMToolSelectorMiddleware, ModelCallLimitMiddleware
+
+    ap = start(fx, slot(fx, BILLING, "Bill.", "ver_b"))
+
+    @tool
+    def note() -> str:
+        """notes"""
+        return "noted"
+
+    @tool
+    def refund() -> str:
+        """refunds"""
+        raise AssertionError("rejected")
+
+    provider = Provider(lambda system, seen, body: asks()(system, seen, body) if system == "Route." else ([("refund", {})] if body["messages"][-1]["role"] == "tool" else [("note", {})]) if system == "Bill." else '{"tools": ["note", "refund"]}')
+    own = {"selector": lambda: LLMToolSelectorMiddleware(), "lost": lambda: Own("wrap"), "limit": lambda: ModelCallLimitMiddleware(thread_limit=2, exit_behavior="error")}.get(fails, lambda: Own(fails))()
+    spec = PromptTool(BILLING, description=DESCRIPTION, tools=[note, refund], middleware=[own, HumanInTheLoopMiddleware(interrupt_on={"refund": True})])
+    agent = agent_of(ap, provider, spec, checkpointer=InMemorySaver())
+    assert "__interrupt__" in ask(agent, config=THREAD)
+    reason = "caller_model_unknown" if fails in ("selector", "lost") else "call_failed"
+    if reason == "caller_model_unknown":
+        callers_of(ap)._held.clear()  # another process
+    Own.on = True
+    try:
+        state = agent.invoke(NO, THREAD, context=CONTEXT) if mode == "invoke" else asyncio.run(agent.ainvoke(NO, THREAD, context=CONTEXT))
+    finally:
+        Own.on = False
+    assert result_of(state).content == f"billing_help could not answer ({reason}). Some of its actions may have run: check before you call it again."
+    assert [(e["reason"], e["acted"]) for e in fx.named("adapter_prompt_tool_failed")] == [(reason, True)]
+
+
+def test_a_middleware_that_asks_again_while_the_answer_is_empty_does_not_loop(fx):
+    from langchain.agents.middleware import after_model
+
+    asked: list = []
+
+    @after_model(can_jump_to=["model"])
+    def again(state: Any, runtime: Any) -> Any:
+        asked.append(1)
+        return None if state["messages"][-1].text else {"jump_to": "model"}
+
+    ap, provider = start(fx, slot(fx, BILLING, "Bill.", "ver_b")), Provider(asks())
+    state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, middleware=[again], max_model_calls=3), tool_model=lambda _context: None))
+    refused(fx, state, provider, "caller_model_unknown", error="not_a_chat_model")
+    assert len(asked) == 3
+
+
 @pytest.mark.parametrize("reason", ["caller_model_unknown", "slot_disabled"])
-def test_a_middleware_of_the_prompt_that_asks_or_retries_the_model_gets_the_refusal(fx, reason):
+def test_a_middleware_of_the_prompt_that_asks_the_model_gets_the_refusal_and_one_that_retries_does_not(fx, reason):
     from langchain.agents.middleware import LLMToolSelectorMiddleware, ModelRetryMiddleware
 
     @tool
@@ -712,11 +846,11 @@ def test_a_middleware_of_the_prompt_that_asks_or_retries_the_model_gets_the_refu
         raise AssertionError("no model asked for it")
 
     fx.plane.promote([slot(fx, ROUTER, "Route.", "ver_r"), slot(fx, BILLING, "Bill.", "ver_b")], directives=[disable("slot", tag=BILLING)] if reason == "slot_disabled" else [])
-    ap, provider = fx.start(), Provider(asks())
-    own = LLMToolSelectorMiddleware() if reason == "caller_model_unknown" else ModelRetryMiddleware(max_retries=1, initial_delay=0)
+    ap, provider, retried = fx.start(), Provider(asks()), []
+    own = LLMToolSelectorMiddleware() if reason == "caller_model_unknown" else ModelRetryMiddleware(retry_on=lambda error: retried.append(error) or False)
     state = ask(agent_of(ap, provider, PromptTool(BILLING, description=DESCRIPTION, tools=[refund], middleware=[own]), **({"tool_model": lambda _context: None} if reason == "caller_model_unknown" else {})))
     refused(fx, state, provider, reason, **({"error": "not_a_chat_model"} if reason == "caller_model_unknown" else {}))
-    assert provider.systems() == ["Route.", "Route."]
+    assert provider.systems() == ["Route.", "Route."] and retried == []
 
 
 def test_middleware_langchain_refuses_is_refused_at_construction(fx):

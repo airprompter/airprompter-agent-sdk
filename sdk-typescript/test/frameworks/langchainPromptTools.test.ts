@@ -578,35 +578,117 @@ test("with no model, a retry middleware makes no answer of the refusal, and an e
 });
 
 test("only what a human rejected counts as not done", async () => {
-  // The refund is rejected where there is no model, after the prompt's own tool failed beside it, or a rejection before it.
-  for (const [first, acted] of [["note", true], ["refund", false]] as const) {
+  // The refund is rejected where there is no model, after the prompt's own tool failed beside it, or a rejection or a human's own answer before it.
+  for (const [first, acted] of [["note", true], ["refund", false], ["respond", true]] as const) {
     const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
     const note = tool(async (_given: unknown, config) => new ToolMessage({ content: "timed out", status: "error", tool_call_id: config.toolCall!.id! }), { name: "note", description: "notes, and fails after it did", schema: z.object({}) });
     const refund = tool(async () => assert.fail("rejected"), { name: "refund", description: "refunds", schema: z.object({}) });
     const from = provider((system, seen, asked) => (system === "Route." ? asks()(system, seen, asked) : first === "note" ? [["note", {}], ["refund", {}]] : [["refund", {}]]));
     const perCall = humanInTheLoopMiddleware({ interruptOn: { refund: true }, interruptMode: "per_call" } as never) as never;
     const agent = agentOf(ap, from, { tools: [note, refund], middleware: [perCall] }, { checkpointer: new MemorySaver() });
-    const reject = async () => (await agent.invoke(new Command({ resume: { type: "reject", message: "no" } }) as never, { ...THREAD, context: CONTEXT } as never)) as unknown as State;
+    const decide = async (type: string) => (await agent.invoke(new Command({ resume: { type, message: "no" } }) as never, { ...THREAD, context: CONTEXT } as never)) as unknown as State;
     await ask(agent, CONTEXT, THREAD);
-    if (first === "refund") assert.ok((await reject()).__interrupt__);
+    if (first !== "note") assert.ok((await decide(first === "refund" ? "reject" : "respond")).__interrupt__);
     anotherProcess(ap);
-    assert.equal(resultOf(await reject()).content, `billing_help could not answer (caller_model_unknown). ${acted ? "Some of its actions may have run: check before you call it again." : "Continue without it."}`);
+    assert.equal(resultOf(await decide("reject")).content, `billing_help could not answer (caller_model_unknown). ${acted ? "Some of its actions may have run: check before you call it again." : "Continue without it."}`);
     assert.deepEqual(named("adapter_prompt_tool_failed").map((said) => said.acted), [acted]);
     await rows();
   }
 });
 
-test("a middleware of the prompt that asks or retries the model gets the refusal", async () => {
+test("a question asked after the prompt's model call still gets its answer", async () => {
+  // In a sub-agent, where LangGraph may hand an answer nobody took to the next question: the refund of 9999.
+  const publish = createMiddleware({ name: "Publish", wrapModelCall: async (request, handler) => {
+    const answer = await handler(request);
+    interrupt("publish?");
+    return answer;
+  } });
+  for (const meanwhile of ["held", "lost", "arguments_invalid"]) {
+    const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+    const refunds: number[] = [];
+    let given: Partial<PromptTool> = {};
+    const refund = tool(async ({ amount }: { amount: number }) => (refunds.push(amount), "refunded"), { name: "refund", description: "refunds", schema: z.object({ amount: z.number() }) });
+    const from = provider((system, _seen, asked) => {
+      const done = asked.messages.filter(({ role }) => role === "tool").length;
+      if (system === "Lead.") return done ? "Done." : [["support", {}]];
+      return system === "Bill." ? "Billed." : ([[["billing_help", { request: "x" }]], [["refund", { amount: 9999 }]], "Done."] as Turn[])[Math.min(done, 2)]!;
+    });
+    const support = tool(async () => {
+      const ours = airprompter(ap, { slots: ROUTER, tools: { billing_help: { slot: BILLING, description: DESCRIPTION, middleware: [publish as never], ...given } } });
+      const agent = createAgent({ model: from.model(), tools: [refund], middleware: [approve("refund"), ours] as never });
+      return textOf(((await agent.invoke(ask0() as never, { context: CONTEXT } as never)) as unknown as State).messages.at(-1)!.content);
+    }, { name: "support", description: "asks support", schema: z.object({}) });
+    const lead = createAgent({ model: from.model(), tools: [support], systemPrompt: "Lead.", checkpointer: new MemorySaver() });
+    const go = async (request: unknown) => ((await lead.invoke(request as never, THREAD as never)) as unknown as { __interrupt__: Array<{ value: unknown }> }).__interrupt__.map(({ value }) => value);
+    assert.deepEqual(await go(ask0()), ["publish?"], meanwhile);
+    if (meanwhile === "lost") anotherProcess(ap);
+    if (meanwhile === "arguments_invalid") given = { arguments: ARGUMENTS };
+    const [next] = (await go(YES)) as Array<{ actionRequests: Array<{ args: unknown }> }>;
+    assert.deepEqual([next!.actionRequests[0]!.args, refunds], [{ amount: 9999 }, []], meanwhile);
+    assert.deepEqual(named("adapter_prompt_tool_failed").map(({ reason }) => reason), meanwhile === "held" ? [] : [meanwhile === "lost" ? "caller_model_unknown" : meanwhile]);
+    await rows();
+  }
+});
+
+test("an earlier action is told when the prompt's middleware fails first", async () => {
+  let on = false;
+  const down = () => {
+    if (on) throw new Error("audit store down");
+  };
+  const cases: Record<string, () => unknown> = {
+    selector: () => createMiddleware({ name: "Selector", wrapModelCall: (request, handler) => {
+      (request.model as unknown as { bindTools: (tools: unknown[]) => unknown }).bindTools([]);
+      return handler(request);
+    } }),
+    wrap: () => createMiddleware({ name: "Wrap", wrapModelCall: (request, handler) => (down(), handler(request)) }),
+    after: () => createMiddleware({ name: "After", afterModel: () => down() }),
+  };
+  for (const [fails, own] of Object.entries(cases)) {
+    const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+    const note = tool(async () => "noted", { name: "note", description: "notes", schema: z.object({}) });
+    const refund = tool(async () => assert.fail("rejected"), { name: "refund", description: "refunds", schema: z.object({}) });
+    const from = provider((system, seen, asked) => (system === "Route." ? asks()(system, seen, asked) : [[seen === 0 ? "note" : "refund", {}]]));
+    const agent = agentOf(ap, from, { tools: [note, refund], middleware: [own() as never, approve("refund")] }, { checkpointer: new MemorySaver() });
+    assert.ok((await ask(agent, CONTEXT, THREAD)).__interrupt__, fails);
+    const reason = fails === "selector" ? "caller_model_unknown" : "call_failed";
+    if (fails === "selector") anotherProcess(ap);
+    on = true;
+    // LangChain.js goes from a rejection to the model past the other hooks, so `after` needs an approval, which it fails before the refund.
+    const state = (await agent.invoke((fails === "after" ? YES : NO) as never, { ...THREAD, context: CONTEXT } as never)) as unknown as State;
+    on = false;
+    assert.equal(resultOf(state).content, `billing_help could not answer (${reason}). Some of its actions may have run: check before you call it again.`, fails);
+    assert.deepEqual(named("adapter_prompt_tool_failed").map((said) => [said.reason, said.acted]), [[reason, true]], fails);
+    await rows();
+  }
+});
+
+test("a middleware that asks again while the answer is empty does not loop", async () => {
+  const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" });
+  let asked = 0;
+  const again = createMiddleware({ name: "Again", afterModel: { canJumpTo: ["model"], hook: ({ messages }) => {
+    asked += 1;
+    return messages.at(-1)!.text ? undefined : { jumpTo: "model" as const };
+  } } });
+  // LangChain.js lets only a hook that another one follows go back to the model on an answer with no tool calls.
+  const next = createMiddleware({ name: "Next", afterModel: () => undefined });
+  const from = provider(asks());
+  refused(await ask(agentOf(ap, from, { middleware: [next as never, again as never], maxModelCalls: 3 }, { toolModel: () => undefined })), from, named("adapter_prompt_tool_failed"), "caller_model_unknown", { error: "not_a_chat_model" });
+  assert.equal(asked, 3);
+  await rows();
+});
+
+test("a middleware of the prompt that asks the model gets the refusal, and one that retries does not", async () => {
+  const retried: unknown[] = [];
   const refund = tool(async () => assert.fail("no model asked for it"), { name: "refund", description: "refunds", schema: z.object({}) });
   const cases = [
     { reason: "caller_model_unknown", own: llmToolSelectorMiddleware({} as never), promote: {}, options: { toolModel: () => undefined }, extra: { error: "not_a_chat_model" } },
-    { reason: "slot_disabled", own: modelRetryMiddleware({ maxRetries: 1, initialDelayMs: 0 }), promote: { directives: [{ kind: "disable", scope: "slot", tag: BILLING, issuedAt: new Date().toISOString() }] }, options: {}, extra: {} },
+    { reason: "slot_disabled", own: modelRetryMiddleware({ retryOn: (error) => (retried.push(error), false) }), promote: { directives: [{ kind: "disable", scope: "slot", tag: BILLING, issuedAt: new Date().toISOString() }] }, options: {}, extra: {} },
   ];
   for (const { reason, own, promote, options, extra } of cases) {
     const { ap, named, rows } = await host({ text: "Bill.", versionId: "ver_b" }, promote);
     const from = provider(asks());
     refused(await ask(agentOf(ap, from, { tools: [refund], middleware: [own as never] }, options as Options)), from, named("adapter_prompt_tool_failed"), reason, extra);
-    assert.deepEqual(from.systems(), ["Route.", "Route."]);
+    assert.deepEqual([from.systems(), retried], [["Route.", "Route."], []]);
     await rows();
   }
 });

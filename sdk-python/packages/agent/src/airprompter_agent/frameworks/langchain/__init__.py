@@ -30,14 +30,14 @@ import dataclasses
 import inspect
 import time
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Iterator, Mapping, Optional, Union
 
 from ..contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, _own_prompt_of, _place_filled, _place_filled_async, _SlotFill, _system_for, classify_error, classify_result, normalize_usage, say_unsupported_once, settings_for
 
 try:
     from langchain.agents.middleware import AgentMiddleware, AgentState
     from langchain.chat_models import init_chat_model
-    from langchain_core.messages import SystemMessage, ToolMessage
+    from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
     from langchain_core.runnables import Runnable
     from langgraph.config import get_config
     from langgraph.errors import GraphBubbleUp
@@ -127,12 +127,6 @@ def _message_of(result: Any) -> Any:
     return (getattr(message, "result", None) or [message])[0]
 
 
-def _acted_before(messages: Sequence[Any]) -> bool:
-    """Whether a prompt's own tool ran before this process resumed it: any tool answer but a human's rejection, which LangChain
-    marks by its words alone. An answer it may have written another way counts as an action: better one warning too many."""
-    return any(isinstance(message, ToolMessage) and not (message.status == "error" and message.text.startswith("User rejected the tool call for ")) for message in messages)
-
-
 class AirPrompterMiddleware(AgentMiddleware):
     state_schema = AirPrompterState
 
@@ -174,17 +168,18 @@ class AirPrompterMiddleware(AgentMiddleware):
         nested._slots, nested._input, nested._own, nested._call, nested._specs, nested.tools = slot, None, None, call, {}, []
         return nested
 
-    def _before_model(self, request: Any, run: RunSession) -> None:
+    def _before_model(self, request: Any, run: RunSession) -> Optional[AIMessage]:
+        """The answer in place of the model's, when this is a prompt tool's call that may ask none."""
         if self._call is not None:
-            self._call.acted = self._call.acted or _acted_before(request.messages)
-            self._call.spend()
+            return self._call.spend()
         if not self._specs:
-            return
+            return None
         offered = [tool.get("name") if isinstance(tool, Mapping) else tool.name for tool in request.tools]
         for name in self._specs:
             if offered.count(name) > 1:
                 raise ValueError(_TWO_TOOLS.format(name))
         self._let_go(run, request.state)
+        return None
 
     def _before_tool(self) -> None:
         if self._call is not None:
@@ -262,10 +257,9 @@ class AirPrompterMiddleware(AgentMiddleware):
         """With prompt tools, the run's variables serve several prompts, so each takes those it declares."""
         return self._call.fill if self._call is not None else _SlotFill() if self._specs else None
 
-    def _unserved(self, reason: str) -> None:
+    def _unserved(self, reason: str) -> Optional[AIMessage]:
         """A prompt tool has no caller's prompt to pass through to: it stops here, before any model is called."""
-        if self._call is not None:
-            self._call.refuse(reason)
+        return self._call.refuse(reason) if self._call is not None else None
 
     def _begin(self, request: Any) -> tuple[RunSession, Optional[str], Optional[str]]:
         run = self._open(request.state or {}, request.runtime)
@@ -360,34 +354,34 @@ class AirPrompterMiddleware(AgentMiddleware):
 
     def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
         run, slot, step = self._begin(request)
-        self._before_model(request, run)
+        stopped = self._before_model(request, run)
+        if stopped is not None:
+            return stopped
         if slot is None:
-            self._unserved("slot_not_in_release")
-            return self._answered(run, request.model, handler(request))  # an unmapped agent passes through unmeasured
+            return self._unserved("slot_not_in_release") or self._answered(run, request.model, handler(request))  # an unmapped agent passes through unmeasured
         self._late_tags(run, request)
         placed = _place_filled(run, slot, self._fill())  # sync variable sources only: a coroutine one answers variables_unfilled
         override = self._override(request, run, slot, placed, step)
         with self._ap.with_run(run):
             if override is None:
-                self._unserved(getattr(placed, "reason", "model_unresolved"))
-                return self._answered(run, request.model, handler(request))
+                return self._unserved(getattr(placed, "reason", "model_unresolved")) or self._answered(run, request.model, handler(request))
             with self._measure(run, slot, placed, step) as box:
                 box.append(handler(override))
             return self._answered(run, request.model, box[0])
 
     async def awrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
         run, slot, step = self._begin(request)
-        self._before_model(request, run)
+        stopped = self._before_model(request, run)
+        if stopped is not None:
+            return stopped
         if slot is None:
-            self._unserved("slot_not_in_release")
-            return self._answered(run, request.model, await handler(request))
+            return self._unserved("slot_not_in_release") or self._answered(run, request.model, await handler(request))
         self._late_tags(run, request)
         placed = await _place_filled_async(run, slot, self._fill())  # every variable source, coroutine ones awaited
         override = self._override(request, run, slot, placed, step)
         async with self._ap.with_run(run):
             if override is None:
-                self._unserved(getattr(placed, "reason", "model_unresolved"))
-                return self._answered(run, request.model, await handler(request))
+                return self._unserved(getattr(placed, "reason", "model_unresolved")) or self._answered(run, request.model, await handler(request))
             with self._measure(run, slot, placed, step) as box:
                 box.append(await handler(override))
             return self._answered(run, request.model, box[0])

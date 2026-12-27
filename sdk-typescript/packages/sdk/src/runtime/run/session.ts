@@ -201,7 +201,7 @@ export class Session implements RunSession {
     this.settle(slot, pin);
     // A concurrent re-place may have cleared the answer: the pin this caller awaited still names what it served.
     const remembered = this.answers.get(slot) ?? pin.placement;
-    if (remembered.kind === "passthrough" && remembered.reason !== "slot_disabled") return remembered;
+    if (remembered.kind === "passthrough" && remembered.reason !== "slot_disabled" && !retried(remembered, fill)) return this.refill(slot, pin, remembered, fill);
     const verdict = this.verdict(slot, pin.resolved?.arm);
     if (verdict === "replace") {
       if (this.pins.get(slot) === pending) {
@@ -219,22 +219,40 @@ export class Session implements RunSession {
   }
 
   /**
-   * What a fill gets from a settled pin. A pin placed without a fill (`place`, the direct path) serves its own text; so does
-   * one no model value went into, for a fill that carries none. A render that fails here fails its caller alone: the version
-   * served others in this run, so its row stands.
+   * What a fill gets from a settled pin. The pin's own text serves a fill that carries no model value, when none went into the
+   * pin either. A render that fails here fails its caller alone: the version served others in this run, so its row stands. One
+   * that succeeds where the pin's own failed served the version after all: its row and reference entry say so.
    */
   private async refill(slot: string, pin: SlotPin, answer: Placement, fill: SlotFill | undefined): Promise<Placement> {
-    if (!fill || answer.kind !== "approved" || !pin.filled) return answer;
+    if (!fill || !pin.filled) return answer;
+    this.sayUndeclared(slot, pin.resolved!, fill);
+    if (answer.kind !== "approved" && !retried(answer, fill)) return answer;
     if (fill.rendered?.pin === pin) return fill.rendered.placement;
     const first = pin.filled.by;
-    if (fill === first || Object.keys({ ...first.values, ...fill.values }).length === 0) return answer;
-    const { placement, detail } = await pin.filled.again(fill);
+    if (fill === first || (answer.kind === "approved" && Object.keys({ ...first?.values, ...fill.values }).length === 0)) return answer;
+    const again = await pin.filled.again(fill);
+    const { placement } = again;
     fill.rendered = { pin, placement };
     if (placement.kind === "passthrough") {
       this.countOnce(`${slot}\0${placement.reason}`, placement.reason);
-      this.host.log({ event: "run_passthrough", runId: this.runId, slot, reason: placement.reason, ...(detail ?? {}) });
+      this.host.log({ event: "run_passthrough", runId: this.runId, slot, reason: placement.reason, ...(again.detail ?? {}) });
+      return placement;
+    }
+    const state = this.states.get(slot);
+    if (state && retried(state.pin.placement, fill)) {
+      state.pin = again;
+      this.minted = undefined;
+      this.registerLabel(slot);
     }
     return placement;
+  }
+
+  /** A fill drops what its version does not declare. Said once per slot, version and name: names only. */
+  private sayUndeclared(slot: string, { slot: { versionId, variables = [] } }: Resolved, fill: SlotFill): void {
+    const declared = new Set(variables.map(({ name }) => name));
+    for (const name of Object.keys({ ...this.input.variables, ...fill.values })) {
+      if (!declared.has(name) && this.hooks.firstTime("variable_undeclared", `${slot}\0${versionId}\0${name}`)) this.host.log({ event: "run_variable_undeclared", runId: this.runId, slot, versionId, name });
+    }
   }
 
   decline(slot: string, reason: "model_unresolved"): Placement {
@@ -642,6 +660,9 @@ export class Session implements RunSession {
     }
   }
 }
+
+/** Whether a fill renders again where the pin's variables could not be filled (`SlotFill.retries`). */
+const retried = (answer: Placement, fill: SlotFill | undefined): boolean => fill?.retries === true && answer.kind === "passthrough" && answer.reason === "variables_unfilled";
 
 function withoutEntry(pin: SlotPin): SlotPin {
   const { entry: _entry, ...rest } = pin;

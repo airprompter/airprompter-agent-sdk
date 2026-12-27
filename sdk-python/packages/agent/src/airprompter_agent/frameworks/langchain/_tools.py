@@ -6,14 +6,15 @@ agent has, inside the parent's run.
 
 One thing differs from an agent of its own: a tool has no prompt of the caller's to fall back to. A slot that cannot be
 placed never reaches a model; the parent's model reads an error result instead (``PromptToolError``), and the event
-``adapter_prompt_tool_failed`` says why, in ids and reasons only. The one failure that leaves the agent is a call with no
-model to run on (``PromptToolModelError``): it can follow a human's approval, which an error result would spend.
+``adapter_prompt_tool_failed`` says why, in ids and reasons only. A call with no model to run on can follow a human's
+approval, which an error result would spend: with a checkpointer it pauses the thread instead (``pause``).
 """
 
 from __future__ import annotations
 
 import re
 import threading
+import weakref
 from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -22,7 +23,9 @@ from typing import Any, Hashable, Mapping, Optional, Sequence, Union
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool, ToolException
+from langgraph.config import get_config
 from langgraph.errors import GraphBubbleUp
+from langgraph.types import interrupt
 
 from ..contract import ADAPTER_EVENTS, _SlotFill, classify_error
 
@@ -56,47 +59,72 @@ class PromptTool:
 class PromptToolError(ToolException):
     """Why a prompt tool gave no answer. LangChain turns it into the tool's error result; it never leaves the agent."""
 
-    def __init__(self, reason: str, error_class: Optional[str] = None):
+    def __init__(self, reason: str, error_class: Optional[str] = None, acted: bool = False):
         super().__init__(reason)
-        self.reason, self.error_class = reason, error_class
-
-
-class PromptToolModelError(RuntimeError):
-    """A prompt tool has no model to run on: its agent's model call was not seen in this process (a resume on another host,
-    or long after), and ``airprompter(tool_model=...)`` gave none. It leaves ``invoke``, so the call stays pending in the
-    checkpoint with any approval it had: give ``tool_model``, then invoke again with None or the same resume."""
-
-    def __init__(self, tool: str):
-        super().__init__(f"airprompter: the prompt tool {tool!r} has no model to run on: the model call that asked for it was not made in this process. Pass tool_model to airprompter(...), then invoke the thread again with None, or with the same resume")
+        self.reason, self.error_class, self.acted = reason, error_class, acted
 
 
 class CallerModels:
-    """The model whose answer asked for each prompt tool call, by the call itself (thread or run, message id, call id): two
-    agents in one run, or on one middleware, never lend each other a model, whose key may be another customer's. It outlives
-    the run, for an approval that takes hours, and is let go when the agent ends or by the oldest."""
+    """The models whose answers asked for prompt tool calls not yet answered, for every middleware on one ``ap``, so an agent
+    built anew per request finds its own. Short-lived: a call's model goes at its agent's next model call or end, after an
+    hour, or by the oldest. An approval that may outlive that needs ``tool_model``."""
 
-    def __init__(self, most: int = 10_000) -> None:
-        self._held: OrderedDict[Hashable, Any] = OrderedDict()
-        self._most, self._lock = most, threading.Lock()
+    def __init__(self, most: int = 256, for_ms: float = 3_600_000) -> None:
+        self._held: OrderedDict[tuple, tuple[float, Any]] = OrderedDict()
+        self._most, self._for_ms, self._lock = most, for_ms, threading.Lock()
 
-    def keep(self, key: Hashable, model: Any) -> None:
+    def _found(self, now: float, where: Hashable, call: Any, message: Any, run: Any) -> list[tuple]:
+        """The entries of one call. A middleware may have rewritten its message under another id, so the run is enough;
+        the message's own id tells two apart."""
+        self._expire(now)
+        near = [key for key in self._held if key[:2] == (where, call) and ((run is not None and key[3] == run) or (message is not None and key[2] == message))]
+        return [key for key in near if message is not None and key[2] == message] or near
+
+    def _expire(self, now: float) -> None:
+        while self._held and next(iter(self._held.values()))[0] <= now:
+            self._held.popitem(last=False)
+
+    def keep(self, now: float, where: Hashable, call: Any, message: Any, run: Any, model: Any) -> None:
         with self._lock:
-            # One id for two models' calls (a gateway that numbers its messages): neither is certain, so neither is used.
-            self._held[key] = model if self._held.get(key, model) is model else None
+            self._expire(now)
+            key = (where, call, message, run)
+            _until, held = self._held.pop(key, (0, model))
+            self._held[key] = (now + self._for_ms, model if held is model else None)  # one id, two models: neither is used
             if len(self._held) > self._most:
                 self._held.popitem(last=False)
 
-    def of(self, key: Hashable) -> Any:
+    def of(self, now: float, where: Hashable, call: Any, message: Any, run: Any) -> Any:
+        """The model, or None when there is none or more than one: a key never crosses to another customer's call."""
         with self._lock:
-            return self._held.get(key)
+            first, *others = [self._held[key][1] for key in self._found(now, where, call, message, run)] or [None]
+            return first if all(other is first for other in others) else None
 
-    def drop(self, key: Hashable) -> None:
+    def drop(self, now: float, where: Hashable, call: Any, message: Any, run: Any) -> None:
         with self._lock:
-            self._held.pop(key, None)
+            for key in self._found(now, where, call, message, run):
+                del self._held[key]
 
 
-#: The model the prompt tool being called runs on, set by the middleware around the call.
-CALLER: ContextVar[Any] = ContextVar("airprompter_prompt_tool_model", default=None)
+_CALLERS: "weakref.WeakKeyDictionary[Any, CallerModels]" = weakref.WeakKeyDictionary()
+
+
+def callers_of(ap: Any) -> CallerModels:
+    return _CALLERS.setdefault(ap, CallerModels())
+
+
+def pausable() -> bool:
+    return (get_config().get("configurable") or {}).get("__pregel_checkpointer") is not None
+
+
+def pause(tool: str) -> None:
+    """Waits, as an interrupt, for a model to run ``tool`` on: the other tools of the answer finish and are kept, and the call
+    stays pending with any approval it had. Never returns: a resume value is not a model."""
+    while True:
+        interrupt({"airprompter": "tool_model_needed", "tool": tool, "message": f"The prompt tool {tool!r} has no model to run on. Pass tool_model to airprompter(...), then invoke the thread again with None, not with an approval."})
+
+
+#: The model the prompt tool being called runs on, or None with what the log adds, set by the middleware around the call.
+CALLER: ContextVar[tuple[Any, dict]] = ContextVar("airprompter_prompt_tool_model", default=(None, {}))
 
 
 class ToolCall:
@@ -104,6 +132,7 @@ class ToolCall:
 
     def __init__(self, spec: PromptTool, values: Mapping[str, Any]):
         self.fill, self._left = _SlotFill(values, frozenset(spec.model_wins), retries=True), spec.max_model_calls
+        self.acted = False  # one of the prompt's own tools was called, so a failure after it may leave something done
 
     def spend(self) -> None:
         if self._left <= 0:
@@ -137,21 +166,31 @@ def check_tools(tools: Any, slots: Union[str, Mapping[str, str]]) -> dict[str, P
     return dict(tools)
 
 
+def say_failed(ap: Any, name: str, spec: PromptTool, reason: str, **extra: Any) -> None:
+    run_id = getattr(ap.current_run(), "run_id", None)
+    ap.log({"event": ADAPTER_EVENTS["prompt_tool_failed"], "adapter": "langchain", "slot": spec.slot, "method": "tool", "tool": name, "reason": reason, **({"runId": run_id} if run_id else {}), **extra})
+
+
 def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
     """The LangChain tool for one prompt. ``middleware`` is the parent's: it knows the run and the parent's model."""
 
-    def begin(given: Mapping[str, Any]) -> tuple[Any, dict, dict]:
+    def begin(given: Mapping[str, Any], serving: list) -> tuple[Any, dict, dict]:
+        model, _why = CALLER.get()
+        if model is None:
+            raise PromptToolError("caller_model_unknown")
         if not all(isinstance(given.get(key), str) for key in (REQUEST, *spec.arguments)):
             raise PromptToolError("arguments_invalid")
-        nested = middleware._for_tool(spec.slot, ToolCall(spec, {key: given[key] for key in spec.arguments}))
+        serving.append(ToolCall(spec, {key: given[key] for key in spec.arguments}))
+        nested = middleware._for_tool(spec.slot, serving[0])
         # Built per call: it holds this call's variables. No system prompt of its own, and no checkpointer, so LangGraph
         # hands it the parent's and an interrupt inside it resumes.
-        agent = create_agent(CALLER.get(), tools=list(spec.tools), middleware=[*spec.middleware, nested], name=name)
+        agent = create_agent(model, tools=list(spec.tools), middleware=[*spec.middleware, nested], name=name)
         return agent, {"messages": [HumanMessage(given[REQUEST])]}, {"tags": [f"airprompter:tool:{name}"], "run_name": name}
 
-    def failed(error: Exception) -> PromptToolError:
+    def failed(error: Exception, serving: list) -> PromptToolError:
         ours = error if isinstance(error, PromptToolError) else PromptToolError("call_failed", classify_error(error))
-        middleware._ap.log({"event": ADAPTER_EVENTS["prompt_tool_failed"], "adapter": "langchain", "slot": spec.slot, "method": "tool", "tool": name, "reason": ours.reason, **({"errorClass": ours.error_class} if ours.error_class else {})})
+        ours.acted = any(call.acted for call in serving)
+        say_failed(middleware._ap, name, spec, ours.reason, **({"errorClass": ours.error_class} if ours.error_class else {}), **(CALLER.get()[1] if ours.reason == "caller_model_unknown" else {}))
         return ours
 
     def answered(state: Mapping[str, Any]) -> str:
@@ -162,26 +201,31 @@ def build_tool(middleware: Any, name: str, spec: PromptTool) -> StructuredTool:
 
     # One dict, never keyword arguments: a variable may be named ``self`` or ``config``, which LangChain's own call takes.
     def call(given: Mapping[str, Any]) -> str:
+        serving: list = []
         try:
-            agent, asked, config = begin(given)
+            agent, asked, config = begin(given, serving)
             return answered(agent.invoke(asked, config))
         except GraphBubbleUp:
             raise  # an interrupt on its way up: the tool runs again on resume
         except Exception as error:  # noqa: BLE001 — a tool that fails never fails its agent
-            raise failed(error) from None
+            raise failed(error, serving) from None
 
     async def acall(given: Mapping[str, Any]) -> str:
+        serving: list = []
         try:
-            agent, asked, config = begin(given)
+            agent, asked, config = begin(given, serving)
             return answered(await agent.ainvoke(asked, config))
         except GraphBubbleUp:
             raise
         except Exception as error:  # noqa: BLE001
-            raise failed(error) from None
+            raise failed(error, serving) from None
+
+    def refusal(error: PromptToolError) -> str:
+        if spec.return_direct:  # LangChain ends the turn on this tool's error too, so a customer may read it as the answer
+            return "Sorry, this could not be answered right now." + (" Something may already have been done, so please check before you ask again." if error.acted else "")
+        return f"{name} could not answer ({error}). " + ("Some of its actions may have run: check before you call it again." if error.acted else "Continue without it.")
 
     texts = {REQUEST: "What to do, with every detail needed: this is all the tool sees of the conversation.", **spec.arguments}
     schema = {"type": "object", "properties": {key: {"type": "string", "description": text} for key, text in texts.items()}, "required": list(texts)}
-    # LangChain ends the turn on a ``return_direct`` tool's error too, so a customer may read this one as the answer.
-    refusal = (lambda _error: "Sorry, this could not be answered right now.") if spec.return_direct else (lambda error: f"{name} could not answer ({error}). Continue without it.")
     return StructuredTool(name=name, description=spec.description, args_schema=schema, func=call, coroutine=acall, return_direct=spec.return_direct,
                           handle_tool_error=refusal)

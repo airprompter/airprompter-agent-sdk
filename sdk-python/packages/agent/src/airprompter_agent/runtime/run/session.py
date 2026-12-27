@@ -579,17 +579,19 @@ class Session:
     def _refill(self, slot: str, pin: SlotPin, answer: Placement, fill: Optional[SlotFill]) -> Union[Placement, PreparedRender]:
         """The placement a fill gets from a settled pin, or what to render for it. The pin's own text serves a fill that
         carries no model value, when none went into the pin either."""
-        if fill is None or pin.prepared is None:
+        if fill is None or pin.resolved is None:
             return answer
         self._say_undeclared(slot, pin, fill)
         if answer.kind != "approved" and not _retried(answer, fill):
             return answer
         if fill.rendered is not None and fill.rendered[0] is pin:
             return fill.rendered[1]
-        first = pin.prepared.context.fill
-        if fill is first or (answer.kind == "approved" and not fill.values and not (first is not None and first.values)):
+        if fill is pin.fill or (answer.kind == "approved" and not fill.values and not (pin.fill is not None and pin.fill.values)):
             return answer
-        return replace(pin.prepared, context=replace(pin.prepared.context, fill=fill))
+        again = self._prepared(slot, fill)  # a pin placed without a fill holds no release: it renders from the one served now
+        if pin.source is not None and isinstance(again, PreparedRender):
+            again = replace(again, resolver=pin.source)
+        return again.placement if isinstance(again, SlotPin) else again
 
     def _refilled(self, slot: str, pin: SlotPin, fill: Optional[SlotFill], rendered: SlotPin) -> Placement:
         """A render that fails here fails its caller alone: the version served others in this run, so its row stands. One
@@ -609,12 +611,16 @@ class Session:
         return placement
 
     def _say_undeclared(self, slot: str, pin: SlotPin, fill: SlotFill) -> None:
-        """A fill drops what its version does not declare. Said once per slot, version and name: names only."""
+        """A fill drops what its version does not declare. Said, by name alone, for a model's argument (once per slot and
+        version), and for a run's variable no prompt of the release declares (once): one that another prompt takes is in order."""
         assert pin.resolved is not None
-        version = pin.resolved.slot["versionId"]
+        version, release = pin.resolved.slot["versionId"], self._host.release()
         declared = {variable["name"] for variable in pin.resolved.slot.get("variables", [])}
         for name in {**(self._input.variables or {}), **fill.values}:
-            if name not in declared and self._hooks.first_time("variable_undeclared", f"{slot}\0{version}\0{name}"):
+            argument = name in fill.values
+            if name in declared or (not argument and not isinstance(release, str) and release.declares(name)):
+                continue
+            if self._hooks.first_time("variable_undeclared", f"{slot}\0{version}\0{name}" if argument else name):
                 self._host.log({"event": "run_variable_undeclared", "runId": self.run_id, "slot": slot, "versionId": version, "name": name})
 
     def _prepared(self, slot: str, fill: Optional[SlotFill] = None) -> Union[SlotPin, PreparedRender]:
@@ -635,6 +641,8 @@ class Session:
     def _settle_future(self, future: Future, pin: SlotPin) -> None:
         with self._lock:
             self._computing.pop(id(future), None)
+            if self._ended:
+                pin.fill = pin.source = None
         if not future.done():
             future.set_result(pin)
 
@@ -716,6 +724,9 @@ class Session:
                         [StepTotals(dimensions=state.dims, step=step.step, status=step.status, error_class=step.error_class, usage_source=step.usage_source, tools_reported=state.tools_reported, model_calls=step.model_calls, latency={"buckets": list(step.buckets), "sum": step.latency_sum}, tokens=step.tokens, tools=step.tools) for step in state.steps.values()],
                     )
                 )
+            settled = [future.result() for future in self._pins.values() if future.done() and not future.cancelled() and future.exception() is None]
+            for pin in [*settled, *(state.pin for state in self._states.values())]:
+                pin.fill = pin.source = None
         self._hooks.forget(self)
         recorder = self._hooks.recorder
         agent_run = 1

@@ -60,8 +60,8 @@ Install it pinned:
   minutes, starting at a random moment. A host that could never reach the CDN polls the API as before.
 - **A stuck CDN never undoes a rollout hold the API answered**: the pointer document that answer superseded is ignored until
   the pointer changes. A host that cannot tell which is newer (a restart, or an earlier document that comes back from a
-  lagging CDN location) asks the API. A new hold behind a stuck CDN can wait for the refresh, up to 30 minutes: to stop at
-  once, use Freeze, which arrives with the next heartbeat.
+  lagging CDN location) asks the API. A new hold behind a stuck CDN can wait for the refresh, up to 30 minutes. To stop
+  sooner, use Freeze, which arrives with the next heartbeat.
 - **A quiet CDN never hides an API that fails.** Only an answer from the API clears `consecutiveSyncFailures` and a failed
   `lastSyncOutcome`. `healthz` has two new reasons: `heartbeat_refused` (the last heartbeat got a 401, or a 403 while the
   manifest API refuses the key too: a revoked key shows within one heartbeat) and `heartbeat_failing` (three failed in a

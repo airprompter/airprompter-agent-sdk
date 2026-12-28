@@ -58,7 +58,7 @@ import { JUDGE_RUBRICS, judgePrompt, judgeSignalsOf, parseJudgeReply, rubricFrom
 import { SpoolUploader, postSegment, type GrantDecision, type UploadGrant, type UploaderStatus } from "./telemetry/index.js";
 import { parseWindow, windowState, type UpdateWindow } from "./sync/index.js";
 import { SyncClient, type FetchLike } from "./core/index.js";
-import { jitteredDelayMs, syncOnce, type ApplyPolicyDecision } from "./sync/index.js";
+import { EdgePoll, FALLBACK_MS, HoldOrder, headerWord, jitteredDelayMs, mustReload, pointerWord, readEdge, syncOnce, type ApplyPolicyDecision, type PointerHolds } from "./sync/index.js";
 import { resolveHydration, type HydrationPlan, type ReleaseDatastore, type ReleaseKey } from "./sync/index.js";
 
 import { PROTOCOL_VERSION, SDK_VERSION } from "./core/index.js";
@@ -131,8 +131,12 @@ export interface StartOptions {
    * pinned root has no default: a syncing runtime refuses to start without one (with a vendored bundle or datastore it
    * logs `root_url_missing`). What it serves is trusted only if it verifies against the pinned key; the URL is read
    * with its ETag. The start refusal and `root_url_missing` name `baseUrl` back without its user:password.
+   *
+   * `edgePointerUrl` is the CDN's edge pointer. Absent: a resident host's timer uses the one the heartbeat names (while no
+   * heartbeat is accepted, the manifest answer), https only, and goes back to the API when it is no longer named. A URL here wins over the server's. `false`: no
+   * pointer, every poll reads the API. The pointer only says when to read the signed manifest; it is never trusted.
    */
-  sync?: { mode?: SyncMode; pollSeconds?: number; edgePointerUrl?: string; rootUrl?: string };
+  sync?: { mode?: SyncMode; pollSeconds?: number; edgePointerUrl?: string | false; rootUrl?: string };
   /** Tier 3: a vendored `.apbundle` (path or object) and, for an encrypted one, the distribution key. */
   vendoredBundle?: { bundle: Bundle | string; distributionKey?: DistributionKey };
   /**
@@ -369,8 +373,12 @@ export interface AgentStatus {
    * differs from `effective` the console's setting is advisory here.
    */
   applyPolicy: { effective: ApplyPolicy; source: "local" | "pinned" | "operator" | "manifest"; manifestSaid: ApplyPolicy | null };
-  /** T9: the last heartbeat the server accepted, and when the next one goes out. */
-  heartbeat: { lastAt: string | null; nextAt: string | null; intervalSeconds: number; lastRefusal: string | null };
+  /**
+   * T9: the last heartbeat the server accepted, and when the next one goes out. `lastRefusal`: the code the
+   * server refused one with since. `consecutiveFailures`: how many in a row were refused or not answered; a 403 is not
+   * counted. `keyRefused`: the last one got a 401, or a 403 while the manifest API refuses the key too.
+   */
+  heartbeat: { lastAt: string | null; nextAt: string | null; intervalSeconds: number; lastRefusal: string | null; consecutiveFailures: number; keyRefused: boolean };
   spool: { depthSegments: number; depthBytes: number };
   source: ReleaseSource;
   /** Where the spool goes and who ships it (`protocol/daemon.md`). */
@@ -429,7 +437,9 @@ export interface ReleaseChange {
  * S14: what a probe asks. Nothing AirPrompter does stops an agent from serving, so `ok` stays true and `status` says
  * whether anything needs a look. The rules, each a vector (`test/healthz.test.ts`, `sdk-python/tests/test_healthz.py`):
  * - `degraded` (ok: true): nothing verified to serve (generation 0); the lease lapsed (serving the last verified
- *   release); three or more consecutive sync failures; the uploader backing off; a forced downgrade in force; the
+ *   release); three or more consecutive sync failures (only the API's answer ends them, never a quiet edge pointer); the
+ *   key refused (`heartbeat_refused`: a heartbeat got a 401, or a 403 while the manifest API refuses the key too; a 403
+ *   alone is no reason), or three or more heartbeats failed in a row (`heartbeat_failing`); the uploader backing off; a forced downgrade in force; the
  *   telemetry daemon's file has gone stale and nothing here uploads instead (`upload_daemon_stale`); the spool at
  *   80 % of its budget or more.
  * - `ok` otherwise. `reasons` names every rule that fired, in that order.
@@ -465,6 +475,8 @@ export function healthzOf(status: AgentStatus, input: { spoolBudgetBytes?: numbe
   if ((status.graceDaysLeft ?? 0) < 0) degraded("grace_expired");
   else if ((status.rootDaysLeft ?? 0) < 0) degraded("root_expired");
   if (status.consecutiveSyncFailures >= 3) degraded("sync_failing");
+  if (status.heartbeat.keyRefused) degraded("heartbeat_refused");
+  else if ((status.heartbeat.consecutiveFailures ?? 0) >= 3) degraded("heartbeat_failing");
   const backoffUntil = status.upload?.backoffUntil ?? null;
   if (backoffUntil && instant(backoffUntil) > input.nowMs) degraded("upload_backing_off");
   if (status.forcedDowngrade) degraded("forced_downgrade");
@@ -609,8 +621,24 @@ export class AirPrompterAgent implements AgentRuntime {
   private stagedManifest: Manifest | null = null;
   private lastGolden: AgentStatus["golden"] = null;
   private lastContactMs: number | null = null;
-  /** S3: the heartbeat named a generation the pointer has not shown; the next pass goes to the signed manifest. */
-  private pointerBehind = false;
+  /** S3: the newest generation a heartbeat named that this host does not hold (0: none); the next pass goes to the signed manifest. */
+  private pointerBehind = 0;
+  /** The pointer the resident timer polls (`sync.edgePointerUrl`, else the heartbeat's); null: every poll is the origin's. */
+  private edge: EdgePoll | null = null;
+  private pointerUrlRefused = false;
+  /** Whether the pointer's rollout holds may count beside the API's. */
+  private readonly holdOrder = new HoldOrder();
+  /** Questions only the API can settle, counted: while more were raised than settled, the next pass goes there. */
+  private asks = 0;
+  private asksSettled = 0;
+  /** `syncNow` with a pointer URL of your own goes past it for a question at most once in `FALLBACK_MS` (`EdgePoll` spaces the polls). */
+  private askAgainMs = 0;
+  private heartbeatFailures = 0;
+  private heartbeatKeyRefused = false;
+  /** The last heartbeat got a 403. */
+  private heartbeatForbidden = false;
+  /** A manifest answer has named a pointer URL. */
+  private headerNamed = false;
   private readonly contactListeners = new Set<(contact: { expiresAt: string | null; lastContactAt: string }) => void>();
   private bundleNotAfter: string | null = null;
   private datastoreStatus: DatastoreStatus | null = null;
@@ -640,6 +668,7 @@ export class AirPrompterAgent implements AgentRuntime {
   private holdObservation: HoldObservation | null = null;
   /** The holds of the edge pointer last fetched: a pointer 304 re-reads them. */
   private edgeHolds: RolloutHold[] | null = null;
+  private edgeDocument = "";
   /** 0.4.2: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
   /** 0.4.8: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
@@ -1054,6 +1083,7 @@ export class AirPrompterAgent implements AgentRuntime {
     // At start, after the first sync; then on every tick that crosses a threshold (`checkGrace`).
     this.logExpiryPhase(this.nowIso());
     if (this.client && (this.options.sync?.mode ?? "resident") === "resident") {
+      if (this.options.sync?.edgePointerUrl) this.edge = this.edgePoll(this.options.sync.edgePointerUrl);
       this.schedule();
       // The first heartbeat goes out right after boot so the fleet view sees the instance before its first interval.
       void this.heartbeatNow().finally(() => this.scheduleHeartbeat());
@@ -1419,13 +1449,18 @@ export class AirPrompterAgent implements AgentRuntime {
   private takeLatestGeneration(response: { latestGeneration?: unknown }): void {
     const latest = response.latestGeneration;
     if (typeof latest !== "number" || !Number.isInteger(latest) || latest < 0) return;
-    const seen = Math.max(this.active?.generation ?? 0, this.stagedManifest?.payload.generation ?? 0, this.store?.state.generation ?? 0);
-    if (latest > seen && !this.pointerBehind) {
-      this.pointerBehind = true;
-      this.log({ event: "pointer_behind", latestGeneration: latest, seen });
-      // Go now: the origin has something the pointer has not shown (a freeze, a dial-down, a release).
-      void this.syncNow();
-    }
+    const seen = this.heldGeneration();
+    const known = this.pointerBehind === latest;
+    this.pointerBehind = latest > seen ? latest : 0;
+    if (!this.pointerBehind) return;
+    if (!known) this.log({ event: "pointer_behind", latestGeneration: latest, seen });
+    // Go now: the origin has something the pointer has not shown (a freeze, a dial-down, a release). At every heartbeat that
+    // says so, since a host that polls a pointer spaces its own retries; one that does not asks at its next poll anyway.
+    if (!known || this.edge) void this.syncNow();
+  }
+
+  private heldGeneration(): number {
+    return Math.max(this.active?.generation ?? 0, this.stagedManifest?.payload.generation ?? 0, this.store?.state.generation ?? 0);
   }
 
   /** S3: told at every contact with the origin, with the lease it renewed. */
@@ -1475,7 +1510,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const delay = jitteredDelayMs(this.options.sync?.pollSeconds ?? 30, this.options.random);
     this.nextSyncMs = this.nowMs() + delay;
     this.timer = setTimeout(() => {
-      void this.syncNow().finally(() => this.schedule());
+      void this.poll().finally(() => { if (!this.stopped) this.schedule(); });
     }, delay);
     this.timer.unref?.();
   }
@@ -1574,28 +1609,132 @@ export class AirPrompterAgent implements AgentRuntime {
     return directives.flatMap((d) => (d.kind === "request_unlock" && instant(d.expiresAt) > now ? [d] : []));
   }
 
-  /** One sync pass now (resident timers call this; on_invoke hosts call it from `invoke`). Never throws. */
+  private edgePoll(url: string): EdgePoll {
+    return new EdgePoll(url, this.options.sync?.pollSeconds ?? 30, this.options.random ?? Math.random);
+  }
+
+  /**
+   * The server's word on the edge pointer: the heartbeat's (`pointerWord`), or a manifest answer's (`headerWord`). An explicit `sync.edgePointerUrl` (`false` included) wins;
+   * the kill switch sends the host back to the origin. The URL carries the target's token, so no log line names it.
+   */
+  private takePointerUrl(said: ReturnType<typeof pointerWord>): void {
+    if ((this.options.sync?.mode ?? "resident") !== "resident" || (this.options.sync?.edgePointerUrl ?? null) !== null) return;
+    if (said.word === "keep") return;
+    if (said.word === "refuse") {
+      if (!this.pointerUrlRefused) this.log({ event: "edge_pointer_refused" });
+      this.pointerUrlRefused = true;
+    }
+    if (said.word !== "use") {
+      if (this.edge) this.log({ event: "edge_pointer_withdrawn" });
+      this.edge = null;
+    } else if (this.edge?.url !== said.url) {
+      this.edge = this.edgePoll(said.url);
+      this.holdOrder.moved();
+      this.log({ event: "edge_pointer_adopted" });
+    }
+  }
+
+  /** The manifest answer's word counts only while the last heartbeat was not accepted: a key or a host the heartbeat refuses. */
+  private takePointerHeader(url: string | null): void {
+    const said = headerWord(url, this.headerNamed);
+    if (said.word === "use") this.headerNamed = true;
+    if (this.heartbeatFailures > 0 || this.heartbeatForbidden) this.takePointerUrl(said);
+  }
+
+  /** The newest generation this host holds or set aside on purpose. */
+  private seenGeneration(): number {
+    return Math.max(this.heldGeneration(), this.store?.state.heldBackBelow ?? 0);
+  }
+
+  /** The resident timer's tick: the edge pointer when there is one, and the origin only when `EdgePoll` says so. */
+  private async poll(): Promise<void> {
+    const edge = this.edge;
+    if (!edge || !this.client || !this.store) return void (await this.sync(null));
+    const read = edge.reads(this.nowMs()) ? await readEdge(this.client, edge.url, edge.etag) : null;
+    if (this.stopped) return;
+    const leaseSeconds = this.active?.manifest.payload.leaseSeconds ?? 3600;
+    const failing = edge.failing;
+    // Before the plan: holds this host cannot order send this same poll to the origin.
+    if (read && read.status !== "unavailable") this.takePointerHolds({ ...(read.status === "ok" ? read : edge), readAtMs: this.nowMs() });
+    if (this.asks > this.asksSettled) edge.ask();
+    this.asksSettled = this.asks;
+    // The heartbeat said the pointer lags, or the held generation must be fetched again: no pointer can answer that, so the
+    // API is asked now, and with the same backoff as any failed pass when it does not answer.
+    const must = this.pointerBehind > 0 || mustReload(this.store, this.active, this.strandedTried);
+    const plan = edge.plan(this.nowMs(), read, { seen: this.seenGeneration(), leaseSeconds, failures: must || this.consecutiveSyncFailures > 0 });
+    if (edge.failing !== failing) this.log({ event: edge.failing ? "edge_pointer_unavailable" : "edge_pointer_restored" });
+    if (plan === "quiet" || plan === "wait") {
+      // A pass in flight writes its own outcome and ends with its own grace check.
+      if (this.syncing) return;
+      if (plan === "quiet") this.endPass({ outcome: "pointer_unchanged" });
+      return this.checkGrace();
+    }
+    const outcome = await this.sync(null, must || plan === "origin");
+    // Another pass was in flight and this poll made none: it stays due.
+    if (outcome) edge.done(this.nowMs(), { plan, answered: outcome !== "refused" && outcome !== "unavailable", seen: this.seenGeneration(), leaseSeconds });
+  }
+
+  /** The last pass's outcome. The pointer's silence is no word from the API, so it never hides or ends the API's failures. */
+  private endPass(result: { outcome: string; reason?: string; detail?: string }): void {
+    if (result.outcome === "pointer_unchanged" && this.consecutiveSyncFailures > 0) return;
+    this.lastSyncMs = this.nowMs();
+    this.lastSyncOutcome = result.outcome;
+    this.lastSyncDetail = { reason: result.reason ?? null, detail: result.detail ?? null };
+  }
+
+  /**
+   * One sync pass now. It reads the origin, never the pointer the heartbeat named, so it sees the newest release (a URL
+   * you set in `sync.edgePointerUrl` is read first, unless the API's last pass failed or a heartbeat left it a question).
+   * on_invoke hosts call it from `invoke`. Never throws.
+   */
   async syncNow(): Promise<void> {
-    if (!this.client || !this.store) return this.checkGrace();
+    await this.sync(this.options.sync?.edgePointerUrl || null);
+  }
+
+  /** The outcome of the pass this call made; null when it made none of its own. */
+  private async sync(edgePointerUrl: string | null, root = true): Promise<string | null> {
+    if (!this.client || !this.store) {
+      this.checkGrace();
+      return null;
+    }
     // One pass over the store at a time. A pass already in flight — a sync, or an `applyBundle` — is the answer: this
     // call resolves when it ends and runs no sync of its own (the resident timer's next tick catches up).
-    if (this.syncing) return this.syncing;
+    if (this.syncing) {
+      await this.syncing;
+      return null;
+    }
+    let outcome: string | null = null;
     const pass = (async () => {
+      // What this pass can settle: what was raised before it asked the API. A heartbeat's word that comes later stands.
+      const behind = this.pointerBehind;
+      let asks = this.asks;
+      const asked = asks > this.asksSettled && this.nowMs() >= this.askAgainMs;
+      if (asked && edgePointerUrl) this.askAgainMs = this.nowMs() + FALLBACK_MS;
       const result = await syncOnce({
         store: this.store!,
         client: this.client!,
         now: () => this.nowIso(),
         scope: this.scope(),
         trustedRoot: this.trustedRoot,
-        ...(this.rootUrl ? { fetchRoot: ((url: string) => () => this.fetchRoot(url))(this.rootUrl) } : {}),
+        ...(root && this.rootUrl ? { fetchRoot: ((url: string) => () => this.fetchRoot(url))(this.rootUrl) } : {}),
         active: this.active,
         etag: this.etag,
         strandedTried: this.strandedTried,
-        edgePointerUrl: this.options.sync?.edgePointerUrl ?? null,
+        edgePointerUrl,
         edgeEtag: this.edgeEtag,
         edgeHolds: this.edgeHolds,
-        onHolds: (observation) => this.observeHolds(observation),
-        skipPointer: this.pointerBehind,
+        edgeDocument: this.edgeDocument,
+        onHolds: (observation) => {
+          this.holdOrder.heardOrigin(observation.holds);
+          this.observeHolds(observation);
+        },
+        onPointerHolds: (read) => {
+          this.takePointerHolds(read);
+          asks = this.asks;
+        },
+        onPointerUrl: (url) => this.takePointerHeader(url),
+        // Only the API's answer ends its failures, and there is no retry but the caller's: a quiet pointer would hide the recovery.
+        skipPointer: behind > 0 || asked || this.consecutiveSyncFailures > 0,
         ...(this.options.requireCountersign !== undefined ? { requireCountersign: this.options.requireCountersign } : {}),
         countersignRoot: this.options.countersignRoot ?? null,
         applyPolicy: (manifest) => this.applyPolicy(manifest),
@@ -1628,26 +1767,31 @@ export class AirPrompterAgent implements AgentRuntime {
       this.strandedTried = result.strandedTried;
       this.edgeEtag = result.edgeEtag;
       this.edgeHolds = result.edgeHolds;
+      this.edgeDocument = result.edgeDocument;
       if (this.rootFetched) this.rootEtag = result.trustedRoot === this.rootFetched.root ? this.rootFetched.etag : null;
       this.rootFetched = null;
       this.trustedRoot = result.trustedRoot;
-      this.lastSyncMs = this.nowMs();
-      this.lastSyncOutcome = result.outcome;
-      this.lastSyncDetail = { reason: result.reason ?? null, detail: result.detail ?? null };
+      outcome = result.outcome;
+      this.endPass(result);
       // S3: contact is a signed manifest or the origin's authenticated answer — never the pointer's silence.
       const contact = result.outcome === "unchanged" || result.outcome === "activated" || result.outcome === "activated_externally" || result.outcome === "staged" || result.outcome === "nothing_promoted" || result.outcome === "held_back";
-      if (contact) this.markContact();
-      // The pass went to the origin (any outcome but the pointer's silence): the pointer is trusted again from here.
-      if (result.outcome !== "pointer_unchanged" && result.outcome !== "unavailable") this.pointerBehind = false;
-      this.consecutiveSyncFailures = contact || result.outcome === "pointer_unchanged" ? 0 : this.consecutiveSyncFailures + 1;
+      if (contact) {
+        this.markContact();
+        this.asksSettled = Math.max(this.asksSettled, asks);
+      }
+      this.settleForbidden(result);
+      if (contact) this.consecutiveSyncFailures = 0;
+      else if (result.outcome !== "pointer_unchanged") this.consecutiveSyncFailures += 1;
       if (result.outcome === "activated" && result.active) {
         this.serve(result.active);
         this.source = "store";
         this.stagedManifest = null;
         this.lastRefusal = null;
         this.unavailableModels = [];
-        this.emitChange();
       }
+      // The pass went to the origin (any outcome but the pointer's silence): the pointer is trusted again from here.
+      if (result.outcome !== "pointer_unchanged" && result.outcome !== "unavailable" && (this.pointerBehind === behind || this.heldGeneration() >= this.pointerBehind)) this.pointerBehind = 0;
+      if (result.outcome === "activated" && result.active) this.emitChange();
       if (result.outcome === "staged") {
         this.log({ event: "release_staged", generation: result.generation });
         this.emitChange();
@@ -1658,7 +1802,8 @@ export class AirPrompterAgent implements AgentRuntime {
     // promise, and this sync's end must not drop it while the apply is still over the store.
     const guarded: Promise<void> = pass.finally(() => { if (this.syncing === guarded) this.syncing = null; });
     this.syncing = guarded;
-    return guarded;
+    await guarded;
+    return outcome;
   }
 
   /**
@@ -1996,6 +2141,13 @@ export class AirPrompterAgent implements AgentRuntime {
     this.holdObservation = newerHoldObservation(this.holdObservation, observation, this.nowMs());
   }
 
+  /** A read of the edge pointer's holds: counted unless the API's answer superseded it (`HoldOrder`). */
+  private takePointerHolds({ document, holds, readAtMs }: PointerHolds & { readAtMs: number }): void {
+    const { take, ask } = this.holdOrder.readPointer({ document, holds });
+    if (ask) this.asks += 1;
+    if (take && holds) this.observeHolds({ holds, readAtMs });
+  }
+
   /** S10: the runtime over the active release — resolution, the ramp walk and rendering live in `@airprompter/agent-sdk/runtime`. */
   private resolver(): ReleaseResolver {
     const release = this.active;
@@ -2131,7 +2283,11 @@ export class AirPrompterAgent implements AgentRuntime {
         if (result.status === "ok") {
           this.lastHeartbeatMs = this.nowMs();
           this.lastHeartbeatRefusal = null;
+          this.heartbeatFailures = 0;
+          this.heartbeatKeyRefused = false;
+          this.heartbeatForbidden = false;
           this.markContact();
+          this.takePointerUrl(pointerWord(result.response));
           this.takeLatestGeneration(result.response);
           const interval = Number(result.response.heartbeatIntervalSeconds);
           if (Number.isFinite(interval) && interval >= 30 && interval <= 3600) this.heartbeatIntervalSeconds = interval;
@@ -2139,17 +2295,47 @@ export class AirPrompterAgent implements AgentRuntime {
           this.log({ event: "heartbeat", intervalSeconds: this.heartbeatIntervalSeconds, expiresAt: result.response.expiresAt ?? null, grant: this.uploadGrant ? this.uploadGrant.grantId : null });
         } else if (result.status === "refused") {
           this.lastHeartbeatRefusal = result.code ?? `http_${result.httpStatus}`;
+          this.heartbeatRefused(result.httpStatus);
           this.log({ event: "heartbeat_refused", httpStatus: result.httpStatus, code: result.code, ...(result.httpStatus === 401 || result.httpStatus === 403 ? { host: this.controlPlaneHost() } : {}), ...(result.message ? { message: result.message } : {}), ...(result.issues.length ? { issues: result.issues } : {}) });
         } else {
+          this.heartbeatUnanswered();
           this.log({ event: "heartbeat_failed", httpStatus: result.httpStatus });
         }
       } catch (error) {
+        this.heartbeatUnanswered();
         this.log({ event: "heartbeat_failed", reason: (error as Error).message });
       }
     })().finally(() => {
       this.heartbeating = null;
     });
     return this.heartbeating;
+  }
+
+  /**
+   * A 401 is the key's end. A 403 may be the heartbeat's alone (a key without its scope, one live copy over the cap), so
+   * the manifest API decides (`settleForbidden`). No refusal names the newest generation, so on all but a dead key the next
+   * pass asks the API: a stuck pointer hides a Freeze no longer than from a host whose heartbeats are accepted.
+   */
+  private heartbeatRefused(httpStatus: number): void {
+    this.heartbeatForbidden = httpStatus === 403;
+    this.heartbeatFailures = this.heartbeatForbidden ? 0 : this.heartbeatFailures + 1;
+    if (!this.heartbeatForbidden) this.heartbeatKeyRefused = httpStatus === 401;
+    if (httpStatus !== 401) this.asks += 1;
+  }
+
+  /** What a pass says of the 403 the last heartbeat got: refused there too, the key is refused; answered, it is not. */
+  private settleForbidden({ outcome, reason }: { outcome: string; reason?: string }): void {
+    if (!this.heartbeatForbidden || outcome === "pointer_unchanged") return;
+    const refused = reason === "unauthorized" || reason === "forbidden";
+    if (outcome !== "unavailable" || refused) this.heartbeatKeyRefused = refused;
+  }
+
+  /** No answer: an idle host reads the CDN, so its next pass asks the API whether it is down (`sync_failing` at the third failed pass). */
+  private heartbeatUnanswered(): void {
+    this.heartbeatFailures += 1;
+    this.heartbeatKeyRefused = false;
+    this.heartbeatForbidden = false;
+    this.asks += 1;
   }
 
   private scheduleHeartbeat(): void {
@@ -2968,7 +3154,7 @@ export class AirPrompterAgent implements AgentRuntime {
         const state = windowState(governing.window, this.nowMs());
         return { source: governing.source, open: state.open, opensAt: new Date(state.opensAtMs).toISOString(), closesAt: new Date(state.closesAtMs).toISOString() };
       })(),
-      heartbeat: { lastAt: this.lastHeartbeatMs === null ? null : new Date(this.lastHeartbeatMs).toISOString(), nextAt: this.nextHeartbeatMs === null || !this.heartbeatTimer ? null : new Date(this.nextHeartbeatMs).toISOString(), intervalSeconds: this.heartbeatIntervalSeconds, lastRefusal: this.lastHeartbeatRefusal },
+      heartbeat: { lastAt: this.lastHeartbeatMs === null ? null : new Date(this.lastHeartbeatMs).toISOString(), nextAt: this.nextHeartbeatMs === null || !this.heartbeatTimer ? null : new Date(this.nextHeartbeatMs).toISOString(), intervalSeconds: this.heartbeatIntervalSeconds, lastRefusal: this.lastHeartbeatRefusal, consecutiveFailures: this.heartbeatFailures, keyRefused: this.heartbeatKeyRefused },
       spool: { depthSegments: depth.segments, depthBytes: depth.bytes },
       source: this.source,
       telemetry: this.telemetryPlacement(),

@@ -132,6 +132,8 @@ export class FakeControlPlane {
   grantBaseUrl: string | null = null;
   /** The pointer URL the manifest answer names (`x-agent-edge-pointer-url`); null = a deployment with no edge. */
   edgePointerUrl: string | null = "https://edge.test/g/target-token/generation.json";
+  /** The pointer URL the heartbeat's answer names; null (the default) leaves `edgePointerUrl` out. */
+  heartbeatEdgePointerUrl: string | null = null;
   /** S3: a party between the fleet and the edge pins the pointer at this generation; the origin moves on regardless. */
   pinnedPointer: { generation: number } | null = null;
   /** 0.4.2: the rollout holds this registry serves (null: none, as a registry before 0.4.2); change them with `setHolds`. */
@@ -307,6 +309,7 @@ export class FakeControlPlane {
         const answer: Record<string, unknown> = { pollSeconds: 30, uploadIntervalSeconds: this.uploadIntervalSeconds, heartbeatIntervalSeconds: this.heartbeatIntervalSeconds, expiresAt: new Date(Date.now() + this.heartbeatIntervalSeconds * 3000).toISOString() };
         // S3: the authenticated answer names the origin's generation; a runtime whose pointer says less goes to the manifest.
         if (this.heartbeatLatestGeneration) answer.latestGeneration = this.current?.manifest.payload.generation ?? 0;
+        if (this.heartbeatEdgePointerUrl) answer.edgePointerUrl = this.heartbeatEdgePointerUrl;
         if (this.grantBaseUrl) {
           if (this.grantHold) answer.retryAfterSeconds = this.grantHold.retryAfterSeconds;
           else answer.uploadGrant = this.issueGrant(String(body.instanceId), this.now());

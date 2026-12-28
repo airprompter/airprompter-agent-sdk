@@ -15,9 +15,9 @@ One install. Everything below is in the one package; you import the part you
 use, and a part you do not import is not loaded.
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@0.4.9
+npm install --save-exact @airprompter/agent-sdk@0.4.10
 # With a satellite, pin each one to the same version:
-npm install --save-exact @airprompter/agent-sdk@0.4.9 @airprompter/datastore-s3@0.4.9 @airprompter/agent-otel@0.4.9
+npm install --save-exact @airprompter/agent-sdk@0.4.10 @airprompter/datastore-s3@0.4.10 @airprompter/agent-otel@0.4.10
 ```
 
 
@@ -232,8 +232,10 @@ an SDK or CLI of 1.0.0-rc.6 or older refuses it with `store_newer`, and
 rolling the writer back does not help; see `protocol/store-format.md` ›
 Format 3 to recover.
 
-Sync modes: `resident` (timer + jitter, edge pointer first so idle
-instances never wake a Lambda), `on_invoke` (serverless: `ap.invoke(fn)`
+Sync modes: `resident` (timer + jitter; the CDN edge pointer the heartbeat
+names is polled first, so an idle poll makes no API request:
+[docs/change-notification.md](../docs/change-notification.md) › A resident
+host), `on_invoke` (serverless: `ap.invoke(fn)`
 syncs before and after the handler; telemetry goes to a memory sink that
 `invoke` POSTs at invocation end as one segment under the runtime's own
 upload grant, **before it returns** (S5: a frozen Lambda loses nothing;

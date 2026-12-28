@@ -13,7 +13,7 @@ conformance vectors and the same on-disk store as the TypeScript SDK — a
 store one SDK wrote is a store the other (and the `airprompter` CLI) opens.
 
 ```bash
-pip install "airprompter-agent==0.4.9"   # extras: [openai] [anthropic] [litellm] [kms] [vault] [keyring]
+pip install "airprompter-agent==0.4.10"   # extras: [openai] [anthropic] [litellm] [kms] [vault] [keyring]
 ```
 
 ## Packages
@@ -23,7 +23,7 @@ you use. The tree mirrors the TypeScript SDK's subpaths.
 
 ```bash
 # With a satellite, pin each one to the same version:
-pip install "airprompter-agent==0.4.9" "airprompter-datastore-s3==0.4.9" "airprompter-agent-otel==0.4.9"
+pip install "airprompter-agent==0.4.10" "airprompter-datastore-s3==0.4.10" "airprompter-agent-otel==0.4.10"
 ```
 
 
@@ -349,8 +349,10 @@ model = prompt.by_segment({
    the staged generation named until then. The unlock is yours to give,
    and a process that refuses to start could never give it.
 
-Sync modes: `resident` (timer + jitter, edge pointer first so idle
-instances never wake a Lambda), `on_invoke` (serverless: `ap.invoke(fn)`
+Sync modes: `resident` (timer + jitter; the CDN edge pointer the heartbeat
+names is polled first, so an idle poll makes no API request:
+[docs/change-notification.md](../docs/change-notification.md) › A resident
+host), `on_invoke` (serverless: `ap.invoke(fn)`
 syncs before and after the handler; telemetry goes to a memory sink you
 drain with `ap.drain_memory_sink()` at invocation end), `offline` (no
 `api_key`: serve the store, the datastore or the bundle, never call home).
@@ -482,7 +484,7 @@ host as a finding instead of hiding it.
 | Provider | `storageProtection` | Extra |
 |---|---|---|
 | `file_key(path)` (default: `store.key` beside the store, 0600) | `file_key` | — |
-| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install "airprompter-agent[kms]==0.4.9"` |
+| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install "airprompter-agent[kms]==0.4.10"` |
 | `vault(transit_key)` — HashiCorp Vault transit | `vault` | `[vault]` |
 | `os_keystore()` — Keychain / Credential Locker / Secret Service | `os_keystore` | `[keyring]` |
 | `custom_key_provider(wrap=…, unwrap=…)` | `custom` | — |
@@ -868,7 +870,7 @@ stability promise. See [CONTRIBUTING.md › Adding a framework adapter](../CONTR
 
 Outside the stability promise for now: it came after the promise was drawn, and any release may change it. Python only.
 
-Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==0.4.9" "pydantic-ai-slim[openai]"`;
+Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==0.4.10" "pydantic-ai-slim[openai]"`;
 the extra brings no provider) and start `ap` as in [Quick start](#quick-start). Then add one capability to the agent.
 Each `agent.run` (and `run_sync`, `run_stream`, `run_stream_events`, `iter`) is then one run on the approved
 instructions, model and sealed settings of the agent's slot, however many model and tool calls it makes:

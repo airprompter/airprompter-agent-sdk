@@ -84,6 +84,9 @@ export function holdsHeader(value: string | null): RolloutHold[] | null {
   }
 }
 
+/** How long the edge pointer may take: it is a few hundred bytes from a CDN, and the origin is the fallback. */
+const EDGE_TIMEOUT_MS = 5_000;
+
 export class SyncClient {
   private readonly fetchImpl: FetchLike;
 
@@ -97,7 +100,10 @@ export class SyncClient {
   }
 
   async edgePointer(url: string, etag: string | null): Promise<{ status: "ok"; pointer: EdgePointer; etag: string | null } | { status: "not_modified" } | { status: "unavailable" }> {
-    const response = await this.fetchImpl(url, { headers: etag ? { "if-none-match": etag, "user-agent": this.options.userAgent ?? "airprompter-agent-sdk-ts" } : {} });
+    // The URL may be the server's word (the heartbeat, a manifest answer): no key goes with it, a redirect is no answer (so
+    // it never leads to another scheme or host), and an unreachable CDN holds a pass for seconds, not the fetch's own timeout.
+    const init = { headers: { "user-agent": this.options.userAgent ?? "airprompter-agent-sdk-ts", ...(etag ? { "if-none-match": etag } : {}) }, redirect: "manual", signal: AbortSignal.timeout(EDGE_TIMEOUT_MS) };
+    const response = await this.fetchImpl(url, init as unknown as Parameters<FetchLike>[1]);
     if (response.status === 304) return { status: "not_modified" };
     if (response.status !== 200) return { status: "unavailable" };
     return { status: "ok", pointer: JSON.parse(await response.text()) as EdgePointer, etag: response.headers.get("etag") };

@@ -19,6 +19,7 @@ moved.
 from __future__ import annotations
 
 import inspect
+import json
 import random
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -49,6 +50,8 @@ class SyncPassOutput:
     edge_holds: Optional[list[RolloutHold]] = None
     #: Why a release's protocol line is not this SDK's (as TypeScript's ``detail``), for a release refused at M2.
     detail: Optional[str] = None
+    #: The pointer last fetched, as text. Hand it to the next pass, like ``edge_etag``.
+    edge_document: str = ""
 
 
 def required_models_missing(payload: Mapping[str, Any], catalog: Optional[Sequence[str]]) -> list[str]:
@@ -72,6 +75,18 @@ def _takes_detail(callback: Callable[..., None]) -> bool:
 def _is_stranded(active: Optional[LoadedSlot]) -> bool:
     """The release in hand names a payload the store never held: a slot it took before this SDK gained the capability."""
     return active is not None and any(content_hash not in active.payloads for content_hash in referenced_payloads(active.manifest["payload"]))
+
+
+def must_reload(store: SlotStore, active: Optional[LoadedSlot], stranded_tried: Optional[int]) -> bool:
+    """Whether the next pass fetches the generation already held again, whatever the pointer says."""
+    # A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
+    # the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
+    # load. A first release only staged is neither: the store's generation stays 0 until something activates.
+    if store.state.get("staged"):
+        return False
+    if active is None:
+        return store.state["generation"] > 0
+    return _is_stranded(active) and stranded_tried != active.generation
 
 
 def sync_once(
@@ -99,6 +114,9 @@ def sync_once(
     stranded_tried: Optional[int] = None,
     on_holds: Optional[Callable[[HoldObservation], None]] = None,
     edge_holds: Optional[list[RolloutHold]] = None,
+    on_pointer_holds: Optional[Callable[[str, Optional[list[RolloutHold]], float], None]] = None,
+    edge_document: str = "",
+    on_pointer_url: Optional[Callable[[Optional[str]], None]] = None,
 ) -> SyncPassOutput:
     """``on_directives`` (T9) takes the directives of a manifest whose envelope verifies; never a manifest that failed the
     trust chain. Two steps (AIR-2610, owner ruling a1): with ``reduce_only=True`` as soon as the envelope verifies, BEFORE
@@ -111,7 +129,9 @@ def sync_once(
     is the generation the last pass tried to complete, from its output: pass it back, one try per generation.
     ``on_holds`` (0.4.2) is called with every read of the rollout holds this pass made: the edge pointer's ``holds`` (a 304
     re-reads ``edge_holds``, the holds of the pointer last fetched) and the manifest answer's ``x-agent-holds``, each at its
-    answer's time. The caller keeps the newest; this never decides a step.
+    answer's time. The caller keeps the newest; this never decides a step. With ``on_pointer_holds`` the pointer's reads go
+    there instead, as ``(document, holds, read_at_ms)``, for a caller that orders the two carriers (``HoldOrder``).
+    ``on_pointer_url`` takes the pointer URL a manifest answer (200, 304) names in ``x-agent-edge-pointer-url``; None when it names none.
     ``on_refusal`` is called for a release refused (``generation`` set) and for a pass the origin did not answer
     (``unauthorized``, ``forbidden``, ``network:<message>``; ``generation`` None), never for a root document.
     ``on_root_refusal`` (0.4.3) is called when a candidate root document fails R1–R5: the pass keeps the root it trusted
@@ -122,14 +142,21 @@ def sync_once(
     root = trusted_root
     current_edge_etag = edge_etag
     current_edge_holds = edge_holds
+    current_edge_document = edge_document
 
     def done(outcome: str, *, active_slot: Optional[LoadedSlot] = active, next_etag: Optional[str] = etag, generation: Optional[int] = None, reason: Optional[str] = None, detail: Optional[str] = None) -> SyncPassOutput:
-        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried, current_edge_holds, detail)
+        return SyncPassOutput(outcome, next_etag, current_edge_etag, root, active_slot, generation, reason, stranded_tried, current_edge_holds, detail, current_edge_document)
 
     def heard(holds: Optional[list[RolloutHold]]) -> None:
         # A read counts at the moment its answer came back, not when the pass began.
         if holds is not None and on_holds:
             on_holds(HoldObservation(holds=tuple(holds), read_at_ms=instant(now())))
+
+    def heard_pointer() -> None:
+        if on_pointer_holds:
+            on_pointer_holds(current_edge_document, current_edge_holds, instant(now()))
+        else:
+            heard(current_edge_holds)
 
     def refuse(reason: str, generation: Optional[int], detail: Optional[dict[str, Any]] = None) -> None:
         if on_refusal:
@@ -139,11 +166,8 @@ def sync_once(
             else:
                 on_refusal(reason, generation)
 
-    # A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
-    # the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
-    # load. A first release only staged is neither: the store's generation stays 0 until something activates.
-    stranded = _is_stranded(active) and not store.state.get("staged") and stranded_tried != (active.generation if active else None)
-    reload = stranded or (active is None and store.state["generation"] > 0 and not store.state.get("staged"))
+    reload = must_reload(store, active, stranded_tried)
+    stranded = reload and active is not None
     tried_before = stranded_tried
 
     try:
@@ -170,18 +194,21 @@ def sync_once(
             edge = client.edge_pointer(edge_pointer_url, current_edge_etag)
             if edge.status == "not_modified":
                 # The pointer is the one last fetched: its holds stand, read now.
-                heard(current_edge_holds)
+                heard_pointer()
                 return done("pointer_unchanged")
             if edge.status == "ok" and edge.pointer is not None:
                 current_edge_etag = edge.etag
                 current_edge_holds = parse_rollout_holds(edge.pointer["holds"]) if isinstance(edge.pointer, dict) and "holds" in edge.pointer else None
-                heard(current_edge_holds)
+                current_edge_document = json.dumps(edge.pointer, sort_keys=True)
+                heard_pointer()
                 if active and edge.pointer.get("generation", 0) <= active.generation:
                     return done("pointer_unchanged")
 
         fetched = client.manifest(if_none_match=etag if not reload else None)
         if fetched.status in ("ok", "not_modified"):
             heard(fetched.holds)
+            if on_pointer_url:
+                on_pointer_url(fetched.edge_pointer_url)
         if fetched.status == "not_modified":
             return done("unchanged")
         if fetched.status == "not_found":

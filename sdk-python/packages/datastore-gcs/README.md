@@ -8,7 +8,7 @@ Object names match `@airprompter/datastore-gcs`, so Python and TypeScript share 
 ## Install
 
 ```bash
-pip install "airprompter-agent==0.4.9" "airprompter-datastore-gcs==0.4.9" google-cloud-storage
+pip install "airprompter-agent==0.4.10" "airprompter-datastore-gcs==0.4.10" google-cloud-storage
 ```
 
 It depends on `airprompter-agent` (exactly this version on a 0.x version or a

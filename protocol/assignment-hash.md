@@ -155,8 +155,14 @@ A host keeps one observation: the newest read from any carrier. An older
 read never replaces a newer one, and a read stamped after the host's now
 (a clock that stepped back) is not taken. The datastore's lease is checked
 when its read is taken: a read already taken is never lifted past what it
-allowed at its own time. Holds are unsigned, like the pointer; they can
-only hold a host back within the plan its signature allows.
+allowed at its own time. One exception to "newest": a cached pointer can
+repeat an old document forever, so a host that has heard `x-agent-holds`
+does not count the pointer document it had read before that answer while
+the two disagree, however late it is read again, nor an earlier document
+that comes back after another, until the origin answers
+(`vectors/edge-poll.json` › `holds`). Holds are unsigned, like the
+pointer; they can only hold a host back within the plan its signature
+allows.
 
 **What a registry writes.** A registry that serves holds puts them on
 every carrier it serves (a pointer that drops `holds` reads as holding

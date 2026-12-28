@@ -287,8 +287,29 @@ retreat and a dial-down. Three rules:
    (or the bundle's `notAfter`) until it reaches the origin.
 
 Together: a stale or pinned pointer costs at most one heartbeat interval
-of delay before the fleet sees what the origin has, and a runtime that can
+of delay before the fleet sees the generation the origin has (a rollout
+hold, which moves no generation, waits for the refresh below), and a runtime that can
 reach only the pointer expires honestly.
+
+A resident SDK takes the pointer's URL from the heartbeat
+(`edgePointerUrl`), or from the manifest answer
+(`x-agent-edge-pointer-url`) while its heartbeats are not accepted, and polls
+it instead of the origin. The URL is a hint
+like the pointer itself: https only, no credentials, query or fragment in
+it, no Agent key sent to it, no redirect followed, and nothing it answers
+is used but a generation number and the rollout holds. The host still
+reads the root document and the manifest from the origin when the pointer
+names a newer generation, and otherwise once in at most half the lease (an
+hour at most), which also bounds how long a pinned pointer can hide a new
+rollout hold or a new root document. Once the origin has answered with
+holds, the pointer document it superseded no longer counts where the two
+disagree, until the pointer changes (assignment-hash.md › Rollout holds).
+A heartbeat answer that names a `latestGeneration` and no `edgePointerUrl`
+withdraws the pointer; while heartbeats are not accepted, so does a manifest
+answer without the header after one that carried it. A heartbeat that is not
+accepted names no `latestGeneration`, so the host asks the origin at its next
+poll instead (not on a 401: the key is dead). When and how it goes back to the origin:
+`docs/change-notification.md` › A resident host; `vectors/edge-poll.json`.
 
 ## The ramp plan is what users will see (S9)
 

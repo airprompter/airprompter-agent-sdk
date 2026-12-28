@@ -61,7 +61,16 @@ and `status` as the one degraded middle:
   refused, the release in hand keeps serving for its 60-day grace); the
   release in hand is past that grace (`grace_expired`, in place of
   `root_expired`: the host has stopped serving it);
-  three or more consecutive sync failures; the uploader is backing off; a
+  three or more consecutive sync failures (`sync_failing`; only the API's
+  answer ends them, never a quiet edge pointer); the key is
+  refused (`heartbeat_refused`: the last heartbeat got a 401, or a 403 while
+  the manifest API refuses the key too), or three or more heartbeats in a row
+  failed (`heartbeat_failing`). A 403 from the heartbeat alone is no reason
+  (`scope_missing`: a key with `agent.bundle.read` only;
+  `instance_cap_reached`: a live copy over the key's cap): the code is in
+  `status().heartbeat` (`lastRefusal` / `last_refusal`). How soon
+  each shows is in [change-notification.md](change-notification.md) › A
+  resident host; the uploader is backing off; a
   forced downgrade is in force; the telemetry daemon that shipped this
   process's spool has gone stale and nothing here uploads instead
   (`upload_daemon_stale`); the spool is at 80 % of its budget or more.
@@ -99,6 +108,24 @@ and get it to every host, before `expires` + 60 days
 `Cache-Control: no-store`; `HEAD` is answered; other methods get 405.
 Vectors: `sdk-typescript/test/healthz.test.ts`,
 `sdk-python/tests/test_healthz.py`.
+
+## The CDN pointer: egress, withdrawal, the fast stop
+
+An idle resident host polls AirPrompter's CDN, not the API
+([change-notification.md](change-notification.md) › A resident host).
+
+- **Allow `edge.airprompter.com`** beside `api.airprompter.com` in an egress
+  allow-list (AirPrompter's dev: `edge.airprompter.dev` beside
+  `api.airprompter.dev`). A host that cannot reach it works, and polls the API.
+- **Withdrawing the pointer sends the whole fleet back to API polling**: about
+  2 requests every 30 seconds per host, 67 a second for 1,000 hosts. That is
+  so when the service stops naming it, and for your own hosts when you set
+  `edgePointerUrl: false` / `edge_pointer_url=False`. A CDN that is down does
+  not need it.
+- **To stop a release fast while the CDN is stuck on an old answer, Freeze.**
+  A Freeze reaches a host by its next heartbeat (5 minutes, 6 with jitter). A
+  rollout hold is not in the heartbeat: it can wait for the refresh, up to 30
+  minutes at the defaults.
 
 ## `ap.explain(runRef)` — why a run got the versions it did
 
@@ -176,9 +203,6 @@ The vectors every SDK must pass, as a package any SDK can run:
 npx --package @airprompter/protocol-conformance airprompter-conformance --adapter ./adapter.mjs                # an ES module
 npx --package @airprompter/protocol-conformance airprompter-conformance --adapter-command "python3 adapter.py"  # any process, JSON lines
 ```
-
-0.2.0, which certifies protocol 0.4, is not on npm yet: until it is, run
-`node conformance/harness.mjs` from this repository instead of `npx`.
 
 The harness owns the vectors (bundled: `protocol/vectors`, the schemas
 they need, `VERSION`) and the verdicts; the SDK owns only the answers,

@@ -80,6 +80,8 @@ class FakeControlPlane:
         self.edge_etag = 0
         #: The pointer URL the manifest answer names; None = a deployment with no edge.
         self.edge_pointer_url: Optional[str] = "https://edge.test/g/target-token/generation.json"
+        #: The pointer URL the heartbeat's answer names; None (the default) leaves ``edgePointerUrl`` out.
+        self.heartbeat_edge_pointer_url: Optional[str] = None
         self.require_countersign = False
         # T9: every heartbeat body the fake accepted, and what it answers (a test may change the cadence).
         self.heartbeats: list[dict[str, Any]] = []
@@ -291,6 +293,8 @@ class FakeControlPlane:
                 # S3: the authenticated answer names the origin's generation; a runtime whose pointer says less goes to the manifest.
                 if self.heartbeat_latest_generation:
                     answer["latestGeneration"] = self._current["manifest"]["payload"]["generation"] if self._current else 0
+                if self.heartbeat_edge_pointer_url:
+                    answer["edgePointerUrl"] = self.heartbeat_edge_pointer_url
                 return httpx.Response(200, json=answer)
             manifest_match = re.match(r"^/v1/agents/([^/]+)/targets/([^/]+)/manifest$", path)
             if manifest_match:

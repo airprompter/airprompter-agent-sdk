@@ -28,7 +28,7 @@
 
 import { evaluateChecks, latencyBucketIndex, LATENCY_BUCKET_EDGES_MS, RUN_REF_MAX_ENTRIES, stepName, type ErrorClass, type RunDimensions, type RunRefEntry, type UsageSource } from "../../core/index.js";
 import { pinVerdict } from "./pin.js";
-import { dimensionsOf, entryOf, placeSlot, type Resolved, type SlotPin } from "./placement.js";
+import { dimensionsOf, entryOf, placeSlot, type PlaceContext, type Resolved, type SlotFill, type SlotPin } from "./placement.js";
 import type { RunHost, RunRecorder } from "./ports.js";
 import type { ModelCallRecord, Placement, RunInput, RunSession, ToolCallRecord, UnavailableReason } from "./types.js";
 
@@ -180,11 +180,20 @@ export class Session implements RunSession {
     return this.inRelease(mapped);
   }
 
-  async place(slot: string): Promise<Placement> {
+  place(slot: string): Promise<Placement> {
+    return this.placeFilled(slot);
+  }
+
+  /**
+   * @internal For `placeFilled` in the adapter contract only (LangChain prompt tools): `place`, rendered with `fill`. The
+   * run's version, arm and row are `place`'s: one pin per slot. Only the text differs between two fills that carry a
+   * model's values, so a second call of one tool renders its own arguments on the version the first one pinned.
+   */
+  async placeFilled(slot: string, fill?: SlotFill): Promise<Placement> {
     this.touch();
     let pending = this.pins.get(slot);
     if (!pending) {
-      pending = this.firstPlacement(slot);
+      pending = this.firstPlacement(slot, fill);
       this.pins.set(slot, pending);
     }
     const pin = await pending;
@@ -192,21 +201,68 @@ export class Session implements RunSession {
     this.settle(slot, pin);
     // A concurrent re-place may have cleared the answer: the pin this caller awaited still names what it served.
     const remembered = this.answers.get(slot) ?? pin.placement;
-    if (remembered.kind === "passthrough" && remembered.reason !== "slot_disabled") return remembered;
+    if (remembered.kind === "passthrough" && remembered.reason !== "slot_disabled" && !retried(remembered, fill)) return this.refill(slot, pin, remembered, fill);
     const verdict = this.verdict(slot, pin.resolved?.arm);
     if (verdict === "replace") {
       if (this.pins.get(slot) === pending) {
         this.host.log({ event: "run_replaced", runId: this.runId, slot });
         this.resolved.delete(slot);
         this.answers.delete(slot);
-        this.pins.set(slot, this.firstPlacement(slot));
+        this.pins.set(slot, this.firstPlacement(slot, fill));
       }
       const next = await this.pins.get(slot)!;
       this.settle(slot, next);
-      return this.answers.get(slot) ?? next.placement;
+      return this.refill(slot, next, this.answers.get(slot) ?? next.placement, fill);
     }
     if (verdict === "disabled") return { kind: "passthrough", slot, reason: "slot_disabled" };
-    return pin.placement;
+    return this.refill(slot, pin, pin.placement, fill);
+  }
+
+  /**
+   * What a fill gets from a settled pin. The pin's own text serves a fill that carries no model value, when none went into the
+   * pin either. A render that fails here fails its caller alone: the version served others in this run, so its row stands. One
+   * that succeeds where the pin's own failed served the version after all: its row and reference entry say so.
+   */
+  private async refill(slot: string, pin: SlotPin, answer: Placement, fill: SlotFill | undefined): Promise<Placement> {
+    if (!fill || !pin.resolved) return answer;
+    this.sayUndeclared(slot, pin.resolved, fill);
+    if (answer.kind !== "approved" && !retried(answer, fill)) return answer;
+    if (fill.rendered?.pin === pin) return fill.rendered.placement;
+    const first = pin.filled?.by;
+    if (fill === first || (answer.kind === "approved" && Object.keys({ ...first?.values, ...fill.values }).length === 0)) return answer;
+    // A pin placed without a fill holds no release: it renders from the one served now.
+    const again = await placeSlot(slot, this.contextOf(slot, fill), pin.filled?.resolver);
+    const { placement } = again;
+    fill.rendered = { pin, placement };
+    if (placement.kind === "passthrough") {
+      this.countOnce(`${slot}\0${placement.reason}`, placement.reason);
+      this.host.log({ event: "run_passthrough", runId: this.runId, slot, reason: placement.reason, ...(again.detail ?? {}) });
+      return placement;
+    }
+    const state = this.states.get(slot);
+    if (state && retried(state.pin.placement, fill)) {
+      state.pin = again;
+      this.minted = undefined;
+      this.registerLabel(slot);
+    }
+    return placement;
+  }
+
+  /** A fill drops what its version does not declare. Said, by name alone, for a model's argument (once per slot and version), and for a run's variable no prompt of the release declares (once): one that another prompt takes is in order. */
+  private sayUndeclared(slot: string, { slot: { versionId, variables = [] } }: Resolved, fill: SlotFill): void {
+    const declared = new Set(variables.map(({ name }) => name));
+    const release = this.host.release();
+    for (const name of Object.keys({ ...this.input.variables, ...fill.values })) {
+      const argument = Object.hasOwn(fill.values, name);
+      if (declared.has(name) || (!argument && "resolver" in release && release.resolver.declares(name))) continue;
+      if (this.hooks.firstTime("variable_undeclared", argument ? `${slot}\0${versionId}\0${name}` : name)) this.host.log({ event: "run_variable_undeclared", runId: this.runId, slot, versionId, name });
+    }
+  }
+
+  /** What only a later fill needs, let go with the run: the release a pin rendered from, and a model's values. */
+  private letGo(): void {
+    for (const { pin } of this.states.values()) delete pin.filled;
+    for (const pending of this.pins.values()) void pending.then((pin) => delete pin.filled);
   }
 
   decline(slot: string, reason: "model_unresolved"): Placement {
@@ -429,6 +485,7 @@ export class Session implements RunSession {
   private finish(result: { status: "ok" | "error" | "interrupted"; errorClass: ErrorClass | null }, endedAt: number): void {
     if (this.ended) return;
     this.ended = true;
+    this.letGo();
     this.hooks.forget(this);
     const nowMs = this.host.now();
     const latencyMs = Math.max(0, endedAt - this.openedAt);
@@ -514,8 +571,12 @@ export class Session implements RunSession {
     return verdict.kind;
   }
 
-  private firstPlacement(slot: string): Promise<SlotPin> {
-    return placeSlot(slot, { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot) });
+  private firstPlacement(slot: string, fill?: SlotFill): Promise<SlotPin> {
+    return placeSlot(slot, this.contextOf(slot, fill));
+  }
+
+  private contextOf(slot: string, fill: SlotFill | undefined): PlaceContext {
+    return { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot), fill };
   }
 
   /** The first settle of a pin: remember the answer, pin the version, count and log once. A pin settles once, however many callers awaited it. */
@@ -525,6 +586,7 @@ export class Session implements RunSession {
     this.answers.set(slot, pin.placement);
     if (pin.resolved) this.resolved.set(slot, pin.resolved);
     if (pin.dims) this.adopt(slot, pin);
+    if (this.ended) this.letGo();
     if (pin.placement.kind === "approved") this.registerLabel(slot);
     else {
       this.countOnce(`${slot}\u0000${pin.placement.reason}`, pin.placement.reason);
@@ -614,6 +676,9 @@ export class Session implements RunSession {
     }
   }
 }
+
+/** Whether a fill renders again where the pin's variables could not be filled (`SlotFill.retries`). */
+const retried = (answer: Placement, fill: SlotFill | undefined): boolean => fill?.retries === true && answer.kind === "passthrough" && answer.reason === "variables_unfilled";
 
 function withoutEntry(pin: SlotPin): SlotPin {
   const { entry: _entry, ...rest } = pin;

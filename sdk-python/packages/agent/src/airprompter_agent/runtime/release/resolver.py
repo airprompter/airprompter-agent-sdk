@@ -22,7 +22,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
-from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_slots
+from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_pins, servable_slots
 from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
 from airprompter_agent.core import SealedSegments, SegmentMembership, measure_segments, read_segments, run_audience_ids
@@ -269,6 +269,10 @@ class ReleaseResolver:
     def has_slot(self, tag: str) -> bool:
         """Whether this release holds a servable slot with this tag. Reads no disable and assigns nothing."""
         return any(entry.get("tag") == tag for entry in servable_slots(self._payload))
+
+    def declares(self, name: str) -> bool:
+        """Whether any prompt this release may serve, a variant or an arm's included, declares this variable."""
+        return any(variable["name"] == name for pin, _arm in servable_pins(self._payload) for variable in pin.get("variables") or [])
 
     def resolve(self, tag: str, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None) -> ResolveOutcome:
         """The slot a subject gets for a tag, or why not. Refusals are data: the facade records them."""

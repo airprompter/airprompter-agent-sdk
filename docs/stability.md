@@ -179,7 +179,7 @@ ahead.
 
 ## Installing a set
 
-The install lines in the READMEs pin exactly (`--save-exact`, `==`). The five
+The install lines in the READMEs pin exactly (`--save-exact`, `==`). The seven
 packages move in lockstep, and the satellites (`@airprompter/agent-otel`,
 `@airprompter/datastore-*`, `airprompter-agent-otel`, `airprompter-datastore-*`)
 take the SDK at exactly their own version, which `version-lockstep --set`

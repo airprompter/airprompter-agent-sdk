@@ -31,7 +31,12 @@
 #                          airprompter-datastore-s3, -postgres, -redis,
 #                          -azure-blob, -gcs) from
 #                          one tag; each needs a trusted publisher on PyPI. A
-#                          prerelease tag may use either form (X.Y.ZrcN or
+#                          NEW name takes a pending publisher, and PyPI keeps
+#                          only one per repository and workflow (pypi/warehouse
+#                          #16920). For two new names: register the first, push
+#                          the tag, and when the job stops at the second,
+#                          register that one and re-run the job (it skips what
+#                          is already published). A prerelease tag may use either form (X.Y.ZrcN or
 #                          X.Y.Z-rc.N); the distributions carry the first.
 #   cli/vX.Y.Z             single-file executables for linux/macos/windows,
 #                          cosign keyless signatures, SBOM, GitHub release

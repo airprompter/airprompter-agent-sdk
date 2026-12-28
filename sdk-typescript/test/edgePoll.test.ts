@@ -487,6 +487,36 @@ test("a due refresh that joins a pass in flight stays due", async (t) => {
   assert.deepEqual(await r.poll(), [[...POINTER, ...ORIGIN]]);
 });
 
+test("an agent stopped during a poll never polls again", async (t) => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ap-edge-stop-"));
+  const alive = setInterval(() => {}, 1000); // the agent's own timers do not hold the process
+  t.after(() => { clearInterval(alive); rmSync(stateDir, { recursive: true, force: true }); });
+  const plane = new FakeControlPlane({ organizationId: "org_1", agentId: "agt_edge", target: "prod" });
+  plane.promote([plane.slot({ tag: "support.reply", text: "Hello", variables: [] })]);
+  const inner = plane.fetch();
+  let gate: Promise<void> | null = null;
+  let polled = () => {};
+  const inFlight = new Promise<void>((resolve) => { polled = resolve; });
+  const ap = await AirPrompterAgent.start({
+    organizationId: "org_1", agentId: "agt_edge", target: "prod", apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir, root: { pinned: publicJwkOf(plane.rootKey) },
+    sync: { mode: "resident", pollSeconds: 0.01, rootUrl: "https://edge.test/roots/prod/root.json", edgePointerUrl: false }, telemetry: { sink: "memory" },
+    fetch: async (url, init) => {
+      if (gate) { polled(); await gate; }
+      return inner(url, init);
+    },
+  });
+  let open = () => {};
+  gate = new Promise<void>((resolve) => { open = resolve; });
+  await inFlight;
+  const stopping = ap.stop();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  gate = null;
+  open();
+  await stopping;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((ap as unknown as { timer: unknown }).timer, null, "no next poll is set");
+});
+
 test("an on_invoke host stays on the origin", async (t) => {
   const r = await rig(t, { sync: { mode: "on_invoke" } });
   const before = r.requests.length;

@@ -1510,7 +1510,7 @@ export class AirPrompterAgent implements AgentRuntime {
     const delay = jitteredDelayMs(this.options.sync?.pollSeconds ?? 30, this.options.random);
     this.nextSyncMs = this.nowMs() + delay;
     this.timer = setTimeout(() => {
-      void this.poll().finally(() => this.schedule());
+      void this.poll().finally(() => { if (!this.stopped) this.schedule(); });
     }, delay);
     this.timer.unref?.();
   }

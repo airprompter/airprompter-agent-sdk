@@ -31,7 +31,12 @@ and the same stores, and can run side by side.
 **Before you upgrade a resident host:** it now also calls `edge.airprompter.com` (port 443, no key sent). Allow it to get
 the saving; a host that cannot reach it polls the API as before. A revoked key shows in `healthz` within one heartbeat
 (5 to 6 minutes, was about 90 seconds; the API refuses the key at once), and a new root document alone can take up to 30
-minutes. `edgePointerUrl: false` / `edge_pointer_url=False` keeps the old polling. No code change is needed.
+minutes. `sync_failing` for an API outage takes up to 10 minutes (was about 90 seconds), and up to 34 when only the
+manifest route fails. Three failed heartbeats now also make `healthz` say `degraded` (it still answers 200): check alerts
+that read it. `edgePointerUrl: false` / `edge_pointer_url=False` keeps the old polling.
+
+**One code change, if you pass LangChain's `ownPrompt` / `own_prompt` a plain message object or a text block:** pass its
+text or a `SystemMessage` instead. It did nothing before and now fails at `airprompter(...)`. Nothing else needs a change.
 
 The seven npm packages, the seven Python distributions and the CLI are 0.4.10, in lockstep. The CLI's only change is the
 pointer read in `airprompter doctor` (no redirect followed, 5 seconds at most).
@@ -55,7 +60,8 @@ Install it pinned:
   minutes, starting at a random moment. A host that could never reach the CDN polls the API as before.
 - **A stuck CDN never undoes a rollout hold the API answered**: the pointer document that answer superseded is ignored until
   the pointer changes. A host that cannot tell which is newer (a restart, or an earlier document that comes back from a
-  lagging CDN location) asks the API.
+  lagging CDN location) asks the API. A new hold behind a stuck CDN can wait for the refresh, up to 30 minutes: to stop at
+  once, use Freeze, which arrives with the next heartbeat.
 - **A quiet CDN never hides an API that fails.** Only an answer from the API clears `consecutiveSyncFailures` and a failed
   `lastSyncOutcome`. `healthz` has two new reasons: `heartbeat_refused` (the last heartbeat got a 401, or a 403 while the
   manifest API refuses the key too: a revoked key shows within one heartbeat) and `heartbeat_failing` (three failed in a
@@ -72,6 +78,8 @@ Install it pinned:
 - The pointer read (also in `pullBundle` / `pull_bundle` and `airprompter doctor`) follows no redirect and gives up after
   5 seconds. New log events: `edge_pointer_adopted`, `_unavailable`, `_restored`, `_withdrawn`, `_refused`
   ([docs/change-notification.md](docs/change-notification.md) › A resident host).
+- For tests, `FakeControlPlane` (`@airprompter/agent-sdk/testing`) gains `heartbeatEdgePointerUrl`, the pointer its
+  heartbeat answers name.
 
 ### Prompts as LangChain tools
 
@@ -95,8 +103,10 @@ Install it pinned:
 - With `tools`, each prompt of the run takes the variables it declares. Without `tools` nothing changes: a variable the
   prompt does not declare is still refused.
 
-### Memory after `stop()` (TypeScript)
+### `stop()` (TypeScript)
 
+- **An agent stopped while it was checking for updates now stays stopped.** The check set the next one when it ended, so
+  the stopped agent went on polling, and could activate a release, for as long as the process ran. Python was not affected.
 - **`stop()` releases the agent's run scope.** On Node 22 every scope a process has used adds a field to each later promise
   in it, also for an agent that was stopped. A process that starts and stops many agents, such as a test suite, used many
   times the memory it needed. Node 24 was not affected. A run after `stop()` brings the field back until the next `stop()`.
@@ -121,8 +131,9 @@ Install it pinned:
 - The Python Cloud Storage adapter refuses a value over 8 MiB, where its client library would switch to a resumable
   upload.
 - One release now publishes seven npm packages and seven PyPI distributions. The two new names on each registry need
-  setting up before the first tag that includes them: on PyPI a pending trusted publisher; on npm a first version
-  published by hand, then its trusted publisher (the steps are at the top of `.github/workflows/release.yml`).
+  setting up before the first tag that includes them (the steps are at the top of `.github/workflows/release.yml`).
+
+### LangChain: `ownPrompt` / `own_prompt` refuses a plain message object
 
 - **LangChain `ownPrompt` / `own_prompt` refuses a plain message object.** `{ role: "system", content: "…" }` was read as a
   map of agents named `role` and `content`, so the option did nothing and nothing was logged. It now fails at
@@ -196,8 +207,8 @@ releases, 0.5.0 included, were yanked on 2026-12-21.
   registry tests run, and `heldPins.mjs --refuse` passes for both. The mechanism stays for the next line (0.7);
   `heldPin` takes `pins` and `until` options so its test checks it with a map of its own.
 - **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), tagged
-  `n8n/v0.2.0` but never published; 0.2.1 replaces it (› 0.4.10). npm serves 0.1.0 until then, which cannot read
-  0.4 releases. The Zapier app keeps 0.1.0.
+  `n8n/v0.2.0` but never published; 0.2.1 replaced it on npm on 2026-12-21 (› 0.4.10). 0.1.0 cannot
+  read 0.4 releases. The Zapier app keeps 0.1.0.
 
 ### Zapier: connection checks and zapier-platform-core 19.4.0
 

@@ -15,15 +15,31 @@ Example::
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Union
 
 from airprompter_agent.core import ReleaseSlot, RunDimensions
 
 from ..release.resolver import ReleaseResolver
-from ..variables import FilledRender, FillPlan, VariableSourceContext, fill_async, fill_sync, plan_fill
+from ..variables import FilledRender, FillPlan, VariableSourceContext, fill_async, fill_sync, plan_fill, with_model_values
 from .ports import RunHost
 from .types import Approved, Passthrough, Placement
+
+
+@dataclass(eq=False)
+class SlotFill:
+    """Internal (``Session._place_filled``): how one caller fills a slot. It renders with the run's variables its version
+    declares, the others dropped, plus ``values`` a model wrote (``with_model_values``). One per tool call: it remembers its
+    own rendering, so a call that asks the model several times keeps one text."""
+
+    values: Mapping[str, Any] = field(default_factory=dict)
+    #: The names whose model value beats the caller's own and a source's.
+    wins: frozenset[str] = frozenset()
+    #: A prompt tool's call: it renders again on a pin whose variables could not be filled, so one failed lookup, or a
+    #: ``place`` without the model's values, does not fail the tool for the rest of the run.
+    retries: bool = False
+    #: The pin this fill rendered against, and what it rendered.
+    rendered: Optional[tuple["SlotPin", Placement]] = None
 
 
 @dataclass(eq=False)
@@ -43,6 +59,10 @@ class SlotPin:
     direct: bool = False
     #: Why the passthrough came about, for the log. Never a value.
     detail: Optional[Mapping[str, Any]] = None
+    #: Internal, only for a pin placed with a ``SlotFill``: that fill, and the release it rendered from, so a later fill renders
+    #: the same version after a release swap. The run lets both go when it ends.
+    fill: Optional[SlotFill] = None
+    source: Optional[ReleaseResolver] = None
 
 
 def passthrough_pin(slot: str, reason: str, **extra: Any) -> SlotPin:
@@ -77,6 +97,7 @@ class PlaceContext:
     values: Mapping[str, Any]
     #: A version the direct path already chose for this slot in this run.
     resolved: Optional[ReleaseSlot]
+    fill: Optional[SlotFill] = None
 
 
 @dataclass(frozen=True)
@@ -110,32 +131,40 @@ def prepare_slot(slot: str, context: PlaceContext) -> Union[SlotPin, PreparedRen
     return PreparedRender(slot, context, resolver, resolved)
 
 
-def _plan(prepared: PreparedRender) -> tuple[str, FillPlan, VariableSourceContext]:
+def _plan(prepared: PreparedRender) -> tuple[str, FillPlan, VariableSourceContext, frozenset[str]]:
     resolved = prepared.resolved
     text = prepared.resolver.text_of(resolved.slot)
-    plan = plan_fill(tag=prepared.slot, variables=resolved.slot.get("variables", []), text=text, values=prepared.context.values, registry=prepared.context.host.variables)
+    variables, registry, values, fill = resolved.slot.get("variables", []), prepared.context.host.variables, prepared.context.values, prepared.context.fill
+    by_model: frozenset[str] = frozenset()
+    if fill is not None:
+        values, by_model = with_model_values(variables=variables, values=values, registry=registry, model=fill.values, wins=fill.wins)
+    plan = plan_fill(tag=prepared.slot, variables=variables, text=text, values=values, registry=registry)
     source_context = VariableSourceContext(tag=prepared.slot, name="", subject=prepared.context.subject, version_id=resolved.slot["versionId"], arm=resolved.arm)
-    return text, plan, source_context
+    return text, plan, source_context, by_model
 
 
-def _rendered(prepared: PreparedRender, text: str, filled: FilledRender) -> SlotPin:
+def _filled(prepared: PreparedRender) -> dict[str, Any]:
+    return {} if prepared.context.fill is None else {"fill": prepared.context.fill, "source": prepared.resolver}
+
+
+def _rendered(prepared: PreparedRender, text: str, filled: FilledRender, by_model: frozenset[str]) -> SlotPin:
     slot, resolved = prepared.slot, prepared.resolved
-    rendered = prepared.resolver.render(resolved, filled.values, fenced=filled.fenced, text=text)
+    rendered = prepared.resolver.render(resolved, filled.values, fenced=filled.fenced | by_model, text=text)
     dims = dimensions_of(slot, resolved)
     if rendered.run_minute:
         dims.run_minute = rendered.run_minute
-    return SlotPin(placement=Approved(slot, rendered.text, rendered.model, dict(rendered.inference or {})), dims=dims, entry=entry_of(slot, resolved, rendered.run_minute), resolved=resolved)
+    return SlotPin(placement=Approved(slot, rendered.text, rendered.model, dict(rendered.inference or {})), dims=dims, entry=entry_of(slot, resolved, rendered.run_minute), resolved=resolved, **_filled(prepared))
 
 
 def _failed(prepared: PreparedRender, error: BaseException) -> SlotPin:
-    return passthrough_pin(prepared.slot, "variables_unfilled", dims=dimensions_of(prepared.slot, prepared.resolved), resolved=prepared.resolved, row_error="render_missing_variable", detail={"error": type(error).__name__})
+    return passthrough_pin(prepared.slot, "variables_unfilled", dims=dimensions_of(prepared.slot, prepared.resolved), resolved=prepared.resolved, row_error="render_missing_variable", detail={"error": type(error).__name__}, **_filled(prepared))
 
 
 def render_sync(prepared: PreparedRender) -> SlotPin:
     """Sync sources only, each on a worker thread under its timeout. Never raises."""
     try:
-        text, plan, source_context = _plan(prepared)
-        return _rendered(prepared, text, fill_sync(plan, source_context, prepared.context.host.variables))
+        text, plan, source_context, by_model = _plan(prepared)
+        return _rendered(prepared, text, fill_sync(plan, source_context, prepared.context.host.variables), by_model)
     except Exception as error:  # noqa: BLE001 — a refusal is data
         return _failed(prepared, error)
 
@@ -143,7 +172,7 @@ def render_sync(prepared: PreparedRender) -> SlotPin:
 async def render_async(prepared: PreparedRender) -> SlotPin:
     """Every source, coroutine ones awaited. Never raises, except a cancellation."""
     try:
-        text, plan, source_context = _plan(prepared)
-        return _rendered(prepared, text, await fill_async(plan, source_context, prepared.context.host.variables))
+        text, plan, source_context, by_model = _plan(prepared)
+        return _rendered(prepared, text, await fill_async(plan, source_context, prepared.context.host.variables), by_model)
     except Exception as error:  # noqa: BLE001 — a refusal is data
         return _failed(prepared, error)

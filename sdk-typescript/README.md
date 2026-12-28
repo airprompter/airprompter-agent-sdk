@@ -610,6 +610,50 @@ await agent.invoke({ messages }, { context: { airprompter: { subject: userId, ta
 - **Tool errors** recover exactly as they do without AirPrompter, with LangChain's own text to the model, and count as failed tool calls.
 - **Checkpoints.** AirPrompter writes only the run reference (`airprompter_run_ref`, ids only) into graph state. What LangChain itself stores in your own checkpoint stays yours. Nothing crosses to AirPrompter.
 
+**Prompts as tools.** A prompt of your agent can be a tool the model calls. Name it in `tools`; you write no tool function and no second agent:
+
+```ts
+const agent = createAgent({
+  model: "openai:gpt-5",
+  middleware: [airprompter(ap, {
+    slots: "support-routing",
+    tools: {
+      billing_help: { slot: "billing-reply", description: "Helps with a charge, an invoice or a refund.", arguments: { order_id: "The order the customer names." } },
+      technical_help: { slot: "technical-reply", description: "Helps when the product does not work." },
+    },
+  })],
+});
+```
+
+> **Warning: your agent's middleware does not cover a prompt tool.** It sees the call to `billing_help`, and nothing inside it: not the prompt's model calls, and not the calls of the tools you give the prompt. An approval, PII, call-limit or audit middleware on the agent does not apply there. Put it on the prompt tool as well, in `middleware`; it runs before AirPrompter's own.
+
+```ts
+import { humanInTheLoopMiddleware } from "langchain";
+
+billing_help: {
+  slot: "billing-reply", description: "Helps with a charge, an invoice or a refund.", tools: [refund],
+  middleware: [humanInTheLoopMiddleware({ interruptOn: { refund: true } })], // a refund waits for a person
+},
+```
+
+**An approval that may take over an hour, outlive a restart or be answered by another replica needs `toolModel`**, the model prompt tools run on. Without it, the prompt does not go on after the approval, and the agent is told so:
+
+```ts
+airprompter(ap, { slots: "support-routing", tools, toolModel: (context) => new ChatOpenAI({ model: "gpt-5", apiKey: keyOf(context.tenant) }) });
+```
+
+- **What a call does.** It runs the slot's approved prompt on its own model and settings, with the `request` the model writes as the user message, and answers with the prompt's text. The tool sees none of the rest of the conversation. The version is read at the call: a new release reaches the next request with no rebuild, and a run that has placed the slot stays on its version. The model is built from the parent request's, by the same rules (your key, your gateway, `modelFor`).
+- **One run.** The call joins the request's run, with its subject, tags and arm. The prompt has its own row, its step is the tool's name, and the parent counts one tool call. A run reference holds 8 slots: with more prompts in one run, the later ones are counted but take no feedback.
+- **Variables.** Each prompt takes, from the run's variables, those it declares. `arguments` names the ones the model fills, as required text in the tool's schema. Your own value and a registered source win over the model's, also when the source finds nothing; `modelWins: ["order_id"]` turns that round for a name. A model's value always renders fenced, as end-user text. A model can never set the subject or the tags. An argument the served version does not declare, and a run's variable no prompt of the agent declares, is logged once as `run_variable_undeclared`.
+- **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model for the release's id, arguments that are missing or not text, an empty answer, a provider error) no model runs without a prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). No action is confirmed. Do not say that anything was done; tell the user this could not be completed now.", and `adapter_prompt_tool_failed` logs the slot, the tool, the reason, the run and `acted`. A lookup that fails once fails that call, not the next one. `acted` is true, and the result says that some of its actions may have run, if one of the prompt's own tools had already been called; one a human rejected does not count, and when in doubt it is true. A tool the model provider runs itself (a hosted or MCP tool) is not seen here. The prompt's agent stops at its next model call: its middleware's start hooks still run, and a `modelRetryMiddleware` among them retries the refusal, with its delays, before the agent reads it. Nobody is asked to review an answer that is not there, except on a resumed call by middleware of your own that asks around the model call: it sees an empty one.
+- **An approval inside the prompt** always gets its own answer, whatever a release or a deploy changed meanwhile: an approved action runs, once, a rejected one does not, and the answer never counts for another question, except one that middleware of your own asks around the model call of a resumed call. Keep the tool's name and the approval middleware through a deploy, though: as with any agent run inside a tool, an answer whose question is no longer in your code does nothing, unless a middleware calls `interrupt()` after the tool in the same step, which then receives it.
+- **The model a call runs on.** With `toolModel`, always that one: a chat model, or a function (not async) of the runtime context, so each customer keeps its own key. Without it, the model whose answer asked for the tool, held in this process until the agent goes on or ends, for an hour at most, and never lent to another request. A call in progress always finds its model. Of the calls that wait on an approval (paused inside the tool, or not started for five minutes), a process keeps the newest 1,000.
+- **When there is none** (an approval past the hour or the 1,000, a restart, another replica, a finished thread replayed, a `toolModel` that throws or answers no model), the prompt's model is not asked, and the agent reads the error result `caller_model_unknown`; `toolModel` is the remedy. An approved call of the prompt tool itself then calls no model and none of the prompt's tools. The other tools of that answer run as usual, once. The event's `error` says why `toolModel` gave none: the name of what it threw, or `not_a_chat_model`.
+- **A middleware that calls `interrupt()` after a tool has answered** is not asked separately in LangGraph.js when something inside that tool was approved in the same step: it receives the same answer. That is so for any agent run inside a tool, with or without AirPrompter. Put the question in the prompt's `middleware`, or before the tool.
+- **Options.** `tools` gives the prompt LangChain tools of its own, at most `maxModelCalls` model calls per call (10). That does not bound a prompt tool whose own tool calls the parent agent again: do not build that loop. `returnDirect: true` ends the turn with its answer; an error result still goes back to the agent. Streamed tokens carry the tool's name as `lc_agent_name` and the tag `airprompter:tool:<name>`.
+- **Names.** One tool per slot, and never a slot in `slots`: `airprompter(...)` refuses it, and a name that is not a tool name. A tool of your own with the same name throws at the agent's first model call.
+- **The description lives in your code.** A release does not carry it.
+
 Inside `ap.run(...)`, the middleware joins that run and `ap.run` ends it. Two agents called inside one `ap.run`, each with its own slot, are one run under one reference. Finish the work inside it, draining a stream there too: anything still going after `ap.run` returns is not part of that run. Python LangChain is the same middleware: see the Python SDK's README.
 
 ### LangGraph

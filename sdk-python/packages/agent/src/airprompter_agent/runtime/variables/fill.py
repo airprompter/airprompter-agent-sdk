@@ -32,7 +32,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Literal, Mapping, Optional, Sequence
+from typing import Any, Callable, Collection, Literal, Mapping, Optional, Sequence
 
 from airprompter_agent.core import placeholders_of
 
@@ -79,6 +79,17 @@ class FilledRender:
 def supplied(values: RenderValues, name: str) -> bool:
     """A value the call site did pass: None is "not passed", everything else is a value."""
     return values.get(name) is not None
+
+
+def with_model_values(*, variables: Sequence[Mapping[str, Any]], values: RenderValues, registry: VariableSourceRegistry, model: RenderValues, wins: Collection[str]) -> tuple[dict[str, Any], frozenset[str]]:
+    """The call site's values this version declares (a run's variables serve several prompts, each declaring its own), then
+    a value a MODEL wrote, for a declared name that neither the call site nor a registered source fills, or that ``wins``
+    names. A source that answers nothing still wins: a model's guess never stands in for a trusted lookup. Also answers the
+    names the model filled, which the render fences whatever the prompt declared."""
+    declared = {str(variable["name"]) for variable in variables}
+    kept = {name: value for name, value in values.items() if name in declared}
+    taken = {name: value for name, value in model.items() if name in declared and value is not None and (name in wins or (not supplied(kept, name) and not registry.has(name)))}
+    return {**kept, **taken}, frozenset(taken)
 
 
 def plan_fill(*, tag: str, variables: Sequence[Mapping[str, Any]], text: str, values: RenderValues, registry: VariableSourceRegistry) -> FillPlan:

@@ -21,7 +21,7 @@
 
 import { outputTextOf, type SlotInference } from "../../core/index.js";
 import { classifyError, classifyResult, normalizeUsage } from "../observe.js";
-import type { AgentRuntime, ModelCallRecord, ModelResolver, RunInput, RunSession } from "../run/index.js";
+import type { AgentRuntime, ModelCallRecord, ModelResolver, Placement, RunInput, RunSession, SlotFill } from "../run/index.js";
 import { INFERENCE_KEYS, applyInference, temperatureOf, topPOf, type AppliedInference, type ApplyInferenceOptions, type RequestKind } from "./inference.js";
 import type { Pending } from "./proxy.js";
 
@@ -30,6 +30,15 @@ export function acquireRun(ap: AgentRuntime, input: RunInput = {}): { run: RunSe
   const current = ap.currentRun();
   if (current) return { run: current, owned: false };
   return { run: ap.openRun(input), owned: true };
+}
+
+/**
+ * `run.place`, for a slot placed for a prompt tool: only the run's variables its version declares, and the values a model
+ * wrote (LangChain's `tools`). A session of another make has no such door, so it places as it always does, without them.
+ */
+export function placeFilled(run: RunSession, slot: string, fill: SlotFill | undefined): Promise<Placement> {
+  const { placeFilled: filled } = run as { placeFilled?: (slot: string, fill: SlotFill) => Promise<Placement> };
+  return fill && typeof filled === "function" ? filled.call(run, slot, fill) : run.place(slot);
 }
 
 export interface ChooseModelInput<TModel> {

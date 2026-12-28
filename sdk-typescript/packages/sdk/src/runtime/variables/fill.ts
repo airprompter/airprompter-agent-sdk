@@ -50,6 +50,26 @@ export interface FilledRender {
 export const supplied = (values: RenderValues, name: string): boolean => values[name] !== undefined && values[name] !== null;
 
 /**
+ * The call site's values this version declares (a run's variables serve several prompts, each declaring its own), then a
+ * value a MODEL wrote, for a declared name that neither the call site nor a registered source fills, or that `wins` names.
+ * A source that answers nothing still wins: a model's guess never stands in for a trusted lookup. `byModel` names what the
+ * model filled, which the render fences whatever the prompt declared.
+ */
+export function withModelValues(input: { variables: readonly SlotVariable[]; values: RenderValues; registry: VariableSourceRegistry; model: RenderValues; wins: readonly string[] }): { values: RenderValues; byModel: ReadonlySet<string> } {
+  const values: Record<string, RenderValues[string]> = {};
+  const byModel = new Set<string>();
+  for (const { name } of input.variables) {
+    const own = Object.hasOwn(input.values, name) ? input.values[name] : undefined;
+    if (own !== undefined) values[name] = own;
+    if (!Object.hasOwn(input.model, name) || !supplied(input.model, name)) continue;
+    if (!input.wins.includes(name) && ((own !== undefined && own !== null) || input.registry.has(name))) continue;
+    values[name] = input.model[name];
+    byModel.add(name);
+  }
+  return { values, byModel };
+}
+
+/**
  * Which declared variables a render must fill from a source: required ones, and any the text uses — never one the
  * current version dropped (a source is not called for a variable no longer in the prompt).
  */

@@ -1274,8 +1274,8 @@ def test_concurrent_places_after_the_pinned_arm_is_disabled_all_get_the_re_place
     armed[0] = True
     original = run._pin_sync
 
-    def late_pin(slot, stale=None):
-        got = original(slot, stale)
+    def late_pin(slot, stale=None, fill=None):
+        got = original(slot, stale, fill)
         if threading.current_thread().name == "late" and stale is None and not re_placing.is_set():
             re_placing.wait(2)  # holds the old, settled pin until the other caller is mid re-place
         return got

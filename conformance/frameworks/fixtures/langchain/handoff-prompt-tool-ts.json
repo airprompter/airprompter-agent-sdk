@@ -1,0 +1,203 @@
+{
+  "framework": "langchain",
+  "language": "ts",
+  "frameworkVersion": "1.6.8",
+  "packages": {
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.5"
+  },
+  "kind": "handoff",
+  "note": "The same handoff with the reply prompt as a tool (`tools`), so the agent has no tool function and no nested agent of its own: the tool's prompt takes the run's variable, which the triage prompt does not declare, its experiment arm and its own model; one run, one reference with two entries, the parent's tool call counted once, and the tool's name as the step.",
+  "release": {
+    "slots": [
+      {
+        "tag": "support.triage",
+        "text": "Triage the ticket into billing or technical.",
+        "versionId": "ver_t",
+        "model": "gpt-5"
+      },
+      {
+        "tag": "support.reply",
+        "text": "You answer support tickets for Acme. Team {{team}}.",
+        "versionId": "ver_a",
+        "model": "gpt-5",
+        "variables": [
+          {
+            "name": "team",
+            "required": true,
+            "trust": "operator"
+          }
+        ]
+      }
+    ],
+    "experiments": [
+      {
+        "experimentId": "exp_reply",
+        "tag": "support.reply",
+        "salt": "AAECAwQFBgcICQoLDA0ODw",
+        "arms": [
+          {
+            "arm": "control",
+            "weightBps": 0
+          },
+          {
+            "arm": "candidate",
+            "weightBps": 10000,
+            "overrides": [
+              {
+                "tag": "support.reply",
+                "text": "You answer support tickets for Acme, kindly. Team {{team}}.",
+                "versionId": "ver_b",
+                "model": "gpt-5-mini",
+                "variables": [
+                  {
+                    "name": "team",
+                    "required": true,
+                    "trust": "operator"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "agent": {
+    "slots": "support.triage",
+    "systemPrompt": "The caller's own prompt.",
+    "promptTools": {
+      "ask_reply": {
+        "slot": "support.reply",
+        "description": "Writes the reply to the ticket."
+      }
+    },
+    "feedback": {
+      "thumbs": "up"
+    }
+  },
+  "input": {
+    "subject": "user-1",
+    "variables": {
+      "team": "Billing"
+    }
+  },
+  "recorded": {
+    "turns": [
+      {
+        "toolCalls": [
+          {
+            "name": "ask_reply",
+            "arguments": {
+              "request": "Refund order A-1."
+            }
+          }
+        ],
+        "usage": {
+          "input": 20,
+          "output": 1
+        }
+      },
+      {
+        "content": "Here is your refund.",
+        "usage": {
+          "input": 30,
+          "output": 6
+        }
+      },
+      {
+        "content": "Sent.",
+        "usage": {
+          "input": 40,
+          "output": 2
+        }
+      }
+    ]
+  },
+  "expect": {
+    "placements": [
+      {
+        "slot": "support.triage",
+        "kind": "approved",
+        "versionId": "ver_t",
+        "arm": "none"
+      },
+      {
+        "slot": "support.reply",
+        "kind": "approved",
+        "versionId": "ver_b",
+        "arm": "candidate"
+      }
+    ],
+    "calls": [
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      },
+      {
+        "system": [
+          "You answer support tickets for Acme, kindly. Team Billing."
+        ],
+        "model": "gpt-5-mini"
+      },
+      {
+        "system": [
+          "Triage the ticket into billing or technical."
+        ],
+        "model": "gpt-5"
+      }
+    ],
+    "runRef": {
+      "entries": 2,
+      "runIdStable": true,
+      "count": 1
+    },
+    "results": {
+      "feedback": true
+    },
+    "rows": [
+      {
+        "tag": "support.triage",
+        "versionId": "ver_t",
+        "arm": "none",
+        "count": 1,
+        "agentRun": 1,
+        "modelCalls": 2,
+        "tools": {
+          "calls": 1,
+          "errors": 0
+        },
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          }
+        }
+      },
+      {
+        "tag": "support.reply",
+        "versionId": "ver_b",
+        "arm": "candidate",
+        "count": 1,
+        "agentRun": 0,
+        "modelCalls": 1,
+        "outcomes": {
+          "thumbs": {
+            "n": 1,
+            "sum": 1
+          }
+        }
+      }
+    ],
+    "steps": [
+      {
+        "tag": "support.reply",
+        "step": "ask_reply",
+        "modelCalls": 1
+      }
+    ]
+  }
+}

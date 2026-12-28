@@ -204,9 +204,6 @@ npx --package @airprompter/protocol-conformance airprompter-conformance --adapte
 npx --package @airprompter/protocol-conformance airprompter-conformance --adapter-command "python3 adapter.py"  # any process, JSON lines
 ```
 
-0.2.0, which certifies protocol 0.4, is not on npm yet: until it is, run
-`node conformance/harness.mjs` from this repository instead of `npx`.
-
 The harness owns the vectors (bundled: `protocol/vectors`, the schemas
 they need, `VERSION`) and the verdicts; the SDK owns only the answers,
 through nineteen JSON-only operations (`conformance/ADAPTER.md`). A

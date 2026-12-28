@@ -11,9 +11,6 @@ npx --package @airprompter/protocol-conformance airprompter-conformance --adapte
 npx --package @airprompter/protocol-conformance airprompter-conformance --adapter-command "./my-sdk-adapter" --only trust-manifest,otel
 ```
 
-0.2.0, which certifies protocol 0.4, is not on npm yet: until it is, run
-`node conformance/harness.mjs` from this repository instead of `npx`.
-
 Exit `0` only when every section that ran passed and none was skipped;
 `--allow-skips` accepts a partial adapter (a section skipped is reported,
 never counted as passed); `1` on any failure; `2` on a usage error.

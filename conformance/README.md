@@ -12,9 +12,7 @@ npx --package @airprompter/protocol-conformance airprompter-conformance --adapte
 
 `@airprompter/protocol-conformance` 0.2.0 certifies protocol 0.4 (the beta
 renumber; 0.1.0 checked the retired 4.x numbering): an adapter passes only if it
-reads the 0.4 line and refuses every other. 0.2.0 is not on
-npm yet, so until it is, run `node conformance/harness.mjs` from this repository
-instead of `npx`.
+reads the 0.4 line and refuses every other.
 
 The adapter contract is [`ADAPTER.md`](ADAPTER.md); `adapters/reference.mjs`
 is the yardstick, `adapters/agent-sdk.mjs` the TypeScript packages,

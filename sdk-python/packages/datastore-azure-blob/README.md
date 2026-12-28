@@ -8,7 +8,7 @@ Blob names match `@airprompter/datastore-azure-blob`, so Python and TypeScript s
 ## Install
 
 ```bash
-pip install "airprompter-agent==0.4.9" "airprompter-datastore-azure-blob==0.4.9" azure-storage-blob azure-identity
+pip install "airprompter-agent==0.4.10" "airprompter-datastore-azure-blob==0.4.10" azure-storage-blob azure-identity
 ```
 
 It depends on `airprompter-agent` (exactly this version on a 0.x version or a

@@ -22,6 +22,22 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+## 0.4.10 — 2026-12-28 (protocol 0.4.8)
+
+Prompts of your agent as LangChain tools, far fewer API requests from idle hosts, and datastore adapters for Azure Blob
+Storage and Google Cloud Storage. It still speaks protocol 0.4.8, so 0.4.8, 0.4.9 and 0.4.10 hosts read the same releases
+and the same stores, and can run side by side.
+
+**Before you upgrade a resident host:** it now also calls `edge.airprompter.com` (port 443, no key sent). Allow it to get
+the saving; a host that cannot reach it polls the API as before. A revoked key shows in `healthz` within one heartbeat
+(5 to 6 minutes, was about 90 seconds; the API refuses the key at once), and a new root document alone can take up to 30
+minutes. `edgePointerUrl: false` / `edge_pointer_url=False` keeps the old polling. No code change is needed.
+
+The seven npm packages, the seven Python distributions and the CLI are 0.4.10, in lockstep. The CLI's only change is the
+pointer read in `airprompter doctor` (no redirect followed, 5 seconds at most).
+Install it pinned:
+`npm install --save-exact @airprompter/agent-sdk@0.4.10`, `pip install "airprompter-agent==0.4.10"`.
+
 ### An idle resident host polls the CDN, not the API
 
 - **New outbound destination: `edge.airprompter.com`** (AirPrompter's dev: `edge.airprompter.dev`), port 443, no key sent.
@@ -180,7 +196,7 @@ releases, 0.5.0 included, were yanked on 2026-12-21.
   registry tests run, and `heldPins.mjs --refuse` passes for both. The mechanism stays for the next line (0.7);
   `heldPin` takes `pins` and `until` options so its test checks it with a map of its own.
 - **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), tagged
-  `n8n/v0.2.0` but never published; 0.2.1 replaces it (› Unreleased). npm serves 0.1.0 until then, which cannot read
+  `n8n/v0.2.0` but never published; 0.2.1 replaces it (› 0.4.10). npm serves 0.1.0 until then, which cannot read
   0.4 releases. The Zapier app keeps 0.1.0.
 
 ### Zapier: connection checks and zapier-platform-core 19.4.0

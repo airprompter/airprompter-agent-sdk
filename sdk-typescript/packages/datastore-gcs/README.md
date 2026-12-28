@@ -9,7 +9,7 @@ it; every runtime hydrates from it
 ## Install
 
 ```bash
-npm install --save-exact @airprompter/agent-sdk@0.4.9 @airprompter/datastore-gcs@0.4.9 @google-cloud/storage
+npm install --save-exact @airprompter/agent-sdk@0.4.10 @airprompter/datastore-gcs@0.4.10 @google-cloud/storage
 ```
 
 The SDK is a peer (exactly this version on a 0.x version or a release

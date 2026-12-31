@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "@redocly/cli": "2.97.0",
-    "ajv": "8.20.0",
+    "ajv": "8.21.0",
     "ajv-formats": "3.0.1"
   },
   "license": "BSD-3-Clause",

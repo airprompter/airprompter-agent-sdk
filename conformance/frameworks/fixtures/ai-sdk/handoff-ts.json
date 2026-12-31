@@ -1,10 +1,10 @@
 {
   "framework": "ai-sdk",
   "language": "ts",
-  "frameworkVersion": "7.0.183",
+  "frameworkVersion": "7.1.20",
   "packages": {
-    "ai": "7.0.183",
-    "@ai-sdk/provider": "4.0.39",
+    "ai": "7.1.20",
+    "@ai-sdk/provider": "4.0.43",
     "zod": "4.6.7"
   },
   "kind": "handoff",

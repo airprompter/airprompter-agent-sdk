@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.7.5",
+  "frameworkVersion": "1.8.2",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "passthrough",
   "note": "No verified release: the caller's prompt and model run, byte for byte, and nothing is written but the counter.",

@@ -1,11 +1,11 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.8",
+  "frameworkVersion": "1.6.14",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/langgraph": "1.7.5",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/langgraph": "1.8.2",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "late-tag",
   "note": "A classifier tool writes intent to graph state; the custom input reads it before the next model call, so the reply slot's variant rule sees it at its first placement, and the triage slot pinned before it does not move.",

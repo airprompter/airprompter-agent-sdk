@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.7.5",
+  "frameworkVersion": "1.8.2",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "model",
   "note": "modelFor maps the release's id onto the deployment the caller sends: that model runs the approved text, and the row stays under the release's id.",

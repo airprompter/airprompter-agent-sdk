@@ -1,11 +1,11 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.8",
+  "frameworkVersion": "1.6.14",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/langgraph": "1.7.5",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/langgraph": "1.8.2",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "handoff",
   "note": "A triage agent hands the ticket to a nested reply agent through a tool, both with the one middleware and a slot map: one run, one reference with two entries, two run rows whose agentRun sums to 1, the reply slot on its experiment arm, and a thumbs up on the final reference reaches both, and raises no count (AIR-2318).",

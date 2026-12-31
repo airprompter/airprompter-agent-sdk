@@ -1,7 +1,7 @@
 {
   "framework": "anthropic",
   "language": "ts",
-  "frameworkVersion": "1.14.0",
+  "frameworkVersion": "1.25.0",
   "kind": "client-refuses-setting",
   "note": "The same release on @anthropic-ai/sdk, which sends its params object as given, on API version 2023-06-01 (set in defaultHeaders; from 1.x the installed default is 2026-10-21, which refuses sampling): nothing is refused, the sealed temperature reaches the wire on every call, and nothing is logged (AIR-2558's TypeScript check).",
   "release": {

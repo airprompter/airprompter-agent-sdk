@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.7.5",
+  "frameworkVersion": "1.8.2",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "node-map",
   "note": "A slot map sends each node to its slot and the node name is the step; a node the map does not name passes through unmeasured, with its own prompt, and logs once.",

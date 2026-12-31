@@ -244,6 +244,16 @@ async function sessionScenario({ agent, bundle, variableSources, steps }) {
             if (step.concurrent) results.push({ placements: await Promise.all(Array.from({ length: step.concurrent }, () => run.place(step.slot))) });
             else results.push({ placement: await run.place(step.slot) });
             break;
+          case "workflow": {
+            const flow = ap.withRun(run, () => ap.workflow(step.slot));
+            results.push({ placement: { kind: "approved", slot: step.slot, instructions: flow.steps.map(({ text }) => text).join("\n"), model: flow.model } });
+            break;
+          }
+          case "prompt": {
+            const { text, model } = ap.prompt(step.slot, step.input ?? {}).render({});
+            results.push({ placement: { kind: "approved", slot: step.slot, instructions: text, model } });
+            break;
+          }
           case "decline":
             results.push({ placement: run.decline(step.slot, "model_unresolved") });
             break;

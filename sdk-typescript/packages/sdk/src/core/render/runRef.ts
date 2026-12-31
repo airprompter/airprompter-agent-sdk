@@ -48,6 +48,8 @@ export interface RunRefEntry {
   bucket: number | null;
   runMinute: string;
   audienceIds?: readonly string[];
+  /** Written only by a placement under a `subjectKey: "run"` experiment, a sat-out one too: whose placement it is, so a resume uses it under that experiment only. */
+  experimentId?: string;
 }
 
 export interface RunRefFacts {

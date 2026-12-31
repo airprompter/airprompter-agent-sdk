@@ -31,10 +31,11 @@ import threading
 import weakref
 from concurrent.futures import Future
 from dataclasses import replace
-from typing import Any, Callable, Mapping, Optional, Protocol, Union
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence, Union
 
 from airprompter_agent.core import LATENCY_BUCKET_EDGES_MS, RUN_REF_MAX_ENTRIES, ReleaseSlot, RunDimensions, RunTotals, StepTotals, evaluate_checks, latency_bucket_index, step_name
 
+from ..release.resolver import RunSplit
 from .pin import pin_verdict
 from .placement import PlaceContext, PreparedRender, SlotFill, SlotPin, dimensions_of, entry_of, prepare_slot, render_async, render_sync
 from .ports import RunHost, RunRecorder
@@ -159,18 +160,47 @@ def _tokens_of(usage: Any) -> tuple[tuple[int, int, int], bool]:
     return (count(read("input")), count(read("cached_input", "cachedInput")), count(read("output"))), read("source") == "reported"
 
 
+def carried_entries(extra: Sequence[Any]) -> list[Mapping[str, Any]]:
+    """The entries a reference carries outside its own (``spool-format.md`` › Run reference): placements an earlier open
+    of the run recorded for slots the minting open did not place. A resume reads them after the entries; nothing files
+    against them."""
+
+    def fits(entry: Any) -> bool:
+        if not isinstance(entry, Mapping) or "bucket" not in entry:
+            return False
+        bucket = entry["bucket"]
+        return isinstance(entry.get("tag"), str) and isinstance(entry.get("arm"), str) and (bucket is None or (type(bucket) is int and 0 <= bucket <= 9999)) and ("experimentId" not in entry or isinstance(entry["experimentId"], str))
+
+    found: list[Mapping[str, Any]] = []
+    for element in extra or ():
+        carried = element.get("carried") if isinstance(element, Mapping) else None
+        if isinstance(carried, list):
+            found.extend(entry for entry in carried if fits(entry))
+    return found
+
+
 def _retried(answer: Placement, fill: Optional[SlotFill]) -> bool:
     """Whether a fill renders again where the pin's variables could not be filled (``SlotFill.retries``)."""
     return fill is not None and fill.retries and getattr(answer, "reason", None) == "variables_unfilled"
 
 
 class Session:
-    def __init__(self, run_id: str, input: RunInput, host: RunHost, hooks: RegistryHooks):
+    def __init__(self, run_id: str, input: RunInput, host: RunHost, hooks: RegistryHooks, recorded: Sequence[Mapping[str, Any]] = ()):
+        """``recorded``: the entries of the verified reference this run was reopened from (``RunRegistry.open``), else none."""
         self.run_id = run_id
         self._input = input
         self._host = host
         self._hooks = hooks
         self.subject: str = input.subject if input.subject is not None else (input.conversation_id if input.conversation_id is not None else run_id)
+        #: What a ``subjectKey: "run"`` experiment hashes for this run (assignment-hash.md › Split by run): the conversation
+        #: id named when the run opened, else the adapter's ``run_split_id``, else the run id. An empty string names nothing.
+        #: Never the subject (which is as it always was), and fixed like it: a resume of a live run keeps it.
+        named = next((value for value in (input.conversation_id, input.run_split_id) if isinstance(value, str) and value != ""), None)
+        self.split_value: str = named if named is not None else run_id
+        self._split_named = named is not None
+        #: What verified resume references recorded per slot, one per experiment, for slots not yet pinned here: a run split
+        #: reads its own (``RunSplit.recorded``).
+        self._recorded: dict[str, tuple[Mapping[str, Any], ...]] = {}
         self._lock = threading.RLock()
         #: Single flight: the future is stored before anything is filled, so concurrent calls render once.
         self._pins: dict[str, Future] = {}
@@ -189,6 +219,7 @@ class Session:
         self._late_tags: dict[str, str] = {}
         #: The merged tags each slot resolved on, read once at its first placement: a re-place reads them again, never newer ones.
         self._slot_tags: dict[str, Mapping[str, str]] = {}
+        self._take_recorded(recorded)
         self._opened_at = host.now()
         self._last_error_class: Optional[str] = None
         self._last_active_at = self._opened_at
@@ -212,14 +243,37 @@ class Session:
         with self._lock:
             if self._minted is None:
                 entries = [state.pin.entry for state in self._states.values() if state.pin.entry]
+                # Outside the entries, in one ``{"carried": [...]}`` body element the next resume reads and feedback never does:
+                # what a run split chose for a slot with no entry of its own (a workflow, or a declined prompt), and what a
+                # resume reference recorded (a run split's placement, or a sat-out one) for a slot this open has not placed.
+                chosen = [
+                    {"tag": tag, "arm": state.pin.resolved.arm, "bucket": state.pin.resolved.bucket, "experimentId": state.pin.resolved.experiment_id}
+                    for tag, state in self._states.items()
+                    if not state.pin.entry and getattr(state.pin.resolved, "experiment_id", None) is not None
+                ]
+                own = {entry["tag"] for entry in (*entries, *chosen)}
+                recorded = [dict(entry) for held in self._recorded.values() for entry in held if entry["tag"] not in own]
+                # A placement naming its experiment goes first: at the limit it is a sat-out slot in no known test that is lost.
+                named = [entry for entry in recorded if entry.get("experimentId") is not None]
+                sat_out = [entry for entry in recorded if entry.get("experimentId") is None and entry.get("arm") == "none"]
+                carried = [*chosen, *named, *sat_out][: max(0, RUN_REF_MAX_ENTRIES - len(entries))]
                 if len(entries) > RUN_REF_MAX_ENTRIES:
                     self._once("ref_capped", lambda: self._host.log({"event": "run_ref_slots_capped", "runId": self.run_id, "slots": len(entries)}))
                 kept = entries[:RUN_REF_MAX_ENTRIES]
                 try:
-                    self._minted = self._host.mint_run_ref(self.run_id, kept)
+                    self._minted = self._mint(kept, carried)
                 except Exception:  # noqa: BLE001 — an entry that cannot be minted is left out, the others stay
-                    self._minted = self._host.mint_run_ref(self.run_id, [entry for entry in kept if self._mints(entry)])
+                    self._minted = self._mint([entry for entry in kept if self._mints(entry)], carried)
             return self._minted
+
+    def _mint(self, placed: Sequence[Mapping[str, Any]], carried: Sequence[Mapping[str, Any]]) -> str:
+        """The reference with what it carries, else (it does not fit) without."""
+        if carried:
+            try:
+                return self._host.mint_run_ref(self.run_id, placed, ({"carried": list(carried)},))
+            except Exception:  # noqa: BLE001
+                pass
+        return self._host.mint_run_ref(self.run_id, placed)
 
     def _mints(self, entry: Mapping[str, Any]) -> bool:
         try:
@@ -443,13 +497,27 @@ class Session:
             ended_at = self._host.now() if self._open_scopes > 0 else self._last_active_at
         self._finish(status, ended_at)
 
-    def resumed(self, input: RunInput) -> None:
-        """A resume of a live run: its tags merge in, the subject stays, and a parked run carries on."""
+    def resumed(self, input: RunInput, recorded: Sequence[Mapping[str, Any]] = ()) -> None:
+        """A resume of a live run: its tags merge in, the subject and the run-split value stay, a parked run carries on,
+        and what the reference recorded on another host is taken for slots not yet pinned here."""
         with self._lock:
             self._parked = False
             self._touch()
         if input.tags:
             self.set_tags(input.tags)
+        self._take_recorded(recorded)
+
+    def _take_recorded(self, recorded: Sequence[Mapping[str, Any]]) -> None:
+        """Per slot and experiment the first reference wins, so an old reference sent again displaces nothing; a slot this
+        host already pinned keeps its own pin."""
+        with self._lock:
+            for entry in recorded:
+                tag = entry["tag"]
+                held = self._recorded.get(tag, ())
+                if tag in self._pins or tag in self._resolved or any(one.get("experimentId") == entry.get("experimentId") for one in held):
+                    continue
+                self._recorded[tag] = (*held, entry)
+                self._minted = None
 
     def enter(self) -> Callable[[], None]:
         """``with_run`` holds a scope open, so a long tool never looks idle to the sweep."""
@@ -483,7 +551,11 @@ class Session:
 
     # ---------------------------------------------------------------- the direct path (``ap.prompt``, ``ap.workflow``, ``observe``)
 
-    def resolve_through(self, slot: str, resolve: Callable[[str, Mapping[str, str]], ReleaseSlot], *, entry: bool) -> ReleaseSlot:
+    def _split_for(self, slot: str) -> RunSplit:
+        """What a ``subjectKey: "run"`` experiment on this slot splits this run by."""
+        return RunSplit(self.split_value, self._split_named, self._recorded.get(slot, ()))
+
+    def resolve_through(self, slot: str, resolve: Callable[[str, Mapping[str, str], RunSplit], ReleaseSlot], *, entry: bool) -> ReleaseSlot:
         """The version the direct path serves for a slot in this run: the pin, after rule 2, else what ``resolve``
         chooses now, which then pins. ``resolve`` is the facade's raising path, so a refusal raises as ``ap.prompt``
         always has."""
@@ -496,14 +568,14 @@ class Session:
                     return pinned
                 if verdict == "disabled":
                     # The pin stays, so a re-enable serves the same version: only the refusal is raised.
-                    resolve(self.subject, self._tags_of(slot))
+                    resolve(self.subject, self._tags_of(slot), self._split_for(slot))
                     return pinned
                 del self._resolved[slot]
                 if verdict == "replace":
                     self._host.log({"event": "run_replaced", "runId": self.run_id, "slot": slot})
                     self._answers.pop(slot, None)
                     self._pins.pop(slot, None)
-            resolved = resolve(self.subject, self._tags_of(slot))
+            resolved = resolve(self.subject, self._tags_of(slot), self._split_for(slot))
             self._resolved[slot] = resolved
             if slot not in self._states:
                 dims = dimensions_of(slot, resolved)
@@ -625,7 +697,7 @@ class Session:
 
     def _prepared(self, slot: str, fill: Optional[SlotFill] = None) -> Union[SlotPin, PreparedRender]:
         with self._lock:
-            context = PlaceContext(host=self._host, subject=self.subject, tags=lambda: self._tags_of(slot), values=dict(self._input.variables or {}), resolved=self._resolved.get(slot))
+            context = PlaceContext(host=self._host, subject=self.subject, tags=lambda: self._tags_of(slot), values=dict(self._input.variables or {}), resolved=self._resolved.get(slot), split=self._split_for(slot))
         if fill is not None:
             context = replace(context, fill=fill)
         return prepare_slot(slot, context)

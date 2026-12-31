@@ -333,11 +333,12 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
           else values[variable.name] = read.text;
         }
         if (unreadable.length > 0) throw new AutomationError("invalid_input", unreadable.join(" "), false);
-        const subject = input.subject?.trim() ? input.subject.trim() : undefined;
+        // An empty id names nothing, and neither does one that is not a string (a platform's untyped field).
+        const [subject, conversationId] = [input.subject, input.conversationId].map((id: unknown) => (typeof id === "string" ? id.trim() : ""));
         let rendered;
         try {
           // Outside any `ap.run`: a render writes no run row; Report run is the run's one count.
-          const handle = s.ap.prompt(input.slot, subject ? { subject } : {});
+          const handle = s.ap.prompt(input.slot, { ...(subject ? { subject } : {}), ...(conversationId ? { conversationId } : {}) });
           // A required variable left empty fails the step before the render: the SDK counts a failed render as an
           // error run, and a Get prompt never counts one (AIR-2559, the conformance `passthrough` case).
           const lacking = handle.needs(values);

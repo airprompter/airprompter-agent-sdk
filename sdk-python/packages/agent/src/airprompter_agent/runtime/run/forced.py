@@ -150,7 +150,7 @@ class ForcedSession(Session):
         self._forced = dict(forced)
         # Pinned before anything places: ``place`` and the direct path both serve these, and the run's reference names them.
         for slot, resolved in self._forced.items():
-            self.resolve_through(slot, lambda _subject, _tags, resolved=resolved: resolved, entry=True)
+            self.resolve_through(slot, lambda _subject, _tags, _split, resolved=resolved: resolved, entry=True)
 
     def forces(self, slot: str) -> bool:
         """Whether this run forces a version for the slot."""

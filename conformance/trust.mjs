@@ -147,7 +147,7 @@ export function lineVectorCases(version) {
 /** The protocol lines the reference reads: the line of `protocol/VERSION`. */
 export const SUPPORTED_PROTOCOL_LINES = new Set([protocolLine(PROTOCOL_VERSION)]);
 /** capabilities.md: the reference reads variant rules (`resolveVariant`, 0.4.4) and their `segments` (0.4.8), so a release with them loads; no other. */
-const SUPPORTED_CAPABILITIES = new Set(["segment_rules", "variant_rules"]);
+const SUPPORTED_CAPABILITIES = new Set(["run_split", "segment_rules", "variant_rules"]);
 /** M13 (S4): the directive kinds a runtime honours. */
 const DIRECTIVE_KINDS = new Set(["request_unlock", "disable"]);
 
@@ -164,8 +164,10 @@ export function servableOverrides(arm) {
   return Array.isArray(arm?.overrides) ? arm.overrides.filter((override) => isObject(override) && met(override)) : [];
 }
 
-/** An arm that loses the override of the experiment's own tag: the host sits that experiment out. */
-const sitsOut = (experiment) => (experiment.subjectKey !== "request" && experiment.subjectKey !== "instance") || Array.isArray(experiment.arms) && experiment.arms.some((arm) => isObject(arm) && Array.isArray(arm.overrides) && arm.overrides.some((override) => isObject(override) && override.tag === experiment.tag && !met(override)));
+/** The split kinds a reader hashes: "run" only with the run_split capability (capabilities.md). */
+const knownSubjectKey = (key) => key === "request" || key === "instance" || (key === "run" && SUPPORTED_CAPABILITIES.has("run_split"));
+/** An arm that loses the override of the experiment's own tag, or a subject key the reader does not know: the host sits that experiment out. */
+const sitsOut = (experiment) => !knownSubjectKey(experiment.subjectKey) || Array.isArray(experiment.arms) && experiment.arms.some((arm) => isObject(arm) && Array.isArray(arm.overrides) && arm.overrides.some((override) => isObject(override) && override.tag === experiment.tag && !met(override)));
 
 /** The experiments a reader acts on: those naming a slot it can serve and that it does not sit out, each arm holding its servable overrides. */
 export function servableExperiments(payload) {

@@ -149,6 +149,43 @@ test("no ap.run: each model call is a one-call run, logged once", async () => {
   assert.equal(events.filter((event) => event.event === "run_scope_missing").length, 1);
 });
 
+test("a run the model opens takes the graph's thread_id as its run-split id only (the subject stays the run id, so a request test splits per run as before); a run the caller opened is joined as it is", async () => {
+  const { ap, events, rows } = await host();
+  const opened: Array<{ conversationId?: string; runSplitId?: string }> = [];
+  const subjects: Array<[string, string]> = [];
+  const openRun = ap.openRun.bind(ap);
+  ap.openRun = ((input = {}) => {
+    opened.push(input);
+    const run = openRun(input) as ReturnType<typeof openRun> & { subject: string; runId: string };
+    subjects.push([run.subject, run.runId]);
+    return run;
+  }) as typeof ap.openRun;
+  const model = airprompterChatModel(ap, chat(provider([{ content: '{"answer":"a"}' }]).fetch), { slots: TAG });
+  const graph = twoNodeGraph(model as never);
+  const ask = { messages: [new HumanMessage("hi")] };
+  const thread = { configurable: { thread_id: "thread-7" } };
+  await graph.invoke(ask, thread);
+  for await (const _ of await graph.stream(ask, { ...thread, streamMode: "messages" })) void _;
+  await model.withStructuredOutput(z.object({ answer: z.string() }), { method: "jsonSchema" }).invoke([new HumanMessage("hi")], thread);
+  assert.deepEqual(opened, Array.from({ length: 5 }, () => ({ runSplitId: "thread-7" })));
+  // A request test with no subject: five runs of one thread are five subjects, each its own run id, never the thread.
+  assert.equal(subjects.every(([subject, runId]) => subject === runId), true);
+  assert.equal(new Set(subjects.map(([subject]) => subject)).size, 5);
+  // No thread, an empty one, or one that is no id: the run opens unnamed.
+  await graph.invoke(ask);
+  for (const thread_id of ["", true, 1.5, {}]) await graph.invoke(ask, { configurable: { thread_id } });
+  assert.deepEqual(opened.slice(5), Array.from({ length: 10 }, () => ({})));
+  // An integer thread id is its text, 0 included.
+  for (const [thread_id, runSplitId] of [[7, "7"], [0, "0"], [7n, "7"]] as const) {
+    await graph.invoke(ask, { configurable: { thread_id } });
+    assert.deepEqual(opened.slice(-2), [{ runSplitId }, { runSplitId }]);
+  }
+  // The caller's own run, with the conversation it named, is joined: the thread id names nothing.
+  await ap.run({ conversationId: "mine" }, () => graph.invoke(ask, thread));
+  assert.equal(opened.filter((input) => input.runSplitId === "thread-7").length, 5);
+  assert.equal(JSON.stringify([events, await rows()]).includes("thread-7"), false, "the id is never logged or written to a row");
+});
+
 test("tools: a failed tool counts as an error, and a retried call does not count the same tool twice", async () => {
   const { ap, rows } = await host();
   const model = airprompterChatModel(ap, chat(provider([{ content: "one" }, { content: "two" }]).fetch), { slots: TAG });

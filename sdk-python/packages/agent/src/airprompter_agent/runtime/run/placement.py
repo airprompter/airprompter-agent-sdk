@@ -20,7 +20,7 @@ from typing import Any, Callable, Mapping, Optional, Union
 
 from airprompter_agent.core import ReleaseSlot, RunDimensions
 
-from ..release.resolver import ReleaseResolver
+from ..release.resolver import ReleaseResolver, RunSplit
 from ..variables import FilledRender, FillPlan, VariableSourceContext, fill_async, fill_sync, plan_fill, with_model_values
 from .ports import RunHost
 from .types import Approved, Passthrough, Placement
@@ -85,6 +85,7 @@ def entry_of(slot: str, resolved: ReleaseSlot, run_minute: Optional[str]) -> dic
         "bucket": resolved.bucket,
         "runMinute": getattr(resolved, "run_minute", None) or run_minute or "",
         **({"audienceIds": list(audience_ids)} if audience_ids is not None else {}),
+        **({"experimentId": resolved.experiment_id} if getattr(resolved, "experiment_id", None) else {}),
     }
 
 
@@ -97,6 +98,8 @@ class PlaceContext:
     values: Mapping[str, Any]
     #: A version the direct path already chose for this slot in this run.
     resolved: Optional[ReleaseSlot]
+    #: What a ``subjectKey: "run"`` experiment splits this run by: the run's own value, and the entry its resume reference recorded for this slot.
+    split: Optional[RunSplit] = None
     fill: Optional[SlotFill] = None
 
 
@@ -119,7 +122,7 @@ def prepare_slot(slot: str, context: PlaceContext) -> Union[SlotPin, PreparedRen
     resolver = release
     resolved = context.resolved
     if resolved is None:
-        outcome = resolver.resolve(slot, context.subject, context.tags())
+        outcome = resolver.resolve(slot, context.subject, context.tags(), context.split)
         if not outcome.ok or outcome.slot is None:
             if outcome.reason == "no_slot":
                 return passthrough_pin(slot, "no_slot")

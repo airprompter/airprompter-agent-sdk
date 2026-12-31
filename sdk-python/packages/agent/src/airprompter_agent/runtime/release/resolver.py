@@ -10,6 +10,8 @@ Example::
 
     resolver = ReleaseResolver(release=reader.current(), run_ref_key=run_ref_key, agent_id="agt_1", target="prod", instance_id="host-1", now_ms=clock.now_ms)
     outcome = resolver.resolve("support.reply", subject="user-42")   # the arm is sticky per subject; the ramp is read on now_ms
+    # subjectKey "run" splits by run instead: the split's value is hashed, whatever subject is passed
+    resolver.resolve("support.reply", subject="user-42", split=RunSplit(conversation_id or run_id))
     if not outcome.ok:
         record(outcome.reason)                                       # "disabled" | "no_slot" — the facade writes the refusal row
     rendered = resolver.render(outcome.slot, {"customer_name": "Ada"})   # .text, .model, .run_ref, .inference
@@ -22,7 +24,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
-from airprompter_agent.core import assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_pins, servable_slots
+from airprompter_agent.core import arm_for_bucket, assign_arm, effective_arms, frozen_experiment, ordered_steps, servable_experiments, servable_pins, servable_slots
 from airprompter_agent.core import HeldRampStep, HoldObservation, held_ramp_step
 from airprompter_agent.core import matches_audience, captured_audience_ids
 from airprompter_agent.core import SealedSegments, SegmentMembership, measure_segments, read_segments, run_audience_ids
@@ -33,6 +35,20 @@ from airprompter_agent.core import minute_of
 from airprompter_agent.core import LoadedRelease, ReleaseSlot
 from airprompter_agent.core import RunRefFacts, mint_run_ref, new_run_id
 from airprompter_agent.core import render_template
+
+
+@dataclass(frozen=True)
+class RunSplit:
+    """What a ``subjectKey: "run"`` experiment splits by (assignment-hash.md › Split by run). ``value``: the
+    conversation id the run's opener named, else the run id; outside a run, the one the call named, else a fresh id. ``named`` is set by a
+    run: True when it named a conversation id, False when it named none (``on_run_split_unnamed`` is called); None, no
+    run supplied the split and nothing is said. ``recorded``: what the run's resume references recorded for the slot, at
+    most one per experiment (``arm``, ``bucket`` and ``experimentId`` are read): the one the experiment in force wrote wins
+    over hashing ``value`` again."""
+
+    value: str
+    named: Optional[bool] = None
+    recorded: Sequence[Mapping[str, Any]] = ()
 
 
 def new_subject() -> str:
@@ -140,9 +156,9 @@ def disabled_from(directives: Sequence[Mapping[str, Any]]) -> Disabled:
     return Disabled(agent=agent, slots=slots, arms_by_experiment=arms_by_experiment)
 
 
-def _entry(*, tag: str, artifact_id: str, version_id: str, model: str, arm: str, bucket: Optional[int], run_minute: str, audience_ids: Optional[Sequence[str]]) -> dict[str, Any]:
+def _entry(*, tag: str, artifact_id: str, version_id: str, model: str, arm: str, bucket: Optional[int], run_minute: str, audience_ids: Optional[Sequence[str]], experiment_id: Optional[str] = None) -> dict[str, Any]:
     """One run reference entry, in the key order the TypeScript SDK writes, so a token is the same bytes in both."""
-    return {"tag": tag, "artifactId": artifact_id, "versionId": version_id, "model": model, "arm": arm, "bucket": bucket, "runMinute": run_minute, **({"audienceIds": list(audience_ids)} if audience_ids is not None else {})}
+    return {"tag": tag, "artifactId": artifact_id, "versionId": version_id, "model": model, "arm": arm, "bucket": bucket, "runMinute": run_minute, **({"audienceIds": list(audience_ids)} if audience_ids is not None else {}), **({"experimentId": experiment_id} if experiment_id else {})}
 
 
 @dataclass(frozen=True)
@@ -153,6 +169,9 @@ class AudienceReleaseSlot(ReleaseSlot):
     variant_id: Optional[str] = None
     #: 0.4.8: that rule's segment combination, sorted ``aud_`` ids; None with ``variant_id``, or when the rule names none.
     served_segments: Optional[tuple[str, ...]] = None
+    #: The ``subjectKey: "run"`` experiment that placed the slot or sat it out; None under every other kind. It rides the
+    #: run reference entry, so a resume uses the placement under that experiment only.
+    experiment_id: Optional[str] = None
     #: 0.4.8: the slot's bucket per sealed attribute of the served release (ids only, never labels), from the same tag
     #: snapshot as the variant; None exactly when nothing is measured (no block, or none of it readable). Both are per
     #: slot: a run reads them through the slot's pin, never by measuring the tags again.
@@ -182,6 +201,7 @@ class ReleaseResolver:
         auto_advance: "str | Callable[[], str]" = "on",
         ramp_steps: Optional[dict[str, int]] = None,
         on_variant_rules_overlap: Optional[Callable[[str], None]] = None,
+        on_run_split_unnamed: Optional[Callable[[str, str], None]] = None,
     ):
         self._tags = tags or (lambda: {})
         self.release = release
@@ -204,6 +224,9 @@ class ReleaseResolver:
         #: 0.4.8: called with the tag when more than one of a slot's variant rules matched a run (a writer's bug, served as
         #: the slot's own pin); the facade logs ``variant_rules_overlap`` once per distinct ``{tag, generation}``.
         self._on_variant_rules_overlap = on_variant_rules_overlap
+        #: Called with (tag, experiment id) when a run split hashes a run that named no conversation id; the facade logs
+        #: ``run_split_unnamed`` once per slot.
+        self._on_run_split_unnamed = on_run_split_unnamed
         #: 0.4.8: the release's ``segments`` block, checked and compiled once (None: none); what this reader cannot read it
         #: does not measure.
         self._sealed: Optional[SealedSegments] = read_segments(self._payload.get("segments"))
@@ -274,8 +297,9 @@ class ReleaseResolver:
         """Whether any prompt this release may serve, a variant or an arm's included, declares this variable."""
         return any(variable["name"] == name for pin, _arm in servable_pins(self._payload) for variable in pin.get("variables") or [])
 
-    def resolve(self, tag: str, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None) -> ResolveOutcome:
-        """The slot a subject gets for a tag, or why not. Refusals are data: the facade records them."""
+    def resolve(self, tag: str, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None, split: Optional[RunSplit] = None) -> ResolveOutcome:
+        """The slot a subject gets for a tag, or why not. Refusals are data: the facade records them. ``split`` is read
+        only by a ``subjectKey: "run"`` experiment (``RunSplit``); without it such an experiment hashes a fresh id per call."""
         payload = self._payload
         local_tags = self._tags() if tags is None else tags
         disabled = self.disabled()
@@ -310,19 +334,48 @@ class ReleaseResolver:
             return ResolveOutcome(True, AudienceReleaseSlot(variant.pin, "none", None, **cohort, variant_id=variant.variant_id, served_segments=variant.served_segments, **placing))
         if self.frozen(tag, local_tags):
             return ResolveOutcome(False, reason="disabled", tag=tag)
+        # "run" (capability run_split): the run's own value, never the caller's subject, so one customer's runs land on arms
+        # independently. A run split names its experiment beside the placement, a sat-out one too, so a resume can tell whose it is.
+        by_run = bool(experiment) and experiment.get("subjectKey") == "run"
+        experiment_id = experiment["experimentId"] if by_run else None
+        none = ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort, experiment_id=experiment_id, **placing))
         # An own-tag override this release does not hold: sit out before assignment, so control runs here keep no candidate share.
         if experiment and any(entry["tag"] == tag and not present(entry) for arm in experiment["arms"] for entry in arm.get("overrides", [])):
-            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort, **placing))
-        if not experiment or (experiment.get("audience") and not matches_audience(experiment["audience"]["selector"],local_tags)):
-            return ResolveOutcome(True, AudienceReleaseSlot(slot, "none", None, **cohort, **placing))
+            return none
+        # What the run's reference recorded counts under a run split only, and only as this experiment's placement. A
+        # sat-out entry naming no experiment (a host without run_split wrote it) counts too: that run stays out.
+        recorded = split.recorded if by_run and split is not None else ()
+        own = next((entry for entry in recorded if entry.get("experimentId") == experiment_id), None) or next((entry for entry in recorded if "experimentId" not in entry and entry.get("arm") == "none"), None)
+        if own is not None and own.get("arm") == "none":
+            return none
+        kept = own if own is not None and type(own.get("bucket")) is int else None
+        # A run that already started keeps its place: the audience is read at its first placement only.
+        if not experiment or (kept is None and experiment.get("audience") and not matches_audience(experiment["audience"]["selector"],local_tags)):
+            return none
         # The instance id only when the experiment asks for it: hashing the instance for an absent subject would split instances, not users.
-        subject_value = self._instance_id if experiment.get("subjectKey") == "instance" else (subject if subject is not None else new_subject())
+        # "request": the subject, else a fresh id per call.
+        if experiment.get("subjectKey") == "instance":
+            subject_value = self._instance_id
+        elif by_run:
+            subject_value = split.value if split is not None else new_subject()
+        else:
+            subject_value = subject if subject is not None else new_subject()
         arms = self.arms(experiment)
         if arms is None:
             return ResolveOutcome(False, reason="disabled", tag=tag)
-        assigned = assign_arm(salt=experiment["salt"], subject=subject_value, arms=arms)
-        override = next((entry for entry in assigned.arm.get("overrides", []) if entry["tag"] == tag), None)
-        return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(assigned.arm["arm"]), assigned.bucket, **cohort, **placing))
+        if kept is not None:
+            # The recorded arm while it stands (it exists, is not disabled and has a share), so new weights never move a run
+            # that started; else its bucket on the weights in force. Every host and hook reads the same entry from the reference.
+            off = self.disabled().arms_for(experiment_id)
+            bucket = kept["bucket"]
+            arm = next((entry for entry in arms if entry["arm"] == kept.get("arm") and entry["arm"] not in off and entry["weightBps"] > 0), None) or arm_for_bucket(bucket, arms)
+        else:
+            if by_run and split is not None and split.named is False and self._on_run_split_unnamed is not None:
+                self._on_run_split_unnamed(tag, experiment_id)
+            assigned = assign_arm(salt=experiment["salt"], subject=subject_value, arms=arms)
+            arm, bucket = assigned.arm, assigned.bucket
+        override = next((entry for entry in arm.get("overrides", []) if entry["tag"] == tag), None)
+        return ResolveOutcome(True, AudienceReleaseSlot(override or slot, str(arm["arm"]), bucket, **cohort, experiment_id=experiment_id, **placing))
 
     def _cohort(self, tag: str, tags: Mapping[str, str]) -> dict[str, Any]:
         """0.4.8: what a run is measured in, from the tag snapshot the variant reads, as ``AudienceReleaseSlot`` fields.
@@ -356,7 +409,7 @@ class ReleaseResolver:
         rendered_text = self.render_text(tag=slot["tag"], text=self.text_of(slot) if text is None else text, variables=slot.get("variables", []), values=values or {}, fenced=fenced)
         run_minute = getattr(resolved, "run_minute", None) or minute_of(self._now_ms())
         audience_ids = getattr(resolved, "audience_ids", None)
-        facts = RunRefFacts(self._agent_id, self._target, new_run_id(), (_entry(tag=slot["tag"], artifact_id=slot["artifactId"], version_id=slot["versionId"], model=slot["model"], arm=resolved.arm, bucket=resolved.bucket, run_minute=run_minute, audience_ids=audience_ids),))
+        facts = RunRefFacts(self._agent_id, self._target, new_run_id(), (_entry(tag=slot["tag"], artifact_id=slot["artifactId"], version_id=slot["versionId"], model=slot["model"], arm=resolved.arm, bucket=resolved.bucket, run_minute=run_minute, audience_ids=audience_ids, experiment_id=getattr(resolved, "experiment_id", None)),))
         return Rendered(text=rendered_text, model=slot["model"], version_id=slot["versionId"], artifact_id=slot["artifactId"], arm=resolved.arm, generation=generation, run_ref=mint_run_ref(facts, self._run_ref_key), tag=slot["tag"], inference=copy_inference(slot.get("inference")), audience_ids=audience_ids, run_minute=run_minute, variant_id=getattr(resolved, "variant_id", None))
 
     def render_text(self, *, tag: str, text: str, variables: Sequence[Mapping[str, Any]], values: Mapping[str, Any], fenced: Optional[Iterable[str]] = None) -> str:
@@ -383,7 +436,7 @@ class ReleaseResolver:
                 version_id=step["promptVersionId"],
                 artifact_id=step["promptArtifactId"],
                 text=(self.release.payloads.get(step["contentHash"]) or b"").decode("utf-8"),
-                run_ref=mint_run_ref(RunRefFacts(self._agent_id, self._target, run_id, (_entry(tag=slot["tag"], artifact_id=step["promptArtifactId"], version_id=step["promptVersionId"], model=slot["model"], arm=resolved.arm, bucket=resolved.bucket, run_minute=run_minute, audience_ids=audience_ids),)), self._run_ref_key),
+                run_ref=mint_run_ref(RunRefFacts(self._agent_id, self._target, run_id, (_entry(tag=slot["tag"], artifact_id=step["promptArtifactId"], version_id=step["promptVersionId"], model=slot["model"], arm=resolved.arm, bucket=resolved.bucket, run_minute=run_minute, audience_ids=audience_ids, experiment_id=getattr(resolved, "experiment_id", None)),)), self._run_ref_key),
                 audience_ids=audience_ids, run_minute=run_minute,
                 inference=copy_inference(step.get("inference")),
                 model=slot["model"],

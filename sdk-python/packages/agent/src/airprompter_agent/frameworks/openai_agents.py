@@ -21,7 +21,7 @@ from collections import namedtuple
 from contextlib import suppress
 from typing import Any, Callable, Mapping, Optional, Union
 
-from .contract import ADAPTER_EVENTS, AgentRuntime, acquire_run, begin_measure, choose_model, classify_error, settings_for
+from .contract import ADAPTER_EVENTS, AgentRuntime, RunInput, acquire_run, begin_measure, choose_model, classify_error, settings_for
 
 try:  # pragma: no cover - exercised only when openai-agents is installed
     import agents
@@ -181,7 +181,7 @@ class _GovernedModel(_Model):
             return _Call(model, system, self._defaults(self._own, settings, model, extra.get("prompt"), tools), extra, None, finish)
 
         try:
-            acquired = acquire_run(gov.ap)
+            acquired = acquire_run(gov.ap, RunInput(run_split_id=extra["conversation_id"]) if isinstance(extra.get("conversation_id"), str) and extra["conversation_id"] else None)  # the Runner's stored conversation: only a test split by run hashes it; never the subject, never logged
             if acquired.owned:
                 gov.log("scope", "run_scope_missing", name=name)
             run = acquired.run

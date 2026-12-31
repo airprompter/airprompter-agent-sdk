@@ -24,7 +24,7 @@ from airprompter_agent.core.protocol import assignment
 from airprompter_agent.core.protocol.canonical_json import canonical_bytes, sha256_prefixed
 from airprompter_agent.core.protocol.trust import carried_payloads, experiment_conflict, optional_payloads, public_jwk_of, referenced_payloads, release_digest, slot_hashes, trusted_root_from_pinned_key, verify_manifest
 from airprompter_agent.core.release.bundle_release import BundleRelease, BundleReleaseRefused
-from airprompter_agent.core.render.run_ref import parse_run_ref, run_ref_key_from
+from airprompter_agent.core.render.run_ref import RunRefFacts, mint_run_ref, new_run_id, parse_run_ref, run_ref_key_from
 from airprompter_agent.runtime.observe import ObserveTarget, observe_call, observe_call_async
 from airprompter_agent.sync import pull_bundle
 from airprompter_agent.sync.store.key_provider import file_key
@@ -648,6 +648,439 @@ def test_an_unknown_subject_key_sits_the_experiment_out_and_never_hashes_by_run(
     try:
         rendered = ap.prompt("support.reply", subject="u1").render()
         assert (rendered.text, rendered.arm) == ("Base", "none")
+    finally:
+        ap.stop()
+
+
+def _run_split(plane: FakeControlPlane):
+    """A 50/50 experiment on ``support.reply`` split by run: "Base" on the control, "Candidate" on the candidate."""
+    base = plane.slot(tag="support.reply", text="Base")
+    candidate = plane.slot(tag="support.reply", text="Candidate", version_id="ver_candidate")
+    plane.promote([base], experiments=[{"tag": "support.reply", "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([base]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}])
+    return base, candidate
+
+
+def test_a_run_split_on_a_reader_without_run_split_sits_the_experiment_out_as_for_any_subject_key_it_does_not_know(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    original = assignment.SUPPORTED_CAPABILITIES
+    assignment.SUPPORTED_CAPABILITIES = frozenset(original - {"run_split"})
+    try:
+        ap = start(plane, state_dir, run_ref_secret="s")
+        try:
+            for i in range(40):
+                rendered = ap.prompt("support.reply", subject=f"u{i}").render()
+                assert (rendered.text, rendered.arm) == ("Base", "none"), f"u{i}"
+            # conversation-1 hashes to the candidate under this salt: base text here is the experiment sat out.
+            run = ap.open_run(conversation_id="conversation-1")
+            assert run.place("support.reply").instructions == "Base"
+            facts = parse_run_ref(run.run_ref, run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"]))
+            assert [(entry["arm"], entry["bucket"]) for entry in facts.entries] == [("none", None)]
+            run.end()
+        finally:
+            ap.stop()
+    finally:
+        assignment.SUPPORTED_CAPABILITIES = original
+
+
+def test_a_run_split_outside_a_run_never_hashes_the_subject_one_subjects_renders_land_on_both_arms_and_one_handle_stays_on_one(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    ap = start(plane, state_dir)
+    try:
+        assert "run_split" in ap.heartbeat_body()["capabilities"]
+        texts = set()
+        for _ in range(40):
+            handle = ap.prompt("support.reply", subject="user-42")
+            first = handle.render()
+            assert handle.render().text == first.text, "one prompt() call reads one arm"
+            texts.add(first.text)
+        assert sorted(texts) == ["Base", "Candidate"]
+    finally:
+        ap.stop()
+
+
+def test_a_run_split_reopened_from_a_reference_takes_the_placement_it_recorded_under_the_same_experiment_whatever_the_run_id_the_conversation_or_the_subject_hash_to(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    base, _candidate = _run_split(plane)
+    events: list = []
+    ap = start(plane, state_dir, run_ref_secret="s", logger=events.append)
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+
+    def reopened(arm, bucket, experiment_id, i):
+        entry = {"tag": "support.reply", "artifactId": base["artifactId"], "versionId": base["versionId"], "model": base["model"], "arm": arm, "bucket": bucket, "runMinute": "2026-09-12T14:03:00Z", **({"experimentId": experiment_id} if experiment_id else {})}
+        ref = mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], new_run_id(), (entry,)), key)
+        run = ap.open_run(resume=ref, conversation_id=f"conversation-{i}", subject=f"user-{i}")
+        placed = run.place("support.reply")
+        run.end()
+        return placed.instructions
+
+    try:
+        for i in range(20):
+            assert reopened("control", 100, "exp_1", i) == "Base", f"control, run {i}"
+            assert reopened("candidate", 9900, "exp_1", i) == "Candidate", f"candidate, run {i}"
+            # The recorded arm wins over its bucket: weights that moved since never move a run that already started.
+            assert reopened("control", 9900, "exp_1", i) == "Base", f"control past its share, run {i}"
+            assert reopened("candidate", 100, "exp_1", i) == "Candidate", f"candidate past its share, run {i}"
+            # An arm the experiment no longer has: the recorded bucket, read on the weights in force.
+            assert reopened("retired", 100, "exp_1", i) == "Base", f"retired arm, run {i}"
+            assert reopened("retired", 9900, "exp_1", i) == "Candidate", f"retired arm, run {i}"
+        # Another experiment's placement, or one naming no experiment (a request split wrote it), is never reused: the
+        # conversation named at this open is hashed (conversation-7 is control, conversation-1 candidate).
+        assert reopened("candidate", 9900, "exp_0", 7) == "Base"
+        assert reopened("control", 100, "exp_0", 1) == "Candidate"
+        assert reopened("control", 100, None, 1) == "Candidate"
+        # Sat out: arm none stays out under this experiment, and with no experiment named (a host without run_split wrote it).
+        assert reopened("none", None, "exp_1", 1) == "Base"
+        assert reopened("none", None, None, 1) == "Base"
+        assert reopened("none", None, "exp_0", 1) == "Candidate"
+        assert [event for event in events if event.get("event") == "run_split_unnamed"] == [], "every run here named its conversation"
+    finally:
+        ap.stop()
+
+
+def test_a_resumed_run_carries_what_it_did_not_place_outside_its_references_entries_feedback_reads_the_slot_this_open_placed_and_a_later_resume_still_reads_the_rest_a_sat_out_slot_too(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    base = plane.slot(tag="support.reply", text="Base")
+    candidate = plane.slot(tag="support.reply", text="Candidate", version_id="ver_candidate")
+    triage = plane.slot(tag="support.triage", text="Classify", version_id="ver_triage")
+    plane.promote([base, triage], experiments=[{"tag": "support.reply", "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([base, triage]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate, triage]), "overrides": [candidate]}]}])
+    events: list = []
+    ap = start(plane, state_dir, run_ref_secret="s", logger=events.append)
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+    filed: list = []
+    outcomes = ap.spool.outcomes
+
+    def spy(**dims):
+        filed.append((dims["tag"], dims["model"]))
+        outcomes(**dims)
+
+    ap.spool.outcomes = spy
+
+    def reply(arm, bucket, experiment_id=None):
+        return {"tag": "support.reply", "artifactId": base["artifactId"], "versionId": base["versionId"], "model": base["model"], "arm": arm, "bucket": bucket, "runMinute": "2026-09-12T14:03:00Z", **({"experimentId": experiment_id} if experiment_id else {})}
+
+    def twice(recorded, conversation_id):
+        """A run some other host began, resumed here by a hook that places triage only, then resumed again by one that places the reply."""
+        first = ap.open_run(resume=mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], new_run_id(), (recorded,)), key))
+        first.place("support.triage")
+        first.end()
+        facts = parse_run_ref(first.run_ref, key)
+        assert [entry["tag"] for entry in facts.entries] == ["support.triage"], "the entries are the slots this open placed, as before the run split"
+        assert list(facts.extra) == [{"carried": [recorded]}], "what it read and did not place rides in one body element past the fourth"
+        second = ap.open_run(resume=first.run_ref, conversation_id=conversation_id)
+        assert second.run_id == facts.run_id
+        placed = second.place("support.reply")
+        second.end()
+        after = parse_run_ref(second.run_ref, key)
+        assert ([entry["tag"] for entry in after.entries], [entry["tag"] for entry in after.extra[0]["carried"]]) == (["support.reply"], ["support.triage"])
+        return first.run_ref, placed.instructions, after.entries[0]
+
+    try:
+        # conversation-7 hashes to the control and conversation-1 to the candidate: each second resume names the one that would move it.
+        kept_ref, text, entry = twice(reply("candidate", 9900, "exp_1"), "conversation-7")
+        assert (text, entry["arm"], entry["bucket"]) == ("Candidate", "candidate", 9900)
+        # A host without run_split sat the slot out (arm none, no experiment named): never hashed into an arm part-way through.
+        sat_out_ref, text, entry = twice(reply("none", None), "conversation-1")
+        assert (text, entry["arm"], entry["bucket"], entry.get("experimentId")) == ("Base", "none", None, "exp_1")
+        # A request split's placement (an arm, no experiment named) is never reused, so it is not carried either.
+        other = ap.open_run(resume=mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], new_run_id(), (reply("control", 100),)), key))
+        other.place("support.triage")
+        other.end()
+        assert list(parse_run_ref(other.run_ref, key).extra) == []
+
+        # Feedback on the first resume's reference: one slot placed, so no slot is needed, a model is accepted, and nothing files on the carried slot.
+        for ref in (kept_ref, sat_out_ref):
+            filed.clear()
+            assert ap.feedback(ref, {"thumbs": "up"}) is True
+            assert ap.feedback(ref, {"thumbs": "down"}, model="gpt-x") is True
+            assert ap.feedback(ref, {"thumbs": "down"}, slot="support.reply") is False
+            assert filed == [("support.triage", triage["model"]), ("support.triage", "gpt-x")]
+            assert [entry["tag"] for entry in ap.explain(ref)] == ["support.triage"]
+        assert [event for event in events if event.get("event") == "feedback_rejected"] == []
+    finally:
+        ap.stop()
+
+
+def _workflow_split(plane: FakeControlPlane, weights=(5000, 5000), subject_key="run"):
+    """A 50/50 experiment on the workflow slot ``support.flow``, one step of text "Base" on the control and "Candidate" on the candidate."""
+
+    def flow(text, version_id):
+        slot = plane.slot(tag="support.flow", text=text, version_id=version_id)
+        return {**slot, "kind": "workflow", "steps": [{"stepId": "support.flow#1", "ordinal": 1, "promptArtifactId": "prm_step", "promptVersionId": f"{version_id}_step", "contentHash": slot["contentHash"], "byteLength": slot["byteLength"]}]}
+
+    base, candidate = flow("Base", "ver_base"), flow("Candidate", "ver_candidate")
+    experiments = [{"tag": "support.flow", "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": subject_key, "arms": [{"arm": "control", "weightBps": weights[0], "releaseDigest": release_digest([base]), "overrides": []}, {"arm": "candidate", "weightBps": weights[1], "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}]
+    plane.promote([base], **({"experiments": experiments} if subject_key else {}))
+
+
+def test_a_run_split_on_a_workflow_slot_a_resumed_run_keeps_its_arm_unnamed_and_across_a_weight_change_and_feedback_files_as_before(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _workflow_split(plane)
+    ap = start(plane, state_dir, run_ref_secret="s")
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+
+    def arm_in(run):
+        with ap.with_run(run):
+            return ap.workflow("support.flow").arm
+
+    try:
+        began = []
+        for i in range(40):
+            run = ap.open_run(conversation_id=f"conversation-{i}")
+            arm = arm_in(run)
+            run.end()
+            began.append((arm, run.run_ref, f"conversation-{i}"))
+        assert {arm for arm, _, _ in began} == {"control", "candidate"}
+
+        def switched(named):
+            """Resumes every run, first by a hook that places nothing (what it read is carried on), and counts the arms that changed."""
+            count = 0
+            for arm, ref, conversation in began:
+                name = {"conversation_id": conversation} if named else {}
+                first = ap.open_run(resume=ref, **name)
+                first.end()
+                run = ap.open_run(resume=first.run_ref, **name)
+                count += arm_in(run) != arm
+                run.end()
+            return count
+
+        assert switched(False) == 0, "resumed without naming the conversation"
+        _workflow_split(plane, (9000, 1000))
+        ap.sync_now()
+        assert ap.generation == 2
+        assert switched(True) == 0, "the conversation named, the candidate cut from 50% to 10%"
+        assert switched(False) == 0
+        for arm, ref, _ in began:
+            facts = parse_run_ref(ref, [key])
+            [element] = facts.extra
+            [entry] = element["carried"]
+            assert not facts.entries and list(entry.items()) == [("tag", "support.flow"), ("arm", arm), ("bucket", entry["bucket"]), ("experimentId", "exp_1")]
+            assert ap.feedback(ref, {"thumbs": "up"}) is False, "a workflow is rated by its steps' references, as before"
+            assert list(ap.explain(ref)) == []
+    finally:
+        ap.stop()
+
+
+@pytest.mark.parametrize("subject_key", ["request", "instance", None])
+def test_a_runs_reference_carries_nothing_for_a_workflow_slot_split_by_request_or_by_instance_or_in_no_experiment(state_dir, subject_key):
+    plane = FakeControlPlane(SCOPE)
+    _workflow_split(plane, subject_key=subject_key)
+    ap = start(plane, state_dir, run_ref_secret="s")
+    try:
+        with ap.run(conversation_id="conversation-1") as run:
+            ap.workflow("support.flow")
+        facts = parse_run_ref(run.run_ref, [run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])])
+        assert (tuple(facts.entries), tuple(facts.extra or ())) == ((), ())
+    finally:
+        ap.stop()
+
+
+def test_a_declined_slot_of_a_run_split_leaves_the_entries_and_is_carried_so_a_resume_stays_on_its_arm(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    ap = start(plane, state_dir, run_ref_secret="s")
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+    try:
+        run = ap.open_run(conversation_id="conversation-1")
+        run.place("support.reply")
+        bucket = parse_run_ref(run.run_ref, [key]).entries[0]["bucket"]
+        run.decline("support.reply", "model_unresolved")
+        run.end()
+        facts = parse_run_ref(run.run_ref, [key])
+        assert (tuple(facts.entries), list(facts.extra)) == ((), [{"carried": [{"tag": "support.reply", "arm": "candidate", "bucket": bucket, "experimentId": "exp_1"}]}])
+        assert ap.feedback(run.run_ref, {"thumbs": "up"}) is False, "nothing files against a version that never served"
+        again = ap.open_run(resume=run.run_ref, conversation_id="conversation-7")
+        assert again.place("support.reply").instructions == "Candidate"
+        again.end()
+    finally:
+        ap.stop()
+
+
+def test_a_live_run_keeps_what_each_reference_recorded_per_experiment_whichever_came_first_until_the_slot_is_pinned(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    base, _ = _run_split(plane)
+    ap = start(plane, state_dir, run_ref_secret="s")
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+
+    def ref_of(run_id, arm, bucket, experiment_id=None):
+        entry = {"tag": "support.reply", "artifactId": base["artifactId"], "versionId": base["versionId"], "model": base["model"], "arm": arm, "bucket": bucket, "runMinute": "2026-09-12T14:03:00Z", **({"experimentId": experiment_id} if experiment_id else {})}
+        return mint_run_ref(RunRefFacts(SCOPE["agentId"], SCOPE["target"], run_id, (entry,)), key)
+
+    def text(conversation, *placements):
+        run_id = new_run_id()
+        run = [ap.open_run(resume=ref_of(run_id, *placement), conversation_id=conversation) for placement in placements][0]
+        placed = run.place("support.reply").instructions
+        ap.open_run(resume=ref_of(run_id, "control", 100, "exp_1"), conversation_id=conversation)  # pinned: a later reference changes nothing
+        assert run.place("support.reply").instructions == placed
+        run.end()
+        return placed
+
+    try:
+        # conversation-7 hashes to the control: "Candidate" can only be what another host recorded under exp_1.
+        assert text("conversation-7", ("control", 100, "exp_0"), ("candidate", 9900, "exp_1")) == "Candidate"
+        assert text("conversation-7", ("candidate", 9900, "exp_1"), ("control", 100, "exp_0")) == "Candidate"
+        # Sat out with no experiment named, then placed under the one in force by another host: that host's arm is served.
+        assert text("conversation-7", ("none", None), ("candidate", 9900, "exp_1")) == "Candidate"
+        # Two references that name one experiment: the first stands.
+        assert text("conversation-1", ("control", 100, "exp_1"), ("candidate", 9900, "exp_1")) == "Base"
+    finally:
+        ap.stop()
+
+
+def test_the_eight_placement_limit_keeps_the_slot_in_a_test_ahead_of_the_slots_in_none_so_a_second_unnamed_resume_stays_on_its_arm(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    base = plane.slot(tag="support.reply", text="Base")
+    candidate = plane.slot(tag="support.reply", text="Candidate", version_id="ver_candidate")
+    plain = [plane.slot(tag=f"plain.s{i}", text=f"Plain {i}", version_id=f"ver_plain_{i}") for i in range(8)]
+    arms = [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([*plain, base]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([*plain, candidate]), "overrides": [candidate]}]
+    plane.promote([*plain, base], experiments=[{"tag": "support.reply", "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": arms}])
+    ap = start(plane, state_dir, run_ref_secret="s")
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+    try:
+        for i in range(20):
+            first = ap.open_run(conversation_id=f"conversation-{i}")
+            for slot in plain[:7]:
+                first.place(slot["tag"])
+            began = first.place("support.reply").instructions
+            first.end()
+            second = ap.open_run(resume=first.run_ref)
+            second.place("plain.s7")
+            second.end()
+            facts = parse_run_ref(second.run_ref, [key])
+            carried = [entry["tag"] for entry in facts.extra[0]["carried"]]
+            assert [entry["tag"] for entry in facts.entries] == ["plain.s7"]
+            assert carried == ["support.reply", *(slot["tag"] for slot in plain[:6])], "plain.s6 is the one lost"
+            third = ap.open_run(resume=second.run_ref)
+            assert third.place("support.reply").instructions == began, f"conversation-{i}"
+            third.end()
+    finally:
+        ap.stop()
+
+
+def test_a_conversation_id_that_is_not_a_string_names_nothing_outside_a_run_as_when_a_run_opens(state_dir, tmp_path):
+    plane, flows = FakeControlPlane(SCOPE), FakeControlPlane(SCOPE)
+    _run_split(plane)
+    _workflow_split(flows)
+    ap, flow = start(plane, state_dir), start(flows, str(tmp_path / "flow"))
+    try:
+        for odd in (42, 0, True, {}):
+            assert len({ap.prompt("support.reply", conversation_id=odd).render().text for _ in range(40)}) == 2
+            assert len({flow.workflow("support.flow", conversation_id=odd).arm for _ in range(40)}) == 2
+    finally:
+        ap.stop()
+        flow.stop()
+
+
+def test_outside_a_run_a_named_conversation_is_what_a_run_split_hashes_with_no_run_opened_and_a_request_split_never_reads_it(state_dir, tmp_path):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    events: list = []
+    ap = start(plane, state_dir, logger=events.append)
+    try:
+        for i in range(40):
+            conversation = f"conversation-{i}"
+            texts = {ap.prompt("support.reply", subject=f"user-{n}", conversation_id=conversation).render().text for n in range(4)}
+            run = ap.open_run(conversation_id=conversation)
+            assert texts == {run.place("support.reply").instructions}, "the arm a run of the conversation takes"
+            run.end()
+        with ap.run(conversation_id="conversation-1"):  # inside a run the run's own conversation stands
+            assert ap.prompt("support.reply", conversation_id="conversation-7").render().text == "Candidate"
+        # An empty one names nothing: a fresh id per call.
+        assert len({ap.prompt("support.reply", conversation_id="").render().text for _ in range(40)}) == 2
+        before = len([event for event in events if event.get("event") == "run_placed"])
+        ap.prompt("support.reply", conversation_id="conversation-1").render()
+        assert len([event for event in events if event.get("event") == "run_placed"]) == before, "no run is opened"
+        assert not any(event.get("event") == "run_split_unnamed" for event in events) and "conversation-" not in repr(events)
+    finally:
+        ap.stop()
+
+    flows = FakeControlPlane(SCOPE)
+    _workflow_split(flows)
+    flow = start(flows, str(tmp_path / "flow"))
+    try:
+        assert [flow.workflow("support.flow", conversation_id=f"conversation-{n}").arm for n in (1, 7, 1, 7)] == ["candidate", "control", "candidate", "control"]
+    finally:
+        flow.stop()
+
+    # Split by request: the subject alone decides, and with none each call is still its own.
+    requests = FakeControlPlane(SCOPE)
+    base = requests.slot(tag="support.reply", text="Base")
+    candidate = requests.slot(tag="support.reply", text="Candidate", version_id="ver_candidate")
+    requests.promote([base], experiments=[{"tag": "support.reply", "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "request", "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([base]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate]), "overrides": [candidate]}]}])
+    plain = start(requests, str(tmp_path / "plain"))
+    try:
+        for i in range(20):
+            assert plain.prompt("support.reply", subject=f"user-{i}", conversation_id="conversation-1").render().text == plain.prompt("support.reply", subject=f"user-{i}").render().text
+        assert len({plain.prompt("support.reply", conversation_id="conversation-1").render().text for _ in range(40)}) == 2
+    finally:
+        plain.stop()
+
+
+def test_a_run_split_hashed_with_no_conversation_id_is_said_once_per_slot_with_ids_only_and_a_named_conversation_or_a_render_outside_a_run_says_nothing(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    events: list = []
+    ap = start(plane, state_dir, logger=events.append)
+
+    def said():
+        return [event for event in events if event.get("event") == "run_split_unnamed"]
+
+    try:
+        named = ap.open_run(conversation_id="conversation-7", subject="user-42")
+        named.place("support.reply")
+        named.end()
+        by_split_id = ap.open_run(run_split_id="conversation-7")  # an adapter's thread id names the run too
+        by_split_id.place("support.reply")
+        by_split_id.end()
+        ap.prompt("support.reply", subject="user-42").render({})  # outside a run: a fresh id per call, and no run to name
+        assert said() == []
+        empty = ap.open_run(conversation_id="", run_split_id="")
+        empty.place("support.reply")
+        empty.end()
+        assert empty.split_value == empty.run_id, "an empty id is absent: the run id is hashed"
+        assert len(said()) == 1
+        for _ in range(3):
+            run = ap.open_run(subject="user-42")
+            run.place("support.reply")
+            run.end()
+        assert [(event["tag"], event["experimentId"]) for event in said()] == [("support.reply", "exp_1")]
+        assert "user-42" not in repr(events), "no subject in any line"
+    finally:
+        ap.stop()
+
+
+def test_resolve_through_still_calls_a_two_argument_resolve_written_before_the_run_split(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    _run_split(plane)
+    ap = start(plane, state_dir)
+    try:
+        seen: list = []
+
+        def two(subject, tags):
+            seen.append((subject, tags))
+            return ap._resolve_slot("support.reply", subject, True, None)
+
+        def three(subject, tags, split):
+            seen.append(split)
+            return ap._resolve_slot("support.reply", subject, True, None, split)
+
+        def defaulted(subject, tags, mine="mine"):  # a defaulted third parameter is the callable's own: it is given two
+            seen.append(mine)
+            return ap._resolve_slot("support.reply", subject, True, None)
+
+        resolved, run = ap._runs.resolve_through("support.reply", "user-1", None, two, entry=True)
+        assert run is None and resolved.arm in ("control", "candidate") and seen == [("user-1", None)]
+        with ap.run(conversation_id="conversation-7") as opened:
+            resolved, run = ap._runs.resolve_through("support.reply", "user-1", None, two, entry=True)
+            assert run is opened and len(seen) == 2 and seen[1][0] == "conversation-7"
+        with ap.run(conversation_id="conversation-7"):
+            resolved, _run = ap._runs.resolve_through("support.reply", "user-1", None, three, entry=True)
+            assert seen[2].value == "conversation-7" and seen[2].named is True and resolved.arm == "control"
+        with ap.run(conversation_id="conversation-7"):
+            ap._runs.resolve_through("support.reply", "user-1", None, defaulted, entry=True)
+        ap._runs.resolve_through("support.reply", "user-1", None, defaulted, entry=True)
+        assert seen[3:] == ["mine", "mine"]
     finally:
         ap.stop()
 

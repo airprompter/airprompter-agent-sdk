@@ -1,6 +1,8 @@
 """The open runs of one agent. ``open`` is get-or-create on a resume reference's run id, so a hook can always ask for
 the run it belongs to. With no live run it opens a new one with the same id: a repeat resume then finds it, and the
-subject hashes the same, so a resume after a sweep keeps its arm and counts as a new run. An idle sweep ends what no
+subject hashes the same, so a resume after a sweep keeps its arm and counts as a new run. Under a run split
+(``subjectKey: "run"``) the new run takes what the reference recorded for a slot, so it keeps its arm whether or
+not the resume names the conversation, and a live run takes it for slots it has not pinned. An idle sweep ends what no
 hook will end, such as a model error a framework gives no hook for. A scope held by ``with_run`` keeps a run alive.
 The registry holds the recorder, so rows can be written after a session ends.
 
@@ -19,6 +21,7 @@ Example::
 from __future__ import annotations
 
 import contextvars
+import inspect
 import threading
 from collections import OrderedDict
 from typing import Any, Callable, Mapping, Optional
@@ -26,11 +29,22 @@ from typing import Any, Callable, Mapping, Optional
 from airprompter_agent.core import ReleaseSlot, is_forced_run_ref, new_run_id
 
 from ..observe import classify_error
-from ..release.resolver import ReleaseResolver
+from ..release.resolver import ReleaseResolver, RunSplit
 from .forced import ForcedHost, ForcedReleases, ForcedRunInput, ForcedSession, NoRows
 from .ports import RunHost, RunRecorder
-from .session import Session
+from .session import Session, carried_entries
 from .types import RunInput
+
+def _takes_split(resolve: Callable[..., Any]) -> bool:
+    """Whether a resolve callable takes the run split as a third positional argument: it has ``*args``, or a third
+    positional parameter with no default (a defaulted third is the callable's own, as before the run split). One whose
+    signature cannot be read is given two."""
+    try:
+        parameters = list(inspect.signature(resolve).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind is p.VAR_POSITIONAL for p in parameters) or sum(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is p.empty for p in parameters) >= 3
+
 
 DEFAULT_RUN_IDLE_TIMEOUT_MS = 15 * 60_000
 #: Past this many open runs, the one idle longest ends by the idle rule.
@@ -177,6 +191,8 @@ class RunRegistry:
                     self._host.log({"event": "run_resume_ignored", "reason": "forced_run"})
             return forced
         run_id: Optional[str] = None
+        # What the verified reference recorded per slot: a run reopened from it keeps those placements under a run split.
+        recorded: Any = ()
         if input.resume is not None:
             facts = self._host.parse_run_ref(input.resume) if isinstance(input.resume, str) else None
             run_id = facts.run_id if facts is not None else None
@@ -190,17 +206,19 @@ class RunRegistry:
                     if self._hooks.first_time("resume_refused", "forced_run"):
                         self._host.log({"event": "run_resume_refused", "reason": "forced_run"})
                     run_id = None
+                else:
+                    recorded = [*facts.entries, *carried_entries(facts.extra)]
         while True:
             with self._lock:
                 existing = self._live.get(run_id) if run_id is not None else None
                 if existing is None:
                     oldest = self._oldest() if len(self._live) >= MAX_OPEN_RUNS else None
                     if oldest is None:
-                        session = Session(run_id or new_run_id(), input, self._host, self._hooks)
+                        session = Session(run_id or new_run_id(), input, self._host, self._hooks, recorded)
                         self._live[session.run_id] = session
                         return session
             if existing is not None:
-                existing.resumed(input)
+                existing.resumed(input, recorded)
                 if not existing.is_ended:
                     return existing
                 continue  # it ended under us: open its successor
@@ -278,14 +296,17 @@ class RunRegistry:
         run = self.current()
         return run.render_failed(slot) if run is not None else False
 
-    def resolve_through(self, slot: str, subject: Optional[str], tags: Optional[Mapping[str, str]], resolve: Callable[[Optional[str], Optional[Mapping[str, str]]], ReleaseSlot], *, entry: bool) -> tuple[ReleaseSlot, Optional[Session]]:
-        """The version the direct path serves inside the current run, pinned there; outside a run, ``resolve`` decides alone."""
+    def resolve_through(self, slot: str, subject: Optional[str], tags: Optional[Mapping[str, str]], resolve: Callable[[Optional[str], Optional[Mapping[str, str]], Optional[RunSplit]], ReleaseSlot], *, entry: bool) -> tuple[ReleaseSlot, Optional[Session]]:
+        """The version the direct path serves inside the current run, pinned there; outside a run, ``resolve`` decides alone.
+        ``resolve`` takes the subject, the tags and the run split; a callable written before the run split, taking the
+        first two only, is still called with two."""
+        with_split = _takes_split(resolve)
         run = self.current()
         if run is None:
-            return resolve(subject, tags), None
+            return (resolve(subject, tags, None) if with_split else resolve(subject, tags)), None  # type: ignore[call-arg]
         if tags:
             run.set_tags(tags)
-        return run.resolve_through(slot, lambda run_subject, run_tags: resolve(run_subject, run_tags), entry=entry), run
+        return run.resolve_through(slot, lambda run_subject, run_tags, split: resolve(run_subject, run_tags, split) if with_split else resolve(run_subject, run_tags), entry=entry), run  # type: ignore[call-arg]
 
     def sweep(self) -> None:
         """Ends the runs idle past the timeout. In touch order, it stops at the first run that is neither held nor idle;

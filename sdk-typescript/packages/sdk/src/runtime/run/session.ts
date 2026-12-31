@@ -29,6 +29,7 @@
 import { evaluateChecks, latencyBucketIndex, LATENCY_BUCKET_EDGES_MS, RUN_REF_MAX_ENTRIES, stepName, type ErrorClass, type RunDimensions, type RunRefEntry, type UsageSource } from "../../core/index.js";
 import { pinVerdict } from "./pin.js";
 import { dimensionsOf, entryOf, placeSlot, type PlaceContext, type Resolved, type SlotFill, type SlotPin } from "./placement.js";
+import type { RunSplit } from "../release/resolver.js";
 import type { RunHost, RunRecorder } from "./ports.js";
 import type { ModelCallRecord, Placement, RunInput, RunSession, ToolCallRecord, UnavailableReason } from "./types.js";
 
@@ -87,8 +88,28 @@ const callsReportedOf = (state: SlotState): boolean => state.allReported && stat
 /** A call of the slot went out without a sealed setting. A declined or unrendered slot's error row served no version, so it never counts. */
 const settingsLeftOffOf = (state: SlotState): boolean => state.settingsLeftOff && !state.pin.rowError;
 
+/** What a resume reads of a placement: whole reference entries, and the four fields a slot with no entry of its own carries. */
+type Recorded = Pick<RunRefEntry, "tag" | "arm" | "bucket" | "experimentId">;
+
+/** The entries a reference carries outside its own, in `{ carried }` body elements (`spool-format.md` › Run reference): only a resume reads them. */
+export function carriedEntries(extra: readonly unknown[] = []): Recorded[] {
+  const fits = (entry: unknown): entry is Recorded => {
+    const e = (entry ?? {}) as Record<string, unknown>;
+    return typeof e.tag === "string" && typeof e.arm === "string" && (e.bucket === null || (Number.isInteger(e.bucket) && (e.bucket as number) >= 0 && (e.bucket as number) <= 9999)) && (e.experimentId === undefined || typeof e.experimentId === "string");
+  };
+  return extra.flatMap((element) => {
+    const carried = (element as { carried?: unknown } | null)?.carried;
+    return Array.isArray(carried) ? carried.filter(fits) : [];
+  });
+}
+
 export class Session implements RunSession {
   readonly subject: string;
+  /** What a `subjectKey: "run"` experiment hashes: the conversation id named at open, else the adapter's `runSplitId`, else the run id. An empty string names nothing. Fixed, like the subject. */
+  readonly splitValue: string;
+  private readonly splitNamed: boolean;
+  /** What verified resume references recorded per slot, one per experiment, for slots not yet pinned here: a run split reads its own (`RunSplit.recorded`). */
+  private readonly recorded = new Map<string, readonly Recorded[]>();
   /** Single flight: the promise is stored before anything is awaited, so concurrent calls render once. */
   private readonly pins = new Map<string, Promise<SlotPin>>();
   /** The settled pin per slot. A decline or a disabled reduction replaces what `place` answers, not the row's version. */
@@ -122,8 +143,14 @@ export class Session implements RunSession {
     private readonly input: RunInput,
     private readonly host: RunHost,
     private readonly hooks: RegistryHooks,
+    recorded: readonly Recorded[] = [],
   ) {
     this.subject = input.subject ?? input.conversationId ?? runId;
+    // The subject above is as it always was: `runSplitId` never reaches it.
+    const named = [input.conversationId, input.runSplitId].find((id) => typeof id === "string" && id !== "");
+    this.splitValue = named ?? runId;
+    this.splitNamed = named !== undefined;
+    this.takeRecorded(recorded);
     this.openedAt = host.now();
     this.lastActiveAt = this.openedAt;
     if (input.tags) this.setTags(input.tags);
@@ -133,9 +160,23 @@ export class Session implements RunSession {
     if (this.minted === undefined) {
       const entries: RunRefEntry[] = [];
       for (const state of this.states.values()) if (state.pin.entry) entries.push(state.pin.entry);
+      // Outside the entries, where the next resume reads it and feedback never does: what a run split chose for a slot with no
+      // entry of its own (a workflow, or a declined prompt), and a recorded run-split or sat-out placement this open has not placed.
+      const chosen = [...this.states].flatMap(([tag, { pin }]): Recorded[] => (!pin.entry && pin.resolved?.experimentId !== undefined ? [{ tag, arm: pin.resolved.arm, bucket: pin.resolved.bucket, experimentId: pin.resolved.experimentId }] : []));
+      const own = new Set([...entries, ...chosen].map(({ tag }) => tag));
+      const recorded = [...this.recorded.values()].flat().filter((entry) => !own.has(entry.tag));
+      // A placement naming its experiment goes first: at the limit it is a sat-out slot in no known test that is lost.
+      const carried = [...chosen, ...recorded.filter((entry) => entry.experimentId !== undefined), ...recorded.filter((entry) => entry.experimentId === undefined && entry.arm === "none")].slice(0, Math.max(0, RUN_REF_MAX_ENTRIES - entries.length));
+      const mint = (placed: RunRefEntry[]): string => {
+        try {
+          return this.host.mintRunRef(this.runId, placed, carried.length > 0 ? [{ carried }] : undefined);
+        } catch {
+          return this.host.mintRunRef(this.runId, placed); // it did not fit with what it carries
+        }
+      };
       if (entries.length > RUN_REF_MAX_ENTRIES) this.once("ref_capped", () => this.host.log({ event: "run_ref_slots_capped", runId: this.runId, slots: entries.length }));
       try {
-        this.minted = this.host.mintRunRef(this.runId, entries.slice(0, RUN_REF_MAX_ENTRIES));
+        this.minted = mint(entries.slice(0, RUN_REF_MAX_ENTRIES));
       } catch {
         // Only an entry that cannot be minted is left out; the others and the run id stay.
         const mintable = entries.filter((entry) => {
@@ -146,7 +187,7 @@ export class Session implements RunSession {
             return false;
           }
         });
-        this.minted = this.host.mintRunRef(this.runId, mintable.slice(0, RUN_REF_MAX_ENTRIES));
+        this.minted = mint(mintable.slice(0, RUN_REF_MAX_ENTRIES));
       }
     }
     return this.minted;
@@ -379,11 +420,22 @@ export class Session implements RunSession {
     this.finish(status, this.openScopes > 0 ? this.host.now() : this.lastActiveAt);
   }
 
-  /** A resume of a live run: its tags merge in, the subject stays, and a parked run carries on. */
-  resumed(input: RunInput): void {
+  /** A resume of a live run: its tags merge in, the subject stays, a parked run carries on, and what the reference recorded on another host is taken for slots not yet pinned here. */
+  resumed(input: RunInput, recorded: readonly Recorded[] = []): void {
     this.parked = false;
     this.touch();
     if (input.tags) this.setTags(input.tags);
+    this.takeRecorded(recorded);
+  }
+
+  /** Per slot and experiment the first reference wins, so an old reference sent again displaces nothing; a slot this host already pinned keeps its own pin. */
+  private takeRecorded(recorded: readonly Recorded[]): void {
+    for (const entry of recorded) {
+      const held = this.recorded.get(entry.tag) ?? [];
+      if (this.pins.has(entry.tag) || this.resolved.has(entry.tag) || held.some(({ experimentId }) => experimentId === entry.experimentId)) continue;
+      this.recorded.set(entry.tag, [...held, entry]);
+      this.minted = undefined;
+    }
   }
 
   /** `withRun` holds a scope open, so a long tool never looks idle to the sweep. */
@@ -418,7 +470,7 @@ export class Session implements RunSession {
    * The version the direct path serves for a slot in this run: the pin, after rule 2, else what `resolve` chooses now,
    * which then pins. `resolve` is the facade's throwing path, so a refusal throws as `ap.prompt` always has.
    */
-  resolveThrough(slot: string, resolve: (subject: string, tags: Readonly<Record<string, string>>) => Resolved, options: { entry: boolean }): Resolved {
+  resolveThrough(slot: string, resolve: (subject: string, tags: Readonly<Record<string, string>>, split: RunSplit) => Resolved, options: { entry: boolean }): Resolved {
     this.touch();
     const pinned = this.resolved.get(slot);
     if (pinned) {
@@ -426,13 +478,13 @@ export class Session implements RunSession {
       if (verdict === "stands") return pinned;
       // A disable keeps the pin: `resolve` is the throwing path and refuses, and the run keeps its version if the
       // disable lifts. Only a disabled arm moves the run.
-      if (verdict === "disabled") return resolve(this.subject, this.tagsOf(slot));
+      if (verdict === "disabled") return resolve(this.subject, this.tagsOf(slot), this.splitFor(slot));
       this.host.log({ event: "run_replaced", runId: this.runId, slot });
       this.resolved.delete(slot);
       this.answers.delete(slot);
       this.pins.delete(slot);
     }
-    const resolved = resolve(this.subject, this.tagsOf(slot));
+    const resolved = resolve(this.subject, this.tagsOf(slot), this.splitFor(slot));
     this.resolved.set(slot, resolved);
     if (!this.states.has(slot)) {
       const dims = dimensionsOf(slot, resolved);
@@ -441,6 +493,11 @@ export class Session implements RunSession {
       this.once(`placed\u0000${slot}`, () => this.host.log({ event: "run_placed", runId: this.runId, slot, versionId: dims.versionId, artifactId: dims.artifactId, arm: dims.arm }));
     }
     return resolved;
+  }
+
+  private splitFor(slot: string): RunSplit {
+    const recorded = this.recorded.get(slot);
+    return { value: this.splitValue, named: this.splitNamed, ...(recorded ? { recorded } : {}) };
   }
 
   /** An observation of a slot this run pinned folds in here, so one request counts once. False when it is not this run's. */
@@ -576,7 +633,7 @@ export class Session implements RunSession {
   }
 
   private contextOf(slot: string, fill: SlotFill | undefined): PlaceContext {
-    return { host: this.host, subject: this.subject, tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot), fill };
+    return { host: this.host, subject: this.subject, split: this.splitFor(slot), tags: () => this.tagsOf(slot), values: this.input.variables ?? {}, resolved: this.resolved.get(slot), fill };
   }
 
   /** The first settle of a pin: remember the answer, pin the version, count and log once. A pin settles once, however many callers awaited it. */

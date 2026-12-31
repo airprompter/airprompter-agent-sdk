@@ -47,7 +47,7 @@ import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.
 import { requiredModelsMissing } from "./sync/index.js";
 import { SlotStore, StoreError, isStoreError, type LoadedSlot, type SlotName } from "./sync/index.js";
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
-import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered } from "./runtime/index.js";
+import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered, type RunSplit } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
 import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
@@ -671,8 +671,8 @@ export class AirPrompterAgent implements AgentRuntime {
   private edgeDocument = "";
   /** 0.4.2: the step last computed per hold-gated experiment; outlives each resolver. */
   private readonly rampSteps = new Map<string, number>();
-  /** 0.4.8: the `{ generation, tag }` a `variant_rules_overlap` line was logged for. */
-  private readonly variantOverlapsLogged = new OnceLog();
+  /** Lines said once: `variant_rules_overlap` per `{ generation, tag }` (0.4.8), and `run_split_unnamed` per slot (a run split hashed a run that named no conversation id; ids only). */
+  private readonly onceLogged = new OnceLog();
   /** 0.4.2: the local switch, from `autoAdvance` at start and `setAutoAdvance` after. */
   private autoAdvanceMode: AutoAdvance;
   private resolverFor: { release: LoadedSlot; standing: { generation: number; directives: Directive[] } | null; resolver: ReleaseResolver } | null = null;
@@ -2167,7 +2167,7 @@ export class AirPrompterAgent implements AgentRuntime {
       holdObservation: () => this.holdObservation,
       autoAdvance: () => this.autoAdvanceMode,
       rampSteps: this.rampSteps,
-      onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag),
+      onVariantRulesOverlap: (tag) => this.logVariantRulesOverlap(release.generation, tag), onRunSplitUnnamed: (tag, experimentId) => this.onceLogged.first(["run_split_unnamed", tag]) && this.log({ event: "run_split_unnamed", tag, experimentId }),
     });
     // 0.4.8: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
     // activation from the block the resolver has read.
@@ -2542,17 +2542,17 @@ export class AirPrompterAgent implements AgentRuntime {
   }
 
   /** S10: the runtime resolves; the facade turns a refusal into the spool row and the thrown error, and guards the lease. */
-  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
+  private resolveSlot(tag: string, subject: string | undefined, tags?: Readonly<Record<string,string>>, split?: RunSplit): { slot: ManifestSlot; arm: string; bucket: number | null; audienceIds?: readonly string[]; runMinute?: string; variantId?: string; experimentId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>; segmentIndex?: SegmentIndex; generation?: number } {
     const resolver = this.resolver();
     const active = this.active!;
-    const outcome = resolver.resolve(tag, subject, tags);
+    const outcome = resolver.resolve(tag, subject, tags, split);
     if (!outcome.ok) {
       if (outcome.reason === "no_slot") throw new Error(`no slot ${tag} on generation ${active.generation}`);
       this.stampRefusal("disabled", active.generation, outcome.tag);
       throw new RenderRefusedError("disabled", tag, active.generation);
     }
     this.guardLease();
-    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}), ...(outcome.segmentIndex ? { segmentIndex: outcome.segmentIndex } : {}), ...(outcome.generation !== undefined ? { generation: outcome.generation } : {}) };
+    return { slot: outcome.slot, arm: outcome.arm, bucket: outcome.bucket, ...(outcome.audienceIds ? {audienceIds: outcome.audienceIds} : {}), runMinute: outcome.runMinute!, ...(outcome.variantId ? { variantId: outcome.variantId } : {}), ...(outcome.experimentId ? { experimentId: outcome.experimentId } : {}), ...(outcome.servedSegments ? { servedSegments: outcome.servedSegments } : {}), ...(outcome.segments ? { segments: outcome.segments } : {}), ...(outcome.segmentIndex ? { segmentIndex: outcome.segmentIndex } : {}), ...(outcome.generation !== undefined ? { generation: outcome.generation } : {}) };
   }
 
   /** Replace process tags locally. Registration remembers key names, never their values. */
@@ -2579,11 +2579,16 @@ export class AirPrompterAgent implements AgentRuntime {
     this.audiencePromptLabels.set(tag,label);
   }
 
-  prompt(tag: string, options: { subject?: string; tags?: Readonly<Record<string,string>>; displayName?: string } = {}) {
+  /**
+   * One prompt slot for one subject. `conversationId` is for a render outside any run: a test split by run hashes it, so
+   * calls that name one conversation share an arm. It opens no run, no other split reads it, and inside a run the run's
+   * own conversation stands.
+   */
+  prompt(tag: string, options: { subject?: string; conversationId?: string; tags?: Readonly<Record<string,string>>; displayName?: string } = {}) {
     this.registerPromptLabel(tag, options.displayName ?? this.audiencePromptLabels.get(tag) ?? tag);
     // One id for the whole prompt() call, so needs(), variables() and render() read the same arm. A variable source
-    // still gets the caller's own subject.
-    const subject = options.subject ?? newSubject();
+    // still gets the caller's own subject. A run split never hashes the subject: outside a run it hashes the conversation named, else this id.
+    const fresh = newSubject(), outsideRun: RunSplit = { value: typeof options.conversationId === "string" && options.conversationId ? options.conversationId : fresh }, subject = options.subject ?? fresh;
     // Snapshot caller-owned selectors now; process tags from setTags() remain live per render.
     const tagOverride = options.tags ? copyAudienceTags(options.tags) : undefined;
 
@@ -2596,7 +2601,7 @@ export class AirPrompterAgent implements AgentRuntime {
       const localTags = tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
       this.rememberAudienceTagKeys(Object.keys(localTags));
       // Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
-      const { resolved, run } = this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags), { entry: true });
+      const { resolved, run } = this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags, split) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags, split ?? outsideRun), { entry: true });
       const text = resolver.textOf(resolved.slot);
       const plan = planFill({ tag, variables: resolved.slot.variables, text, values, registry: this.variables });
       // AIR-2227: rendered inside a forced run, which writes nothing, even once it has ended.
@@ -2623,7 +2628,7 @@ export class AirPrompterAgent implements AgentRuntime {
     /** The required names a render would still lack after these values and the registered sources — check it at start-up. */
     const localTags = () => tagOverride ? copyAudienceTags({...this.audienceTags,...tagOverride}) : this.audienceTags;
     // Inside a run, the version the run serves: the arm render() will use, not a fresh assignment.
-    const served = () => this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags()), { entry: true }).resolved;
+    const served = () => this.runs.resolveThrough(tag, subject, tagOverride, (runSubject, runTags, split) => this.resolveSlot(tag, runSubject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : localTags(), split ?? outsideRun), { entry: true }).resolved;
     const needs = (values: RenderValues = {}): string[] => unsourced({ variables: served().slot.variables, values, registry: this.variables });
     /** AIR-2683: the value of the one branch (`aud_` ids joined by `&`, AND) the slot's pin is in, else `default`. Local only. */
     const bySegment = <T, D = T>(values: Readonly<Record<string, T>> | ReadonlyMap<string, T>, options: { default: D }): T | D => {
@@ -2687,10 +2692,11 @@ export class AirPrompterAgent implements AgentRuntime {
     }
   }
 
-  /** A workflow slot's steps in ordinal order, each with its prompt text. */
-  workflow(tag: string, options: { subject?: string } = {}) {
+  /** A workflow slot's steps in ordinal order, each with its prompt text. `conversationId` is what it is for `prompt`. */
+  workflow(tag: string, options: { subject?: string; conversationId?: string } = {}) {
+    const fresh = newSubject();
     // Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
-    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? newSubject(), undefined, (subject, runTags) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined), { entry: false });
+    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? fresh, undefined, (subject, runTags, split) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined, split ?? { value: typeof options.conversationId === "string" && options.conversationId ? options.conversationId : fresh }), { entry: false });
     // AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
     const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
     const served = resolver.workflow(resolved);
@@ -2919,7 +2925,7 @@ export class AirPrompterAgent implements AgentRuntime {
    * distinct `{ tag, generation }`, not once per run (`OnceLog`, capped).
    */
   private logVariantRulesOverlap(generation: number, tag: string): void {
-    if (this.variantOverlapsLogged.first([generation, tag])) this.log({ event: "variant_rules_overlap", tag, generation });
+    if (this.onceLogged.first([generation, tag])) this.log({ event: "variant_rules_overlap", tag, generation });
   }
 
   /**

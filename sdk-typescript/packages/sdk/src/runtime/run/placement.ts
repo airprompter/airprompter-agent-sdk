@@ -13,7 +13,7 @@
  */
 
 import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry, SegmentIndex, SegmentMembership } from "../../core/index.js";
-import type { ReleaseResolver } from "../release/resolver.js";
+import type { ReleaseResolver, RunSplit } from "../release/resolver.js";
 import { fillAsync, planFill, withModelValues } from "../variables/fill.js";
 import type { RunHost } from "./ports.js";
 import type { Placement, UnavailableReason } from "./types.js";
@@ -27,7 +27,7 @@ import type { Placement, UnavailableReason } from "./types.js";
  * pin carries neither.
  */
 export type Resolved = ReleaseSlot & {
-  audienceIds?: readonly string[]; runMinute?: string; variantId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
+  audienceIds?: readonly string[]; runMinute?: string; variantId?: string; experimentId?: string; servedSegments?: readonly string[]; segments?: Readonly<Record<string, SegmentMembership>>;
   /** @internal */ segmentIndex?: SegmentIndex;
   /** @internal */ generation?: number;
 };
@@ -89,12 +89,15 @@ export function entryOf(slot: string, resolved: Resolved, runMinute: string): Ru
     bucket: resolved.bucket,
     runMinute: resolved.runMinute ?? runMinute,
     ...(resolved.audienceIds ? { audienceIds: resolved.audienceIds } : {}),
+    ...(resolved.experimentId ? { experimentId: resolved.experimentId } : {}),
   };
 }
 
 export interface PlaceContext {
   host: RunHost;
   subject: string;
+  /** What a run split hashes for this run. */
+  split?: RunSplit;
   /** Read at this slot's first placement, so a late tag reaches it. */
   tags: () => Readonly<Record<string, string>>;
   values: Readonly<Record<string, string | number | boolean | null>>;
@@ -111,7 +114,7 @@ export async function placeSlot(slot: string, context: PlaceContext, held?: Rele
   const resolver = held ?? release.resolver;
   let resolved = context.resolved;
   if (!resolved) {
-    const outcome = resolver.resolve(slot, context.subject, context.tags());
+    const outcome = resolver.resolve(slot, context.subject, context.tags(), context.split);
     if (!outcome.ok) {
       if (outcome.reason === "no_slot") return passthroughPin(slot, "no_slot");
       host.stampDisabled(resolver.release.generation, outcome.tag);

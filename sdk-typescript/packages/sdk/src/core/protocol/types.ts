@@ -146,7 +146,8 @@ export interface Experiment {
   /** S16: the one slot this experiment splits. */
   tag: string;
   salt: string;
-  subjectKey: "request" | "instance";
+  /** What is hashed (assignment-hash.md › Split kinds): the subject, the instance id, or the run's conversation id, else its run id. */
+  subjectKey: "request" | "instance" | "run";
   arms: ExperimentArm[];
   /**
    * S9: the signed ramp plan (assignment-hash.md › The ramp plan). The runtime walks it on its own clock — no check-in

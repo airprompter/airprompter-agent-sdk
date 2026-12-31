@@ -36,6 +36,9 @@ class RunInput:
     variables: Optional[Mapping[str, Any]] = None
     #: A run reference. ``open_run`` is get-or-create on its run id: a live run comes back, and with none a new run opens with that id.
     resume: Optional[str] = None
+    #: The framework's own thread or conversation id, set by an adapter that opens the run. Only a test split by run reads
+    #: it, after ``conversation_id``: it is never the subject and no variable source sees it.
+    run_split_id: Optional[str] = None
 
 
 @dataclass(frozen=True)

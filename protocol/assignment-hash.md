@@ -11,8 +11,106 @@ here and `vectors/assignment.json` is the test.
 | Name | Source | Bytes hashed |
 |---|---|---|
 | `salt` | `manifest.payload.experiments[].salt` — base64url without padding, random per experiment | the **decoded** bytes |
-| `subject` | the value the customer passes (`{ subject: userId }`). When absent it is a fresh id per call. The instance id is used only through `subjectKey: "instance"` | UTF-8 of the string, no normalisation, no trimming |
+| `subject` | the value `experiments[].subjectKey` names (› Split kinds, below). Under `"request"` it is the value the customer passes (`{ subject: userId }`), and when absent a fresh id per call. The instance id is used only through `subjectKey: "instance"`, and the run's own value only through `subjectKey: "run"` | UTF-8 of the string, no normalisation, no trimming |
 | `arms` | `manifest.payload.experiments[].arms` in manifest order | — |
+
+## Split kinds
+
+`experiments[].subjectKey` says which value is hashed as `subject`. The function below is the same for every kind.
+
+| `subjectKey` | Value hashed | What it gives |
+|---|---|---|
+| `"request"` | the caller's subject; inside a run with none, the conversation id the run's opener named, else the run id; outside a run with none, a fresh id per call | a customer whose id is passed stays on one arm for the whole test |
+| `"instance"` | the instance id | a host stays on one arm |
+| `"run"` (capability `run_split`, `capabilities.md`) | the conversation id the run's opener named, else the run id, **whatever subject is passed**; outside a run, the conversation id the call named, else a fresh id per call | every run is split on its own, so a customer gets an arm with a 50% share half the time, like everyone else; runs that name one conversation id hash to one bucket, so they land on one version while the weights and the disables stay as they are (› What one conversation is promised) |
+
+A reader that does not know the value sits the experiment out: base text, arm `none`, bucket null
+(`trust-chain.md` › Slots a reader cannot serve). It never guesses which value to hash. A reader without
+`run_split` does this for `"run"`.
+
+### Split by run
+
+1. **The value.** When a run opens, its split value is the conversation id its opener named, else its run id. An empty
+   string names nothing. It is fixed for the life of the run and the subject is never part of it. A run that names no conversation id is assigned on
+   its own: two such runs of one conversation are independent. So the opener names the conversation id wherever it has
+   one. Some framework adapters name it from the framework's own thread or conversation id (each SDK README lists
+   them); the others cannot, and the caller names it. An adapter may hand the id to the run split alone (the SDKs'
+   `runSplitId` / `run_split_id`, read after the conversation id): it is then never the subject, so a `"request"`
+   experiment on the same host hashes what it always did. An SDK logs `run_split_unnamed` once per slot when it hashes a run
+   with none.
+2. **The pin.** As under every kind, a slot's arm is chosen at the run's first place of that slot and the run keeps
+   that version to its end.
+3. **A resume: the recorded placement wins, under the experiment that wrote it.** A run split writes its
+   `experimentId` on the slot's reference entry, beside the arm and the bucket; a placement it sat out (arm `none`,
+   bucket null) carries it too. A run reopened from its reference with no live run to return to (after an idle sweep or
+   a restart, or on another host) reads its reference's entry for each slot:
+   * **It names the experiment in force, and an arm.** The run takes that arm while it stands: the experiment still has
+     it, it is not disabled, and its weight in force is above 0. Whatever else the weights are now, a weight change
+     never moves a run that already started. Otherwise it takes the arm its recorded `bucket` reads on the weights in
+     force (`arm` in › Function). It does not
+     hash again, whether or not the resume names the conversation id.
+   * **It is a sat-out placement** (arm `none`) that names the experiment in force, or names no experiment (a reader
+     without `run_split` wrote it, or the run began before the experiment did). The run stays out: base text, arm
+     `none`, bucket null. A conversation that began on a host that could not split by run is never hashed into an arm
+     part-way through.
+   * **Anything else:** no entry for the slot, another experiment's id, or an arm with no experiment named (what a
+     `"request"` or `"instance"` split writes). The value of rule 1 is hashed as this open names it. A recorded bucket is
+     never carried from one experiment to another, nor from another split kind.
+
+   A kept placement is not put to the experiment's audience again: the audience is read at the run's first placement.
+   Disables apply as always.
+4. **A resume that finds the run live** keeps the run's value and its pins, whatever the resume names. For a slot the
+   run has not pinned on this host, it reads the resume reference's entry as in rule 3, so two hosts that hold one run
+   serve a slot on one arm. Until the slot is pinned, a run keeps one recorded placement per slot **and experiment**, the
+   first reference to record it winning; it reads the one naming the experiment in force, else a sat-out one naming
+   none. So a reference written after the experiment changed is read even when an older one came first, and an old
+   reference sent again displaces nothing (no reference says which is newer).
+5. **Outside a run.** A direct render with no run has no run id: the value is the conversation id the call named (the
+   SDKs' `conversationId` / `conversation_id` on a prompt or a workflow), else a fresh id per call. Naming one opens no
+   run, writes nothing and reaches no other split kind; inside a run the run's own value stands. One prompt handle
+   uses one value, so what it reports and what it renders agree.
+6. **What travels.** One addition: `experimentId` on the reference entry of a slot a run split placed or sat out
+   (`spool-format.md` › Run reference). It is an id from the signed manifest, and the reference stays with the customer.
+   No conversation id is written, sent or put in a reference. A run reopened from a reference mints its own reference
+   carrying, for the slots it has not placed again, what that reference recorded and rule 3 would read: its
+   `experimentId` entries and its sat-out entries (arm `none`). They ride outside the entries, in one body element
+   `{"carried": [...]}` past the fourth (`spool-format.md` › Run reference; entries and carried together stop at
+   eight), so a second resume still finds a slot the first did not reach, a sat-out one too, and the entries stay
+   what they were: the slots that open placed, which is all `feedback` reads. A resume reads the entries, then the
+   carried ones. The same element carries what a run split chose for a slot the reference has **no entry** for: a
+   workflow slot (its steps carry their own references) or a prompt the run declined. Such a carried entry holds `tag`,
+   `arm`, `bucket` and `experimentId` alone, and comes before the ones that were read. Of those, the ones naming an
+   `experimentId` come before the sat-out ones naming none, so at the limit of eight a slot in no known experiment is
+   lost first. A slot that is lost is hashed on a later resume, on the conversation id that resume names, else the run id. A reader that
+   predates the key keeps it on the entry and re-mints it; a reference written before it has no key and still reads (the third case of rule 3, or the second for
+   arm `none`).
+
+Two runs of one subject are assigned independently; two runs that name one conversation id hash to one bucket, whoever
+the subject is. `"request"` and `"instance"` are unchanged: they write no `experimentId`, and a resume hashes the subject
+again, as before.
+
+### What one conversation is promised
+
+"Runs that name one conversation id stay on one version" holds while the experiment's weights and disables do not
+change, and across a change for a run that resumes:
+
+* A later run of the conversation that does **not** resume an earlier one (a new run id, no reference) is hashed on the
+  weights in force. Its bucket is the conversation's, so a weight change (a ramp step included) or a disabled arm can
+  put it on another arm than the earlier runs. Only a resume carries a placement across such a change (rule 3).
+* A new experiment (another id and salt) assigns every conversation again.
+* A slot the reference does not hold is hashed when a resumed run places it, even if the run began before the experiment:
+  a workflow slot that was in no experiment (it leaves nothing in the reference, unlike a prompt slot, whose entry says
+  arm `none`), a slot the run had not reached, and one past the eight placements a reference holds (rule 6).
+* Who stays out, with base text, arm `none` and no evidence: a run on a reader without `run_split`; and, in a run
+  resumed from a reference, each slot whose entry there is sat out: under this experiment, or with no experiment named
+  because the run began before it (rule 3, second case). A new run of that conversation,
+  opened with no reference, is hashed like any other.
+
+**For a service that creates run splits (a prerequisite).** A resumed run is counted as a run, on the arm its reference
+recorded, and its row does not say it was resumed. So after a weight change the runs counted per arm are not expected to
+match the weights in force: long conversations keep adding runs to the arm they started on. A sample-ratio check must not
+hold or stop a run split for that difference. AirPrompter's control plane must meet this before it creates a test split by
+run.
 
 ## Function
 
@@ -34,8 +132,10 @@ arm    = first arm i such that bucket < weightBps[0] + … + weightBps[i]
 
 ## What travels
 
-Nothing. The hash is computed locally and only the arm name appears on
-evidence and in telemetry.
+Nothing leaves the customer. The hash is computed locally and only the arm name
+appears on evidence and in telemetry. The run reference, which the customer
+keeps, also holds the bucket and, under a run split, the experiment's id
+(› Split by run, rule 6).
 
 Each experiment carries its own random salt, so an assignment never carries
 over between experiments on the same tag, and a subject's bucket in one

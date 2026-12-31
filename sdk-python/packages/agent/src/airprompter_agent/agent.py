@@ -73,7 +73,7 @@ from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judg
 from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
-from airprompter_agent.runtime import DEFAULT_RUN_IDLE_TIMEOUT_MS, Run, RunInput, RunRegistry, RunScope, RunSession, new_subject
+from airprompter_agent.runtime import DEFAULT_RUN_IDLE_TIMEOUT_MS, Run, RunInput, RunRegistry, RunScope, RunSession, RunSplit, new_subject
 from airprompter_agent.runtime import ForcedRunInput, ForceVersionUnknownError, ReleaseUnderTest, forced_pin, forced_resolved, open_forced_run, open_forced_run_async
 from airprompter_agent.runtime import FilledRender, FillPlan, VariableSourceContext, VariableSourceInput, VariableSourceRegistry, fill_async, fill_sync, is_variable_source_error, plan_fill, unsourced
 
@@ -477,30 +477,37 @@ class _Timer:
         return self.thread is not None
 
 
+def _outside_run(conversation_id: Optional[str]) -> Optional[RunSplit]:
+    """What a run split hashes for a render outside any run that named a conversation. As for a run, an empty string or
+    a value that is not one names nothing."""
+    return RunSplit(conversation_id) if isinstance(conversation_id, str) and conversation_id != "" else None
+
+
 class PromptHandle:
     """One prompt slot for one subject: ``render()`` (the call site's values, literals, and plain-callable sources
     on worker threads), ``render_async()`` (coroutine-function sources too), ``needs()`` and ``variables()``, and
     ``served_segments`` / ``segments`` / ``by_segment()`` (AIR-2683, read through the slot's placed pin)."""
 
-    def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None):
-        self._agent = agent
-        self._tag = tag
+    def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None, conversation_id: Optional[str] = None):
+        self._agent, self._tag = agent, tag
         #: The caller's own subject, which a variable source sees.
         self._subject = subject
         #: One id for the whole prompt() call, so needs(), variables() and render() read the same arm with no subject.
-        self._assign = subject if subject is not None else new_subject()
+        fresh = new_subject()
+        self._fresh = _outside_run(conversation_id) or RunSplit(fresh)  # a run split never hashes the subject: outside a run it hashes this
+        self._assign = subject if subject is not None else fresh
         self._tags = copy_audience_tags(tags) if tags is not None else None
 
     def render(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> Rendered:
         """Synchronous: the call site's values, literal sources and plain-callable sources (each on a worker thread
         under its timeout). A coroutine-function source in the way is ``VariableSourceRequiredError``."""
         merged = {**(values or {}), **kwargs}
-        return self._agent._render(self._tag, self._subject, merged, self._tags, self._assign)
+        return self._agent._render(self._tag, self._subject, merged, self._tags, self._assign, self._fresh)
 
     async def render_async(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> Rendered:
         """The same render with every source awaited (each under its own timeout), values fenced by the stricter trust."""
         merged = {**(values or {}), **kwargs}
-        return await self._agent._render_async(self._tag, self._subject, merged, self._tags, self._assign)
+        return await self._agent._render_async(self._tag, self._subject, merged, self._tags, self._assign, self._fresh)
 
     def needs(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> list[str]:
         """The required names a render would still lack after these values and the registered sources — check it at
@@ -509,7 +516,7 @@ class PromptHandle:
         return unsourced(variables=self.variables(), values=merged, registry=self._agent.variables)
 
     def variables(self) -> list[Mapping[str, Any]]:
-        return self._agent._slot_variables(self._tag, self._assign, self._tags)
+        return self._agent._slot_variables(self._tag, self._assign, self._tags, self._fresh)
 
     # AIR-2683 (audiences.md › Segments): placed as ``variables()`` is, so inside a run the run's pin; never re-measured.
     @property
@@ -517,18 +524,18 @@ class PromptHandle:
         """The segment combination of the rule that served the slot, sorted (a tuple, so a caller cannot change the pin);
         empty when no segment rule served it: the slot's own pin, an overlap, a forced run, or a rule without
         ``segments`` (no block). Diagnostic (log or show which rule served); branch with ``by_segment``."""
-        return tuple(getattr(self._agent._slot_resolved(self._tag, self._assign, self._tags), "served_segments", None) or ())
+        return tuple(getattr(self._agent._slot_resolved(self._tag, self._assign, self._tags, self._fresh), "served_segments", None) or ())
 
     @property
     def segments(self) -> tuple[str, ...]:
         """The slot's segment per attribute it was measured in (Unknown included), sorted; empty when nothing was measured."""
-        return tuple(sorted(membership.id for membership in (getattr(self._agent._slot_resolved(self._tag, self._assign, self._tags), "segments", None) or {}).values()))
+        return tuple(sorted(membership.id for membership in (getattr(self._agent._slot_resolved(self._tag, self._assign, self._tags, self._fresh), "segments", None) or {}).values()))
 
     def by_segment(self, values: Mapping[str, T], /, *, default: D) -> Union[T, D]:
         """The value of the one key (``aud_`` ids joined by ``&``, matched with AND) the slot is in, else ``default``.
         What the keys show alone raises ``TypeError`` (``code == "segment_key_invalid"``, the message naming the rule
         broken, never the key); what the deploy sets aside never raises."""
-        return self._agent._by_segment(self._tag, self._assign, self._tags, values, default)
+        return self._agent._by_segment(self._tag, self._assign, self._tags, values, default, self._fresh)
 
 
 @dataclass(frozen=True)
@@ -669,8 +676,8 @@ class AirPrompterAgent:
         self._edge_document = ""
         #: 0.4.2: the step last computed per hold-gated experiment; outlives each resolver.
         self._ramp_steps: dict[str, int] = {}
-        #: 0.4.8: the ``(generation, tag)`` a ``variant_rules_overlap`` line was logged for.
-        self._variant_overlaps_logged = OnceLog()
+        #: Lines said once: ``variant_rules_overlap`` per ``(generation, tag)`` (0.4.8), and ``run_split_unnamed`` per slot (a run split hashed a run that named no conversation id; ids only).
+        self._once_logged = OnceLog()
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
@@ -2322,7 +2329,7 @@ class AirPrompterAgent:
             hold_observation=lambda: self._hold_observation,
             auto_advance=lambda: self._o.get("auto_advance") or "on",
             ramp_steps=self._ramp_steps,
-            on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag),
+            on_variant_rules_overlap=lambda tag: self._log_variant_rules_overlap(release.generation, tag), on_run_split_unnamed=lambda tag, experiment_id: self._once_logged.first(("run_split_unnamed", tag)) and self._log({"event": "run_split_unnamed", "tag": tag, "experimentId": experiment_id}),
         )
         # 0.4.8: a segments block this host cannot read, whole or in part, is served, unmeasured there, and logged once per
         # activation from the block the resolver has read.
@@ -2663,12 +2670,12 @@ class AirPrompterAgent:
         if expires_at and instant(expires_at) <= self._now_ms():
             self._stamp_refusal("lease_expired", active.generation, None)
 
-    def _resolve_slot(self, tag: str, subject: Optional[str], return_resolved: bool = False, tags: Optional[Mapping[str,str]] = None):
+    def _resolve_slot(self, tag: str, subject: Optional[str], return_resolved: bool = False, tags: Optional[Mapping[str,str]] = None, split: Optional[RunSplit] = None):
         """S10: the runtime resolves; the facade turns a refusal into the spool row and the raised error, and guards the lease."""
         resolver = self._resolver()
         active = self._active
         assert active is not None
-        outcome = resolver.resolve(tag, subject, tags)
+        outcome = resolver.resolve(tag, subject, tags, split)
         if not outcome.ok:
             if outcome.reason == "no_slot":
                 raise KeyError(f"no slot {tag} on generation {active.generation}")
@@ -2700,10 +2707,13 @@ class AirPrompterAgent:
             if oldest is not None: del self._audience_prompt_labels[oldest]
         self._audience_prompt_labels[tag] = label
 
-    def prompt(self, tag: str, *, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None, display_name: Optional[str] = None) -> PromptHandle:
+    def prompt(self, tag: str, *, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None, display_name: Optional[str] = None, conversation_id: Optional[str] = None) -> PromptHandle:
+        """One prompt slot for one subject. ``conversation_id`` is for a render outside any run: a test split by run hashes
+        it, so calls that name one conversation share an arm. It opens no run, no other split reads it, and inside a run
+        the run's own conversation stands."""
         with self._lock:
             self._register_prompt_label(tag, display_name if display_name is not None else self._audience_prompt_labels.get(tag, tag))
-        return PromptHandle(self, tag, subject, tags)
+        return PromptHandle(self, tag, subject, tags, conversation_id)
 
     @dataclass(frozen=True)
     class _Prepared:
@@ -2723,14 +2733,14 @@ class AirPrompterAgent:
         def row(self) -> dict[str, Any]:
             return {"tag": self.resolved.slot["tag"], "artifact_id": self.resolved.slot["artifactId"], "version_id": self.resolved.slot["versionId"], "arm": self.resolved.arm, "model": self.resolved.slot["model"], "audience_ids": self.resolved.audience_ids, "run_minute": self.resolved.run_minute, "forced": self.forced}
 
-    def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None) -> "AirPrompterAgent._Prepared":
+    def _prepare(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, fresh: Optional[RunSplit] = None) -> "AirPrompterAgent._Prepared":
         with self._lock:
             # AIR-2227: inside a forced run that forces this slot, the release under test renders it (it may be staged).
             resolver = self._runs._forced_resolver_for(tag) or self._resolver()
             local_tags = copy_audience_tags({**self._audience_tags, **tags}) if tags is not None else self._audience_tags
             self._remember_audience_tag_keys(local_tags.keys())
             # Inside a run the slot resolves through the run's pin (rule 2 applied), so one request stays on one version.
-            resolved, run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags), entry=True)
+            resolved, run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags, split or fresh), entry=True)
             slot = resolved.slot
             text = resolver.text_of(slot)
             plan = plan_fill(tag=tag, variables=slot.get("variables", []), text=text, values=values, registry=self.variables)
@@ -2747,24 +2757,24 @@ class AirPrompterAgent:
     def _context(self, prepared: "AirPrompterAgent._Prepared", tag: str, subject: Optional[str]) -> VariableSourceContext:
         return VariableSourceContext(tag=tag, name="", subject=subject, version_id=prepared.resolved.slot["versionId"], arm=prepared.resolved.arm)
 
-    def _slot_resolved(self, tag: str, subject: str, tags: Optional[Mapping[str,str]]) -> Any:
+    def _slot_resolved(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], fresh: Optional[RunSplit] = None) -> Any:
         """The resolution ``render`` would use (an ``AudienceReleaseSlot``): inside a run, through the run's pin."""
         with self._lock:
             local_tags = copy_audience_tags({**self._audience_tags, **(tags or {})})
-            resolved, _run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags), entry=True)
+            resolved, _run = self._runs.resolve_through(tag, subject, tags, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else local_tags, split or fresh), entry=True)
             return resolved
 
-    def _slot_variables(self, tag: str, subject: str, tags: Optional[Mapping[str,str]]) -> list[Mapping[str, Any]]:
-        return list(self._slot_resolved(tag, subject, tags).slot.get("variables", []))
+    def _slot_variables(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], fresh: Optional[RunSplit] = None) -> list[Mapping[str, Any]]:
+        return list(self._slot_resolved(tag, subject, tags, fresh).slot.get("variables", []))
 
-    def _by_segment(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], values: Any, default: Any) -> Any:
+    def _by_segment(self, tag: str, subject: str, tags: Optional[Mapping[str,str]], values: Any, default: Any, fresh: Optional[RunSplit] = None) -> Any:
         """AIR-2683: the keys are checked before the slot is placed, then matched against the pin's segments and the
         placing release's index; a call that set anything aside logs ``by_segment_ignored`` once per (generation, tag, keys)."""
         if not isinstance(values, Mapping) or not all(isinstance(key, str) for key in values):
             raise segment_key_invalid("values are not a mapping" if not isinstance(values, Mapping) else "a key is not a string")
         branches = [{"ids": segment_key_ids(key), "value": value} for key, value in values.items()]
         by_segment(None, None, branches, default)
-        resolved = self._slot_resolved(tag, subject, tags)
+        resolved = self._slot_resolved(tag, subject, tags, fresh)
         held = {key: membership.id for key, membership in (getattr(resolved, "segments", None) or {}).items()}
         value, reasons = by_segment(held, getattr(resolved, "_segment_attributes", None), branches, default)
         if reasons:
@@ -2773,13 +2783,13 @@ class AirPrompterAgent:
                 self._log({"event": "by_segment_ignored", "tag": tag, "generation": generation, "keys": list(keys), "reasons": reasons})
         return value
 
-    def _render(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None) -> Rendered:
-        prepared = self._prepare(tag, assign if assign is not None else subject, values, tags)
+    def _render(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None, fresh: Optional[RunSplit] = None) -> Rendered:
+        prepared = self._prepare(tag, assign if assign is not None else subject, values, tags, fresh)
         # The lock is released here: a source is the customer's code and may take its time.
         return self._finish(prepared, self._fill_observed(lambda: fill_sync(prepared.plan, self._context(prepared, tag, subject), self.variables), tag, prepared.row))
 
-    async def _render_async(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None) -> Rendered:
-        prepared = self._prepare(tag, assign if assign is not None else subject, values, tags)
+    async def _render_async(self, tag: str, subject: Optional[str], values: Mapping[str, Any], tags: Optional[Mapping[str,str]] = None, assign: Optional[str] = None, fresh: Optional[RunSplit] = None) -> Rendered:
+        prepared = self._prepare(tag, assign if assign is not None else subject, values, tags, fresh)
         filled = await self._fill_observed_async(lambda: fill_async(prepared.plan, self._context(prepared, tag, subject), self.variables), tag, prepared.row)
         return self._finish(prepared, filled)
 
@@ -2836,15 +2846,15 @@ class AirPrompterAgent:
             declared = next((v.get("trust") for v in slot.get("variables", []) if v["name"] == entry.name), None)
             self._log({"event": "variable_source_trust_stricter", "tag": tag, "name": entry.name, "declared": declared})
 
-    def workflow(self, tag: str, *, subject: Optional[str] = None) -> WorkflowHandle:
+    def workflow(self, tag: str, *, subject: Optional[str] = None, conversation_id: Optional[str] = None) -> WorkflowHandle:
         """A workflow slot's steps in ordinal order, each with its prompt text, and ``render_step()`` /
         ``render_step_async()`` to fill a step's variables. A source sees the step id as its tag; the error row, when
-        there is one, names the workflow slot."""
+        there is one, names the workflow slot. ``conversation_id`` is what it is for ``prompt``."""
         with self._lock:
             # AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
             resolver = self._runs._forced_resolver_for(tag) or self._resolver()
             # Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
-            resolved, _run = self._runs.resolve_through(tag, subject, None, lambda run_subject, run_tags: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else None), entry=False)
+            resolved, _run = self._runs.resolve_through(tag, subject, None, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else None, split or _outside_run(conversation_id)), entry=False)
             slot = resolved.slot
             workflow = resolver.workflow(resolved)
             # Inside any forced run each step's reference is the forced run's, marked: nothing files against it, on any instance.
@@ -3134,7 +3144,7 @@ class AirPrompterAgent:
     def _log_variant_rules_overlap(self, generation: int, tag: str) -> None:
         """0.4.8: a release whose rules on one slot overlap (a writer's bug) is served the slot's own pin; say so once per
         distinct ``{tag, generation}``, not once per run (``OnceLog``, capped)."""
-        if self._variant_overlaps_logged.first((generation, tag)):
+        if self._once_logged.first((generation, tag)):
             self._log({"event": "variant_rules_overlap", "tag": tag, "generation": generation})
 
     def judge(self, run_ref: str, output: str, rubric: Union[Sequence[str], JudgeRubric, str], invoke: Callable[[str], str]) -> JudgeResult:
@@ -3302,7 +3312,7 @@ class AirPrompterAgent:
 
     def open_run(self, input: Optional[RunInput] = None, /, **fields: Any) -> RunSession:
         """Open a run, or get the live one named by ``resume``: its slots stay on one version, and it counts once.
-        ``fields`` are ``RunInput``'s: ``subject``, ``conversation_id``, ``tags``, ``variables``, ``resume``."""
+        ``fields`` are ``RunInput``'s: ``subject``, ``conversation_id``, ``tags``, ``variables``, ``resume``, ``run_split_id``."""
         return self._runs.open(input if input is not None else RunInput(**fields))
 
     def _find_run(self, run_ref: str) -> Optional[RunSession]:

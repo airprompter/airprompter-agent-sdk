@@ -3,7 +3,7 @@
  * run id, so a hook can always ask for the run it belongs to. With no live run
  * it opens a new one with the same id: a repeat resume then finds it, and the
  * subject hashes the same, so a resume after a sweep keeps its arm and counts
- * as a new run. An idle sweep ends what no hook will end, such as a model
+ * as a new run (under a run split it takes what the reference recorded, and a live run takes it for slots it has not pinned). An idle sweep ends what no hook will end, such as a model
  * error a framework gives no hook for. A scope held by `withRun` keeps a run
  * alive. The registry holds the recorder, so rows can be written after a
  * session ends.
@@ -21,11 +21,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { isForcedRunRef, newRunId, type ErrorClass, type LoadedRelease, type UsageSource } from "../../core/index.js";
-import type { ReleaseResolver } from "../release/resolver.js";
+import type { ReleaseResolver, RunSplit } from "../release/resolver.js";
 import { asForced, ForcedReleases, ForcedSession, forcedHost, NO_ROWS, type ForcedRunInput } from "./forced.js";
 import type { Resolved } from "./placement.js";
 import type { RunHost, RunRecorder } from "./ports.js";
-import { Session, type RegistryHooks } from "./session.js";
+import { carriedEntries, Session, type RegistryHooks } from "./session.js";
 import type { RunInput, RunSession } from "./types.js";
 
 export const DEFAULT_RUN_IDLE_TIMEOUT_MS = 15 * 60_000;
@@ -89,6 +89,7 @@ export class RunRegistry {
       return forced;
     }
     let runId: string | undefined;
+    let recorded: ConstructorParameters<typeof Session>[4];
     if (input.resume !== undefined) {
       const facts = typeof input.resume === "string" ? this.host.parseRunRef(input.resume) : null;
       runId = facts?.runId;
@@ -97,15 +98,15 @@ export class RunRegistry {
       else if (isForcedRunRef(facts) || this.forcedReleases.releaseOf(runId) || asForced(this.live.get(runId))) {
         if (this.hooks.firstTime("resume_refused", "forced_run")) this.host.log({ event: "run_resume_refused", reason: "forced_run" });
         runId = undefined;
-      }
+      } else recorded = facts ? [...facts.entries, ...carriedEntries(facts.extra)] : undefined;
     }
     const existing = runId === undefined ? undefined : this.live.get(runId);
     if (existing) {
-      existing.resumed(input);
+      existing.resumed(input, recorded);
       return existing;
     }
     if (this.live.size >= MAX_OPEN_RUNS) this.endOldest();
-    const session = new Session(runId ?? newRunId(), input, this.host, this.hooks);
+    const session = new Session(runId ?? newRunId(), input, this.host, this.hooks, recorded);
     this.live.set(session.runId, session);
     return session;
   }
@@ -189,11 +190,11 @@ export class RunRegistry {
   }
 
   /** The version the direct path serves inside the current run, pinned there; outside a run, `resolve` decides alone. */
-  resolveThrough(slot: string, subject: string, tags: Readonly<Record<string, string>> | undefined, resolve: (subject: string, tags?: Readonly<Record<string, string>>) => Resolved, options: { entry: boolean }): { resolved: Resolved; run: Session | undefined } {
+  resolveThrough(slot: string, subject: string, tags: Readonly<Record<string, string>> | undefined, resolve: (subject: string, tags?: Readonly<Record<string, string>>, split?: RunSplit) => Resolved, options: { entry: boolean }): { resolved: Resolved; run: Session | undefined } {
     const run = this.current();
     if (!run) return { resolved: resolve(subject, tags), run: undefined };
     if (tags) run.setTags(tags);
-    return { resolved: run.resolveThrough(slot, (runSubject, runTags) => resolve(runSubject, runTags), options), run };
+    return { resolved: run.resolveThrough(slot, (runSubject, runTags, split) => resolve(runSubject, runTags, split), options), run };
   }
 
   sweep(): void {

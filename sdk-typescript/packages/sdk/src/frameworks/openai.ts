@@ -72,6 +72,9 @@ const OPENAI_METHODS: ClientMethods = [
   { path: ["responses", "stream"], kind: "responses", accumulate: responsesAccumulator, helper: true },
 ];
 
+/** The stored conversation a Responses call names (`conversation`: its id, or `{ id }`): what a test split by run hashes for a run that call opens. Chat Completions has none. */
+const conversationOf = (params: Record<string, unknown>): string | undefined => str(params.conversation) ?? str(obj(params.conversation)?.id) ?? undefined;
+
 const SYSTEM_ROLES = new Set(["system", "developer"]);
 
 /**
@@ -107,5 +110,5 @@ export interface InstrumentOptions {
 
 /** `client` with its model calls placed and measured. Instrumenting twice is once: the first slot stays. */
 export function instrument<T extends object>(ap: InstrumentRuntime, client: T, options: InstrumentOptions = {}): T {
-  return instrumentClient(client, ap, { adapter: "openai", methods: OPENAI_METHODS, apply: applyPlacement, ...(options.slot !== undefined ? { slot: options.slot } : {}), ...(options.modelFor ? { modelFor: options.modelFor } : {}), ...(options.now ? { now: options.now } : {}) });
+  return instrumentClient(client, ap, { adapter: "openai", methods: OPENAI_METHODS, apply: applyPlacement, ...(options.slot !== undefined ? { slot: options.slot } : {}), ...(options.modelFor ? { modelFor: options.modelFor } : {}), ...(options.now ? { now: options.now } : {}), conversationOf });
 }

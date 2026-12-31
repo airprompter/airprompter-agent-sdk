@@ -145,6 +145,39 @@ test("a new release reaches the next request's tool call, and never moves a run 
   await rows();
 });
 
+/** The tool's slot in a 50/50 test. Under its salt conversation-1 hashes to the candidate and conversation-7 to the control. */
+async function splitTool(subjectKey: "run" | "request") {
+  const made = await host({ text: "Base.", versionId: "ver_b" });
+  const [route, base, candidate] = [made.slot(ROUTER, "Route.", "ver_r"), made.slot(BILLING, "Base.", "ver_b"), made.slot(BILLING, "Candidate.", "ver_c")];
+  made.plane.promote([route, base], { experiments: [{ tag: BILLING, experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey, arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([base, route]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([candidate, route]), overrides: [candidate] }] }] });
+  await made.ap.syncNow();
+  const from = provider((system, _seen, body) => (system !== "Route." ? "ok" : body.messages.at(-1)!.role === "tool" ? "Done." : [["billing_help", { request: "x" }]]));
+  const agent = agentOf(made.ap, from);
+  const served = async (thread: string | undefined, subject: string) => {
+    const before = from.requests.length;
+    await ask(agent, { airprompter: { subject } }, thread ? { configurable: { thread_id: thread } } : {});
+    return from.systems().slice(before).filter((system) => system !== "Route.");
+  };
+  return { ...made, served };
+}
+
+test("a tool's prompt split by run takes the arm of the agent's thread, whatever the subject", async () => {
+  const { served, named, rows } = await splitTool("run");
+  for (const subject of ["user-1", "user-2", "user-3"]) {
+    assert.deepEqual([await served("conversation-1", subject), await served("conversation-7", subject)], [["Candidate."], ["Base."]], subject);
+  }
+  assert.deepEqual(named("run_split_unnamed"), [], "the thread named every run");
+  await served(undefined, "user-1");
+  assert.deepEqual(named("run_split_unnamed").map(({ tag, experimentId }) => [tag, experimentId]), [[BILLING, "exp_1"]]);
+  await rows();
+});
+
+test("a tool's prompt split by customer still follows the subject, never the thread", async () => {
+  const { served, rows } = await splitTool("request");
+  assert.deepEqual([await served("conversation-7", "conversation-1"), await served("conversation-1", "conversation-7")], [["Candidate."], ["Base."]]);
+  await rows();
+});
+
 // ---------------------------------------------------------------- 2: variables
 
 test("the run's variables and the sources fill the tool's prompt, and each prompt takes what it declares", async () => {

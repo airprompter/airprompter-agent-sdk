@@ -79,6 +79,8 @@ export interface InstrumentClientOptions {
   refuses?: Refuses;
   /** The agent's clock for latencies. Defaults to `Date.now`. */
   now?: () => number;
+  /** The conversation a call's own parameters name, where the provider has one (OpenAI Responses `conversation`): what a test split by run hashes for a run this call opens (`RunInput.runSplitId`). Never the subject, never logged. */
+  conversationOf?: (params: Record<string, unknown>) => string | undefined;
 }
 
 const noop = () => {};
@@ -147,7 +149,8 @@ export function instrumentClient<T extends object>(client: T, ap: InstrumentRunt
     }
     let acquired: { run: RunSession; owned: boolean };
     try {
-      acquired = acquireRun(ap);
+      const runSplitId = options.conversationOf?.(obj(args[0]) ?? {});
+      acquired = acquireRun(ap, runSplitId ? { runSplitId } : {});
     } catch (error) {
       log(ADAPTER_EVENTS.placementFailed, { slot, method: name, reason: (error as Error).message });
       return original(...args);

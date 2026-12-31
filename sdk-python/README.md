@@ -198,6 +198,72 @@ called, once (`release(error_class=...)` when the work failed). A hold is not
 a scope: the sweep still ends a run nothing records on, and a release after
 that does nothing.
 
+**Which arm.** A release splits an A/B test one of three ways, and this SDK
+reads all three. The wire value is `subjectKey` in the release. AirPrompter
+creates tests split by run only once its own release adds them; until then its
+tests are split by customer (the default) or by host.
+
+- **By customer** (`"request"`): `subject` decides the arm, so one customer
+  stays on one version for the whole test. With no subject it is
+  `conversation_id`, then the run's own id.
+- **By host** (`"instance"`): the process's instance id decides, so one host
+  stays on one version.
+- **By run** (`"run"`): `subject` is not used. Each run gets its own arm from
+  the approved weights, so a customer gets a 50% version half the time like
+  everyone else, and runs that name one `conversation_id` land on one version
+  while the test's weights and arms stay as they are (see the limits below).
+
+Under a split by run, **a run with no `conversation_id` is assigned on its
+own**: two turns of one conversation, opened as two runs that name no
+conversation, can get different versions. Name it yourself with
+`ap.run(conversation_id=...)` or `ap.open_run(conversation_id=...)` (or
+return it from an adapter's `input` option, where it has one); an empty
+string names nothing. When they open the run, LangChain (the thread
+id, which must be a **string**: an integer or a `UUID` is ignored) and
+Pydantic AI (`ctx.conversation_id`) name it for you, as they always have (with
+no subject, a test split by customer uses it too). LangGraph (the graph's
+`configurable["thread_id"]`: a string, an integer or a `UUID`), OpenAI Agents (the Runner's `conversation_id`)
+and the OpenAI client (a Responses call's `conversation`) pass their id as
+`run_split_id`, which only a test split by run reads: a test split by customer
+or by host behaves exactly as before, and no variable source sees the id. The
+Anthropic and LiteLLM adapters are given no conversation id, so open the run
+yourself. A run you open
+is yours to name: an adapter that joins it changes nothing. The SDK logs
+`run_split_unnamed` once per slot (ids only) when it assigns a run with no
+conversation named.
+
+**The limits of "one conversation, one version".** A later run of the same
+conversation that does not resume an earlier one is hashed again on the weights
+in force, so a weight change (a ramp step too) or a disabled arm can move it;
+only a resume from the run reference keeps a placement across such a change.
+Two things stay out of a test split by run (base version, counted in neither
+arm): a run an older SDK serves, and, in a resumed run, each prompt slot its
+reference recorded as in no test. A slot the reference does not hold is assigned
+when the resumed run places it, even if the run began before the test: a
+workflow slot that was in no test, a slot the run had not reached, or one past
+the reference's limit of eight slots. At that limit, slots in a test are kept
+ahead of slots in none.
+
+Whatever the split, a run keeps the version it started on. A run resumed from
+its reference after the idle sweep, or on another host, is a second run. Split
+by customer, it is assigned again from the `subject` this open names. Split by
+run, it keeps the arm its reference recorded while the same test is running and
+that arm is not disabled and still has a share (a weight above 0), even if the
+weights changed since; a prompt slot its reference recorded as in no test (the
+test had not begun, or an older SDK served it) stays out; and under a new test
+it is assigned again. The reference a resumed run mints keeps what the earlier one
+recorded for slots it has not placed again, apart from its entries: feedback on
+it reaches only the slots that open placed. Pass the same `conversation_id` on
+every open, for a slot the run had not reached yet.
+
+Outside a run, name the conversation on the call:
+`ap.prompt(tag, conversation_id=ticket_id)` (and `ap.workflow`). Calls that name
+one conversation then share an arm under a test split by run; with none, each
+call takes a fresh one. It opens no run, no other kind of test reads it, and
+inside a run the run's own conversation stands. A host reads tests split by run
+when its heartbeat's `capabilities` lists `run_split`; an SDK that does not list
+it serves the base version for such a test and counts in neither arm.
+
 A release may give a slot **variant rules** (protocol 0.4.4): "runs tagged
 `plan in [enterprise, business]` get version 7, everyone else the released
 version". They are signed into the release and read here, against tags your
@@ -642,7 +708,8 @@ middleware, joins the run; it never ends it.
     the lead's system prompt byte for byte (its own instructions travel with the task), so with the lead's
     `own_prompt` it swaps cleanly. Any other subagent gets none of it: give it its own `airprompter(...)`.
 - **The run's input** comes from `context["airprompter"]` (`subject`, `tags`, `variables`; LangChain's `thread_id`
-  stands in for the subject's conversation). `input=lambda context, state: RunInput(...)` replaces it; it is read again
+  stands in for the subject's conversation, and decides the arm under a test split by run, whatever the subject).
+  `input=lambda context, state: RunInput(...)` replaces it; it is read again
   before each model call, so a tag a classifier step wrote to graph state reaches a later slot's variant rule.
 - **The model:** the release's model wins, built from yours where it can keep your key and endpoint (the same
   provider, or your own gateway); another provider's model is built with `init_chat_model`, keyed from that provider's

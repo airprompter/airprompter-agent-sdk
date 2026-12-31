@@ -175,6 +175,41 @@ def test_a_new_release_reaches_the_next_requests_tool_call_and_never_moves_a_run
     assert provider.systems()[5:] == ["Route.", "Bill v2.", "Route."] and provider.requests[6]["model"] == "gpt-5-mini", "no rebuild"
 
 
+def split_tool(fx: Fixture, subject_key: str) -> Any:
+    """The tool's slot in a 50/50 test. Under its salt conversation-1 hashes to the candidate and conversation-7 to the control."""
+    route, base, candidate = slot(fx, ROUTER, "Route.", "ver_r"), slot(fx, BILLING, "Base.", "ver_b"), slot(fx, BILLING, "Candidate.", "ver_c")
+    fx.plane.promote([route, base], experiments=[{"tag": BILLING, "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": subject_key, "arms": [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([base, route]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([candidate, route]), "overrides": [candidate]}]}])
+    return fx.start()
+
+
+@pytest.mark.parametrize("mode", ["invoke", "ainvoke"])
+def test_a_tools_prompt_split_by_run_takes_the_arm_of_the_agents_thread_whatever_the_subject(fx, mode):
+    ap = split_tool(fx, "run")
+    provider = Provider(lambda system, _seen, body: "ok" if system != "Route." else "Done." if body["messages"][-1]["role"] == "tool" else [("billing_help", {"request": "x"})])
+    agent = agent_of(ap, provider)
+
+    def served(thread: Optional[str], subject: str) -> str:
+        context, config, before = {"airprompter": {"subject": subject}}, {"configurable": {"thread_id": thread}} if thread else None, len(provider.requests)
+        ask(agent, context, config) if mode == "invoke" else asyncio.run(agent.ainvoke({"messages": [HumanMessage("hi")]}, config, context=context))
+        [system] = [r["system"] for r in provider.requests[before:] if r["system"] != "Route."]
+        return system
+
+    for subject in ("user-1", "user-2", "user-3"):
+        assert (served("conversation-1", subject), served("conversation-7", subject)) == ("Candidate.", "Base."), subject
+    assert fx.named("run_split_unnamed") == [], "the thread named every run"
+    served(None, "user-1")
+    assert [(e["tag"], e["experimentId"]) for e in fx.named("run_split_unnamed")] == [(BILLING, "exp_1")]
+
+
+def test_a_tools_prompt_split_by_customer_still_follows_the_subject_and_never_the_thread(fx):
+    ap = split_tool(fx, "request")
+    provider = Provider(lambda system, _seen, body: "ok" if system != "Route." else "Done." if body["messages"][-1]["role"] == "tool" else [("billing_help", {"request": "x"})])
+    agent = agent_of(ap, provider)
+    for subject, thread in (("conversation-1", "conversation-7"), ("conversation-7", "conversation-1")):
+        ask(agent, {"airprompter": {"subject": subject}}, {"configurable": {"thread_id": thread}})
+    assert [system for system in provider.systems() if system != "Route."] == ["Candidate.", "Base."]
+
+
 # ---------------------------------------------------------------- 2: variables
 
 

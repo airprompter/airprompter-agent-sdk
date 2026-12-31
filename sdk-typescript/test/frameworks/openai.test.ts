@@ -120,6 +120,33 @@ test("a stream consumed inside ap.run is measured to its end; a .stream() helper
   assert.deepEqual([out[0]!.status, out[0]!.errorClass, out[0]!.tokens, out[0]!.checks], ["error", "truncated", { input: 100, cachedInput: 20, output: 30 }, { passed: 0, failed: 1 }]);
 });
 
+test("Responses: a call that opens its own run takes the request's stored conversation as its run-split id only (the subject stays the run id, so a request test splits per run as before); Chat Completions has none, and a caller's run is joined as it is", async () => {
+  const { ap } = await startAgent(supportSlots);
+  const opened: Array<Record<string, unknown>> = [];
+  const openRun = ap.openRun.bind(ap);
+  const subjects: Array<[string, string]> = [];
+  ap.openRun = ((input) => {
+    opened.push({ ...(input ?? {}) });
+    const run = openRun(input) as ReturnType<typeof openRun> & { subject: string; runId: string };
+    subjects.push([run.subject, run.runId]);
+    return run;
+  }) as typeof ap.openRun;
+  const openai = instrument(ap, new FakeOpenAI(), { slot: "support.triage" });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: "conv_7" });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: { id: "conv_8" } });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: "conv_7" });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: 7 });
+  await openai.responses.create({ model: "gpt-5", input: "hi", conversation: "" });
+  await openai.chat.completions.create({ model: "gpt-5", messages: [{ role: "user", content: "hi" }] });
+  assert.deepEqual(opened, [{ runSplitId: "conv_7" }, { runSplitId: "conv_8" }, { runSplitId: "conv_7" }, {}, {}, {}]);
+  // A request test with no subject: two runs of one conversation are two subjects, each its own run id, never the conversation.
+  assert.equal(subjects.every(([subject, runId]) => subject === runId), true);
+  assert.notEqual(subjects[0]![0], subjects[2]![0]);
+  await ap.run({}, () => openai.responses.create({ model: "gpt-5", input: "hi", conversation: "conv_9" }));
+  assert.equal(JSON.stringify(opened).includes("conv_9"), false, "the caller's run keeps the conversation the caller gave it");
+  await ap.stop();
+});
+
 test("Responses: the instructions field carries the approved text", async () => {
   const { ap, rows } = await startAgent(supportSlots);
   const client = new FakeOpenAI();

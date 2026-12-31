@@ -13,6 +13,7 @@ import json
 import os
 import threading
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -194,6 +195,40 @@ def test_no_ap_run_each_model_call_is_a_one_call_run_logged_once(fx):
     [row] = rows(ap)
     assert (row["count"], row["modelCalls"]) == (2, 2)
     assert len(fx.named("run_scope_missing")) == 1
+
+
+def test_a_run_the_model_opens_takes_the_graph_thread_id_as_its_run_split_id_only_and_a_caller_run_is_joined_as_it_is(fx, monkeypatch):
+    ap = promoted(fx)
+    opened, subjects, open_run = [], [], ap.open_run
+
+    def spy(input=None, **fields):
+        assert getattr(input, "conversation_id", None) is None  # the thread is never the subject's stand-in
+        opened.append(getattr(input, "run_split_id", None))
+        run = open_run(input, **fields)
+        subjects.append((run.subject, run.run_id))
+        return run
+
+    monkeypatch.setattr(ap, "open_run", spy)
+    graph = two_node_graph(airprompter_chat_model(ap, Provider([{"content": "a"}]).model(), slots=TAG))
+    thread = {"configurable": {"thread_id": "thread-7"}}
+    graph.invoke(ASK, thread)
+    asyncio.run(graph.ainvoke(ASK, thread))
+    [None for _ in graph.stream(ASK, thread, stream_mode="messages")]
+    assert opened == ["thread-7"] * 6
+    # A request test with no subject: six runs of one thread are six subjects, each its own run id, never the thread.
+    assert all(subject == run_id for subject, run_id in subjects) and len({subject for subject, _ in subjects}) == 6
+    graph.invoke(ASK)  # no thread: the run opens unnamed
+    graph.invoke(ASK, {"configurable": {"thread_id": ""}})  # an empty thread id names nothing
+    graph.invoke(ASK, {"configurable": {"thread_id": True}})  # nor does a boolean
+    assert opened[6:] == [None] * 6
+    # A UUID or an integer (0 included) is its text.
+    for given in (UUID("0f8fad5b-d9cb-469f-a165-70867728950e"), 7, 0):
+        graph.invoke(ASK, {"configurable": {"thread_id": given}})
+        assert opened[-2:] == [str(given)] * 2
+    with ap.run(conversation_id="mine"):  # the caller's own run, with the conversation it named, is joined
+        graph.invoke(ASK, thread)
+    assert opened.count("thread-7") == 6
+    assert "thread-7" not in json.dumps([fx.events, rows(ap)], default=str)  # never logged, never written to a row
 
 
 def test_tool_counts_a_failure_and_a_retry_does_not_count_twice(fx):

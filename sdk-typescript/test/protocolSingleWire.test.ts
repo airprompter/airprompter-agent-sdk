@@ -79,7 +79,7 @@ test("the capability registry has one source: capabilities.md equals SUPPORTED_C
   const rows = readFileSync(protocolPath("capabilities.md"), "utf8").split("## Registry")[1]!.split("\n").filter((line) => line.startsWith("|")).slice(2);
   const names = rows.map((row) => row.split("|")[1]!.trim().replaceAll("`", ""));
   assert.deepEqual(names.sort(), [...SUPPORTED_CAPABILITIES].sort());
-  assert.deepEqual([...SUPPORTED_CAPABILITIES].sort(), ["rollout_hold", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"], "0.4.2 registers rollout_hold, 0.4.4 variant_rules, 0.4.5 variable_details, 0.4.7 scenario_input and scenario_repeats, 0.4.8 segments and segment_rules");
+  assert.deepEqual([...SUPPORTED_CAPABILITIES].sort(), ["rollout_hold", "run_split", "scenario_input", "scenario_repeats", "segment_rules", "segments", "variable_details", "variant_rules"], "0.4.2 registers rollout_hold, 0.4.4 variant_rules, 0.4.5 variable_details, 0.4.7 scenario_input and scenario_repeats, 0.4.8 segments and segment_rules, and run_split after it");
 });
 
 const addFormats = createRequire(import.meta.url)("ajv-formats").default as (ajv: Ajv2020) => void;

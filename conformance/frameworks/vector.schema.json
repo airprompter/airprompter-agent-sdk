@@ -414,6 +414,8 @@
             "recordModelCall",
             "recordToolCall",
             "decline",
+            "workflow",
+            "prompt",
             "end",
             "advance",
             "sweep",
@@ -520,6 +522,7 @@
                 "enum": [
                   "place",
                   "decline",
+                  "workflow",
                   "recordModelCall",
                   "recordToolCall"
                 ]
@@ -553,7 +556,11 @@
           "if": {
             "properties": {
               "op": {
-                "const": "decline"
+                "enum": [
+                  "decline",
+                  "workflow",
+                  "prompt"
+                ]
               }
             }
           },
@@ -563,6 +570,21 @@
                 "$ref": "#/$defs/placementExpect"
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "prompt"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "slot",
+              "expect"
+            ]
           }
         },
         {

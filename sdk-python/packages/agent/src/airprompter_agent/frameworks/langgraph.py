@@ -28,6 +28,7 @@ from __future__ import annotations
 import threading
 import weakref
 from typing import Any, AsyncIterator, Callable, Iterator, Mapping, Optional, Union
+from uuid import UUID
 
 from .contract import ADAPTER_EVENTS, AgentRuntime, Approved, RunInput, RunSession, _id_field, acquire_run, begin_measure, choose_model, settings_for
 
@@ -133,7 +134,7 @@ class AirPrompterChatModel(BaseChatModel):
     def _begin(self) -> tuple[RunSession, bool, Optional[str], Optional[str]]:
         # The graph's thread (configurable.thread_id) is what a test split by run hashes for a run this model opens itself: never the subject, never logged.
         thread = ((var_child_runnable_config.get() or {}).get("configurable") or {}).get("thread_id")
-        acquired = acquire_run(self._shared.ap, RunInput(run_split_id=thread) if isinstance(thread, str) and thread else None)
+        acquired = acquire_run(self._shared.ap, RunInput(run_split_id=str(thread)) if (isinstance(thread, str) and thread) or isinstance(thread, UUID) or (isinstance(thread, int) and not isinstance(thread, bool)) else None)
         if acquired.owned:
             self._shared.once("scope", "run_scope_missing", method="invoke")
         step = _node()

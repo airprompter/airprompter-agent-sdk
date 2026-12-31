@@ -88,9 +88,12 @@ const callsReportedOf = (state: SlotState): boolean => state.allReported && stat
 /** A call of the slot went out without a sealed setting. A declined or unrendered slot's error row served no version, so it never counts. */
 const settingsLeftOffOf = (state: SlotState): boolean => state.settingsLeftOff && !state.pin.rowError;
 
+/** What a resume reads of a placement: whole reference entries, and the four fields a slot with no entry of its own carries. */
+type Recorded = Pick<RunRefEntry, "tag" | "arm" | "bucket" | "experimentId">;
+
 /** The entries a reference carries outside its own, in `{ carried }` body elements (`spool-format.md` › Run reference): only a resume reads them. */
-export function carriedEntries(extra: readonly unknown[] = []): RunRefEntry[] {
-  const fits = (entry: unknown): entry is RunRefEntry => {
+export function carriedEntries(extra: readonly unknown[] = []): Recorded[] {
+  const fits = (entry: unknown): entry is Recorded => {
     const e = (entry ?? {}) as Record<string, unknown>;
     return typeof e.tag === "string" && typeof e.arm === "string" && (e.bucket === null || (Number.isInteger(e.bucket) && (e.bucket as number) >= 0 && (e.bucket as number) <= 9999)) && (e.experimentId === undefined || typeof e.experimentId === "string");
   };
@@ -105,8 +108,8 @@ export class Session implements RunSession {
   /** What a `subjectKey: "run"` experiment hashes: the conversation id named at open, else the adapter's `runSplitId`, else the run id. An empty string names nothing. Fixed, like the subject. */
   readonly splitValue: string;
   private readonly splitNamed: boolean;
-  /** The entry per slot a verified resume reference recorded, for slots not yet pinned here: a run split reads it (`RunSplit.recorded`). */
-  private readonly recorded = new Map<string, RunRefEntry>();
+  /** What verified resume references recorded per slot, one per experiment, for slots not yet pinned here: a run split reads its own (`RunSplit.recorded`). */
+  private readonly recorded = new Map<string, readonly Recorded[]>();
   /** Single flight: the promise is stored before anything is awaited, so concurrent calls render once. */
   private readonly pins = new Map<string, Promise<SlotPin>>();
   /** The settled pin per slot. A decline or a disabled reduction replaces what `place` answers, not the row's version. */
@@ -140,7 +143,7 @@ export class Session implements RunSession {
     private readonly input: RunInput,
     private readonly host: RunHost,
     private readonly hooks: RegistryHooks,
-    recorded: readonly RunRefEntry[] = [],
+    recorded: readonly Recorded[] = [],
   ) {
     this.subject = input.subject ?? input.conversationId ?? runId;
     // The subject above is as it always was: `runSplitId` never reaches it.
@@ -157,8 +160,11 @@ export class Session implements RunSession {
     if (this.minted === undefined) {
       const entries: RunRefEntry[] = [];
       for (const state of this.states.values()) if (state.pin.entry) entries.push(state.pin.entry);
-      // A recorded run-split or sat-out placement this open has not placed rides outside the entries: the next resume reads it, feedback never does.
-      const carried = [...this.recorded.values()].filter((entry) => (entry.experimentId !== undefined || entry.arm === "none") && !entries.some((placed) => placed.tag === entry.tag)).slice(0, Math.max(0, RUN_REF_MAX_ENTRIES - entries.length));
+      // Outside the entries, where the next resume reads it and feedback never does: what a run split chose for a slot with no
+      // entry of its own (a workflow, or a declined prompt), and a recorded run-split or sat-out placement this open has not placed.
+      const chosen = [...this.states].flatMap(([tag, { pin }]): Recorded[] => (!pin.entry && pin.resolved?.experimentId !== undefined ? [{ tag, arm: pin.resolved.arm, bucket: pin.resolved.bucket, experimentId: pin.resolved.experimentId }] : []));
+      const own = new Set([...entries, ...chosen].map(({ tag }) => tag));
+      const carried = [...chosen, ...[...this.recorded.values()].flat().filter((entry) => (entry.experimentId !== undefined || entry.arm === "none") && !own.has(entry.tag))].slice(0, Math.max(0, RUN_REF_MAX_ENTRIES - entries.length));
       const mint = (placed: RunRefEntry[]): string => {
         try {
           return this.host.mintRunRef(this.runId, placed, carried.length > 0 ? [{ carried }] : undefined);
@@ -413,17 +419,19 @@ export class Session implements RunSession {
   }
 
   /** A resume of a live run: its tags merge in, the subject stays, a parked run carries on, and what the reference recorded on another host is taken for slots not yet pinned here. */
-  resumed(input: RunInput, recorded: readonly RunRefEntry[] = []): void {
+  resumed(input: RunInput, recorded: readonly Recorded[] = []): void {
     this.parked = false;
     this.touch();
     if (input.tags) this.setTags(input.tags);
     this.takeRecorded(recorded);
   }
 
-  /** The first reference to record a slot wins, and a slot this host already pinned keeps its own pin. */
-  private takeRecorded(recorded: readonly RunRefEntry[]): void {
-    for (const entry of recorded) if (!this.recorded.has(entry.tag) && !this.pins.has(entry.tag) && !this.resolved.has(entry.tag)) {
-      this.recorded.set(entry.tag, entry);
+  /** Per slot and experiment the first reference wins, so an old reference sent again displaces nothing; a slot this host already pinned keeps its own pin. */
+  private takeRecorded(recorded: readonly Recorded[]): void {
+    for (const entry of recorded) {
+      const held = this.recorded.get(entry.tag) ?? [];
+      if (this.pins.has(entry.tag) || this.resolved.has(entry.tag) || held.some(({ experimentId }) => experimentId === entry.experimentId)) continue;
+      this.recorded.set(entry.tag, [...held, entry]);
       this.minted = undefined;
     }
   }

@@ -77,7 +77,8 @@ const nodeOf = (config?: RunnableConfig): string | undefined => {
 /** The graph's thread (`configurable.thread_id`) is what a test split by run hashes for a run this model opens itself: never the subject, never logged. */
 const threadOf = (config?: RunnableConfig): RunInput => {
   const id = (config ?? AsyncLocalStorageProviderSingleton.getRunnableConfig())?.configurable?.thread_id;
-  return typeof id === "string" && id !== "" ? { runSplitId: id } : {};
+  // A caller's integer id is its text, as Python reads it; anything else names nothing.
+  return (typeof id === "string" && id !== "") || typeof id === "bigint" || Number.isSafeInteger(id) ? { runSplitId: String(id) } : {};
 };
 
 /** The same model with constructor-only settings applied: a string-built one keeps its fields in `_defaultConfig`. */

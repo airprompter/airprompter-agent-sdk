@@ -477,18 +477,25 @@ class _Timer:
         return self.thread is not None
 
 
+def _outside_run(conversation_id: Optional[str]) -> Optional[RunSplit]:
+    """What a run split hashes for a render outside any run that named a conversation. As for a run, an empty string or
+    a value that is not one names nothing."""
+    return RunSplit(conversation_id) if isinstance(conversation_id, str) and conversation_id != "" else None
+
+
 class PromptHandle:
     """One prompt slot for one subject: ``render()`` (the call site's values, literals, and plain-callable sources
     on worker threads), ``render_async()`` (coroutine-function sources too), ``needs()`` and ``variables()``, and
     ``served_segments`` / ``segments`` / ``by_segment()`` (AIR-2683, read through the slot's placed pin)."""
 
-    def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None):
+    def __init__(self, agent: "AirPrompterAgent", tag: str, subject: Optional[str], tags: Optional[Mapping[str,str]] = None, conversation_id: Optional[str] = None):
         self._agent, self._tag = agent, tag
         #: The caller's own subject, which a variable source sees.
         self._subject = subject
         #: One id for the whole prompt() call, so needs(), variables() and render() read the same arm with no subject.
-        self._fresh = RunSplit(new_subject())  # a run split never hashes the subject: outside a run it hashes this id
-        self._assign = subject if subject is not None else self._fresh.value
+        fresh = new_subject()
+        self._fresh = _outside_run(conversation_id) or RunSplit(fresh)  # a run split never hashes the subject: outside a run it hashes this
+        self._assign = subject if subject is not None else fresh
         self._tags = copy_audience_tags(tags) if tags is not None else None
 
     def render(self, values: Optional[Mapping[str, Any]] = None, /, **kwargs: Any) -> Rendered:
@@ -2700,10 +2707,13 @@ class AirPrompterAgent:
             if oldest is not None: del self._audience_prompt_labels[oldest]
         self._audience_prompt_labels[tag] = label
 
-    def prompt(self, tag: str, *, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None, display_name: Optional[str] = None) -> PromptHandle:
+    def prompt(self, tag: str, *, subject: Optional[str] = None, tags: Optional[Mapping[str,str]] = None, display_name: Optional[str] = None, conversation_id: Optional[str] = None) -> PromptHandle:
+        """One prompt slot for one subject. ``conversation_id`` is for a render outside any run: a test split by run hashes
+        it, so calls that name one conversation share an arm. It opens no run, no other split reads it, and inside a run
+        the run's own conversation stands."""
         with self._lock:
             self._register_prompt_label(tag, display_name if display_name is not None else self._audience_prompt_labels.get(tag, tag))
-        return PromptHandle(self, tag, subject, tags)
+        return PromptHandle(self, tag, subject, tags, conversation_id)
 
     @dataclass(frozen=True)
     class _Prepared:
@@ -2836,15 +2846,15 @@ class AirPrompterAgent:
             declared = next((v.get("trust") for v in slot.get("variables", []) if v["name"] == entry.name), None)
             self._log({"event": "variable_source_trust_stricter", "tag": tag, "name": entry.name, "declared": declared})
 
-    def workflow(self, tag: str, *, subject: Optional[str] = None) -> WorkflowHandle:
+    def workflow(self, tag: str, *, subject: Optional[str] = None, conversation_id: Optional[str] = None) -> WorkflowHandle:
         """A workflow slot's steps in ordinal order, each with its prompt text, and ``render_step()`` /
         ``render_step_async()`` to fill a step's variables. A source sees the step id as its tag; the error row, when
-        there is one, names the workflow slot."""
+        there is one, names the workflow slot. ``conversation_id`` is what it is for ``prompt``."""
         with self._lock:
             # AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
             resolver = self._runs._forced_resolver_for(tag) or self._resolver()
             # Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
-            resolved, _run = self._runs.resolve_through(tag, subject, None, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else None, split), entry=False)
+            resolved, _run = self._runs.resolve_through(tag, subject, None, lambda run_subject, run_tags, split: self._resolve_slot(tag, run_subject, True, copy_audience_tags({**self._audience_tags, **run_tags}) if run_tags is not None else None, split or _outside_run(conversation_id)), entry=False)
             slot = resolved.slot
             workflow = resolver.workflow(resolved)
             # Inside any forced run each step's reference is the forced run's, marked: nothing files against it, on any instance.

@@ -175,6 +175,14 @@ def session_scenario(a: dict) -> dict:
                             results.append({"placements": [_placement(p) for p in pool.map(place, range(step["concurrent"]))]})
                     else:
                         results.append({"placement": _placement(run.place(step["slot"]))})
+                elif op == "workflow":
+                    with ap.with_run(run):
+                        flow = ap.workflow(step["slot"])
+                    results.append({"placement": {"kind": "approved", "slot": step["slot"], "instructions": "\n".join(one.text for one in flow.steps), "model": flow.model}})
+                elif op == "prompt":
+                    named = step.get("input") or {}
+                    rendered = ap.prompt(step["slot"], subject=named.get("subject"), conversation_id=named.get("conversationId")).render()
+                    results.append({"placement": {"kind": "approved", "slot": step["slot"], "instructions": rendered.text, "model": rendered.model}})
                 elif op == "decline":
                     results.append({"placement": _placement(run.decline(step["slot"], "model_unresolved"))})
                 elif op == "setTags":

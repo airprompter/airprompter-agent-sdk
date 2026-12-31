@@ -20,7 +20,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { isForcedRunRef, newRunId, type ErrorClass, type LoadedRelease, type RunRefEntry, type UsageSource } from "../../core/index.js";
+import { isForcedRunRef, newRunId, type ErrorClass, type LoadedRelease, type UsageSource } from "../../core/index.js";
 import type { ReleaseResolver, RunSplit } from "../release/resolver.js";
 import { asForced, ForcedReleases, ForcedSession, forcedHost, NO_ROWS, type ForcedRunInput } from "./forced.js";
 import type { Resolved } from "./placement.js";
@@ -89,7 +89,7 @@ export class RunRegistry {
       return forced;
     }
     let runId: string | undefined;
-    let recorded: readonly RunRefEntry[] | undefined;
+    let recorded: ConstructorParameters<typeof Session>[4];
     if (input.resume !== undefined) {
       const facts = typeof input.resume === "string" ? this.host.parseRunRef(input.resume) : null;
       runId = facts?.runId;

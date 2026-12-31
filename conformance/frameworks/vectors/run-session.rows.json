@@ -231,6 +231,35 @@
    "steps": [],
    "refusals": []
   },
+  "a run split on a workflow slot, resumed without the conversation named, keeps its arm: the slot has no entry of its own, so the reference carries its placement outside the entries, where feedback and explain never read it (a fixed run id, which alone lands on the other arm)": {
+   "rows": [
+    "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_flow\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"interrupted\",\"tag\":\"support.flow\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_fa\"}",
+    "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_flow\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.flow\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_fa\"}"
+   ],
+   "steps": [],
+   "refusals": []
+  },
+  "a run split on a workflow slot, resumed with its conversation named after the weights changed (50/50 to 90/10), keeps its arm; a new run of the conversation is hashed on the weights in force": {
+   "rows": [
+    "{\"agentRun\":1,\"arm\":\"candidate\",\"artifactId\":\"art_support_flow\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"interrupted\",\"tag\":\"support.flow\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_fb\"}",
+    "{\"agentRun\":1,\"arm\":\"candidate\",\"artifactId\":\"art_support_flow\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.flow\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_fb\"}",
+    "{\"agentRun\":1,\"arm\":\"control\",\"artifactId\":\"art_support_flow\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.flow\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_fa\"}"
+   ],
+   "steps": [],
+   "refusals": []
+  },
+  "a live run keeps one recorded placement per slot and experiment: a resume reference naming the experiment in force is read whichever reference came first, one naming another experiment displaces nothing (the run id alone lands on the other arm)": {
+   "rows": [
+    "{\"agentRun\":2,\"arm\":\"control\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":2,\"count\":2,\"errorClass\":null,\"latencyMs\":{\"buckets\":[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:00:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_a\"}"
+   ],
+   "steps": [],
+   "refusals": []
+  },
+  "outside a run, a run split hashes the conversation the call names, whatever subject is passed, and opens no run; a request split never reads it": {
+   "rows": [],
+   "steps": [],
+   "refusals": []
+  },
   "a request split is unchanged on resume: after a sweep, a run resumed with another subject follows that subject, and the reference names no experiment": {
    "rows": [
     "{\"agentRun\":1,\"arm\":\"candidate\",\"artifactId\":\"art_support_reply\",\"callsReportedRuns\":1,\"count\":1,\"errorClass\":null,\"latencyMs\":{\"buckets\":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"sum\":0},\"minute\":\"2026-09-13T12:15:00Z\",\"model\":\"gpt-5\",\"modelCalls\":0,\"status\":\"ok\",\"tag\":\"support.reply\",\"tokens\":{\"input\":0,\"output\":0},\"tokensSq\":{\"cachedInput\":0,\"cachedOutput\":0,\"input\":0,\"inputCached\":0,\"inputOutput\":0,\"output\":0},\"tools\":{\"calls\":0,\"errors\":0},\"toolsReported\":false,\"type\":\"window\",\"usageSource\":\"unavailable\",\"v\":5,\"versionId\":\"ver_b\"}",

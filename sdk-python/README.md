@@ -200,8 +200,8 @@ that does nothing.
 
 **Which arm.** A release splits an A/B test one of three ways, and this SDK
 reads all three. The wire value is `subjectKey` in the release. AirPrompter
-creates tests split by run only once its own release adds them; until then
-every test it creates is split by customer.
+creates tests split by run only once its own release adds them; until then its
+tests are split by customer (the default) or by host.
 
 - **By customer** (`"request"`): `subject` decides the arm, so one customer
   stays on one version for the whole test. With no subject it is
@@ -221,7 +221,7 @@ return it from an adapter's `input` option, where it has one); an empty
 string names nothing. When they open the run, LangChain (the thread id) and
 Pydantic AI (`ctx.conversation_id`) name it for you, as they always have (with
 no subject, a test split by customer uses it too). LangGraph (the graph's
-`configurable["thread_id"]`), OpenAI Agents (the Runner's `conversation_id`)
+`configurable["thread_id"]`: a string, an integer or a `UUID`), OpenAI Agents (the Runner's `conversation_id`)
 and the OpenAI client (a Responses call's `conversation`) pass their id as
 `run_split_id`, which only a test split by run reads: a test split by customer
 or by host behaves exactly as before, and no variable source sees the id. The
@@ -249,10 +249,15 @@ its reference is from before the test) stays out; and under a new test it is
 assigned again. The reference a resumed run mints keeps what the earlier one
 recorded for slots it has not placed again, apart from its entries: feedback on
 it reaches only the slots that open placed. Pass the same `conversation_id` on
-every open, for a slot the run had not reached yet. Outside a run, `ap.prompt` under a test split by run
-takes a fresh arm per call. An SDK older than this one serves the base version
-for a test split by run and counts in neither arm; the heartbeat's
-`capabilities` lists `run_split` from this release on.
+every open, for a slot the run had not reached yet.
+
+Outside a run, name the conversation on the call:
+`ap.prompt(tag, conversation_id=ticket_id)` (and `ap.workflow`). Calls that name
+one conversation then share an arm under a test split by run; with none, each
+call takes a fresh one. It opens no run, no other kind of test reads it, and
+inside a run the run's own conversation stands. A host reads tests split by run
+when its heartbeat's `capabilities` lists `run_split`; an SDK that does not list
+it serves the base version for such a test and counts in neither arm.
 
 A release may give a slot **variant rules** (protocol 0.4.4): "runs tagged
 `plan in [enterprise, business]` get version 7, everyone else the released

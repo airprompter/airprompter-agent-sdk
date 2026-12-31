@@ -13,6 +13,8 @@
     "ab-run-90": {"slots": [{"tag": "support.reply", "text": "Version A", "versionId": "ver_a", "model": "gpt-5"}], "experiments": [{"experimentId": "exp_1", "tag": "support.reply", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 9000}, {"arm": "candidate", "weightBps": 1000, "overrides": [{"tag": "support.reply", "text": "Version B", "versionId": "ver_b", "model": "gpt-5"}]}]}]},
     "ab-run-control-only": {"slots": [{"tag": "support.reply", "text": "Version A", "versionId": "ver_a", "model": "gpt-5"}], "experiments": [{"experimentId": "exp_1", "tag": "support.reply", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 10000}, {"arm": "candidate", "weightBps": 0, "overrides": [{"tag": "support.reply", "text": "Version B", "versionId": "ver_b", "model": "gpt-5"}]}]}]},
     "ab-run-two": {"slots": [{"tag": "support.reply", "text": "Version A", "versionId": "ver_a", "model": "gpt-5"}, {"tag": "support.triage", "text": "Classify A", "versionId": "ver_ta", "model": "gpt-5"}], "experiments": [{"experimentId": "exp_1", "tag": "support.reply", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 5000}, {"arm": "candidate", "weightBps": 5000, "overrides": [{"tag": "support.reply", "text": "Version B", "versionId": "ver_b", "model": "gpt-5"}]}]}, {"experimentId": "exp_t", "tag": "support.triage", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 5000}, {"arm": "candidate", "weightBps": 5000, "overrides": [{"tag": "support.triage", "text": "Classify B", "versionId": "ver_tb", "model": "gpt-5"}]}]}]},
+    "ab-run-flow": {"slots": [{"tag": "support.flow", "text": "Flow A", "versionId": "ver_fa", "model": "gpt-5", "steps": [{"text": "Flow A, step 1"}, {"text": "Flow A, step 2"}]}], "experiments": [{"experimentId": "exp_1", "tag": "support.flow", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 5000}, {"arm": "candidate", "weightBps": 5000, "overrides": [{"tag": "support.flow", "text": "Flow B", "versionId": "ver_fb", "model": "gpt-5", "steps": [{"text": "Flow B, step 1"}, {"text": "Flow B, step 2"}]}]}]}]},
+    "ab-run-flow-90": {"slots": [{"tag": "support.flow", "text": "Flow A", "versionId": "ver_fa", "model": "gpt-5", "steps": [{"text": "Flow A, step 1"}, {"text": "Flow A, step 2"}]}], "experiments": [{"experimentId": "exp_1", "tag": "support.flow", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": [{"arm": "control", "weightBps": 9000}, {"arm": "candidate", "weightBps": 1000, "overrides": [{"tag": "support.flow", "text": "Flow B", "versionId": "ver_fb", "model": "gpt-5", "steps": [{"text": "Flow B, step 1"}, {"text": "Flow B, step 2"}]}]}]}]},
     "assignment-salt": {"slots": [{"tag": "support.reply", "text": "Version A", "versionId": "ver_a", "model": "gpt-5"}], "experiments": [{"experimentId": "exp_1", "tag": "support.reply", "salt": "_____________________w", "arms": [{"arm": "control", "weightBps": 9000}, {"arm": "candidate", "weightBps": 1000, "overrides": [{"tag": "support.reply", "text": "Version B", "versionId": "ver_b", "model": "gpt-5"}]}]}]},
     "ramp": {"slots": [{"tag": "support.reply", "text": "Version A", "versionId": "ver_a", "model": "gpt-5"}], "experiments": [{"experimentId": "exp_1", "tag": "support.reply", "salt": "AAECAwQFBgcICQoLDA0ODw", "ramp": [{"notBefore": "2026-09-13T13:00:00Z", "weightBps": [0, 10000]}], "arms": [{"arm": "control", "weightBps": 10000}, {"arm": "candidate", "weightBps": 0, "overrides": [{"tag": "support.reply", "text": "Version B", "versionId": "ver_b", "model": "gpt-5"}]}]}]},
     "reasons": {"slots": [{"tag": "support.reply", "text": "Version A", "versionId": "ver_a", "model": "gpt-5"}, {"tag": "needs.variable", "text": "Hello {{name}}", "versionId": "ver_v", "model": "gpt-5", "variables": [{"name": "name", "required": true, "trust": "operator"}]}, {"tag": "off.slot", "text": "Off", "versionId": "ver_off", "model": "gpt-5"}, {"tag": "a.flow", "text": "flow", "versionId": "ver_flow", "model": "gpt-5", "steps": [{"text": "Step one"}]}], "directives": [{"kind": "disable", "scope": "slot", "tag": "off.slot"}]},
@@ -610,6 +612,72 @@
         {"op": "end", "run": "hook2"}
       ],
       "expect": {"agentRuns": 2, "rows": [{"tag": "support.triage", "versionId": "ver_tb", "arm": "candidate", "count": 1}, {"tag": "support.reply", "versionId": "ver_a", "arm": "none", "count": 1}]}
+    },
+    {
+      "name": "a run split on a workflow slot, resumed without the conversation named, keeps its arm: the slot has no entry of its own, so the reference carries its placement outside the entries, where feedback and explain never read it (a fixed run id, which alone lands on the other arm)", "rule": 3, "release": "ab-run-flow",
+      "steps": [
+        {"op": "open", "run": "first", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbXV0.N_hhXR6OpvMiUo306cHFz5", "conversationId": "conversation-7"}},
+        {"op": "workflow", "run": "first", "slot": "support.flow", "expect": {"kind": "approved", "instructions": "Flow A, step 1\nFlow A, step 2"}},
+        {"op": "ref", "run": "first", "expect": {"entries": [], "carried": [{"tag": "support.flow", "arm": "control", "bucket": 324, "experimentId": "exp_1"}]}},
+        {"op": "feedback", "run": "first", "signals": {"thumbs": "up"}, "expect": {"filed": false}},
+        {"op": "explain", "run": "first", "expect": {"entries": []}},
+        {"op": "advance", "ms": 900000},
+        {"op": "sweep"},
+        {"op": "open", "run": "hook1", "input": {"resume": {"ref": "first"}}},
+        {"op": "ref", "run": "hook1", "expect": {"runIdOf": "first", "entries": [], "carried": [{"tag": "support.flow", "arm": "control", "bucket": 324, "experimentId": "exp_1"}]}},
+        {"op": "end", "run": "hook1"},
+        {"op": "open", "run": "hook2", "input": {"resume": {"ref": "hook1"}}},
+        {"op": "workflow", "run": "hook2", "slot": "support.flow", "expect": {"kind": "approved", "instructions": "Flow A, step 1\nFlow A, step 2"}},
+        {"op": "ref", "run": "hook2", "expect": {"runIdOf": "first", "entries": [], "carried": [{"tag": "support.flow", "arm": "control", "bucket": 324, "experimentId": "exp_1"}]}},
+        {"op": "end", "run": "hook2"}
+      ],
+      "expect": {"events": {"run_split_unnamed": 0}}
+    },
+    {
+      "name": "a run split on a workflow slot, resumed with its conversation named after the weights changed (50/50 to 90/10), keeps its arm; a new run of the conversation is hashed on the weights in force", "rule": 3, "release": "ab-run-flow",
+      "steps": [
+        {"op": "open", "run": "first", "input": {"conversationId": "conversation-3"}},
+        {"op": "workflow", "run": "first", "slot": "support.flow", "expect": {"kind": "approved", "instructions": "Flow B, step 1\nFlow B, step 2"}},
+        {"op": "swapRelease", "release": "ab-run-flow-90"},
+        {"op": "advance", "ms": 900000},
+        {"op": "sweep"},
+        {"op": "open", "run": "hook", "input": {"resume": {"ref": "first"}, "conversationId": "conversation-3"}},
+        {"op": "workflow", "run": "hook", "slot": "support.flow", "expect": {"kind": "approved", "instructions": "Flow B, step 1\nFlow B, step 2"}},
+        {"op": "ref", "run": "hook", "expect": {"runIdOf": "first", "entries": [], "carried": [{"tag": "support.flow", "arm": "candidate", "bucket": 6399, "experimentId": "exp_1"}]}},
+        {"op": "end", "run": "hook"},
+        {"op": "open", "run": "new", "input": {"conversationId": "conversation-3"}},
+        {"op": "workflow", "run": "new", "slot": "support.flow", "expect": {"kind": "approved", "instructions": "Flow A, step 1\nFlow A, step 2"}},
+        {"op": "end", "run": "new"}
+      ]
+    },
+    {
+      "name": "a live run keeps one recorded placement per slot and experiment: a resume reference naming the experiment in force is read whichever reference came first, one naming another experiment displaces nothing (the run id alone lands on the other arm)", "rule": 3, "release": "ab-run",
+      "steps": [
+        {"op": "open", "run": "older", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2IiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoiY2FuZGlkYXRlIiwiYnVja2V0Ijo5OTAwLCJydW5NaW51dGUiOiIyMDI2LTA5LTEzVDEyOjAwOjAwWiIsImV4cGVyaW1lbnRJZCI6ImV4cF8wIn1dXQ.vhqwNyn5-rJ__Uzk687n6H"}},
+        {"op": "open", "run": "newer", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2EiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoiY29udHJvbCIsImJ1Y2tldCI6MzI0LCJydW5NaW51dGUiOiIyMDI2LTA5LTEzVDEyOjAwOjAwWiIsImV4cGVyaW1lbnRJZCI6ImV4cF8xIn1dXQ.cLdtZ2cchnt9KpYBYL6Cw5"}},
+        {"op": "place", "run": "newer", "slot": "support.reply", "expect": {"kind": "approved", "instructions": "Version A"}},
+        {"op": "ref", "run": "newer", "expect": {"runIdOf": "older", "entries": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}], "carried": []}},
+        {"op": "end", "run": "newer"},
+        {"op": "open", "run": "newer2", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2EiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoiY29udHJvbCIsImJ1Y2tldCI6MzI0LCJydW5NaW51dGUiOiIyMDI2LTA5LTEzVDEyOjAwOjAwWiIsImV4cGVyaW1lbnRJZCI6ImV4cF8xIn1dXQ.cLdtZ2cchnt9KpYBYL6Cw5"}},
+        {"op": "open", "run": "older2", "input": {"resume": "WyJhZ3RfY29uZm9ybWFuY2UiLCJkZXYiLCJmaXhlZFJ1bkNvbmZvcm1hbmNlMDAxIixbeyJ0YWciOiJzdXBwb3J0LnJlcGx5IiwiYXJ0aWZhY3RJZCI6ImFydF9zdXBwb3J0X3JlcGx5IiwidmVyc2lvbklkIjoidmVyX2IiLCJtb2RlbCI6ImdwdC01IiwiYXJtIjoiY2FuZGlkYXRlIiwiYnVja2V0Ijo5OTAwLCJydW5NaW51dGUiOiIyMDI2LTA5LTEzVDEyOjAwOjAwWiIsImV4cGVyaW1lbnRJZCI6ImV4cF8wIn1dXQ.vhqwNyn5-rJ__Uzk687n6H"}},
+        {"op": "place", "run": "older2", "slot": "support.reply", "expect": {"kind": "approved", "instructions": "Version A"}},
+        {"op": "ref", "run": "older2", "expect": {"runIdOf": "newer2", "entries": [{"tag": "support.reply", "arm": "control", "bucket": 324, "experimentId": "exp_1"}], "carried": []}},
+        {"op": "end", "run": "older2"}
+      ],
+      "expect": {"agentRuns": 2, "events": {"run_split_unnamed": 0}}
+    },
+    {
+      "name": "outside a run, a run split hashes the conversation the call names, whatever subject is passed, and opens no run; a request split never reads it", "rule": 1, "release": "ab-run",
+      "steps": [
+        {"op": "prompt", "slot": "support.reply", "input": {"conversationId": "conversation-1"}, "expect": {"kind": "approved", "instructions": "Version B"}},
+        {"op": "prompt", "slot": "support.reply", "input": {"conversationId": "conversation-1", "subject": "conversation-7"}, "expect": {"kind": "approved", "instructions": "Version B"}},
+        {"op": "prompt", "slot": "support.reply", "input": {"conversationId": "conversation-7"}, "expect": {"kind": "approved", "instructions": "Version A"}},
+        {"op": "prompt", "slot": "support.reply", "input": {"conversationId": "conversation-7", "subject": "conversation-1"}, "expect": {"kind": "approved", "instructions": "Version A"}},
+        {"op": "swapRelease", "release": "ab"},
+        {"op": "prompt", "slot": "support.reply", "input": {"conversationId": "conversation-1", "subject": "conversation-7"}, "expect": {"kind": "approved", "instructions": "Version A"}},
+        {"op": "prompt", "slot": "support.reply", "input": {"conversationId": "conversation-7", "subject": "conversation-1"}, "expect": {"kind": "approved", "instructions": "Version B"}}
+      ],
+      "expect": {"rowCount": 0, "events": {"run_placed": 0, "run_split_unnamed": 0}}
     },
     {
       "name": "a request split is unchanged on resume: after a sweep, a run resumed with another subject follows that subject, and the reference names no experiment", "rule": 3, "release": "ab",

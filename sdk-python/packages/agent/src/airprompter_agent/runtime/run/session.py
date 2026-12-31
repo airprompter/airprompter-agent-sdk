@@ -198,8 +198,9 @@ class Session:
         named = next((value for value in (input.conversation_id, input.run_split_id) if isinstance(value, str) and value != ""), None)
         self.split_value: str = named if named is not None else run_id
         self._split_named = named is not None
-        #: The entry per slot a verified resume reference recorded, for slots not yet pinned here: a run split reads it (``RunSplit.recorded``).
-        self._recorded: dict[str, Mapping[str, Any]] = {}
+        #: What verified resume references recorded per slot, one per experiment, for slots not yet pinned here: a run split
+        #: reads its own (``RunSplit.recorded``).
+        self._recorded: dict[str, tuple[Mapping[str, Any], ...]] = {}
         self._lock = threading.RLock()
         #: Single flight: the future is stored before anything is filled, so concurrent calls render once.
         self._pins: dict[str, Future] = {}
@@ -242,11 +243,17 @@ class Session:
         with self._lock:
             if self._minted is None:
                 entries = [state.pin.entry for state in self._states.values() if state.pin.entry]
-                # What the resume reference recorded for a slot this open has not placed (a run split's placement, or a sat-out
-                # one) rides outside the entries, in one ``{"carried": [...]}`` body element: the next resume still reads it,
-                # and feedback never does.
-                placed = {entry["tag"] for entry in entries}
-                carried = [dict(entry) for entry in self._recorded.values() if (entry.get("experimentId") is not None or entry.get("arm") == "none") and entry["tag"] not in placed][: max(0, RUN_REF_MAX_ENTRIES - len(entries))]
+                # Outside the entries, in one ``{"carried": [...]}`` body element the next resume reads and feedback never does:
+                # what a run split chose for a slot with no entry of its own (a workflow, or a declined prompt), and what a
+                # resume reference recorded (a run split's placement, or a sat-out one) for a slot this open has not placed.
+                chosen = [
+                    {"tag": tag, "arm": state.pin.resolved.arm, "bucket": state.pin.resolved.bucket, "experimentId": state.pin.resolved.experiment_id}
+                    for tag, state in self._states.items()
+                    if not state.pin.entry and getattr(state.pin.resolved, "experiment_id", None) is not None
+                ]
+                own = {entry["tag"] for entry in (*entries, *chosen)}
+                recorded = [dict(entry) for held in self._recorded.values() for entry in held if (entry.get("experimentId") is not None or entry.get("arm") == "none") and entry["tag"] not in own]
+                carried = [*chosen, *recorded][: max(0, RUN_REF_MAX_ENTRIES - len(entries))]
                 if len(entries) > RUN_REF_MAX_ENTRIES:
                     self._once("ref_capped", lambda: self._host.log({"event": "run_ref_slots_capped", "runId": self.run_id, "slots": len(entries)}))
                 kept = entries[:RUN_REF_MAX_ENTRIES]
@@ -498,13 +505,16 @@ class Session:
         self._take_recorded(recorded)
 
     def _take_recorded(self, recorded: Sequence[Mapping[str, Any]]) -> None:
-        """The first reference to record a slot wins, and a slot this host already pinned keeps its own pin."""
+        """Per slot and experiment the first reference wins, so an old reference sent again displaces nothing; a slot this
+        host already pinned keeps its own pin."""
         with self._lock:
             for entry in recorded:
                 tag = entry["tag"]
-                if tag not in self._recorded and tag not in self._pins and tag not in self._resolved:
-                    self._recorded[tag] = entry
-                    self._minted = None
+                held = self._recorded.get(tag, ())
+                if tag in self._pins or tag in self._resolved or any(one.get("experimentId") == entry.get("experimentId") for one in held):
+                    continue
+                self._recorded[tag] = (*held, entry)
+                self._minted = None
 
     def enter(self) -> Callable[[], None]:
         """``with_run`` holds a scope open, so a long tool never looks idle to the sweep."""
@@ -540,7 +550,7 @@ class Session:
 
     def _split_for(self, slot: str) -> RunSplit:
         """What a ``subjectKey: "run"`` experiment on this slot splits this run by."""
-        return RunSplit(self.split_value, self._split_named, self._recorded.get(slot))
+        return RunSplit(self.split_value, self._split_named, self._recorded.get(slot, ()))
 
     def resolve_through(self, slot: str, resolve: Callable[[str, Mapping[str, str], RunSplit], ReleaseSlot], *, entry: bool) -> ReleaseSlot:
         """The version the direct path serves for a slot in this run: the pin, after rule 2, else what ``resolve``

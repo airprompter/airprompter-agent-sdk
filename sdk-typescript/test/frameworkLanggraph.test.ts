@@ -171,11 +171,15 @@ test("a run the model opens takes the graph's thread_id as its run-split id only
   // A request test with no subject: five runs of one thread are five subjects, each its own run id, never the thread.
   assert.equal(subjects.every(([subject, runId]) => subject === runId), true);
   assert.equal(new Set(subjects.map(([subject]) => subject)).size, 5);
-  // No thread, one that is not a string, or an empty one: the run opens unnamed.
+  // No thread, an empty one, or one that is no id: the run opens unnamed.
   await graph.invoke(ask);
-  await graph.invoke(ask, { configurable: { thread_id: 7 } });
-  await graph.invoke(ask, { configurable: { thread_id: "" } });
-  assert.deepEqual(opened.slice(5), [{}, {}, {}, {}, {}, {}]);
+  for (const thread_id of ["", true, 1.5, {}]) await graph.invoke(ask, { configurable: { thread_id } });
+  assert.deepEqual(opened.slice(5), Array.from({ length: 10 }, () => ({})));
+  // An integer thread id is its text, 0 included.
+  for (const [thread_id, runSplitId] of [[7, "7"], [0, "0"], [7n, "7"]] as const) {
+    await graph.invoke(ask, { configurable: { thread_id } });
+    assert.deepEqual(opened.slice(-2), [{ runSplitId }, { runSplitId }]);
+  }
   // The caller's own run, with the conversation it named, is joined: the thread id names nothing.
   await ap.run({ conversationId: "mine" }, () => graph.invoke(ask, thread));
   assert.equal(opened.filter((input) => input.runSplitId === "thread-7").length, 5);

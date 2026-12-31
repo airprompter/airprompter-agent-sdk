@@ -59,6 +59,8 @@ script of steps on the fake clock, and what must come out. Runs are named
 | `open` | `ap.openRun(input)`; with `"scope": "run"`, inside `ap.run` until its `end` step (the sweep must skip it). `input.subject: { "runIdOf": "r" }` is that run's id; `input.resume: { "ref": "r" }` its current reference, `{ "forged": "r" }` that reference with its MAC altered | the run's reference, which must verify |
 | `place` | `run.place(slot)`; `"concurrent": n` calls it n times at once | placement fields as a subset; `sameAs: i` equals step i's |
 | `decline` | `run.decline(slot, "model_unresolved")` | as `place` |
+| `workflow` | `ap.workflow(slot)` inside the run | as `place`: `instructions` is the steps' texts, one per line |
+| `prompt` | `ap.prompt(slot, input).render()` outside any run, `input` holding `subject` and `conversationId` | as `place` |
 | `setTags`, `slotFor` | the run's own | `slotFor`: `{ "slot": … \| null }` |
 | `recordModelCall`, `recordToolCall` | with `call` in the TypeScript shape (`latencyMs`, `usage: { input, cachedInput, output, source }`, `errorClass`, `step`, `toolsObserved`) | |
 | `end` | `run.end({ errorClass?, interrupted? })`; a scoped run's `ap.run` then returns | |

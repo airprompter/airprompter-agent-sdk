@@ -140,6 +140,8 @@ export default {
             if (!decode(got.runRef)) miss(at, "the run reference does not verify under the agent's key");
             break;
           case "place":
+          case "workflow":
+          case "prompt":
           case "decline": {
             if (step.concurrent) {
               const all = got.placements ?? [];

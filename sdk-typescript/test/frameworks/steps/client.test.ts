@@ -94,6 +94,25 @@ test("A/B: sticky per Subject across steps and executions; without a Subject, ra
   assert.ok(share > 0.2 && share < 0.4, `candidate share ${share} should be near 0.30`);
 });
 
+test("A/B split by run: Get prompt steps that name one conversation share an arm, whatever the Subject; with none, each step is assigned on its own; a test split by request never reads it", async () => {
+  const h = harness();
+  const control = h.triage("A {{ticket}}", "ver_a");
+  const candidate = h.plane.slot({ tag: "support.triage", text: "B {{ticket}}", versionId: "ver_b", variables: [{ name: "ticket", required: true, trust: "end_user" }] });
+  const variables = { ticket: "t" };
+  const armsOf = async (inputs: Array<{ subject?: string; conversationId?: string }>) => {
+    const arms: string[] = [];
+    for (const input of inputs) arms.push((await h.client().getPrompt({ slot: "support.triage", variables, ...input })).arm);
+    return arms;
+  };
+  h.plane.promote([control], { experiments: [{ ...abTest(h, control, candidate), subjectKey: "run" as const }] });
+  assert.deepEqual(await armsOf([1, 7, 1, 7].map((n, i) => ({ subject: `customer-${i}`, conversationId: ` conversation-${n} ` }))), ["candidate", "control", "candidate", "control"]);
+  assert.equal(new Set(await armsOf(Array.from({ length: 24 }, () => ({ subject: "customer-1", conversationId: " " })))).size, 2);
+
+  h.plane.promote([control], { experiments: [abTest(h, control, candidate)] });
+  const subjects = ["customer-1", "customer-2", "customer-3", "customer-4"];
+  assert.deepEqual(await armsOf(subjects.map((subject) => ({ subject, conversationId: "conversation-1" }))), await armsOf(subjects.map((subject) => ({ subject }))));
+});
+
 test("offline: serves the stored copy when AirPrompter is down, until the lease runs out, then refuses (retryable)", async () => {
   const h = harness();
   h.plane.promote([h.triage("Triage: {{ticket}}", "ver_1")], { leaseSeconds: 3600 });

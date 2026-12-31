@@ -40,14 +40,15 @@ from airprompter_agent.core import render_template
 @dataclass(frozen=True)
 class RunSplit:
     """What a ``subjectKey: "run"`` experiment splits by (assignment-hash.md › Split by run). ``value``: the
-    conversation id the run's opener named, else the run id; outside a run, a fresh id per call. ``named`` is set by a
+    conversation id the run's opener named, else the run id; outside a run, the one the call named, else a fresh id. ``named`` is set by a
     run: True when it named a conversation id, False when it named none (``on_run_split_unnamed`` is called); None, no
-    run supplied the split and nothing is said. ``recorded``: the slot's entry in the run's resume reference (its ``arm``, ``bucket``
-    and ``experimentId`` are read): under the experiment that wrote it, its arm wins over hashing ``value`` again."""
+    run supplied the split and nothing is said. ``recorded``: what the run's resume references recorded for the slot, at
+    most one per experiment (``arm``, ``bucket`` and ``experimentId`` are read): the one the experiment in force wrote wins
+    over hashing ``value`` again."""
 
     value: str
     named: Optional[bool] = None
-    recorded: Optional[Mapping[str, Any]] = None
+    recorded: Sequence[Mapping[str, Any]] = ()
 
 
 def new_subject() -> str:
@@ -343,11 +344,11 @@ class ReleaseResolver:
             return none
         # What the run's reference recorded counts under a run split only, and only as this experiment's placement. A
         # sat-out entry naming no experiment (a host without run_split wrote it) counts too: that run stays out.
-        recorded = split.recorded if by_run and split is not None else None
-        own = recorded is not None and (recorded.get("experimentId") == experiment_id or ("experimentId" not in recorded and recorded.get("arm") == "none"))
-        if own and recorded.get("arm") == "none":
+        recorded = split.recorded if by_run and split is not None else ()
+        own = next((entry for entry in recorded if entry.get("experimentId") == experiment_id), None) or next((entry for entry in recorded if "experimentId" not in entry and entry.get("arm") == "none"), None)
+        if own is not None and own.get("arm") == "none":
             return none
-        kept = recorded if own and type(recorded.get("bucket")) is int else None
+        kept = own if own is not None and type(own.get("bucket")) is int else None
         # A run that already started keeps its place: the audience is read at its first placement only.
         if not experiment or (kept is None and experiment.get("audience") and not matches_audience(experiment["audience"]["selector"],local_tags)):
             return none

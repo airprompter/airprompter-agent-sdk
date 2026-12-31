@@ -2579,11 +2579,16 @@ export class AirPrompterAgent implements AgentRuntime {
     this.audiencePromptLabels.set(tag,label);
   }
 
-  prompt(tag: string, options: { subject?: string; tags?: Readonly<Record<string,string>>; displayName?: string } = {}) {
+  /**
+   * One prompt slot for one subject. `conversationId` is for a render outside any run: a test split by run hashes it, so
+   * calls that name one conversation share an arm. It opens no run, no other split reads it, and inside a run the run's
+   * own conversation stands.
+   */
+  prompt(tag: string, options: { subject?: string; conversationId?: string; tags?: Readonly<Record<string,string>>; displayName?: string } = {}) {
     this.registerPromptLabel(tag, options.displayName ?? this.audiencePromptLabels.get(tag) ?? tag);
     // One id for the whole prompt() call, so needs(), variables() and render() read the same arm. A variable source
-    // still gets the caller's own subject. A run split never hashes the subject: outside a run it hashes this id.
-    const outsideRun: RunSplit = { value: newSubject() }, subject = options.subject ?? outsideRun.value;
+    // still gets the caller's own subject. A run split never hashes the subject: outside a run it hashes the conversation named, else this id.
+    const fresh = newSubject(), outsideRun: RunSplit = { value: options.conversationId || fresh }, subject = options.subject ?? fresh;
     // Snapshot caller-owned selectors now; process tags from setTags() remain live per render.
     const tagOverride = options.tags ? copyAudienceTags(options.tags) : undefined;
 
@@ -2687,10 +2692,11 @@ export class AirPrompterAgent implements AgentRuntime {
     }
   }
 
-  /** A workflow slot's steps in ordinal order, each with its prompt text. */
-  workflow(tag: string, options: { subject?: string } = {}) {
+  /** A workflow slot's steps in ordinal order, each with its prompt text. `conversationId` is what it is for `prompt`. */
+  workflow(tag: string, options: { subject?: string; conversationId?: string } = {}) {
+    const fresh = newSubject();
     // Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
-    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? newSubject(), undefined, (subject, runTags, split) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined, split), { entry: false });
+    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? fresh, undefined, (subject, runTags, split) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined, split ?? { value: options.conversationId || fresh }), { entry: false });
     // AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
     const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
     const served = resolver.workflow(resolved);

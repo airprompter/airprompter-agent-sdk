@@ -753,6 +753,161 @@ test("a resumed run carries what it did not place outside its reference's entrie
   await ap.stop();
 });
 
+/** A 50/50 experiment on the workflow slot `support.flow`, one step of text "Base" on the control and "Candidate" on the candidate. */
+function workflowSplit(plane: FakeControlPlane, weights: readonly [number, number] = [5000, 5000], subjectKey: "run" | "request" | "instance" = "run") {
+  const flow = (text: string, versionId: string): ManifestSlot => {
+    const slot = plane.slot({ tag: "support.flow", text, versionId });
+    return { ...slot, kind: "workflow", steps: [{ stepId: "support.flow#1", ordinal: 1, promptArtifactId: "prm_step", promptVersionId: `${versionId}_step`, contentHash: slot.contentHash, byteLength: slot.byteLength }] } as ManifestSlot;
+  };
+  const [base, candidate] = [flow("Base", "ver_base"), flow("Candidate", "ver_candidate")];
+  plane.promote([base], { experiments: [{ tag: "support.flow", experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey, arms: [{ arm: "control", weightBps: weights[0], releaseDigest: releaseDigest([base]), overrides: [] }, { arm: "candidate", weightBps: weights[1], releaseDigest: releaseDigest([candidate]), overrides: [candidate] }] }] });
+}
+
+test("a run split on a workflow slot: a resumed run keeps its arm, with no conversation named on the resume and across a weight change; the reference carries the placement outside its entries, so feedback files as before", async () => {
+  const plane = new FakeControlPlane(scope);
+  workflowSplit(plane);
+  const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+  const key = runRefKeyFrom("s", scope.agentId, scope.target);
+  const armIn = (run: ReturnType<typeof ap.openRun>) => ap.withRun(run, () => ap.workflow("support.flow").arm);
+  const began = Array.from({ length: 40 }, (_, i) => {
+    const run = ap.openRun({ conversationId: `conversation-${i}` });
+    const arm = armIn(run);
+    run.end();
+    return { arm, ref: run.runRef, conversationId: `conversation-${i}` };
+  });
+  assert.deepEqual([...new Set(began.map(({ arm }) => arm))].sort(), ["candidate", "control"]);
+  for (const { arm, ref } of began) {
+    const facts = parseRunRef(ref, key)!;
+    const [{ carried }] = facts.extra as [{ carried: Array<{ bucket: number }> }];
+    assert.deepEqual([facts.entries, carried], [[], [{ tag: "support.flow", arm, bucket: carried[0]!.bucket, experimentId: "exp_1" }]]);
+    assert.equal(ap.feedback(ref, { thumbs: "up" }), false, "a workflow is rated by its steps' references, as before");
+    assert.deepEqual(ap.explain(ref), []);
+  }
+  /** Resumes every run and answers how many changed arm, and the references the resumes minted. */
+  const switched = (named: boolean) => began.filter(({ arm, ref, conversationId }) => {
+    const first = ap.openRun({ resume: ref, ...(named ? { conversationId } : {}) });
+    first.end(); // a hook that places nothing: what it read is carried on
+    const run = ap.openRun({ resume: first.runRef, ...(named ? { conversationId } : {}) });
+    const now = armIn(run);
+    run.end();
+    return now !== arm;
+  }).length;
+  assert.equal(switched(false), 0, "resumed without naming the conversation");
+  workflowSplit(plane, [9000, 1000]);
+  await ap.syncNow();
+  assert.equal(ap.generation, 2);
+  assert.equal(switched(true), 0, "the conversation named, the candidate cut from 50% to 10%");
+  assert.equal(switched(false), 0);
+  await ap.stop();
+});
+
+test("a run's reference carries nothing for a workflow slot split by request or by instance, or for one in no experiment", async () => {
+  for (const subjectKey of ["request", "instance", null] as const) {
+    const plane = new FakeControlPlane(scope);
+    if (subjectKey) workflowSplit(plane, [5000, 5000], subjectKey);
+    else {
+      const slot = plane.slot({ tag: "support.flow", text: "Base" });
+      plane.promote([{ ...slot, kind: "workflow", steps: [{ stepId: "support.flow#1", ordinal: 1, promptArtifactId: "prm_step", promptVersionId: "ver_step", contentHash: slot.contentHash, byteLength: slot.byteLength }] } as ManifestSlot]);
+    }
+    const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+    const run = ap.openRun({ conversationId: "conversation-1" });
+    ap.withRun(run, () => ap.workflow("support.flow"));
+    run.end();
+    const facts = parseRunRef(run.runRef, runRefKeyFrom("s", scope.agentId, scope.target))!;
+    assert.deepEqual([facts.entries, facts.extra], [[], undefined], String(subjectKey));
+    await ap.stop();
+  }
+});
+
+test("a declined slot of a run split leaves the reference's entries and is carried, so a resume stays on its arm", async () => {
+  const plane = new FakeControlPlane(scope);
+  runSplit(plane);
+  const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+  const key = runRefKeyFrom("s", scope.agentId, scope.target);
+  const run = ap.openRun({ conversationId: "conversation-1" });
+  await run.place("support.reply");
+  const { bucket } = parseRunRef(run.runRef, key)!.entries[0]!;
+  run.decline("support.reply", "model_unresolved");
+  run.end();
+  const facts = parseRunRef(run.runRef, key)!;
+  assert.deepEqual([facts.entries, facts.extra], [[], [{ carried: [{ tag: "support.reply", arm: "candidate", bucket, experimentId: "exp_1" }] }]]);
+  assert.equal(ap.feedback(run.runRef, { thumbs: "up" }), false, "nothing files against a version that never served");
+  const again = ap.openRun({ resume: run.runRef, conversationId: "conversation-7" });
+  const placed = await again.place("support.reply");
+  assert.equal(placed.kind === "approved" && placed.instructions, "Candidate");
+  again.end();
+  await ap.stop();
+});
+
+test("a live run keeps what each reference recorded per experiment: the experiment in force finds its own placement, whichever reference came first, until the slot is pinned", async () => {
+  const plane = new FakeControlPlane(scope);
+  const { base } = runSplit(plane);
+  const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+  const key = runRefKeyFrom("s", scope.agentId, scope.target);
+  const refOf = (runId: string, arm: string, bucket: number | null, experimentId?: string) => mintRunRef({ agentId: scope.agentId, target: scope.target, runId, entries: [{ tag: "support.reply", artifactId: base.artifactId, versionId: base.versionId, model: base.model, arm, bucket, runMinute: "2026-09-12T14:03:00Z", ...(experimentId ? { experimentId } : {}) }] }, key);
+  const texts = async (conversationId: string, ...refs: string[]) => {
+    const [run] = refs.map((resume) => ap.openRun({ resume, conversationId }));
+    const placed = await run!.place("support.reply");
+    ap.openRun({ resume: refOf(parseRunRef(refs[0]!, key)!.runId, "control", 100, "exp_1"), conversationId }); // pinned: a later reference changes nothing
+    const after = await run!.place("support.reply");
+    run!.end();
+    assert.deepEqual(after, placed);
+    return placed.kind === "approved" ? placed.instructions : placed.reason;
+  };
+  // conversation-7 hashes to the control: "Candidate" can only be what another host recorded under exp_1.
+  for (const order of [["exp_0", "exp_1"], ["exp_1", "exp_0"]]) {
+    const runId = newRunId();
+    assert.equal(await texts("conversation-7", ...order.map((id) => refOf(runId, id === "exp_1" ? "candidate" : "control", id === "exp_1" ? 9900 : 100, id))), "Candidate", order.join(" then "));
+  }
+  // Sat out with no experiment named, then placed under the one in force by another host: that host's arm is served.
+  const runId = newRunId();
+  assert.equal(await texts("conversation-7", refOf(runId, "none", null), refOf(runId, "candidate", 9900, "exp_1")), "Candidate");
+  // Two references that name one experiment: the first stands.
+  const same = newRunId();
+  assert.equal(await texts("conversation-1", refOf(same, "control", 100, "exp_1"), refOf(same, "candidate", 9900, "exp_1")), "Base");
+  await ap.stop();
+});
+
+test("outside a run, a named conversation is what a run split hashes: every call that names it lands on one arm, with no run opened and no row; a request split never reads it", async () => {
+  const plane = new FakeControlPlane(scope);
+  runSplit(plane);
+  const events: Array<Record<string, unknown>> = [];
+  const ap = await start(plane, tempDir(), { telemetry: { sink: "memory" }, logger: (event) => events.push(event) });
+  for (let i = 0; i < 40; i += 1) {
+    const conversationId = `conversation-${i}`;
+    const texts = new Set(Array.from({ length: 4 }, (_, n) => ap.prompt("support.reply", { subject: `user-${n}`, conversationId }).render({}).text));
+    const run = ap.openRun({ conversationId });
+    const placed = await run.place("support.reply");
+    run.end();
+    assert.deepEqual([...texts], [placed.kind === "approved" && placed.instructions], "the arm a run of the conversation takes");
+  }
+  // Inside a run the run's own conversation stands.
+  assert.equal(await ap.run({ conversationId: "conversation-1" }, () => ap.prompt("support.reply", { conversationId: "conversation-7" }).render({}).text), "Candidate");
+  // An empty one names nothing: a fresh id per call.
+  assert.equal(new Set(Array.from({ length: 40 }, () => ap.prompt("support.reply", { conversationId: "" }).render({}).text)).size, 2);
+  const before = events.filter((event) => event.event === "run_placed").length;
+  ap.prompt("support.reply", { conversationId: "conversation-1" }).render({});
+  assert.equal(events.filter((event) => event.event === "run_placed").length, before, "no run is opened");
+  assert.equal(events.some((event) => event.event === "run_split_unnamed") || JSON.stringify(events).includes("conversation-"), false);
+  await ap.stop();
+
+  const flows = new FakeControlPlane(scope);
+  workflowSplit(flows);
+  const flow = await start(flows, tempDir());
+  assert.deepEqual([1, 7, 1, 7].map((n) => flow.workflow("support.flow", { conversationId: `conversation-${n}` }).arm), ["candidate", "control", "candidate", "control"]);
+  await flow.stop();
+
+  // Split by request: the subject alone decides, and with none each call is still its own.
+  const requests = new FakeControlPlane(scope);
+  const base = requests.slot({ tag: "support.reply", text: "Base" });
+  const candidate = requests.slot({ tag: "support.reply", text: "Candidate", versionId: "ver_candidate" });
+  requests.promote([base], { experiments: [{ tag: "support.reply", experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "request", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([base]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([candidate]), overrides: [candidate] }] }] });
+  const plain = await start(requests, tempDir());
+  for (let i = 0; i < 20; i += 1) assert.equal(plain.prompt("support.reply", { subject: `user-${i}`, conversationId: "conversation-1" }).render({}).text, plain.prompt("support.reply", { subject: `user-${i}` }).render({}).text);
+  assert.equal(new Set(Array.from({ length: 40 }, () => plain.prompt("support.reply", { conversationId: "conversation-1" }).render({}).text)).size, 2);
+  await plain.stop();
+});
+
 test("a run split hashed with no conversation id is said once per slot, with ids only; a named conversation, or a render outside any run, says nothing; an empty conversation id names nothing", async () => {
   const plane = new FakeControlPlane(scope);
   runSplit(plane);

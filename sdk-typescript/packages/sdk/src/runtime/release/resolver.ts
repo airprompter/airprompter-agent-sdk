@@ -118,13 +118,13 @@ export { disabledFrom } from "../../core/index.js";
 /**
  * What a `subjectKey: "run"` experiment splits by: the run's conversation id, else its run id. `named` is set by a
  * run: true when it named a conversation id, false when it named none (`onRunSplitUnnamed` is called); absent, no run
- * supplied the split and nothing is said. `recorded` is the slot's entry in the run's resume reference: under the
- * experiment that wrote it, its arm wins over hashing again (assignment-hash.md › Split by run).
+ * supplied the split and nothing is said. `recorded` is what the run's resume references recorded for the slot, at most one per experiment: the
+ * one the experiment in force wrote wins over hashing again (assignment-hash.md › Split by run).
  */
 export interface RunSplit {
   value: string;
   named?: boolean;
-  recorded?: Pick<RunRefEntry, "arm" | "bucket" | "experimentId">;
+  recorded?: ReadonlyArray<Pick<RunRefEntry, "arm" | "bucket" | "experimentId">>;
 }
 
 /** An absent subject is a fresh id per call: hashing the instance would split instances, not users. */
@@ -249,10 +249,10 @@ export class ReleaseResolver {
     if (experiment?.arms.some((arm) => arm.overrides.some((entry) => entry.tag === tag && !present(entry)))) return none;
     // What the run's reference recorded counts under a run split only, and only as this experiment's placement. A
     // sat-out entry naming no experiment (a host without `run_split` wrote it) counts too: that run stays out.
-    const recorded = byRun ? split?.recorded : undefined;
-    const own = recorded !== undefined && (recorded.experimentId === experiment!.experimentId || (recorded.experimentId === undefined && recorded.arm === "none"));
-    if (own && recorded.arm === "none") return none;
-    const kept = own && recorded.bucket !== null ? { arm: recorded.arm, bucket: recorded.bucket } : undefined;
+    const recorded = (byRun && split?.recorded) || [];
+    const own = recorded.find((entry) => entry.experimentId === experiment!.experimentId) ?? recorded.find((entry) => entry.experimentId === undefined && entry.arm === "none");
+    if (own?.arm === "none") return none;
+    const kept = own && own.bucket !== null ? { arm: own.arm, bucket: own.bucket } : undefined;
     // A run that already started keeps its place: the audience is read at its first placement only.
     if (!experiment || (!kept && experiment.audience && !matchesAudience(experiment.audience.selector,tags))) return none;
     const subjectValue = experiment.subjectKey === "instance" ? this.input.instanceId : byRun ? split?.value ?? newSubject() : subject ?? newSubject();

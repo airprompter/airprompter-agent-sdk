@@ -155,8 +155,10 @@ export interface AutomationClient {
   /**
    * Each given value is checked for its variable's type and normalised before the render (`normalizeVariableValue`);
    * one that cannot be read fails with `invalid_input`, naming the variable. A number, boolean or date is read as its text.
+   * `conversationId` (a ticket or thread id) keeps the steps of one conversation on one arm of a test split by run; no
+   * other split reads it.
    */
-  getPrompt(input: { slot: string; variables: Record<string, string | number | boolean | null | undefined>; subject?: string }): Promise<GetPromptResult>;
+  getPrompt(input: { slot: string; variables: Record<string, string | number | boolean | null | undefined>; subject?: string; conversationId?: string }): Promise<GetPromptResult>;
   /** The ONE place usage and quality leave for AirPrompter. Throws `AutomationError` (retryable) when they could not be delivered. */
   reportRun(input: ReportRunInput): Promise<void>;
   /** AIR-2318: a thumbs up or down for a run Report run already counted; never a second count. Same errors as `reportRun`. */

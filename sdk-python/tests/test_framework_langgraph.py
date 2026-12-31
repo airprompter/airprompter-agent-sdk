@@ -13,6 +13,7 @@ import json
 import os
 import threading
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -218,7 +219,12 @@ def test_a_run_the_model_opens_takes_the_graph_thread_id_as_its_run_split_id_onl
     assert all(subject == run_id for subject, run_id in subjects) and len({subject for subject, _ in subjects}) == 6
     graph.invoke(ASK)  # no thread: the run opens unnamed
     graph.invoke(ASK, {"configurable": {"thread_id": ""}})  # an empty thread id names nothing
-    assert opened[6:] == [None, None, None, None]
+    graph.invoke(ASK, {"configurable": {"thread_id": True}})  # nor does a boolean
+    assert opened[6:] == [None] * 6
+    # A UUID or an integer (0 included) is its text.
+    for given in (UUID("0f8fad5b-d9cb-469f-a165-70867728950e"), 7, 0):
+        graph.invoke(ASK, {"configurable": {"thread_id": given}})
+        assert opened[-2:] == [str(given)] * 2
     with ap.run(conversation_id="mine"):  # the caller's own run, with the conversation it named, is joined
         graph.invoke(ASK, thread)
     assert opened.count("thread-7") == 6

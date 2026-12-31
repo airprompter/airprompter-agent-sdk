@@ -29,8 +29,8 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   `conversationId` (Python `conversation_id`), else its run id, and never the `subject`: two runs of one customer land
   on arms independently, and runs that name one conversation land on one version while the test's weights and arms
   stay as they are. A later run of the conversation that does not resume an earlier one is hashed on the weights in
-  force, so a weight change or a disabled arm can move it; a run an older SDK served, or one resumed from a reference
-  written before the test, stays out. A run still keeps the version it started on. Tests split by `"request"` or `"instance"` hash what they always
+  force, so a weight change or a disabled arm can move it; a run an older SDK serves stays out, and so does,
+  in a resumed run, each prompt slot its reference recorded as in no test. A run still keeps the version it started on. Tests split by `"request"` or `"instance"` hash what they always
   hashed, on every adapter and on resume too: nothing below reaches the subject. This SDK reads all three kinds;
   AirPrompter creates tests split by run only once its own release adds them; until then its tests are split by customer
   (the default) or by host.
@@ -50,7 +50,7 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   field, `runSplitId` (Python `run_split_id`), when they open the run. Only a test split by run reads it, after
   `conversationId`: it is never the subject and no variable source sees it, so on these adapters a test split by
   `"request"` with no subject still hashes the run id, per run. LangChain, Mastra and Pydantic AI named the
-  conversation before this change and are untouched. A prompt offered as a LangChain tool joins its
+  conversation before this change and are untouched (LangChain still needs a string `thread_id`: it ignores any other). A prompt offered as a LangChain tool joins its
   agent's run, so it takes the arm of the same conversation. The AI SDK, Anthropic and LiteLLM adapters are given no such id:
   open the run yourself. A run the caller opened is never renamed. The id is hashed in the process and is never
   logged, written to a row or put in a reference.
@@ -58,19 +58,21 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   run reference entry (`experimentId`, a new optional key; older SDKs keep it). A run reopened from its reference
   (after the idle sweep, a restart, or on another host) takes the arm that entry recorded while the same experiment is
   running, the arm is not disabled and its weight is above 0, even if the weights changed since (else it lands by its
-  recorded bucket on the weights in force); a run that sat the test out stays out (an
+  recorded bucket on the weights in force); a prompt slot it recorded as sat out stays out (an
   entry with arm `none`, which is also what an SDK without `run_split` writes); under another experiment, or after a
   test changed from another split kind, it is assigned again. A run that is live on a host takes what a resume
   reference recorded on another host, for slots it has not placed yet, one placement per test, so the test now running
   finds its own whichever reference came first. A workflow slot (`ap.workflow` inside a run) and a prompt the run
-  declined keep their arm on a resume too. One gap: a workflow slot that was in no test leaves nothing in the reference,
-  so a run resumed after a test split by run began on that slot is assigned then.
+  declined keep their arm on a resume too. What the reference does not hold is assigned when the resumed run places it, even if the run
+  began before the test: a workflow slot that was in no test, a slot the run had not reached, and a slot past the
+  limit below.
 - **A run reference can carry more than its entries.** Under a test split by run, any run's reference also carries the
   arm of a workflow slot or a declined prompt. And the reference of a **resumed** run carries what the earlier one
   recorded for slots it has not placed again: run-split placements, and slots that sat out (arm `none`). A slot in no
   test is recorded as sat out, so a resumed run's reference can be longer than before **even if you have no test split by
   run**. All of it rides outside the reference's entries: `feedback`, `reportRun` and `explain` ignore it and see only
-  the slots that open placed, as before.
+  the slots that open placed, as before. A reference holds eight placements in all: its entries first, then slots in a
+  test split by run, then sat-out ones. A slot past the eighth is not remembered, so a later resume assigns it as new.
 - **A new capability on the heartbeat, `run_split`.** It is advisory: no manifest asks for it. An SDK without it
   (0.4.10 and older) sits a test split by run out: base text, arm `none`, no evidence. AirPrompter does not yet hold
   such a test back from hosts that do not report the capability. Before it creates one, its sample-ratio check must also
@@ -96,8 +98,8 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   `*args`), and still calls any other with two.
 - **Public shape, more:** `ap.prompt` and `ap.workflow` take an optional `conversationId` (Python `conversation_id`), and so
   does the steps client's `getPrompt`.
-- **Publish size budgets:** `@airprompter/agent-sdk/runtime` 314,500 bytes (was 302,000) for the resume rules, and
-  `@airprompter/agent-sdk` 388,500 (was 388,000). Each is the smallest step of 500 that holds the build.
+- **Publish size budgets:** `@airprompter/agent-sdk/runtime` 315,000 bytes (was 302,000) for the resume rules, and
+  `@airprompter/agent-sdk` 389,000 (was 388,000). Each is the smallest step of 500 that holds the build.
 
 ## 0.4.10 — 2026-12-28 (protocol 0.4.8)
 

@@ -79,7 +79,9 @@ A reader that does not know the value sits the experiment out: base text, arm `n
    what they were: the slots that open placed, which is all `feedback` reads. A resume reads the entries, then the
    carried ones. The same element carries what a run split chose for a slot the reference has **no entry** for: a
    workflow slot (its steps carry their own references) or a prompt the run declined. Such a carried entry holds `tag`,
-   `arm`, `bucket` and `experimentId` alone, and comes before the ones that were read. A reader that
+   `arm`, `bucket` and `experimentId` alone, and comes before the ones that were read. Of those, the ones naming an
+   `experimentId` come before the sat-out ones naming none, so at the limit of eight a slot in no known experiment is
+   lost first. A slot that is lost is hashed on a later resume, on the conversation id that resume names, else the run id. A reader that
    predates the key keeps it on the entry and re-mints it; a reference written before it has no key and still reads (the third case of rule 3, or the second for
    arm `none`).
 
@@ -96,11 +98,12 @@ change, and across a change for a run that resumes:
   weights in force. Its bucket is the conversation's, so a weight change (a ramp step included) or a disabled arm can
   put it on another arm than the earlier runs. Only a resume carries a placement across such a change (rule 3).
 * A new experiment (another id and salt) assigns every conversation again.
-* A workflow slot that was in no experiment leaves nothing in the reference, so a run resumed after a run split began on
-  that slot is hashed, unlike a prompt slot, whose entry says arm `none`.
-* Who stays out, with base text, arm `none` and no evidence: a run on a reader without `run_split`; a run resumed from
-  a reference that recorded a sat-out placement; and a conversation resumed by reference from before the experiment
-  began, whose entry is arm `none` with no experiment named (rule 3, second case). A new run of that conversation,
+* A slot the reference does not hold is hashed when a resumed run places it, even if the run began before the experiment:
+  a workflow slot that was in no experiment (it leaves nothing in the reference, unlike a prompt slot, whose entry says
+  arm `none`), a slot the run had not reached, and one past the eight placements a reference holds (rule 6).
+* Who stays out, with base text, arm `none` and no evidence: a run on a reader without `run_split`; and, in a run
+  resumed from a reference, each slot whose entry there is sat out: under this experiment, or with no experiment named
+  because the run began before it (rule 3, second case). A new run of that conversation,
   opened with no reference, is hashed like any other.
 
 **For a service that creates run splits (a prerequisite).** A resumed run is counted as a run, on the arm its reference

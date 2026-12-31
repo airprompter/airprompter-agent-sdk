@@ -164,7 +164,9 @@ export class Session implements RunSession {
       // entry of its own (a workflow, or a declined prompt), and a recorded run-split or sat-out placement this open has not placed.
       const chosen = [...this.states].flatMap(([tag, { pin }]): Recorded[] => (!pin.entry && pin.resolved?.experimentId !== undefined ? [{ tag, arm: pin.resolved.arm, bucket: pin.resolved.bucket, experimentId: pin.resolved.experimentId }] : []));
       const own = new Set([...entries, ...chosen].map(({ tag }) => tag));
-      const carried = [...chosen, ...[...this.recorded.values()].flat().filter((entry) => (entry.experimentId !== undefined || entry.arm === "none") && !own.has(entry.tag))].slice(0, Math.max(0, RUN_REF_MAX_ENTRIES - entries.length));
+      const recorded = [...this.recorded.values()].flat().filter((entry) => !own.has(entry.tag));
+      // A placement naming its experiment goes first: at the limit it is a sat-out slot in no known test that is lost.
+      const carried = [...chosen, ...recorded.filter((entry) => entry.experimentId !== undefined), ...recorded.filter((entry) => entry.experimentId === undefined && entry.arm === "none")].slice(0, Math.max(0, RUN_REF_MAX_ENTRIES - entries.length));
       const mint = (placed: RunRefEntry[]): string => {
         try {
           return this.host.mintRunRef(this.runId, placed, carried.length > 0 ? [{ carried }] : undefined);

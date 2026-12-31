@@ -928,6 +928,50 @@ def test_a_live_run_keeps_what_each_reference_recorded_per_experiment_whichever_
         ap.stop()
 
 
+def test_the_eight_placement_limit_keeps_the_slot_in_a_test_ahead_of_the_slots_in_none_so_a_second_unnamed_resume_stays_on_its_arm(state_dir):
+    plane = FakeControlPlane(SCOPE)
+    base = plane.slot(tag="support.reply", text="Base")
+    candidate = plane.slot(tag="support.reply", text="Candidate", version_id="ver_candidate")
+    plain = [plane.slot(tag=f"plain.s{i}", text=f"Plain {i}", version_id=f"ver_plain_{i}") for i in range(8)]
+    arms = [{"arm": "control", "weightBps": 5000, "releaseDigest": release_digest([*plain, base]), "overrides": []}, {"arm": "candidate", "weightBps": 5000, "releaseDigest": release_digest([*plain, candidate]), "overrides": [candidate]}]
+    plane.promote([*plain, base], experiments=[{"tag": "support.reply", "experimentId": "exp_1", "salt": "AAECAwQFBgcICQoLDA0ODw", "subjectKey": "run", "arms": arms}])
+    ap = start(plane, state_dir, run_ref_secret="s")
+    key = run_ref_key_from("s", SCOPE["agentId"], SCOPE["target"])
+    try:
+        for i in range(20):
+            first = ap.open_run(conversation_id=f"conversation-{i}")
+            for slot in plain[:7]:
+                first.place(slot["tag"])
+            began = first.place("support.reply").instructions
+            first.end()
+            second = ap.open_run(resume=first.run_ref)
+            second.place("plain.s7")
+            second.end()
+            facts = parse_run_ref(second.run_ref, [key])
+            carried = [entry["tag"] for entry in facts.extra[0]["carried"]]
+            assert [entry["tag"] for entry in facts.entries] == ["plain.s7"]
+            assert carried == ["support.reply", *(slot["tag"] for slot in plain[:6])], "plain.s6 is the one lost"
+            third = ap.open_run(resume=second.run_ref)
+            assert third.place("support.reply").instructions == began, f"conversation-{i}"
+            third.end()
+    finally:
+        ap.stop()
+
+
+def test_a_conversation_id_that_is_not_a_string_names_nothing_outside_a_run_as_when_a_run_opens(state_dir, tmp_path):
+    plane, flows = FakeControlPlane(SCOPE), FakeControlPlane(SCOPE)
+    _run_split(plane)
+    _workflow_split(flows)
+    ap, flow = start(plane, state_dir), start(flows, str(tmp_path / "flow"))
+    try:
+        for odd in (42, 0, True, {}):
+            assert len({ap.prompt("support.reply", conversation_id=odd).render().text for _ in range(40)}) == 2
+            assert len({flow.workflow("support.flow", conversation_id=odd).arm for _ in range(40)}) == 2
+    finally:
+        ap.stop()
+        flow.stop()
+
+
 def test_outside_a_run_a_named_conversation_is_what_a_run_split_hashes_with_no_run_opened_and_a_request_split_never_reads_it(state_dir, tmp_path):
     plane = FakeControlPlane(SCOPE)
     _run_split(plane)

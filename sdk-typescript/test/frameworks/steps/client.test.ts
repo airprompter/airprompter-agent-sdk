@@ -107,6 +107,8 @@ test("A/B split by run: Get prompt steps that name one conversation share an arm
   h.plane.promote([control], { experiments: [{ ...abTest(h, control, candidate), subjectKey: "run" as const }] });
   assert.deepEqual(await armsOf([1, 7, 1, 7].map((n, i) => ({ subject: `customer-${i}`, conversationId: ` conversation-${n} ` }))), ["candidate", "control", "candidate", "control"]);
   assert.equal(new Set(await armsOf(Array.from({ length: 24 }, () => ({ subject: "customer-1", conversationId: " " })))).size, 2);
+  // A value that is not a string (an untyped platform field) names nothing, and never throws.
+  assert.equal(new Set(await armsOf(Array.from({ length: 24 }, () => ({ subject: 42, conversationId: 42 }) as never))).size, 2);
 
   h.plane.promote([control], { experiments: [abTest(h, control, candidate)] });
   const subjects = ["customer-1", "customer-2", "customer-3", "customer-4"];

@@ -252,8 +252,11 @@ class Session:
                     if not state.pin.entry and getattr(state.pin.resolved, "experiment_id", None) is not None
                 ]
                 own = {entry["tag"] for entry in (*entries, *chosen)}
-                recorded = [dict(entry) for held in self._recorded.values() for entry in held if (entry.get("experimentId") is not None or entry.get("arm") == "none") and entry["tag"] not in own]
-                carried = [*chosen, *recorded][: max(0, RUN_REF_MAX_ENTRIES - len(entries))]
+                recorded = [dict(entry) for held in self._recorded.values() for entry in held if entry["tag"] not in own]
+                # A placement naming its experiment goes first: at the limit it is a sat-out slot in no known test that is lost.
+                named = [entry for entry in recorded if entry.get("experimentId") is not None]
+                sat_out = [entry for entry in recorded if entry.get("experimentId") is None and entry.get("arm") == "none"]
+                carried = [*chosen, *named, *sat_out][: max(0, RUN_REF_MAX_ENTRIES - len(entries))]
                 if len(entries) > RUN_REF_MAX_ENTRIES:
                     self._once("ref_capped", lambda: self._host.log({"event": "run_ref_slots_capped", "runId": self.run_id, "slots": len(entries)}))
                 kept = entries[:RUN_REF_MAX_ENTRIES]

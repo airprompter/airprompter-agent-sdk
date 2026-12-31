@@ -333,7 +333,8 @@ export function createAutomationClient(options: AutomationClientOptions): Automa
           else values[variable.name] = read.text;
         }
         if (unreadable.length > 0) throw new AutomationError("invalid_input", unreadable.join(" "), false);
-        const subject = input.subject?.trim(), conversationId = input.conversationId?.trim();
+        // An empty id names nothing, and neither does one that is not a string (a platform's untyped field).
+        const [subject, conversationId] = [input.subject, input.conversationId].map((id: unknown) => (typeof id === "string" ? id.trim() : ""));
         let rendered;
         try {
           // Outside any `ap.run`: a render writes no run row; Report run is the run's one count.

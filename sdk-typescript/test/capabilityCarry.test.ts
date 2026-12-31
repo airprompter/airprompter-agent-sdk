@@ -868,6 +868,46 @@ test("a live run keeps what each reference recorded per experiment: the experime
   await ap.stop();
 });
 
+test("the eight-placement limit: a resumed run's reference keeps the slot in a test ahead of the slots in none, so a second resume that names no conversation stays on its arm", async () => {
+  const plane = new FakeControlPlane(scope);
+  const base = plane.slot({ tag: "support.reply", text: "Base" });
+  const candidate = plane.slot({ tag: "support.reply", text: "Candidate", versionId: "ver_candidate" });
+  const plain = Array.from({ length: 8 }, (_, i) => plane.slot({ tag: `plain.s${i}`, text: `Plain ${i}`, versionId: `ver_plain_${i}` }));
+  plane.promote([...plain, base], { experiments: [{ tag: "support.reply", experimentId: "exp_1", salt: "AAECAwQFBgcICQoLDA0ODw", subjectKey: "run", arms: [{ arm: "control", weightBps: 5000, releaseDigest: releaseDigest([...plain, base]), overrides: [] }, { arm: "candidate", weightBps: 5000, releaseDigest: releaseDigest([...plain, candidate]), overrides: [candidate] }] }] });
+  const ap = await start(plane, tempDir(), { runRefSecret: "s" });
+  const key = runRefKeyFrom("s", scope.agentId, scope.target);
+  for (let i = 0; i < 20; i += 1) {
+    const first = ap.openRun({ conversationId: `conversation-${i}` });
+    for (const { tag } of plain.slice(0, 7)) await first.place(tag);
+    const began = await first.place("support.reply");
+    first.end();
+    const second = ap.openRun({ resume: first.runRef });
+    await second.place("plain.s7");
+    second.end();
+    const facts = parseRunRef(second.runRef, key)!;
+    assert.deepEqual([facts.entries.map(({ tag }) => tag), (facts.extra as [{ carried: Array<{ tag: string }> }])[0].carried.map(({ tag }) => tag)], [["plain.s7"], ["support.reply", ...plain.slice(0, 6).map(({ tag }) => tag)]], "plain.s6 is the one lost");
+    const third = ap.openRun({ resume: second.runRef });
+    const now = await third.place("support.reply");
+    third.end();
+    assert.equal(now.kind === "approved" && now.instructions, began.kind === "approved" && began.instructions, `conversation-${i}`);
+  }
+  await ap.stop();
+});
+
+test("a conversation id that is not a string (plain JavaScript) names nothing outside a run, as when a run opens: it never throws", async () => {
+  const odd = [42, 0, true, {}, null] as unknown as string[];
+  const plane = new FakeControlPlane(scope);
+  runSplit(plane);
+  const ap = await start(plane, tempDir());
+  for (const conversationId of odd) assert.equal(new Set(Array.from({ length: 40 }, () => ap.prompt("support.reply", { conversationId }).render({}).text)).size, 2, String(conversationId));
+  await ap.stop();
+  const flows = new FakeControlPlane(scope);
+  workflowSplit(flows);
+  const flow = await start(flows, tempDir());
+  for (const conversationId of odd) assert.equal(new Set(Array.from({ length: 40 }, () => flow.workflow("support.flow", { conversationId }).arm)).size, 2, String(conversationId));
+  await flow.stop();
+});
+
 test("outside a run, a named conversation is what a run split hashes: every call that names it lands on one arm, with no run opened and no row; a request split never reads it", async () => {
   const plane = new FakeControlPlane(scope);
   runSplit(plane);

@@ -2588,7 +2588,7 @@ export class AirPrompterAgent implements AgentRuntime {
     this.registerPromptLabel(tag, options.displayName ?? this.audiencePromptLabels.get(tag) ?? tag);
     // One id for the whole prompt() call, so needs(), variables() and render() read the same arm. A variable source
     // still gets the caller's own subject. A run split never hashes the subject: outside a run it hashes the conversation named, else this id.
-    const fresh = newSubject(), outsideRun: RunSplit = { value: options.conversationId || fresh }, subject = options.subject ?? fresh;
+    const fresh = newSubject(), outsideRun: RunSplit = { value: typeof options.conversationId === "string" && options.conversationId ? options.conversationId : fresh }, subject = options.subject ?? fresh;
     // Snapshot caller-owned selectors now; process tags from setTags() remain live per render.
     const tagOverride = options.tags ? copyAudienceTags(options.tags) : undefined;
 
@@ -2696,7 +2696,7 @@ export class AirPrompterAgent implements AgentRuntime {
   workflow(tag: string, options: { subject?: string; conversationId?: string } = {}) {
     const fresh = newSubject();
     // Inside a run the workflow slot pins through the run, so every step stays on one arm. Each step keeps its own ref.
-    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? fresh, undefined, (subject, runTags, split) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined, split ?? { value: options.conversationId || fresh }), { entry: false });
+    const { resolved } = this.runs.resolveThrough(tag, options.subject ?? fresh, undefined, (subject, runTags, split) => this.resolveSlot(tag, subject, runTags ? copyAudienceTags({ ...this.audienceTags, ...runTags }) : undefined, split ?? { value: typeof options.conversationId === "string" && options.conversationId ? options.conversationId : fresh }), { entry: false });
     // AIR-2227: inside a forced run that forces this slot, the release under test serves its steps (it may be staged).
     const resolver = this.runs.forcedResolverFor(tag) ?? this.resolver();
     const served = resolver.workflow(resolved);

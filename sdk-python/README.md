@@ -218,7 +218,8 @@ own**: two turns of one conversation, opened as two runs that name no
 conversation, can get different versions. Name it yourself with
 `ap.run(conversation_id=...)` or `ap.open_run(conversation_id=...)` (or
 return it from an adapter's `input` option, where it has one); an empty
-string names nothing. When they open the run, LangChain (the thread id) and
+string names nothing. When they open the run, LangChain (the thread
+id, which must be a **string**: an integer or a `UUID` is ignored) and
 Pydantic AI (`ctx.conversation_id`) name it for you, as they always have (with
 no subject, a test split by customer uses it too). LangGraph (the graph's
 `configurable["thread_id"]`: a string, an integer or a `UUID`), OpenAI Agents (the Runner's `conversation_id`)
@@ -235,18 +236,22 @@ conversation named.
 conversation that does not resume an earlier one is hashed again on the weights
 in force, so a weight change (a ramp step too) or a disabled arm can move it;
 only a resume from the run reference keeps a placement across such a change.
-Two kinds of run stay out of a test split by run (base version, counted in
-neither arm): one an older SDK served, and one resumed from a reference written
-before the test began.
+Two things stay out of a test split by run (base version, counted in neither
+arm): a run an older SDK serves, and, in a resumed run, each prompt slot its
+reference recorded as in no test. A slot the reference does not hold is assigned
+when the resumed run places it, even if the run began before the test: a
+workflow slot that was in no test, a slot the run had not reached, or one past
+the reference's limit of eight slots. At that limit, slots in a test are kept
+ahead of slots in none.
 
 Whatever the split, a run keeps the version it started on. A run resumed from
 its reference after the idle sweep, or on another host, is a second run. Split
 by customer, it is assigned again from the `subject` this open names. Split by
 run, it keeps the arm its reference recorded while the same test is running and
 that arm is not disabled and still has a share (a weight above 0), even if the
-weights changed since; a run that sat the test out (an older SDK served it, or
-its reference is from before the test) stays out; and under a new test it is
-assigned again. The reference a resumed run mints keeps what the earlier one
+weights changed since; a prompt slot its reference recorded as in no test (the
+test had not begun, or an older SDK served it) stays out; and under a new test
+it is assigned again. The reference a resumed run mints keeps what the earlier one
 recorded for slots it has not placed again, apart from its entries: feedback on
 it reaches only the slots that open placed. Pass the same `conversation_id` on
 every open, for a slot the run had not reached yet.

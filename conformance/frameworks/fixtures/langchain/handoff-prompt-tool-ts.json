@@ -1,11 +1,11 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.8",
+  "frameworkVersion": "1.6.14",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/langgraph": "1.7.5",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/langgraph": "1.8.2",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "handoff",
   "note": "The same handoff with the reply prompt as a tool (`tools`), so the agent has no tool function and no nested agent of its own: the tool's prompt takes the run's variable, which the triage prompt does not declare, its experiment arm and its own model; one run, one reference with two entries, the parent's tool call counted once, and the tool's name as the step.",

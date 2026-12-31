@@ -1,11 +1,11 @@
 {
   "framework": "langchain",
   "language": "ts",
-  "frameworkVersion": "1.6.8",
+  "frameworkVersion": "1.6.14",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/langgraph": "1.7.5",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/langgraph": "1.8.2",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "passthrough",
   "note": "A disabled slot and a workflow slot each pass through: the request is the bare agent's, byte for byte, no window row is written, and runCounters move.",

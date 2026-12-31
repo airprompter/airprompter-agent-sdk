@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "airprompter-datastore-azure-blob"
-version = "0.4.9"
+version = "0.4.10"
 description = "The AirPrompter release datastore over an Azure Blob Storage container: a KvStore with Blob Storage's own conditional writes (If-None-Match, If-Match), for kv_release_datastore — the puller writes sealed releases, every runtime hydrates from them."
 readme = "README.md"
 license = "BSD-3-Clause"
@@ -24,7 +24,7 @@ classifiers = [
 # The client library is the application's: the adapter imports two of its names at the first put and nothing at
 # import time, and the extra below only names a known-good one.
 dependencies = [
-  "airprompter-agent==0.4.9",
+  "airprompter-agent==0.4.10",
 ]
 
 [project.optional-dependencies]

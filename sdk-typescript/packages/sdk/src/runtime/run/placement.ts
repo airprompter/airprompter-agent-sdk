@@ -14,7 +14,7 @@
 
 import type { ErrorClass, ReleaseSlot, RunDimensions, RunRefEntry, SegmentIndex, SegmentMembership } from "../../core/index.js";
 import type { ReleaseResolver, RunSplit } from "../release/resolver.js";
-import { fillAsync, planFill } from "../variables/fill.js";
+import { fillAsync, planFill, withModelValues } from "../variables/fill.js";
 import type { RunHost } from "./ports.js";
 import type { Placement, UnavailableReason } from "./types.js";
 
@@ -32,6 +32,21 @@ export type Resolved = ReleaseSlot & {
   /** @internal */ generation?: number;
 };
 
+/**
+ * Internal (`Session.placeFilled`): how one caller fills a slot. It renders with the run's variables its version declares,
+ * the others dropped, plus `values` a model wrote (`withModelValues`). One per tool call: it remembers its own rendering,
+ * so a call that asks the model several times keeps one text.
+ */
+export interface SlotFill {
+  readonly values: Readonly<Record<string, string>>;
+  /** The names whose model value beats the caller's own and a source's. */
+  readonly wins: readonly string[];
+  /** A prompt tool's call: it renders again on a pin whose variables could not be filled, so one failed lookup, or a `place` without the model's values, does not fail the tool for the rest of the run. */
+  readonly retries?: boolean;
+  /** The pin this fill rendered against, and what it rendered. */
+  rendered?: { pin: SlotPin; placement: Placement };
+}
+
 export interface SlotPin {
   placement: Placement;
   /** The version the slot's run row is written against. Absent for a passthrough that never chose a version. */
@@ -46,6 +61,8 @@ export interface SlotPin {
   direct?: true;
   /** Why the passthrough came about, for the log. Never a value. */
   detail?: Record<string, unknown>;
+  /** Only for a pin placed with a `SlotFill`: that fill, and the release it rendered from, so a later fill renders the same version after a release swap. The run lets both go when it ends. */
+  filled?: { by: SlotFill; resolver: ReleaseResolver };
 }
 
 export const passthroughPin = (slot: string, reason: UnavailableReason, extra: Partial<SlotPin> = {}): SlotPin => ({ placement: { kind: "passthrough", slot, reason }, ...extra });
@@ -86,14 +103,15 @@ export interface PlaceContext {
   values: Readonly<Record<string, string | number | boolean | null>>;
   /** A version the direct path already chose for this slot in this run. */
   resolved: Resolved | undefined;
+  fill?: SlotFill | undefined;
 }
 
-/** Resolve and render one slot. Never throws. */
-export async function placeSlot(slot: string, context: PlaceContext): Promise<SlotPin> {
+/** Resolve and render one slot, from `held` when a pin kept its release. Never throws. */
+export async function placeSlot(slot: string, context: PlaceContext, held?: ReleaseResolver): Promise<SlotPin> {
   const { host } = context;
   const release = host.release();
   if (!("resolver" in release)) return passthroughPin(slot, release.unavailable);
-  const { resolver } = release;
+  const resolver = held ?? release.resolver;
   let resolved = context.resolved;
   if (!resolved) {
     const outcome = resolver.resolve(slot, context.subject, context.tags(), context.split);
@@ -111,18 +129,24 @@ export async function placeSlot(slot: string, context: PlaceContext): Promise<Sl
 
 async function render(slot: string, resolver: ReleaseResolver, resolved: Resolved, context: PlaceContext): Promise<SlotPin> {
   const dims = dimensionsOf(slot, resolved);
+  const filled = context.fill ? { filled: { by: context.fill, resolver } } : {};
   try {
     const text = resolver.textOf(resolved.slot);
-    const plan = planFill({ tag: slot, variables: resolved.slot.variables, text, values: context.values, registry: context.host.variables });
-    const filled = await fillAsync(plan, { tag: slot, subject: context.subject, versionId: resolved.slot.versionId, arm: resolved.arm }, context.host.variables);
-    const rendered = resolver.render(resolved, filled.values, { fenced: filled.fenced, text });
+    const { variables } = resolved.slot;
+    const registry = context.host.variables;
+    const { fill } = context;
+    const { values, byModel } = fill ? withModelValues({ variables, values: context.values, registry, model: fill.values, wins: fill.wins }) : { values: context.values, byModel: undefined };
+    const plan = planFill({ tag: slot, variables, text, values, registry });
+    const answers = await fillAsync(plan, { tag: slot, subject: context.subject, versionId: resolved.slot.versionId, arm: resolved.arm }, context.host.variables);
+    const rendered = resolver.render(resolved, answers.values, { fenced: byModel?.size ? new Set([...answers.fenced, ...byModel]) : answers.fenced, text });
     return {
       placement: { kind: "approved", slot, instructions: rendered.text, model: rendered.model, settings: rendered.inference ?? {} },
       dims: { ...dims, ...(rendered.runMinute ? { runMinute: rendered.runMinute } : {}) },
       entry: entryOf(slot, resolved, rendered.runMinute ?? ""),
       resolved,
+      ...filled,
     };
   } catch (error) {
-    return passthroughPin(slot, "variables_unfilled", { dims, resolved, rowError: "render_missing_variable", detail: { error: (error as Error).name } });
+    return passthroughPin(slot, "variables_unfilled", { dims, resolved, rowError: "render_missing_variable", detail: { error: (error as Error).name }, ...filled });
   }
 }

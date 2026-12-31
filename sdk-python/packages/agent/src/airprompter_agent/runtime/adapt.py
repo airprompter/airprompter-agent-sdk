@@ -27,7 +27,7 @@ from airprompter_agent.core._util import now_ms
 from .events import ADAPTER_EVENTS
 from .inference import INFERENCE_KEYS, AppliedInference, apply_inference, temperature_of, top_p_of
 from .observe import classify_error, classify_result, normalize_usage
-from .run import AgentRuntime, Approved, RunInput, RunSession
+from .run import AgentRuntime, Approved, Placement, RunInput, RunSession, SlotFill
 
 T = TypeVar("T")
 
@@ -164,6 +164,18 @@ def _elapsed_ms(start: Any, end: Any) -> float:
     if isinstance(start, (int, float)) and isinstance(end, (int, float)):
         return max(0.0, (end - start) * 1000)
     return 0.0
+
+
+def _place_filled(run: RunSession, slot: str, values: Optional[SlotFill] = None) -> Placement:
+    """Internal, for LangChain prompt tools: ``place``, rendered with a ``SlotFill``. A session of another make has no such
+    door, so it places as it always does, without a model's values."""
+    filled = getattr(run, "_place_filled", None)
+    return filled(slot, values) if values is not None and callable(filled) else run.place(slot)
+
+
+async def _place_filled_async(run: RunSession, slot: str, values: Optional[SlotFill] = None) -> Placement:
+    filled = getattr(run, "_place_filled_async", None)
+    return await (filled(slot, values) if values is not None and callable(filled) else run.place_async(slot))
 
 
 def _begin_call(run: RunSession, slot: str) -> Callable[..., bool]:

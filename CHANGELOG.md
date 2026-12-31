@@ -45,7 +45,8 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   field, `runSplitId` (Python `run_split_id`), when they open the run. Only a test split by run reads it, after
   `conversationId`: it is never the subject and no variable source sees it, so on these adapters a test split by
   `"request"` with no subject still hashes the run id, per run. LangChain, Mastra and Pydantic AI named the
-  conversation before this change and are untouched. The AI SDK, Anthropic and LiteLLM adapters are given no such id:
+  conversation before this change and are untouched. A prompt offered as a LangChain tool joins its
+  agent's run, so it takes the arm of the same conversation. The AI SDK, Anthropic and LiteLLM adapters are given no such id:
   open the run yourself. A run the caller opened is never renamed. The id is hashed in the process and is never
   logged, written to a row or put in a reference.
 - **A resume keeps the run's place, under the same test only.** A run split writes its experiment's id on the slot's
@@ -60,7 +61,7 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   them. They ride outside the reference's entries: `feedback`, `reportRun` and `explain` see only the slots that open
   placed, as before.
 - **A new capability on the heartbeat, `run_split`.** It is advisory: no manifest asks for it. An SDK without it
-  (0.4.9 and older) sits a test split by run out: base text, arm `none`, no evidence. AirPrompter does not yet hold
+  (0.4.10 and older) sits a test split by run out: base text, arm `none`, no evidence. AirPrompter does not yet hold
   such a test back from hosts that do not report the capability.
 - **Zapier and n8n sit a test split by run out until their pin moves.** Both pin SDK 0.4.9, which does not split by
   run, and the pins are not moved here (the owner publishes). Owed with that move: their field help, which says the
@@ -76,9 +77,97 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
   `conversation_of`. Python's `RunRegistry.resolve_through` (internal, on no promised specifier) hands its `resolve`
   callable the run split as a third argument when the callable has three positional parameters without a default (or
   `*args`), and still calls any other with two.
-- **Publish size budgets:** `@airprompter/agent-sdk/runtime` 297,500 bytes (was 288,500 before the run split): the
-  resume rules; `@airprompter/agent-sdk/core` 403,000 bytes (was 402,500): the split kind and the reference entry's
-  key. Each is the smallest step of 500 that holds the build.
+- **Publish size budget:** `@airprompter/agent-sdk/runtime` 313,500 bytes (was 302,000): the resume rules. The smallest
+  step of 500 that holds the build.
+
+## 0.4.10 — 2026-12-28 (protocol 0.4.8)
+
+Prompts of your agent as LangChain tools, far fewer API requests from idle hosts, and datastore adapters for Azure Blob
+Storage and Google Cloud Storage. It still speaks protocol 0.4.8, so 0.4.8, 0.4.9 and 0.4.10 hosts read the same releases
+and the same stores, and can run side by side.
+
+**Before you upgrade a resident host:** it now also calls `edge.airprompter.com` (port 443, no key sent). Allow it to get
+the saving; a host that cannot reach it polls the API as before. A revoked key shows in `healthz` within one heartbeat
+(5 to 6 minutes, was about 90 seconds; the API refuses the key at once), and a new root document alone can take up to 30
+minutes. `sync_failing` for an API outage takes up to 10 minutes (was about 90 seconds), and up to 34 when only the
+manifest route fails. Three failed heartbeats now also make `healthz` say `degraded` (it still answers 200): check alerts
+that read it. `edgePointerUrl: false` / `edge_pointer_url=False` keeps the old polling.
+
+**One code change, if you pass LangChain's `ownPrompt` / `own_prompt` a plain message object or a text block:** pass its
+text or a `SystemMessage` instead. It did nothing before and now fails at `airprompter(...)`. Nothing else needs a change.
+
+The seven npm packages, the seven Python distributions and the CLI are 0.4.10, in lockstep. The CLI's only change is the
+pointer read in `airprompter doctor` (no redirect followed, 5 seconds at most).
+Install it pinned:
+`npm install --save-exact @airprompter/agent-sdk@0.4.10`, `pip install "airprompter-agent==0.4.10"`.
+
+### An idle resident host polls the CDN, not the API
+
+- **New outbound destination: `edge.airprompter.com`** (AirPrompter's dev: `edge.airprompter.dev`), port 443, no key sent.
+  Add it to an egress allow-list. A host that cannot reach it keeps polling the API.
+- **The timer uses the edge pointer the heartbeat names** (`edgePointerUrl`), in both languages. An unchanged poll was
+  two API requests (the root document and the manifest); it is now one CDN request and none to the API. The API is read
+  when the pointer names a newer generation, and otherwise once in at most half the lease. With heartbeats, an
+  idle host makes about 17 API requests an hour instead of 252. A host that sets
+  `edgePointerUrl` / `edge_pointer_url` itself gets the same: its polls no longer read the root document each time.
+- **`edgePointerUrl: false` / `edge_pointer_url=False`** turns the pointer off. A URL you set still wins. A
+  heartbeat that names a `latestGeneration` and no pointer sends the host back to the API; one that names neither changes
+  nothing. While a host's heartbeats are refused or not answered, the manifest answer's `x-agent-edge-pointer-url` counts
+  instead.
+- **A CDN that stops answering no longer moves a fleet to the API**: each host reads the manifest there at most every 5
+  minutes, starting at a random moment. A host that could never reach the CDN polls the API as before.
+- **A stuck CDN never undoes a rollout hold the API answered**: the pointer document that answer superseded is ignored until
+  the pointer changes. A host that cannot tell which is newer (a restart, or an earlier document that comes back from a
+  lagging CDN location) asks the API. A new hold behind a stuck CDN can wait for the refresh, up to 30 minutes. To stop
+  sooner, use Freeze, which arrives with the next heartbeat.
+- **A quiet CDN never hides an API that fails.** Only an answer from the API clears `consecutiveSyncFailures` and a failed
+  `lastSyncOutcome`. `healthz` has two new reasons: `heartbeat_refused` (the last heartbeat got a 401, or a 403 while the
+  manifest API refuses the key too: a revoked key shows within one heartbeat) and `heartbeat_failing` (three failed in a
+  row). A 403 from the heartbeat alone (`scope_missing`, `instance_cap_reached`) is no reason; `lastRefusal` shows it. `status().heartbeat` gains
+  `consecutiveFailures` / `consecutive_failures` and `keyRefused` / `key_refused`.
+- **A new root document alone** arrives with the next generation or the refresh (up to 30 minutes by default), not at the next
+  poll.
+- **An API that fails is asked with a backoff** on a host whose pointer has answered: after 30 seconds, then 1, 2 and 4
+  minutes, then every 5, also when a heartbeat named the new generation. A Freeze still lands with the first heartbeat after
+  the API answers again.
+- `syncNow()` / `sync_now()` and `on_invoke` hosts read the API unless you set a pointer URL, as before. With one, they now
+  go past it while the API's last pass failed, or when a heartbeat was refused (not a 401) or not answered, so `healthz`
+  recovers with the API's first answer.
+- The pointer read (also in `pullBundle` / `pull_bundle` and `airprompter doctor`) follows no redirect and gives up after
+  5 seconds. New log events: `edge_pointer_adopted`, `_unavailable`, `_restored`, `_withdrawn`, `_refused`
+  ([docs/change-notification.md](docs/change-notification.md) › A resident host).
+- For tests, `FakeControlPlane` (`@airprompter/agent-sdk/testing`) gains `heartbeatEdgePointerUrl`, the pointer its
+  heartbeat answers name.
+
+### Prompts as LangChain tools
+
+- **`airprompter(ap, slots=..., tools={"billing_help": PromptTool("billing-reply", description="...")})`**, and in
+  TypeScript `airprompter(ap, { slots, tools: { billing_help: { slot, description } } })`: a prompt of your agent is a tool
+  the model calls, with no tool function and no second agent in your code. Each call runs the slot's approved prompt, model
+  and settings, read at the call, inside the request's run: the same subject, tags and arm, a row of its own with the
+  tool's name as its step.
+- `arguments` names the prompt variables the model fills. Your own values and the registered sources win over the model's
+  unless `model_wins` / `modelWins` names them, and a model's value always renders fenced.
+- A prompt that cannot be served never reaches a model without its text: the agent reads an error result, and
+  `adapter_prompt_tool_failed` says why, and in `acted` whether one of the prompt's own tools may have run.
+- A call runs on `tool_model` / `toolModel` when given, else on the model that asked for it, held in the process for an
+  hour at most: an approval that may take longer, outlive a restart or be answered by another replica needs the option.
+  A call in progress always finds its model; of the calls waiting on an approval a process keeps the newest 1,000. With none
+  to run on, the prompt's model is not asked and the agent reads an error result.
+- An approval that waits inside a prompt gets its own answer whatever changed meanwhile (no model, new arguments, a
+  disabled slot): the approved action runs, once, and the answer never counts for another action.
+- The agent's own middleware does not see inside a prompt tool: give the tool its approval, PII or limit middleware in
+  `middleware`.
+- With `tools`, each prompt of the run takes the variables it declares. Without `tools` nothing changes: a variable the
+  prompt does not declare is still refused.
+
+### `stop()` (TypeScript)
+
+- **An agent stopped while it was checking for updates now stays stopped.** The check set the next one when it ended, so
+  the stopped agent went on polling, and could activate a release, for as long as the process ran. Python was not affected.
+- **`stop()` releases the agent's run scope.** On Node 22 every scope a process has used adds a field to each later promise
+  in it, also for an agent that was stopped. A process that starts and stops many agents, such as a test suite, used many
+  times the memory it needed. Node 24 was not affected. A run after `stop()` brings the field back until the next `stop()`.
 
 ### Azure Blob Storage and Google Cloud Storage datastores
 
@@ -100,8 +189,9 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 - The Python Cloud Storage adapter refuses a value over 8 MiB, where its client library would switch to a resumable
   upload.
 - One release now publishes seven npm packages and seven PyPI distributions. The two new names on each registry need
-  setting up before the first tag that includes them: on PyPI a pending trusted publisher; on npm a first version
-  published by hand, then its trusted publisher (the steps are at the top of `.github/workflows/release.yml`).
+  setting up before the first tag that includes them (the steps are at the top of `.github/workflows/release.yml`).
+
+### LangChain: `ownPrompt` / `own_prompt` refuses a plain message object
 
 - **LangChain `ownPrompt` / `own_prompt` refuses a plain message object.** `{ role: "system", content: "…" }` was read as a
   map of agents named `role` and `content`, so the option did nothing and nothing was logged. It now fails at
@@ -175,8 +265,8 @@ releases, 0.5.0 included, were yanked on 2026-12-21.
   registry tests run, and `heldPins.mjs --refuse` passes for both. The mechanism stays for the next line (0.7);
   `heldPin` takes `pins` and `until` options so its test checks it with a map of its own.
 - **`n8n-nodes-airprompter` 0.2.0** ([its changelog](integrations/n8n/CHANGELOG.md)), tagged
-  `n8n/v0.2.0` but never published; 0.2.1 replaces it (› Unreleased). npm serves 0.1.0 until then, which cannot read
-  0.4 releases. The Zapier app keeps 0.1.0.
+  `n8n/v0.2.0` but never published; 0.2.1 replaced it on npm on 2026-12-21 (› 0.4.10). 0.1.0 cannot
+  read 0.4 releases. The Zapier app keeps 0.1.0.
 
 ### Zapier: connection checks and zapier-platform-core 19.4.0
 

@@ -13,7 +13,7 @@ conformance vectors and the same on-disk store as the TypeScript SDK — a
 store one SDK wrote is a store the other (and the `airprompter` CLI) opens.
 
 ```bash
-pip install "airprompter-agent==0.4.9"   # extras: [openai] [anthropic] [litellm] [kms] [vault] [keyring]
+pip install "airprompter-agent==0.4.10"   # extras: [openai] [anthropic] [litellm] [kms] [vault] [keyring]
 ```
 
 ## Packages
@@ -23,7 +23,7 @@ you use. The tree mirrors the TypeScript SDK's subpaths.
 
 ```bash
 # With a satellite, pin each one to the same version:
-pip install "airprompter-agent==0.4.9" "airprompter-datastore-s3==0.4.9" "airprompter-agent-otel==0.4.9"
+pip install "airprompter-agent==0.4.10" "airprompter-datastore-s3==0.4.10" "airprompter-agent-otel==0.4.10"
 ```
 
 
@@ -405,8 +405,10 @@ model = prompt.by_segment({
    the staged generation named until then. The unlock is yours to give,
    and a process that refuses to start could never give it.
 
-Sync modes: `resident` (timer + jitter, edge pointer first so idle
-instances never wake a Lambda), `on_invoke` (serverless: `ap.invoke(fn)`
+Sync modes: `resident` (timer + jitter; the CDN edge pointer the heartbeat
+names is polled first, so an idle poll makes no API request:
+[docs/change-notification.md](../docs/change-notification.md) › A resident
+host), `on_invoke` (serverless: `ap.invoke(fn)`
 syncs before and after the handler; telemetry goes to a memory sink you
 drain with `ap.drain_memory_sink()` at invocation end), `offline` (no
 `api_key`: serve the store, the datastore or the bundle, never call home).
@@ -538,7 +540,7 @@ host as a finding instead of hiding it.
 | Provider | `storageProtection` | Extra |
 |---|---|---|
 | `file_key(path)` (default: `store.key` beside the store, 0600) | `file_key` | — |
-| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install "airprompter-agent[kms]==0.4.9"` |
+| `kms(key_id)` — AWS KMS Encrypt/Decrypt | `kms` | `pip install "airprompter-agent[kms]==0.4.10"` |
 | `vault(transit_key)` — HashiCorp Vault transit | `vault` | `[vault]` |
 | `os_keystore()` — Keychain / Credential Locker / Secret Service | `os_keystore` | `[keyring]` |
 | `custom_key_provider(wrap=…, unwrap=…)` | `custom` | — |
@@ -713,6 +715,86 @@ middleware, joins the run; it never ends it.
 - **Interrupts:** a pause and a resume in the same process are one run. A resume after the idle sweep, or on another
   host, is a new run on the same subject: it keeps its arm and counts again.
 
+**Prompts as tools.** A prompt of your agent can be a tool the model calls. Name it in `tools`; you write no tool
+function and no second agent:
+
+```python
+from airprompter_agent.frameworks.langchain import PromptTool, airprompter
+
+agent = create_agent(ChatOpenAI(model="gpt-5"), middleware=[airprompter(ap, slots="support-routing", tools={
+    "billing_help": PromptTool("billing-reply", description="Helps with a charge, an invoice or a refund.",
+                               arguments={"order_id": "The order the customer names."}),
+    "technical_help": PromptTool("technical-reply", description="Helps when the product does not work."),
+})])
+```
+
+> **Warning: your agent's middleware does not cover a prompt tool.** It sees the call to `billing_help`, and nothing
+> inside it: not the prompt's model calls, and not the calls of the tools you give the prompt. An approval, PII,
+> call-limit or audit middleware on the agent does not apply there. Put it on the prompt tool as well, in `middleware`;
+> it runs before AirPrompter's own.
+
+```python
+from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+PromptTool("billing-reply", description="Helps with a charge, an invoice or a refund.", tools=[refund],
+           middleware=[HumanInTheLoopMiddleware(interrupt_on={"refund": True})])  # a refund waits for a person
+```
+
+**An approval that may take over an hour, outlive a restart or be answered by another replica needs `tool_model`**, the
+model prompt tools run on. Without it, the prompt does not go on after the approval, and the agent is told so:
+
+```python
+airprompter(ap, slots="support-routing", tools=tools,
+            tool_model=lambda context: ChatOpenAI(model="gpt-5", api_key=key_of(context["tenant"])))
+```
+
+- **What a call does.** It runs the slot's approved prompt on its own model and settings, with the `request` the model
+  writes as the user message, and answers with the prompt's text. The tool sees none of the rest of the conversation.
+  The version is read at the call: a new release reaches the next request with no rebuild, and a run that has placed the
+  slot stays on its version. The model is built from the parent request's, by the same rules (your key, your gateway,
+  `model_for`).
+- **One run.** The call joins the request's run, with its subject, tags and arm. The prompt has its own row, its step
+  is the tool's name, and the parent counts one tool call. A run reference holds 8 slots: with more prompts in one run,
+  the later ones are counted but take no feedback.
+- **Variables.** Each prompt takes, from the run's variables, those it declares. `arguments` names the ones the model
+  fills, as required text in the tool's schema. Your own value and a registered source win over the model's, also when
+  the source finds nothing; `model_wins=["order_id"]` turns that round for a name. A model's value always renders
+  fenced, as end-user text. A model can never set the subject or the tags. An argument the served version does not
+  declare, and a run's variable no prompt of the agent declares, is logged once as `run_variable_undeclared`.
+- **When it cannot answer** (the slot is disabled or not in the release, a required variable is missing, no model for
+  the release's id, arguments that are missing or not text, an empty answer, a provider error) no model runs without a
+  prompt: the agent reads an error result, "billing_help could not answer (slot_disabled). No action is confirmed. Do not
+  say that anything was done; tell the user this could not be completed now.", and `adapter_prompt_tool_failed` logs the slot,
+  the tool, the reason, the run and `acted`. A lookup that fails once fails that call, not the next one. `acted` is
+  true, and the result says that some of its actions may have run, if one of the prompt's own tools had already been
+  called; one a human rejected does not count, and when in doubt it is true. A tool the model
+  provider runs itself (a hosted or MCP tool) is not seen here. The prompt's agent stops at its next
+  model call: its middleware's start hooks still run, and a `ModelRetryMiddleware` among them retries the refusal,
+  with its delays, before the agent reads it. Nobody is asked to review an answer that is not there, except on a
+  resumed call by middleware of your own that asks around the model call: it sees an empty one.
+- **An approval inside the prompt** always gets its own answer, whatever a release or a deploy changed meanwhile: an
+  approved action runs, once, a rejected one does not, and the answer never counts for another question, except one that
+  middleware of your own asks around the model call of a resumed call. Keep the tool's name and the approval middleware
+  through a deploy, though. As with any LangChain tool, an answer whose question is no
+  longer in your code goes to the agent's next one.
+- **The model a call runs on.** With `tool_model`, always that one: a chat model, or a function (not async) of the runtime
+  context, so each customer keeps its own key. Without it, the model whose answer asked for the tool, held in this
+  process until the agent goes on or ends, for an hour at most, and never lent to another request. A call in progress
+  always finds its model. Of the calls that wait on an approval (paused inside the tool, or not started for five
+  minutes), a process keeps the newest 1,000.
+- **When there is none** (an approval past the hour or the 1,000, a restart, another replica, a finished thread replayed, a
+  `tool_model` that raises or answers no model), the prompt's model is not asked, and the agent reads the error result
+  `caller_model_unknown`; `tool_model` is the remedy. An approved call of the prompt tool itself then calls no model and
+  none of the prompt's tools. The other tools of that answer run as usual, once. The event's `error` says why `tool_model` gave none: the class of what it raised, or `not_a_chat_model`.
+- **Options.** `tools` gives the prompt LangChain tools of its own, at most `max_model_calls` model calls per call
+  (10). That does not bound a prompt tool whose own tool calls the parent agent again: do not build that loop.
+  `return_direct=True` ends the turn with its answer. LangChain ends it on an error too, so there the text is one a
+  customer may read: "Sorry, this could not be answered right now." Streamed tokens carry the tool's name as
+  `lc_agent_name` and the tag `airprompter:tool:<name>`.
+- **Names.** One tool per slot, and never a slot in `slots`: `airprompter(...)` refuses it, and a name that is not a
+  tool name. A tool of your own with the same name raises `ValueError` when the model calls it, before it runs.
+- **The description lives in your code.** A release does not carry it.
+
 ### LiteLLM
 
 ```python
@@ -845,7 +927,7 @@ stability promise. See [CONTRIBUTING.md › Adding a framework adapter](../CONTR
 
 Outside the stability promise for now: it came after the promise was drawn, and any release may change it. Python only.
 
-Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==0.4.9" "pydantic-ai-slim[openai]"`;
+Install the extra with your provider's (`pip install "airprompter-agent[pydantic-ai]==0.4.10" "pydantic-ai-slim[openai]"`;
 the extra brings no provider) and start `ap` as in [Quick start](#quick-start). Then add one capability to the agent.
 Each `agent.run` (and `run_sync`, `run_stream`, `run_stream_events`, `iter`) is then one run on the approved
 instructions, model and sealed settings of the agent's slot, however many model and tool calls it makes:

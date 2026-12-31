@@ -53,6 +53,9 @@ test("healthzOf: every rule, in order; reasons name each rule that fired", async
   assert.deepEqual(at({ rootDaysLeft: -60, graceDaysLeft: 0 }).reasons, ["root_expired"], "the grace's last moment");
   assert.deepEqual(at({ consecutiveSyncFailures: 2 }).reasons, [], "two failures is a bad minute, not a rule");
   assert.deepEqual(at({ consecutiveSyncFailures: 3 }).reasons, ["sync_failing"]);
+  assert.deepEqual(at({ heartbeat: { ...base.heartbeat, consecutiveFailures: 2 } }).reasons, []);
+  assert.deepEqual(at({ heartbeat: { ...base.heartbeat, consecutiveFailures: 3 } }).reasons, ["heartbeat_failing"]);
+  assert.deepEqual(at({ heartbeat: { ...base.heartbeat, consecutiveFailures: 3, keyRefused: true } }).reasons, ["heartbeat_refused"], "the key is the cause, from the first refusal on");
   assert.deepEqual(at({ upload: { ...(base.upload ?? ({} as NonNullable<AgentStatus["upload"]>)), backoffUntil: new Date(T0 + 60_000).toISOString(), lastUploadAt: null } as AgentStatus["upload"] }).reasons, ["upload_backing_off"]);
   assert.deepEqual(at({ upload: { ...(base.upload ?? ({} as NonNullable<AgentStatus["upload"]>)), backoffUntil: new Date(T0 - 1).toISOString(), lastUploadAt: null } as AgentStatus["upload"] }).reasons, [], "a backoff already over is not a reason");
   assert.deepEqual(at({ forcedDowngrade: true }).reasons, ["forced_downgrade"]);

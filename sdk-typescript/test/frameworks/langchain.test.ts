@@ -17,7 +17,7 @@ import { z } from "zod";
 
 import { AirPrompterAgent } from "../../packages/sdk/src/agent.js";
 import { swapOwnPrompt } from "../../packages/sdk/src/frameworks/contract.js";
-import { airprompter } from "../../packages/sdk/src/frameworks/langchain.js";
+import { airprompter } from "../../packages/sdk/src/frameworks/langchain/index.js";
 import { publicJwkOf, releaseDigest } from "../../packages/sdk/src/core/protocol/trust.js";
 import { FakeControlPlane } from "../../packages/sdk/src/core/testing/index.js";
 

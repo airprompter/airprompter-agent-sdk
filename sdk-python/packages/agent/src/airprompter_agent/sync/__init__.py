@@ -39,7 +39,8 @@ from .store.release_datastore import (
 )
 from .store.payload_crypto import PayloadDecryptError
 from .store.slot_store import LoadedSlot, SlotStore, StoreError, StoreHooks
-from .sync.loop import SyncPassOutput, jittered_delay_ms, sync_once
+from .sync.edge_poll import FALLBACK_MS, EdgePoll, HoldOrder, header_word, pointer_word, read_edge
+from .sync.loop import SyncPassOutput, jittered_delay_ms, must_reload, sync_once
 from .sync.pull_bundle import PullBundleResult, PullEdgeState, next_pull_delay_ms, pull_bundle
 from .sync.pull_to_datastore import PullToDatastoreResult, pull_to_datastore
 from .sync.loop import required_models_missing
@@ -96,11 +97,18 @@ __all__ = [
 # reads one as a promise. tests/test_package_shape.py checks this and ``__all__`` cover every import, apart.
 _FOR_THE_LAYERS_ABOVE = (
     DatastoreRecordError,
+    EdgePoll,
+    FALLBACK_MS,
+    HoldOrder,
     HydrationPlan,
     datastore_keys,
     decode_datastore_record,
     encode_datastore_record,
+    header_word,
     jittered_delay_ms,
+    must_reload,
+    pointer_word,
+    read_edge,
     required_models_missing,
     resolve_hydration,
 )

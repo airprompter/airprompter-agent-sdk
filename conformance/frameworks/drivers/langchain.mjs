@@ -8,7 +8,8 @@
 //   slots (a slot, or agent name → slot), name, model and modelParams (the
 //   caller's model and its constructor options), systemPrompt, tools, agents
 //   (nested agents by key, { name, systemPrompt?, tools? }, sharing the one
-//   middleware), modelFor, tagsFrom (state keys a custom `input` reads as
+//   middleware), promptTools (the `tools` option as given: name → { slot,
+//   description, … }), modelFor, tagsFrom (state keys a custom `input` reads as
 //   tags), stream, checkpointer with resume ({ value, advanceMs? }: resumed on
 //   its thread after the clock moves), runs (one invocation per entry, each
 //   overriding the agent's fields), baseline (the same program with no
@@ -58,6 +59,7 @@ export async function driveRun({ ap, fixture, clock, load }) {
       // A custom input that reads graph state: tags a classifier tool wrote reach a later slot (late-tag).
       const options = {
         slots: agent.slots,
+        ...(agent.promptTools ? { tools: agent.promptTools } : {}),
         now: () => clock.ms,
         ...(tagsFrom ? { input: (context, state) => ({ subject: context?.airprompter?.subject, tags: Object.fromEntries(tagsFrom.filter((k) => typeof state[k] === "string").map((k) => [k, state[k]])) }), stateSchema: z.object(Object.fromEntries(tagsFrom.map((k) => [k, z.string().optional()]))) } : {}),
         ...(agent.modelFor ? { modelFor: (releaseId) => (agent.modelFor[releaseId] == null ? undefined : chat({ ...agent, model: agent.modelFor[releaseId] }, recorder)) } : {}),

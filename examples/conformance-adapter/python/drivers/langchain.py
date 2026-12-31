@@ -4,7 +4,8 @@ middleware, over the real ``ChatOpenAI`` and a recorded ``httpx`` transport, as 
 
 ``fixture.agent``: ``slots`` (a slot, or a map from agent name to slot); ``name``; ``model`` (the caller's model id) and
 ``modelParams`` (its constructor options); ``systemPrompt``; ``tools``; ``agents`` (nested agents by key, each
-``{name, systemPrompt?, tools?}``, sharing the one middleware); ``modelFor``; ``tagsFrom`` (state keys a custom
+``{name, systemPrompt?, tools?}``, sharing the one middleware); ``promptTools`` (the ``tools`` option: name to
+``{slot, description}``); ``modelFor``; ``tagsFrom`` (state keys a custom
 ``input`` reads as tags); ``stream``; ``checkpointer`` with ``resume`` (``{value, advanceMs?}``: the run is resumed on
 its thread, after the clock moves); ``runs`` (one invocation per entry, each overriding the agent's fields);
 ``baseline`` (the same program with no middleware, so a passthrough is judged byte for byte); ``feedback``.
@@ -31,7 +32,7 @@ from langgraph.types import Command, interrupt
 from typing_extensions import NotRequired
 
 from airprompter_agent import RunInput
-from airprompter_agent.frameworks.langchain import airprompter
+from airprompter_agent.frameworks.langchain import PromptTool, airprompter
 from drivers.program import seen_with_baseline
 from drivers.recorded import openai_chat
 
@@ -76,7 +77,8 @@ def drive_run(*, ap: Any, fixture: dict, clock: Any, **_: Any) -> dict:
             tags_from = agent.get("tagsFrom")
             # A custom input that reads graph state: tags a classifier tool wrote reach a later slot (late-tag).
             given = (lambda context, state: RunInput(subject=(context or {}).get("airprompter", {}).get("subject"), tags={k: state[k] for k in tags_from if k in state})) if tags_from else None
-            middleware = airprompter(ap, slots=agent["slots"], input=given, model_for=(lambda release_id, _caller, _map=agent.get("modelFor"): None if _map.get(release_id) is None else chat({**agent, "model": _map[release_id]}, recorder)) if agent.get("modelFor") else None, now=clock) if with_airprompter else None
+            middleware = airprompter(ap, slots=agent["slots"], input=given, model_for=(lambda release_id, _caller, _map=agent.get("modelFor"): None if _map.get(release_id) is None else chat({**agent, "model": _map[release_id]}, recorder)) if agent.get("modelFor") else None, now=clock,
+                                     tools={name: PromptTool(**tool) for name, tool in agent["promptTools"].items()} if agent.get("promptTools") else None) if with_airprompter else None
             built: dict = {}
 
             def build(key: str, top: bool = False) -> Any:

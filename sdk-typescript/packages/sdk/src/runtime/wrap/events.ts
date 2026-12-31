@@ -32,6 +32,8 @@ export const ADAPTER_EVENTS = {
   lateRecord: "adapter_late_record",
   /** LangChain: `ownPrompt` was blank, not found or found twice (`reason`): the whole system message was replaced. Once per slot and reason. */
   ownPromptNotFound: "adapter_own_prompt_not_found",
+  /** LangChain: a prompt tool answered its agent with an error in place of a result (`tool`, `reason`, and `errorClass` for a failed call). Once per call. */
+  promptToolFailed: "adapter_prompt_tool_failed",
 } as const;
 
 export type AdapterEvent = (typeof ADAPTER_EVENTS)[keyof typeof ADAPTER_EVENTS];

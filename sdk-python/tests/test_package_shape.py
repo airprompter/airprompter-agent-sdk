@@ -11,7 +11,7 @@
    reaches the promise on purpose; the root is lazy, so a layer never loads the agent.
 6. Framework adapters (AIR-2231): an adapter imports only the contract, its own folder and its framework; the layers
    below import no framework; only the contract reaches ``runtime.adapter``; ``agent.py`` is pinned at its line count and
-   no adapter passes 300 lines.
+   no adapter passes 300 lines (LangChain's 800: it also offers prompts as tools).
 """
 
 from __future__ import annotations
@@ -43,8 +43,8 @@ NOW = "2026-09-13T00:00:00Z"
 SATELLITES = ["agent-otel", "datastore-s3", "datastore-postgres", "datastore-redis", "datastore-azure-blob", "datastore-gcs"]
 PACKAGES = ["agent", *SATELLITES]
 SRC = os.path.join(SDK_PY, "packages", "agent", "src", "airprompter_agent")
-#: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions, plus AIR-2683's segment reads on the prompt handle. A change that grows it moves this on purpose.
-AGENT_PY_LINES = 3344
+#: Rule 4 of section 3.2: the facade's line count after AIR-2231's deletions, plus AIR-2683's segment reads on the prompt handle and the resident poll's edge pointer. A change that grows it moves this on purpose.
+AGENT_PY_LINES = 3527
 #: Modules that import but promise nothing (docs/stability.md, "Outside the promise").
 OUTSIDE = {"airprompter_agent.frameworks.contract", "airprompter_agent.frameworks.langgraph", "airprompter_agent.frameworks.openai_agents", "airprompter_agent.frameworks.pydantic_ai"}
 #: The stability promise, module by module (docs/stability.md): each ``__all__``, sorted, one name per line. A name added here is
@@ -300,6 +300,7 @@ PROMISE = {
     "airprompter_agent.frameworks.langchain": [
         "AirPrompterMiddleware",
         "AirPrompterState",
+        "PromptTool",
         "airprompter",
     ],
     "airprompter_agent.frameworks.litellm": [
@@ -862,4 +863,5 @@ def test_agent_py_is_pinned_and_no_adapter_passes_300_lines():
         for file in files:
             with open(file, encoding="utf-8") as f:
                 lines += len(f.read().rstrip().split("\n"))
-        assert lines <= 300, f"frameworks/{entry}: {lines} lines, over 300"
+        most = 800 if entry == "langchain" else 300  # LangChain's also offers prompts as tools (``_tools.py``), a second job in its own file
+        assert lines <= most, f"frameworks/{entry}: {lines} lines, over {most}"

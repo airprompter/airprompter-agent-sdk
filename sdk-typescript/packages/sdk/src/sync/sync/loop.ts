@@ -114,12 +114,19 @@ export interface SyncPassInput {
   onHolds?: (observation: HoldObservation) => void;
   /** The holds of the pointer last fetched (`edgeHolds` of the last output). Pass it back verbatim, like `edgeEtag`. */
   edgeHolds?: RolloutHold[] | null;
+  /** The pointer's reads go here instead of `onHolds`, with the document they came from, for a caller that orders the two carriers (`HoldOrder`). */
+  onPointerHolds?: (read: { document: string; holds: RolloutHold[] | null; readAtMs: number }) => void;
+  /** The pointer URL a manifest answer (`200`, `304`) names in `x-agent-edge-pointer-url`; null when it names none. */
+  onPointerUrl?: (url: string | null) => void;
+  /** The pointer last fetched, as text (`edgeDocument` of the last output). Pass it back like `edgeEtag`. */
+  edgeDocument?: string;
 }
 
 export interface SyncPassOutput extends SyncPassResult {
   etag: string | null;
   edgeEtag: string | null;
   edgeHolds: RolloutHold[] | null;
+  edgeDocument: string;
   trustedRoot: RootMetadata;
   active: LoadedSlot | null;
   strandedTried: number | null;
@@ -139,6 +146,16 @@ function isStranded(active: LoadedSlot | null): active is LoadedSlot {
   return active !== null && [...referencedPayloads(active.manifest.payload).keys()].some((hash) => !active.payloads.has(hash));
 }
 
+/** Whether the next pass fetches the generation already held again, whatever the pointer says. */
+export function mustReload(store: SlotStore, active: LoadedSlot | null, strandedTried: number | null): boolean {
+  // A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
+  // the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
+  // load. A first release only staged is neither: the store's generation stays 0 until something activates.
+  if (store.state.staged) return false;
+  if (!active) return store.state.generation > 0;
+  return isStranded(active) && strandedTried !== active.generation;
+}
+
 function verifiedRoot(candidate: RootMetadata, trusted: RootMetadata, now: string): Verdict {
   try {
     return verifyRootMetadata({ candidate, trusted, now });
@@ -153,17 +170,16 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
   let edgeEtag = input.edgeEtag ?? null;
   let strandedTried = input.strandedTried ?? null;
   let edgeHolds = input.edgeHolds ?? null;
-  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, edgeHolds, trustedRoot, active, strandedTried });
+  let edgeDocument = input.edgeDocument ?? "";
+  const done = (result: SyncPassResult, active = input.active, etag = input.etag): SyncPassOutput => ({ ...result, etag, edgeEtag, edgeHolds, edgeDocument, trustedRoot, active, strandedTried });
   // A read counts at the moment its answer came back, not when the pass began.
   const heard = (holds: RolloutHold[] | null) => {
     if (holds) input.onHolds?.({ holds, readAtMs: Date.parse(input.now()) });
   };
+  const heardPointer = () => (input.onPointerHolds ? input.onPointerHolds({ document: edgeDocument, holds: edgeHolds, readAtMs: Date.parse(input.now()) }) : heard(edgeHolds));
 
-  // A stranded release is fetched again at its own generation, once: a staged copy is already the answer, and a payload
-  // the origin cannot serve is not worth a manifest read on every poll. So is a stored release this runtime could not
-  // load. A first release only staged is neither: the store's generation stays 0 until something activates.
-  const stranded = isStranded(input.active) && !input.store.state.staged && strandedTried !== input.active?.generation;
-  const reload = stranded || (!input.active && input.store.state.generation > 0 && !input.store.state.staged);
+  const reload = mustReload(input.store, input.active, strandedTried);
+  const stranded = reload && input.active !== null;
 
   try {
     // A newer root document is accepted only against the one already trusted (R1–R5).
@@ -188,19 +204,23 @@ export async function syncOnce(input: SyncPassInput): Promise<SyncPassOutput> {
       const edge = await input.client.edgePointer(input.edgePointerUrl, edgeEtag);
       if (edge.status === "not_modified") {
         // The pointer is the one last fetched: its holds stand, read now.
-        heard(edgeHolds);
+        heardPointer();
         return done({ outcome: "pointer_unchanged" });
       }
       if (edge.status === "ok") {
         edgeEtag = edge.etag;
         edgeHolds = edge.pointer?.holds === undefined ? null : parseRolloutHolds(edge.pointer.holds);
-        heard(edgeHolds);
+        edgeDocument = JSON.stringify(edge.pointer);
+        heardPointer();
         if (input.active && edge.pointer.generation <= input.active.generation) return done({ outcome: "pointer_unchanged" });
       }
     }
 
     const fetched = await input.client.manifest({ ifNoneMatch: !reload ? input.etag : null });
-    if (fetched.status === "ok" || fetched.status === "not_modified") heard(fetched.holds);
+    if (fetched.status === "ok" || fetched.status === "not_modified") {
+      heard(fetched.holds);
+      input.onPointerUrl?.(fetched.edgePointerUrl);
+    }
     if (fetched.status === "not_modified") return done({ outcome: "unchanged" });
     if (fetched.status === "not_found") return done({ outcome: "nothing_promoted" });
     if (fetched.status === "unauthorized" || fetched.status === "forbidden") {

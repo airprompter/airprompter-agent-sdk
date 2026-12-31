@@ -210,6 +210,12 @@ export class RunRegistry {
 
   endAll(): void {
     for (const session of [...this.live.values()]) session.endIdle();
+    // Node 22 copies a field per scope onto every later promise. A later `withRun` turns it on again.
+    try {
+      this.scope.disable();
+    } catch {
+      // Workers throws; stop() still has counts to send.
+    }
   }
 
   get openRuns(): number {

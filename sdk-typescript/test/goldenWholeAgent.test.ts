@@ -350,7 +350,7 @@ test("LangChain middleware: a checkpoint holding a forced reference resumes noth
   plane.promote([plane.slot({ tag: "support.reply", text: "ACTIVE for {{team}}", variables: VARIABLES, versionId: "ver_1" })]);
   const ap = await start(plane, stateDir);
   const keys = (ap as unknown as { runRefKeys: Uint8Array[] }).runRefKeys;
-  const { airprompter } = await import("../packages/sdk/src/frameworks/langchain.js");
+  const { airprompter } = await import("../packages/sdk/src/frameworks/langchain/index.js");
   const middleware = airprompter(ap, { slots: "support.reply" }) as unknown as { afterModel: ((state: object, runtime: unknown) => { airprompter_run_ref: string }) | { hook: (state: object, runtime: unknown) => { airprompter_run_ref: string } } };
   const afterModel = typeof middleware.afterModel === "function" ? middleware.afterModel : middleware.afterModel.hook;
   const forcedRef = await testing(ap).run({ force: { "support.reply": "ver_1" }, variables: { team: "Ops" } }, async () => ap.currentRun()!.runRef);

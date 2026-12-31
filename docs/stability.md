@@ -43,7 +43,7 @@ TypeScript, one package and six beside it, each on the same version:
 | `@airprompter/agent-sdk/frameworks/openai` | The OpenAI client adapter. |
 | `@airprompter/agent-sdk/frameworks/anthropic` | The Anthropic client adapter. |
 | `@airprompter/agent-sdk/frameworks/ai-sdk` | The AI SDK middleware. |
-| `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware. |
+| `@airprompter/agent-sdk/frameworks/langchain` | The LangChain middleware, and prompts as tools (`PromptTool`). |
 | `@airprompter/agent-sdk/frameworks/mastra` | The Mastra processor. |
 | `@airprompter/agent-otel/exporter` | The spool as OTLP metrics, to any collector. |
 | `@airprompter/datastore-s3` | A `KvStore` over S3. |
@@ -70,7 +70,7 @@ distributions ship `py.typed`, so type checkers read the annotations:
 | `airprompter_agent.frameworks.openai` | The openai client adapter, sync and async. |
 | `airprompter_agent.frameworks.anthropic` | The anthropic client adapter, sync and async. |
 | `airprompter_agent.frameworks.litellm` | LiteLLM as an adapter (`instrument`), and its callback for calls outside a run. |
-| `airprompter_agent.frameworks.langchain` | The LangChain middleware, sync and async. |
+| `airprompter_agent.frameworks.langchain` | The LangChain middleware, sync and async, and prompts as tools (`PromptTool`). |
 | `airprompter_agent_otel.exporter` | The spool as OTLP metrics, to any collector. |
 | `airprompter_datastore_s3` | A `KvStore` over S3. |
 | `airprompter_datastore_postgres` | A `KvStore` over Postgres. |
@@ -179,7 +179,7 @@ ahead.
 
 ## Installing a set
 
-The install lines in the READMEs pin exactly (`--save-exact`, `==`). The five
+The install lines in the READMEs pin exactly (`--save-exact`, `==`). The seven
 packages move in lockstep, and the satellites (`@airprompter/agent-otel`,
 `@airprompter/datastore-*`, `airprompter-agent-otel`, `airprompter-datastore-*`)
 take the SDK at exactly their own version, which `version-lockstep --set`
@@ -192,4 +192,4 @@ writes:
 | A version from 1.0.0 on, e.g. `1.0.0` | `^1.0.0` (Python `airprompter-agent>=1.0.0,<2`) | 1.0.0 and every later 1.x SDK, never a candidate |
 
 So every release installs as a set:
-`npm install --save-exact @airprompter/agent-sdk@0.4.9 @airprompter/datastore-s3@0.4.9`.
+`npm install --save-exact @airprompter/agent-sdk@0.4.10 @airprompter/datastore-s3@0.4.10`.

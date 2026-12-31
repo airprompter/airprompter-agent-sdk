@@ -426,6 +426,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
     ],
     types: [
       "AirPrompterMiddlewareOptions",
+      "PromptTool",
     ],
   },
   "@airprompter/agent-sdk/frameworks/mastra": {

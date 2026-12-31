@@ -82,7 +82,8 @@ release. The rules are in the header of
 
 - `sdk-typescript/packages/sdk/src/frameworks/<name>.ts` (or a folder
   `frameworks/<name>/`), with a header and an `@example`, up to 300 lines in
-  all (`npm run size` fails past 300).
+  all (`npm run size` fails past 300; LangChain's has a higher limit, named
+  there, because it also offers prompts as tools).
 - The same entry point and option names in both languages, by one rule,
   pinned for every adapter in `conformance/frameworks/adapter-signatures.json`
   (checked by `sdk-typescript/test/adapterSignatures.test.ts` and

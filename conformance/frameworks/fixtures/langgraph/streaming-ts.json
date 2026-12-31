@@ -1,10 +1,10 @@
 {
   "framework": "langgraph",
   "language": "ts",
-  "frameworkVersion": "1.7.5",
+  "frameworkVersion": "1.8.2",
   "packages": {
-    "@langchain/core": "1.5.1",
-    "@langchain/openai": "1.8.5"
+    "@langchain/core": "1.5.7",
+    "@langchain/openai": "1.9.1"
   },
   "kind": "streaming",
   "note": "graph.stream in messages and values modes inside ap.run: the model streams on the wire, its usage arrives from the stream, and the two calls and one tool are one run.",

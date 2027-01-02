@@ -124,6 +124,11 @@ export interface AgentRuntime {
   currentRun(): RunSession | undefined;
   withRun<T>(run: RunSession, fn: () => T): T;
   log(event: Record<string, unknown>): void;
+  /**
+   * The customer's own tools one agent offers its model now, for `start({ reportTools: true })`; `read` runs only then.
+   * Optional, so a runtime of your own needs none. It never throws.
+   */
+  noteTools?(agent: string, read: () => ReadonlyArray<{ name: string; description?: string | undefined; inputs?: readonly string[] | undefined }>): void;
 }
 
 /** Maps a release's model id onto the framework's model object, or returns the id for the adapter to build. */

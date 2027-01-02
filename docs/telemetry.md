@@ -11,6 +11,39 @@ language, can write to it and be picked up by the telemetry daemon
 (`airprompterd`, [`../protocol/daemon.md`](../protocol/daemon.md)) — or by
 the runtime itself, on a host that runs none.
 
+One list travels beside the rows, and only when you turn it on: the names,
+descriptions and input names of your own tools (next section).
+
+## Your own tools on the Settings page (off by default)
+
+```python
+ap = AirPrompterAgent.start(..., report_tools=True)
+```
+
+```ts
+const ap = await AirPrompterAgent.start({ ..., reportTools: true });
+```
+
+The agent's Settings in AirPrompter then lists the tools of your own that it
+offers its model. Nothing else changes, and AirPrompter never runs them.
+
+| | |
+|---|---|
+| Sent, per tool | its name, its description, the names of its inputs |
+| Never sent | what a tool receives, what it returns, its code, a hosted tool's address or keys |
+| Left out | prompts you offer as tools; AirPrompter already has those |
+| Frameworks | LangChain (`create_agent` / `createAgent` with the AirPrompter middleware) |
+| When | with the check-in after the first model call that offers the tool; not in telemetry rows, which only count tool calls |
+| Removed | when the process restarts without it, or after a day of calls that do not offer it |
+| Limits | 128 tools and 32 KiB in all; a description is cut at 300 characters, 32 inputs per tool; a name over 128 characters is left out |
+
+A tool the model's provider hosts, such as web search, has a name only.
+
+A description is sent as you wrote it. **Do not put a customer's data, a key or
+an internal address in a tool's description or name**, and mind one that your
+code builds per request. To stop, remove the option and restart: the list goes
+with the next check-in.
+
 ## Where the spool goes
 
 An SDK writes to one folder, chosen at start and re-checked once a minute:

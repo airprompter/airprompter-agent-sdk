@@ -654,6 +654,25 @@ airprompter(ap, { slots: "support-routing", tools, toolModel: (context) => new C
 - **Names.** One tool per slot, and never a slot in `slots`: `airprompter(...)` refuses it, and a name that is not a tool name. A tool of your own with the same name throws at the agent's first model call.
 - **The description lives in your code.** A release does not carry it.
 
+**Tools of your own.** Keep passing them to the agent; they and the prompt tools work side by side, and adding one needs
+nothing in AirPrompter:
+
+```ts
+import { tool } from "langchain";
+import { z } from "zod";
+
+const refundOrder = tool(async ({ orderId }) => refunds.create(orderId), {
+  name: "refund_order",
+  description: "Refund an order.",
+  schema: z.object({ orderId: z.string() }),
+});
+const agent = createAgent({ model: new ChatOpenAI({ model: "gpt-5" }), tools: [refundOrder], middleware: [airprompter(ap, { slots: "support-routing" })] });
+```
+
+Start with `reportTools: true` and the agent's Settings in AirPrompter lists them: name, description and input names,
+never what a tool receives or returns. It is off by default. See
+[docs/telemetry.md](../docs/telemetry.md#your-own-tools-on-the-settings-page-off-by-default).
+
 Inside `ap.run(...)`, the middleware joins that run and `ap.run` ends it. Two agents called inside one `ap.run`, each with its own slot, are one run under one reference. Finish the work inside it, draining a stream there too: anything still going after `ap.run` returns is not part of that run. Python LangChain is the same middleware: see the Python SDK's README.
 
 ### LangGraph

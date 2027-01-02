@@ -50,6 +50,7 @@ try:  # LangChain's own provider table, as init_chat_model reads an id; private,
 except ImportError:  # pragma: no cover
     _BUILTIN_PROVIDERS, _attempt_infer_model_provider = {}, lambda _id: None
 
+from ._external import described
 from ._tools import ACTED_KEY, CALLER, REQUEST, PromptTool, ToolCall, build_tool, callers_of, check_tools
 
 RUN_REF_KEY = "airprompter_run_ref"
@@ -144,6 +145,8 @@ class AirPrompterMiddleware(AgentMiddleware):
         if self._specs:
             self._callers = callers_of(ap)
             self.tools = [build_tool(self, name, spec) for name, spec in self._specs.items()]
+            for name, spec in self._specs.items():  # known now; the agent's own tools are known at its first model call
+                self._note_tools(name, spec.tools)
 
     name = "AirPrompter"  # type: ignore[assignment]  # the base's property: one name, so it may appear once per agent
 
@@ -180,6 +183,12 @@ class AirPrompterMiddleware(AgentMiddleware):
                 raise ValueError(_TWO_TOOLS.format(name))
         self._let_go(run, request.state)
         return None
+
+    def _note_tools(self, agent: str, tools: Any) -> None:
+        """The caller's own tools, for ``start(report_tools=True)``; a prompt offered as a tool is not one of them."""
+        note = getattr(self._ap, "note_tools", None)  # a runtime of the caller's own may have none
+        if note is not None:
+            note(agent, lambda: [found for found in map(described, tools) if found["name"] not in self._specs])
 
     def _before_tool(self) -> None:
         if self._call is not None:
@@ -360,6 +369,7 @@ class AirPrompterMiddleware(AgentMiddleware):
         if slot is None:
             return self._unserved("slot_not_in_release") or self._answered(run, request.model, handler(request))  # an unmapped agent passes through unmeasured
         self._late_tags(run, request)
+        self._note_tools(step or slot, request.tools)
         placed = _place_filled(run, slot, self._fill())  # sync variable sources only: a coroutine one answers variables_unfilled
         override = self._override(request, run, slot, placed, step)
         with self._ap.with_run(run):
@@ -377,6 +387,7 @@ class AirPrompterMiddleware(AgentMiddleware):
         if slot is None:
             return self._unserved("slot_not_in_release") or self._answered(run, request.model, await handler(request))
         self._late_tags(run, request)
+        self._note_tools(step or slot, request.tools)
         placed = await _place_filled_async(run, slot, self._fill())  # every variable source, coroutine ones awaited
         override = self._override(request, run, slot, placed, step)
         async with self._ap.with_run(run):

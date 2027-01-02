@@ -805,6 +805,24 @@ airprompter(ap, slots="support-routing", tools=tools,
   tool name. A tool of your own with the same name raises `ValueError` when the model calls it, before it runs.
 - **The description lives in your code.** A release does not carry it.
 
+**Tools of your own.** Keep passing them to the agent; they and the prompt tools work side by side, and adding one needs
+nothing in AirPrompter:
+
+```python
+from langchain.tools import tool
+
+@tool
+def refund_order(order_id: str) -> str:
+    """Refund an order."""
+    return refunds.create(order_id)
+
+agent = create_agent(ChatOpenAI(model="gpt-5"), tools=[refund_order], middleware=[airprompter(ap, slots="support-routing")])
+```
+
+Start with `report_tools=True` and the agent's Settings in AirPrompter lists them: name, description and input names,
+never what a tool receives or returns. It is off by default. See
+[docs/telemetry.md](../docs/telemetry.md#your-own-tools-on-the-settings-page-off-by-default).
+
 ### LiteLLM
 
 ```python

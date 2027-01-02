@@ -106,7 +106,8 @@ they flush under their own grant at invocation end as before.
 - `report` is the writer's own heartbeat request (`schemas/heartbeat.schema.json`
   › `request`) as it stood when the segment closed, **without `spool`**: its
   protocol, SDK, sync mode, generation, apply state, storage protection,
-  catalog (model and variable names), lease, apply policy. Content-free by
+  catalog (model and variable names and, when the application turned it on,
+  its own tools: names, descriptions, input names), lease, apply policy. Content-free by
   the heartbeat's own schema — no prompt text, no values, no end-user
   identifier. The daemon adds `spool` (its view of the host) and sends it
   to obtain that writer's grant, so a process that never talks to

@@ -59,6 +59,16 @@
       "variables": [
         "customer_name"
       ],
+      "tools": [
+        {
+          "name": "lookup_customer",
+          "description": "Look up the signed-in customer and their recent orders.",
+          "inputs": []
+        },
+        {
+          "name": "web_search"
+        }
+      ],
       "reportedAt": "2026-09-12T10:04:00Z"
     },
     "lease": {

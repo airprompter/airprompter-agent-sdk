@@ -239,10 +239,10 @@
   },
   "airprompter": {
     "sizeBudgetBytes": {
-      ".": 389000,
+      ".": 391000,
       "./core": 404000,
       "./sync": 252000,
-      "./runtime": 315000,
+      "./runtime": 325000,
       "./telemetry": 203000,
       "./testing": 85000,
       "./frameworks/contract": 10000,
@@ -250,7 +250,7 @@
       "./frameworks/anthropic": 15000,
       "./frameworks/ai-sdk": 30000,
       "./frameworks/openai-agents": 40000,
-      "./frameworks/langchain": 82000,
+      "./frameworks/langchain": 86000,
       "./frameworks/langgraph": 40000,
       "./frameworks/mastra": 36000,
       "./frameworks/steps": 125000

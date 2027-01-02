@@ -41,7 +41,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable, Literal, Mapping, Optional, Sequence, TypeVar, Union
+from typing import Any, Awaitable, Callable, Iterable, Literal, Mapping, Optional, Sequence, TypeVar, Union
 from urllib.parse import urlsplit
 
 from airprompter_agent.core import ERROR_CLASSES, instant
@@ -70,6 +70,7 @@ from airprompter_agent.sync import FALLBACK_MS, EdgePoll, HoldOrder, header_word
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
 from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_list, rubric_from_prompt
+from airprompter_agent.runtime import ExternalTools
 from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
@@ -781,6 +782,9 @@ class AirPrompterAgent:
         #: ``runCounters.passthrough``: cumulative since start and never reset on read, because a retried heartbeat must not double count.
         self._passthrough_counts: dict[str, int] = {}
         self._passthrough_lock = threading.Lock()
+        #: ``catalog.tools``: None unless ``start(report_tools=True)``.
+        self._external_tools: Optional[ExternalTools] = ExternalTools() if options.get("report_tools") else None
+        self._tools_unread_said = False
         #: The open runs: one version per slot per request, one count per run.
         self._runs = RunRegistry(_RunHost(self, float(options.get("run_idle_timeout_ms") or DEFAULT_RUN_IDLE_TIMEOUT_MS)), _RunRecorder(self))
         serverless = self._sync_options.mode == "on_invoke"
@@ -836,6 +840,7 @@ class AirPrompterAgent:
         run_idle_timeout_ms: Optional[float] = None,
         auto_advance: str = "on",
         persist_refused_disables: bool = True,
+        report_tools: bool = False,
     ) -> "AirPrompterAgent":
         """``root`` is ``{"pinned": <P-256 public JWK>}`` for this environment, or a full root document (from the bundle or a previous accept).
         ``api_key`` absent means offline: serve the store or the vendored bundle, never call home.
@@ -861,6 +866,9 @@ class AirPrompterAgent:
         refuses a store holding the record with ``store_newer``; ``protocol/store-format.md`` › Format 3 says how to
         recover. ``False`` writes no new record and clears a kept one only when a newer release replaces it (the same
         refused release seen again leaves it); a kept record is honoured at start either way.
+        ``report_tools`` (off by default) lists this application's own tools in AirPrompter, in the agent's Settings:
+        each tool's name, description and input names, as the framework offers them to the model, on every check-in.
+        Never a value a tool receives or returns. LangChain only for now (``frameworks.langchain``).
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -904,6 +912,7 @@ class AirPrompterAgent:
             "run_idle_timeout_ms": run_idle_timeout_ms,
             "auto_advance": auto_advance,
             "persist_refused_disables": persist_refused_disables is not False,
+            "report_tools": report_tools is True,
         }
         # Where the signing keys are learned, before anything opens: a syncing runtime that could never verify refuses here.
         root_url, default_for, missing = _root_url_for(root, sync_options, api_key=api_key, base_url=base_url, vendored=vendored_bundle is not None or datastore is not None)
@@ -2383,7 +2392,7 @@ class AirPrompterAgent:
             # The variable names this application can fill from its own sources, names and never values, so the seal can warn
             # about a `source: runtime` variable no live instance fills before the promotion, not after. An empty list says
             # "I fill nothing".
-            "catalog": {"models": list(dict.fromkeys(models))[:256], "variables": source_names[:256], "reportedAt": self._now_iso()},
+            "catalog": {"models": list(dict.fromkeys(models))[:256], "variables": source_names[:256], **({"tools": self._external_tools.list()} if self._external_tools is not None else {}), "reportedAt": self._now_iso()},
             "lease": {**({"expiresAt": status.lease_expires_at} if status.lease_expires_at else {}), "expired": status.lease_expired},
             "spool": {
                 "depthSegments": status.spool["depth_segments"],
@@ -2414,6 +2423,18 @@ class AirPrompterAgent:
         if store_state is not None:
             body["localRollback"] = {"active": store_state.get("heldBackBelow") is not None, "forced": store_state.get("forcedDowngrade") is True}
         return body
+
+    def note_tools(self, agent: str, read: Callable[[], Iterable[Mapping[str, Any]]]) -> None:
+        """For framework adapters: the customer's own tools one agent offers its model now, each ``{"name", "description",
+        "inputs"}``. ``read`` runs only under ``start(report_tools=True)``. Never raises: this never fails a model call."""
+        if self._external_tools is None:
+            return
+        try:
+            self._external_tools.note(agent, read(), self._now_ms())
+        except Exception as error:  # noqa: BLE001 — its text may quote the customer's code: the class alone is logged
+            if not self._tools_unread_said:
+                self._tools_unread_said = True
+                self._log({"event": "tools_not_reported", "error": type(error).__name__})
 
     def heartbeat_now(self) -> None:
         """One heartbeat now (resident timers call this; on_invoke hosts send one when the interval has elapsed). Never raises."""

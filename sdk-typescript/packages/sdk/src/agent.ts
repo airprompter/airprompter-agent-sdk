@@ -47,7 +47,7 @@ import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.
 import { requiredModelsMissing } from "./sync/index.js";
 import { SlotStore, StoreError, isStoreError, type LoadedSlot, type SlotName } from "./sync/index.js";
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
-import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered, type RunSplit } from "./runtime/index.js";
+import { ExternalTools, OnceLog, ReleaseResolver, disabledFrom, newSubject, type ExternalTool, type Rendered, type RunSplit } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
 import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
@@ -270,6 +270,12 @@ export interface StartOptions {
    * at start either way.
    */
   persistRefusedDisables?: boolean;
+  /**
+   * Lists this application's own tools in AirPrompter, in the agent's Settings: each tool's name, description and input
+   * names, as the framework offers them to the model, on every check-in. Never a value a tool receives or returns. Off
+   * by default. LangChain only for now (`frameworks/langchain`).
+   */
+  reportTools?: boolean;
 }
 
 export type HeartbeatSdkName = NonNullable<StartOptions["sdk"]>["name"];
@@ -720,6 +726,9 @@ export class AirPrompterAgent implements AgentRuntime {
   private readonly runs: RunRegistry;
   /** `runCounters.passthrough`: cumulative since start and never reset on read, because a retried heartbeat must not double count. */
   private readonly passthroughCounts: Record<string, number> = {};
+  /** `catalog.tools`: absent unless `start({ reportTools: true })`. */
+  private readonly externalTools: ExternalTools | undefined;
+  private toolsUnreadSaid = false;
   /** Slot × variable pairs whose stricter-trust line was logged; bounded by declared names, never cleared. */
   private readonly stricterSaid = new Set<string>();
   readonly spool: SpoolWriter;
@@ -763,6 +772,7 @@ export class AirPrompterAgent implements AgentRuntime {
     this.sink = this.directorySink ?? new MemorySink({ instanceId: ownInstanceId }, options.telemetry?.bufferBytes);
     this.spool = new SpoolWriter(this.sink, { instanceId: ownInstanceId, instanceClass: options.telemetry?.instanceClass ?? (serverless ? "ephemeral" : "resident"), sdk: `${SDK_NAME}/${SDK_VERSION}` });
     this.variables = new VariableSourceRegistry(options.variables);
+    this.externalTools = options.reportTools === true ? new ExternalTools() : undefined;
     this.runs = new RunRegistry({
       release: () => (this.active ? { resolver: this.resolver() } : { unavailable: this.stagedManifest ? "awaiting_unlock" : this.graceHeld ? "release_past_grace" : "no_verified_release" }),
       tagsFor: (overrides) => {
@@ -2255,7 +2265,7 @@ export class AirPrompterAgent implements AgentRuntime {
       // The variable names this application can fill from its own sources, names and never values, so the seal can warn
       // about a `source: runtime` variable no live instance fills before the promotion, not after. An empty list says
       // "I fill nothing".
-      catalog: { models: [...new Set(models)].slice(0, 256), variables: this.variables.names().slice(0, 256), reportedAt: this.nowIso() },
+      catalog: { models: [...new Set(models)].slice(0, 256), variables: this.variables.names().slice(0, 256), ...(this.externalTools ? { tools: this.externalTools.list() } : {}), reportedAt: this.nowIso() },
       lease: { ...(status.leaseExpiresAt ? { expiresAt: status.leaseExpiresAt } : {}), expired: status.leaseExpired },
       ...(store ? { localRollback: { active: store.heldBackBelow !== undefined, forced: store.forcedDowngrade === true } } : {}),
       spool: {
@@ -2271,6 +2281,21 @@ export class AirPrompterAgent implements AgentRuntime {
       // S4: what this host runs under, so the fleet view can say "pinned on the host" when the console's setting is advisory here.
       applyPolicy: { effective: status.applyPolicy.effective, source: status.applyPolicy.source },
     };
+  }
+
+  /**
+   * For framework adapters: the customer's own tools one agent offers its model now. `read` runs only under
+   * `start({ reportTools: true })`. Never throws: this never fails a model call.
+   */
+  noteTools(agent: string, read: () => readonly ExternalTool[]): void {
+    if (!this.externalTools) return;
+    try {
+      this.externalTools.note(agent, read(), this.nowMs());
+    } catch (error) {
+      // Its text may quote the customer's code: the class alone is logged.
+      if (!this.toolsUnreadSaid) this.log({ event: "tools_not_reported", error: (error as Error | null)?.name });
+      this.toolsUnreadSaid = true;
+    }
   }
 
   /** One heartbeat now (resident timers call this; on_invoke hosts send one when the interval has elapsed). Never throws. */

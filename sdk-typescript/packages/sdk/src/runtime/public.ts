@@ -23,7 +23,7 @@ export { applyInference } from "./index.js";
 export type { AppliedInference, ApplyInferenceOptions, InferenceUnsupportedReason, RequestKind } from "./index.js";
 
 // The run: what `ap.run` hands the application and an adapter.
-export type { AgentRuntime, ModelCallRecord, ModelResolver, Placement, RunInput, RunSession, TokenUsage, ToolCallRecord, UnavailableReason } from "./index.js";
+export type { AgentRuntime, ExternalTool, ModelCallRecord, ModelResolver, Placement, RunInput, RunSession, TokenUsage, ToolCallRecord, UnavailableReason } from "./index.js";
 
 // Measuring a call the application placed itself, and the `ap.attribute` scope.
 export { normalizeUsage, observeCall } from "./index.js";

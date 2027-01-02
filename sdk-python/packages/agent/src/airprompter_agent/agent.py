@@ -41,7 +41,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable, Literal, Mapping, Optional, Sequence, TypeVar, Union
+from typing import Any, Awaitable, Callable, Iterable, Literal, Mapping, Optional, Sequence, TypeVar, Union
 from urllib.parse import urlsplit
 
 from airprompter_agent.core import ERROR_CLASSES, instant
@@ -70,6 +70,7 @@ from airprompter_agent.sync import FALLBACK_MS, EdgePoll, HoldOrder, header_word
 from airprompter_agent.core import evaluate_checks, output_text_of
 from airprompter_agent.core import GoldenInvoke, GoldenReport, golden_reports_meet, manifest_has_golden, parse_golden_set, run_golden_set
 from airprompter_agent.core import JUDGE_RUBRICS, JudgeResult, JudgeRubric, judge_prompt, judge_signals_of, parse_judge_reply, rubric_from_list, rubric_from_prompt
+from airprompter_agent.runtime import ExternalTools
 from airprompter_agent.runtime import PendingObservation, ObserveTarget, classify_error, observe_call, observe_call_async
 from airprompter_agent.core import ReleaseSlot
 from airprompter_agent.runtime import ReleaseResolver, Rendered, Workflow, WorkflowStep, copy_inference, disabled_from
@@ -463,6 +464,10 @@ def _host_os() -> str:
 # ----------------------------------------------------------------------------- the runtime
 
 
+#: A changed tool list goes out on a check-in of its own, soon and at most once in this long; the next regular one has it anyway.
+_TOOLS_GAP_MS = 60_000
+
+
 @dataclass
 class _Timer:
     thread: Optional[threading.Timer] = None
@@ -681,6 +686,7 @@ class AirPrompterAgent:
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
+        self._heartbeat_timer_lock = threading.Lock()
         self._last_refusal: Optional[str] = None
         #: D39: the release in hand that is past its grace and so no longer served (stopped on a tick, or refused at boot).
         self._grace_held: Optional[Mapping[str, Any]] = None
@@ -781,6 +787,11 @@ class AirPrompterAgent:
         #: ``runCounters.passthrough``: cumulative since start and never reset on read, because a retried heartbeat must not double count.
         self._passthrough_counts: dict[str, int] = {}
         self._passthrough_lock = threading.Lock()
+        #: ``catalog.tools``: None unless ``start(report_tools=True)``.
+        self._external_tools: Optional[ExternalTools] = ExternalTools() if options.get("report_tools") else None
+        self._tools_due = False
+        self._tools_sent_ms: Optional[float] = None
+        self._tools_unread_said = False
         #: The open runs: one version per slot per request, one count per run.
         self._runs = RunRegistry(_RunHost(self, float(options.get("run_idle_timeout_ms") or DEFAULT_RUN_IDLE_TIMEOUT_MS)), _RunRecorder(self))
         serverless = self._sync_options.mode == "on_invoke"
@@ -836,6 +847,7 @@ class AirPrompterAgent:
         run_idle_timeout_ms: Optional[float] = None,
         auto_advance: str = "on",
         persist_refused_disables: bool = True,
+        report_tools: bool = False,
     ) -> "AirPrompterAgent":
         """``root`` is ``{"pinned": <P-256 public JWK>}`` for this environment, or a full root document (from the bundle or a previous accept).
         ``api_key`` absent means offline: serve the store or the vendored bundle, never call home.
@@ -861,6 +873,9 @@ class AirPrompterAgent:
         refuses a store holding the record with ``store_newer``; ``protocol/store-format.md`` › Format 3 says how to
         recover. ``False`` writes no new record and clears a kept one only when a newer release replaces it (the same
         refused release seen again leaves it); a kept record is honoured at start either way.
+        ``report_tools`` (off by default) lists this application's own tools in AirPrompter, in the agent's Settings:
+        each tool's name, description and input names, as the framework offers them to the model, on every check-in.
+        Never a value a tool receives or returns. LangChain only for now (``frameworks.langchain``).
         Nothing to serve is not a failure: the agent starts at generation 0, logs ``started_without_release``, and every
         ``run.place`` answers ``passthrough no_verified_release`` until a release arrives."""
         # The slug feeds store paths and spool directories, so anything else never reaches the filesystem.
@@ -904,6 +919,7 @@ class AirPrompterAgent:
             "run_idle_timeout_ms": run_idle_timeout_ms,
             "auto_advance": auto_advance,
             "persist_refused_disables": persist_refused_disables is not False,
+            "report_tools": report_tools is True,
         }
         # Where the signing keys are learned, before anything opens: a syncing runtime that could never verify refuses here.
         root_url, default_for, missing = _root_url_for(root, sync_options, api_key=api_key, base_url=base_url, vendored=vendored_bundle is not None or datastore is not None)
@@ -2354,7 +2370,8 @@ class AirPrompterAgent:
     # ------------------------------------------------------------------ heartbeat (T9)
 
     def heartbeat_body(self) -> dict[str, Any]:
-        """The protocol's heartbeat body, built from what this process knows about itself. Content-free by construction."""
+        """The protocol's heartbeat body, built from what this process knows about itself: no prompt text, output or end-user
+        identifier. The customer's own tool descriptions are in it only under ``report_tools``."""
         status = self.status()
         store_state = self._store.state if self._store else None
         models = self._declared_models() or []
@@ -2383,7 +2400,7 @@ class AirPrompterAgent:
             # The variable names this application can fill from its own sources, names and never values, so the seal can warn
             # about a `source: runtime` variable no live instance fills before the promotion, not after. An empty list says
             # "I fill nothing".
-            "catalog": {"models": list(dict.fromkeys(models))[:256], "variables": source_names[:256], "reportedAt": self._now_iso()},
+            "catalog": {"models": list(dict.fromkeys(models))[:256], "variables": source_names[:256], **({"tools": self._external_tools.list()} if self._external_tools is not None else {}), "reportedAt": self._now_iso()},
             "lease": {**({"expiresAt": status.lease_expires_at} if status.lease_expires_at else {}), "expired": status.lease_expired},
             "spool": {
                 "depthSegments": status.spool["depth_segments"],
@@ -2415,14 +2432,34 @@ class AirPrompterAgent:
             body["localRollback"] = {"active": store_state.get("heldBackBelow") is not None, "forced": store_state.get("forcedDowngrade") is True}
         return body
 
+    def note_tools(self, *, slot: str, step: Optional[str] = None, read: Callable[[], Iterable[Mapping[str, Any]]]) -> None:
+        """For framework adapters: the customer's own tools one agent (a prompt's slot, and its step when it has a name) offers
+        its model now, each ``{"name", "description", "inputs"}``. ``read`` runs only under ``start(report_tools=True)``.
+        Never raises and sends nothing itself: this never fails or holds up a model call."""
+        if self._external_tools is None:
+            return
+        try:
+            if self._external_tools.note(f"{slot}\0{step or ''}", read(), self._now_ms()) and not self._tools_due:
+                self._tools_due = True
+                if self._heartbeat_timer.armed:
+                    self._schedule_heartbeat()  # sooner; an on_invoke host sends it when the invocation ends
+        except Exception as error:  # noqa: BLE001 — its text may quote the customer's code: the class alone is logged
+            if not self._tools_unread_said:
+                self._tools_unread_said = True
+                self._log({"event": "tools_not_reported", "error": type(error).__name__})
+
     def heartbeat_now(self) -> None:
         """One heartbeat now (resident timers call this; on_invoke hosts send one when the interval has elapsed). Never raises."""
         if self._client is None:
             return
         with self._heartbeat_lock:
+            carried, sent = self._tools_due, False
             try:
+                if carried:
+                    self._tools_due, self._tools_sent_ms = False, self._now_ms()
                 result = self._client.heartbeat(self.heartbeat_body())
                 if result.status == "ok":
+                    sent = True
                     response = result.response or {}
                     behind = False
                     with self._lock:
@@ -2460,6 +2497,8 @@ class AirPrompterAgent:
             except Exception as error:  # noqa: BLE001
                 self._heartbeat_unanswered()
                 self._log({"event": "heartbeat_failed", "reason": str(error)})
+            if carried and not sent and not self._heartbeat_timer.armed:
+                self._tools_due = True  # an on_invoke host tries again as a later invocation ends; a timer's next one carries it anyway
 
     def _heartbeat_refused(self, http_status: Optional[int]) -> None:
         """A 401 is the key's end. A 403 may be the heartbeat's alone (a key without its scope, one live copy over the cap), so the
@@ -2569,20 +2608,29 @@ class AirPrompterAgent:
             self._log({"event": "telemetry_flush_failed", "reason": reason, "rows": len(rows)})
             return {"status": "held", "reason": reason, "rows": len(rows)}
 
-    def _schedule_heartbeat(self) -> None:
-        self._heartbeat_timer.cancel()
-        if self._stopped or self._client is None:
-            return
-        delay_ms = jittered_delay_ms(self._heartbeat_interval_seconds, self._rand)
-        self._next_heartbeat_ms = self._now_ms() + delay_ms
+    def _tools_wait_ms(self) -> float:
+        """How long a changed tool list still waits for its own check-in."""
+        return 0.0 if self._tools_sent_ms is None else max(0.0, self._tools_sent_ms + _TOOLS_GAP_MS - self._now_ms())
 
+    def _schedule_heartbeat(self) -> None:
         def tick() -> None:
             try:
                 self.heartbeat_now()
             finally:
                 self._schedule_heartbeat()
 
-        self._heartbeat_timer.thread = self._arm(delay_ms / 1000, tick)
+        with self._heartbeat_timer_lock:  # a model call's thread and the timer's own may both come here
+            if self._stopped or self._client is None:
+                self._heartbeat_timer.cancel()
+                return
+            delay_ms = jittered_delay_ms(self._heartbeat_interval_seconds, self._rand)
+            if self._tools_due:
+                # A few seconds, so the agents one request runs are in one list.
+                delay_ms = min(delay_ms, jittered_delay_ms(10, self._rand) + self._tools_wait_ms())
+            self._next_heartbeat_ms = self._now_ms() + delay_ms
+            timer = self._arm(delay_ms / 1000, tick)  # first: when a thread cannot start, the timer already set still runs
+            self._heartbeat_timer.cancel()
+            self._heartbeat_timer.thread = timer
 
     # ------------------------------------------------------------------ serverless
 
@@ -2602,6 +2650,12 @@ class AirPrompterAgent:
             self._runs.sweep()
             self.spool.close_windows(self._now_ms())
             threading.Thread(target=self.sync_now, name="airprompter-sync", daemon=True).start()
+            # The check-in above left before the handler's first model call, and this host may not live to the next one.
+            if self._tools_due and self._client is not None and not self._heartbeat_timer.armed and self._tools_wait_ms() == 0:
+                if self._telemetry.flush == "background":
+                    threading.Thread(target=self.heartbeat_now, name="airprompter-heartbeat", daemon=True).start()
+                else:
+                    self.heartbeat_now()
             # D25 on serverless: the invocation's rows go out under the runtime's own grant; a failure keeps them for the next one.
             if self._client is not None and callable(getattr(self._sink, "drain", None)):
                 if self._telemetry.flush == "background":
@@ -3456,7 +3510,8 @@ class AirPrompterAgent:
         self._timer.cancel()
         self._window_timer.cancel()
         self._spool_timer.cancel()
-        self._heartbeat_timer.cancel()
+        with self._heartbeat_timer_lock:
+            self._heartbeat_timer.cancel()
         self._datastore_timer.cancel()
         self._datastore_retry_timer.cancel()
         # AIR-2261: the uploader's timer first. A pass in flight cannot see a segment closed after it listed the folder: the

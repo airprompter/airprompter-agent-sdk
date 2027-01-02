@@ -18,6 +18,7 @@
  * ```
  */
 
+import type { ExternalTool } from "../externalTools.js";
 import type { ErrorClass, SlotInference } from "../../core/index.js";
 import type { UsageNormalized } from "../observe.js";
 
@@ -124,6 +125,11 @@ export interface AgentRuntime {
   currentRun(): RunSession | undefined;
   withRun<T>(run: RunSession, fn: () => T): T;
   log(event: Record<string, unknown>): void;
+  /**
+   * The customer's own tools one agent offers its model now, for `start({ reportTools: true })`; `read` runs only then.
+   * Optional, so a runtime of your own needs none. It never throws.
+   */
+  noteTools?(input: { slot: string; step?: string | undefined; read: () => readonly ExternalTool[] }): void;
 }
 
 /** Maps a release's model id onto the framework's model object, or returns the id for the adapter to build. */

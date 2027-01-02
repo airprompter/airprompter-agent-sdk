@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://airprompter.com/protocol/0.4/heartbeat.schema.json",
   "title": "AirPrompter heartbeat",
-  "description": "One route, one Lambda (D41): an instance reports its state and receives the presigned S3 upload grant for its spool (§9.1). Telemetry bytes never pass through this route. Everything here is content-free by schema: no prompt text, no outputs, no end-user identifiers.",
+  "description": "One route, one Lambda (D41): an instance reports its state and receives the presigned S3 upload grant for its spool (§9.1). Telemetry bytes never pass through this route. No prompt text, no outputs, no end-user identifiers: no field holds them. The one free-form text is the description of a customer's own tool (`catalog.tools`), sent only when the application turned it on.",
   "$defs": {
     "request": {
       "type": "object",
@@ -262,6 +262,42 @@
               "items": {
                 "type": "string",
                 "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+              }
+            },
+            "tools": {
+              "description": "The customer's own tools this instance's agents offer their models, sent only when the application turned it on (`report_tools` / `reportTools`): names, descriptions and input names, never a value a tool receives or returns. Absent when off. The whole list is at most 32 KiB as JSON; a reader drops what it cannot take and never refuses the heartbeat over it.",
+              "type": "array",
+              "maxItems": 128,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "description": {
+                    "description": "As the framework gives it to the model, cut at 300 characters. Absent when there is none, as for a tool the model provider hosts.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "inputs": {
+                    "description": "The names of its inputs. Empty when it takes none; absent when the framework does not say.",
+                    "type": "array",
+                    "maxItems": 32,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                }
               }
             },
             "reportedAt": {

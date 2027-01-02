@@ -274,7 +274,7 @@ def test_offline_store_then_vendored_bundle_then_generation_0(state_dir):
     offline.stop()
 
     distribution = generate_x25519_key_pair()
-    contents = {"createdAt": iso_ms(instant("2026-09-12T00:00:00Z")), "notAfter": "2027-01-01T00:00:00Z", "manifest": plane.manifest, "keySet": plane.root, "payloads": [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in plane.payloads.items()]}
+    contents = {"createdAt": iso_ms(instant("2026-09-12T00:00:00Z")), "notAfter": "2099-01-01T00:00:00Z", "manifest": plane.manifest, "keySet": plane.root, "payloads": [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in plane.payloads.items()]}
     bundle = create_encrypted_bundle(contents, distribution.public_raw)
     assert "triage assistant" not in json.dumps(bundle), "an encrypted bundle carries no plaintext"
     shutil.rmtree(state_dir)

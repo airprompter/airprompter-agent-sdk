@@ -156,7 +156,7 @@
         "calls",
         "errors"
       ],
-      "description": "Tool calls and how many failed. Counts only: no tool name ever travels.",
+      "description": "Tool calls and how many failed. Counts only: a telemetry row has no field for a tool name.",
       "properties": {
         "calls": {
           "type": "integer",

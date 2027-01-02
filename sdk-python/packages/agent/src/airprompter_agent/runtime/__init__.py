@@ -15,6 +15,7 @@ Example::
 """
 
 from .attribution import Attribution, attribution_scope, current_attribution
+from .external_tools import ExternalTools
 from .inference import AppliedInference, apply_inference
 from .observe import ObserveTarget, PendingObservation, UsageNormalized, classify_error, classify_result, normalize_usage, observe_call, observe_call_async
 from .release.resolver import Disabled, ReleaseResolver, Rendered, ResolveOutcome, RunSplit, Workflow, WorkflowStep, copy_inference, disabled_from, new_subject
@@ -93,6 +94,7 @@ __all__ = [
 # reads one as a promise. tests/test_package_shape.py checks this and ``__all__`` cover every import, apart.
 _FOR_THE_LAYERS_ABOVE = (
     DEFAULT_RUN_IDLE_TIMEOUT_MS,
+    ExternalTools,
     FillPlan,
     FilledRender,
     ForcedRunInput,

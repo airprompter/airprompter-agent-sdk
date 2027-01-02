@@ -53,6 +53,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -136,6 +146,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
@@ -223,6 +243,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -303,6 +333,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
@@ -385,6 +425,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
@@ -470,6 +520,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -553,6 +613,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
@@ -639,6 +709,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -722,6 +802,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
@@ -807,6 +897,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -891,6 +991,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
@@ -980,6 +1090,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -1060,6 +1180,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
@@ -1146,6 +1276,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -1231,6 +1371,16 @@
           "variables": [
             "customer_name"
           ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
+          ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },
         "lease": {
@@ -1261,6 +1411,282 @@
           "reason": "root_expired",
           "at": "2026-09-12T10:02:00.000Z",
           "laterMember": 1
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false
+    },
+    {
+      "name": "an unknown member in a reported tool",
+      "document": {
+        "protocol": "0.4.8",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=0.4.0 <0.5.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "inputs": [],
+              "laterMember": 1
+            }
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "pinned"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "catalog.tools": [
+          {
+            "name": "lookup_customer",
+            "inputs": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reported tool with no name beside a good one",
+      "document": {
+        "protocol": "0.4.8",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=0.4.0 <0.5.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "tools": [
+            {
+              "description": "No name."
+            },
+            {
+              "name": "web_search"
+            }
+          ],
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "pinned"
+        }
+      },
+      "reader": "accepted",
+      "writerSchema": false,
+      "reads": {
+        "catalog.tools": [
+          {
+            "name": "web_search"
+          }
+        ]
+      }
+    },
+    {
+      "name": "reported tools that are not a list",
+      "document": {
+        "protocol": "0.4.8",
+        "capabilities": [],
+        "registration": {
+          "tagKeys": [
+            "plan",
+            "region"
+          ],
+          "prompts": [
+            {
+              "tag": "support.reply",
+              "displayName": "Support reply"
+            }
+          ]
+        },
+        "runCounters": {
+          "passthrough": {}
+        },
+        "instanceId": "inst_5f3c9a2b7e1d4c08",
+        "instanceClass": "resident",
+        "heartbeatIntervalSeconds": 300,
+        "sdk": {
+          "name": "airprompterd",
+          "version": "1.0.0",
+          "protocolRange": ">=0.4.0 <0.5.0"
+        },
+        "host": {
+          "os": "linux",
+          "arch": "arm64",
+          "runtime": "node/22.11.0"
+        },
+        "syncMode": "resident",
+        "generation": {
+          "active": 41,
+          "staged": 42
+        },
+        "activeReleaseDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stagedReleaseDigest": "sha256:528680a15cb512714c8328f1a3ba634a64e359b0c11686c1abbe4396a27267eb",
+        "applyState": "awaiting_unlock",
+        "signingKeyId": "d248f03be9e1629a74451cb3b5de16e0809bcf35db684b71b6f935231e756cc8",
+        "storageProtection": "kms",
+        "catalog": {
+          "models": [
+            "claude-sonnet-5",
+            "gpt-5"
+          ],
+          "variables": [
+            "customer_name"
+          ],
+          "tools": {
+            "later": "shape"
+          },
+          "reportedAt": "2026-09-12T10:04:00Z"
+        },
+        "lease": {
+          "expiresAt": "2026-09-12T11:00:00Z",
+          "expired": false
+        },
+        "localRollback": {
+          "active": false,
+          "forced": false
+        },
+        "spool": {
+          "depthSegments": 3,
+          "depthBytes": 41210,
+          "droppedSegments": 0,
+          "quarantinedSegments": 0,
+          "lastUploadAt": "2026-09-12T10:03:30Z"
+        },
+        "unlockRequestsSeen": [],
+        "disabled": {
+          "agent": false,
+          "slots": []
+        },
+        "applyPolicy": {
+          "effective": "unlock_required",
+          "source": "pinned"
         }
       },
       "reader": "accepted",
@@ -1316,6 +1742,16 @@
           ],
           "variables": [
             "customer_name"
+          ],
+          "tools": [
+            {
+              "name": "lookup_customer",
+              "description": "Look up the signed-in customer and their recent orders.",
+              "inputs": []
+            },
+            {
+              "name": "web_search"
+            }
           ],
           "reportedAt": "2026-09-12T10:04:00Z"
         },

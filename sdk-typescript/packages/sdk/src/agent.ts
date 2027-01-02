@@ -47,7 +47,7 @@ import { fileKey, type KeyProvider, type StorageProtection } from "./sync/index.
 import { requiredModelsMissing } from "./sync/index.js";
 import { SlotStore, StoreError, isStoreError, type LoadedSlot, type SlotName } from "./sync/index.js";
 import { observeCall, type ObserveOptions } from "./runtime/index.js";
-import { OnceLog, ReleaseResolver, disabledFrom, newSubject, type Rendered, type RunSplit } from "./runtime/index.js";
+import { ExternalTools, OnceLog, ReleaseResolver, disabledFrom, newSubject, type ExternalTool, type Rendered, type RunSplit } from "./runtime/index.js";
 import { DEFAULT_RUN_IDLE_TIMEOUT_MS, RunRegistry, classifyError, type AgentRuntime, type RunInput, type RunSession } from "./runtime/index.js";
 import { FORCED_RUN, ForceVersionUnknownError, forcedResolved, openForcedRun, type ForcedRunDoor } from "./runtime/index.js";
 import { VariableSourceRegistry, fillAsync, fillSync, isVariableSourceError, planFill, unsourced, type FillPlan, type FilledRender, type RenderValues, type VariableSourceInput } from "./runtime/index.js";
@@ -270,6 +270,12 @@ export interface StartOptions {
    * at start either way.
    */
   persistRefusedDisables?: boolean;
+  /**
+   * Lists this application's own tools in AirPrompter, in the agent's Settings: each tool's name, description and input
+   * names, as the framework offers them to the model, on every check-in. Never a value a tool receives or returns. Off
+   * by default. LangChain only for now (`frameworks/langchain`).
+   */
+  reportTools?: boolean;
 }
 
 export type HeartbeatSdkName = NonNullable<StartOptions["sdk"]>["name"];
@@ -593,6 +599,9 @@ function unionDirectives(base: readonly Directive[], extra: readonly Directive[]
   return out;
 }
 
+/** A changed tool list goes out on a check-in of its own, soon and at most once in this long; the next regular one has it anyway. */
+const TOOLS_GAP_MS = 60_000;
+
 export class AirPrompterAgent implements AgentRuntime {
   private active: LoadedSlot | null = null;
   private source: ReleaseSource = "store";
@@ -720,6 +729,11 @@ export class AirPrompterAgent implements AgentRuntime {
   private readonly runs: RunRegistry;
   /** `runCounters.passthrough`: cumulative since start and never reset on read, because a retried heartbeat must not double count. */
   private readonly passthroughCounts: Record<string, number> = {};
+  /** `catalog.tools`: absent unless `start({ reportTools: true })`. */
+  private readonly externalTools: ExternalTools | undefined;
+  private toolsDue = false;
+  private toolsSentMs: number | null = null;
+  private toolsUnreadSaid = false;
   /** Slot × variable pairs whose stricter-trust line was logged; bounded by declared names, never cleared. */
   private readonly stricterSaid = new Set<string>();
   readonly spool: SpoolWriter;
@@ -763,6 +777,7 @@ export class AirPrompterAgent implements AgentRuntime {
     this.sink = this.directorySink ?? new MemorySink({ instanceId: ownInstanceId }, options.telemetry?.bufferBytes);
     this.spool = new SpoolWriter(this.sink, { instanceId: ownInstanceId, instanceClass: options.telemetry?.instanceClass ?? (serverless ? "ephemeral" : "resident"), sdk: `${SDK_NAME}/${SDK_VERSION}` });
     this.variables = new VariableSourceRegistry(options.variables);
+    this.externalTools = options.reportTools === true ? new ExternalTools() : undefined;
     this.runs = new RunRegistry({
       release: () => (this.active ? { resolver: this.resolver() } : { unavailable: this.stagedManifest ? "awaiting_unlock" : this.graceHeld ? "release_past_grace" : "no_verified_release" }),
       tagsFor: (overrides) => {
@@ -2255,7 +2270,7 @@ export class AirPrompterAgent implements AgentRuntime {
       // The variable names this application can fill from its own sources, names and never values, so the seal can warn
       // about a `source: runtime` variable no live instance fills before the promotion, not after. An empty list says
       // "I fill nothing".
-      catalog: { models: [...new Set(models)].slice(0, 256), variables: this.variables.names().slice(0, 256), reportedAt: this.nowIso() },
+      catalog: { models: [...new Set(models)].slice(0, 256), variables: this.variables.names().slice(0, 256), ...(this.externalTools ? { tools: this.externalTools.list() } : {}), reportedAt: this.nowIso() },
       lease: { ...(status.leaseExpiresAt ? { expiresAt: status.leaseExpiresAt } : {}), expired: status.leaseExpired },
       ...(store ? { localRollback: { active: store.heldBackBelow !== undefined, forced: store.forcedDowngrade === true } } : {}),
       spool: {
@@ -2273,14 +2288,37 @@ export class AirPrompterAgent implements AgentRuntime {
     };
   }
 
+  /**
+   * For framework adapters: the customer's own tools one agent (a prompt's slot, and its step when it has a name) offers
+   * its model now. `read` runs only under `start({ reportTools: true })`. Never throws and sends nothing itself: this
+   * never fails or holds up a model call.
+   */
+  noteTools({ slot, step, read }: { slot: string; step?: string | undefined; read: () => readonly ExternalTool[] }): void {
+    if (!this.externalTools) return;
+    try {
+      if (!this.externalTools.note(`${slot}\0${step ?? ""}`, read(), this.nowMs()) || this.toolsDue) return;
+      this.toolsDue = true;
+      if (this.heartbeatTimer) this.scheduleHeartbeat(); // sooner; an on_invoke host sends it when the invocation ends
+    } catch (error) {
+      // Its text may quote the customer's code: the class alone is logged.
+      if (!this.toolsUnreadSaid) this.log({ event: "tools_not_reported", error: (error as Error | null)?.name });
+      this.toolsUnreadSaid = true;
+    }
+  }
+
   /** One heartbeat now (resident timers call this; on_invoke hosts send one when the interval has elapsed). Never throws. */
   async heartbeatNow(): Promise<void> {
     if (!this.client) return;
     if (this.heartbeating) return this.heartbeating;
     this.heartbeating = (async () => {
+      const carried = this.toolsDue;
+      let sent = false;
       try {
+        if (carried) this.toolsSentMs = this.nowMs();
+        this.toolsDue = false;
         const result = await this.client!.heartbeat(this.heartbeatBody());
         if (result.status === "ok") {
+          sent = true;
           this.lastHeartbeatMs = this.nowMs();
           this.lastHeartbeatRefusal = null;
           this.heartbeatFailures = 0;
@@ -2305,6 +2343,8 @@ export class AirPrompterAgent implements AgentRuntime {
         this.heartbeatUnanswered();
         this.log({ event: "heartbeat_failed", reason: (error as Error).message });
       }
+      // An on_invoke host tries again as a later invocation ends; a timer's next one carries it anyway.
+      if (carried && !sent && !this.heartbeatTimer) this.toolsDue = true;
     })().finally(() => {
       this.heartbeating = null;
     });
@@ -2338,10 +2378,17 @@ export class AirPrompterAgent implements AgentRuntime {
     this.asks += 1;
   }
 
+  /** How long a changed tool list still waits for its own check-in. */
+  private toolsWaitMs(): number {
+    return this.toolsSentMs === null ? 0 : Math.max(0, this.toolsSentMs + TOOLS_GAP_MS - this.nowMs());
+  }
+
   private scheduleHeartbeat(): void {
     if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
     if (this.stopped || !this.client) return;
-    const delay = jitteredDelayMs(this.heartbeatIntervalSeconds, this.options.random);
+    const regular = jitteredDelayMs(this.heartbeatIntervalSeconds, this.options.random);
+    // A few seconds, so the agents one request runs are in one list.
+    const delay = this.toolsDue ? Math.min(regular, jitteredDelayMs(10, this.options.random) + this.toolsWaitMs()) : regular;
     this.nextHeartbeatMs = this.nowMs() + delay;
     this.heartbeatTimer = setTimeout(() => {
       void this.heartbeatNow().finally(() => this.scheduleHeartbeat());
@@ -2482,6 +2529,11 @@ export class AirPrompterAgent implements AgentRuntime {
       this.runs.sweep();
       this.spool.closeWindows(this.nowMs());
       void this.syncNow();
+      // The check-in above left before the handler's first model call, and this host may not live to the next one.
+      if (this.toolsDue && this.client && !this.heartbeatTimer && this.toolsWaitMs() === 0) {
+        const sent = (this.heartbeating ?? Promise.resolve()).then(() => this.heartbeatNow());
+        if (this.options.telemetry?.flush !== "background") await sent;
+      }
       // D25 on serverless: the invocation's rows go out under the runtime's own grant; a failure keeps them for the next one.
       if (this.client && typeof this.sink.drain === "function") {
         if (this.options.telemetry?.flush === "background") void this.flushTelemetry();

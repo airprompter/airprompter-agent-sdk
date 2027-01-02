@@ -160,7 +160,8 @@ field or a row it does not know is under Readers.
 - `agentRun` counts this row's runs that are the first slot of their run. A
   two-slot run writes two run rows, each `count: 1`, and `agentRun: 1` on the
   first only, so an agent-wide total counts it once. A one-call run has 1.
-- `tools` holds tool calls and how many failed. No tool name ever travels.
+- `tools` holds tool calls and how many failed. Counts only: a row has no field for a
+  tool name.
 - `toolsReported` is `true` when the writer saw this row's tool calls, so
   `tools: {calls: 0}` means none ran; `false` means the tool count was not
   reported and `0` says nothing. A one-call observation reports them when it

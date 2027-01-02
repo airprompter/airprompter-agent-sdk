@@ -18,7 +18,7 @@ SCOPE = {"organizationId": "org_1", "agentId": "agt_vendored", "target": "prod"}
 KW = {"organization_id": "org_1", "agent_id": "agt_vendored", "target": "prod"}
 
 
-def bundle_of(plane: FakeControlPlane, not_after: str = "2027-01-01T00:00:00Z") -> dict:
+def bundle_of(plane: FakeControlPlane, not_after: str = "2099-01-01T00:00:00Z") -> dict:
     return create_plaintext_bundle({"createdAt": iso_ms(instant("2026-09-13T00:00:00Z")), "notAfter": not_after, "manifest": plane.manifest, "keySet": plane.root, "payloads": [{"contentHash": h, "byteLength": len(b), "bytes": b64url_encode(b)} for h, b in plane.payloads.items()]})
 
 

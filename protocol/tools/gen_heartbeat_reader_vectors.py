@@ -32,6 +32,10 @@ cases = [
     {"name": "a refused root document beside an active release", "document": {**base, "applyState": "active", "rootRefusal": {"reason": "root_rollback", "at": "2026-09-12T10:02:00.000Z"}}, "reader": "accepted", "writerSchema": True},
     {"name": "a later root refusal code", "document": {**base, "rootRefusal": {"reason": "later_root_refusal", "at": "2026-09-12T10:02:00.000Z"}}, "reader": "accepted", "writerSchema": False},
     {"name": "an unknown member in rootRefusal", "document": {**base, "rootRefusal": {"reason": "root_expired", "at": "2026-09-12T10:02:00.000Z", "laterMember": 1}}, "reader": "accepted", "writerSchema": False},
+    # catalog.tools: a reader keeps what it can take and drops the rest; a list it cannot read never costs the heartbeat.
+    {"name": "an unknown member in a reported tool", "document": {**base, "catalog": {**base["catalog"], "tools": [{"name": "lookup_customer", "inputs": [], "laterMember": 1}]}}, "reader": "accepted", "writerSchema": False, "reads": {"catalog.tools": [{"name": "lookup_customer", "inputs": []}]}},
+    {"name": "a reported tool with no name beside a good one", "document": {**base, "catalog": {**base["catalog"], "tools": [{"description": "No name."}, {"name": "web_search"}]}}, "reader": "accepted", "writerSchema": False, "reads": {"catalog.tools": [{"name": "web_search"}]}},
+    {"name": "reported tools that are not a list", "document": {**base, "catalog": {**base["catalog"], "tools": {"later": "shape"}}}, "reader": "accepted", "writerSchema": False},
     {"name": "a new sdk.name", "document": {**base, "sdk": {**base["sdk"], "name": "agent-sdk-rust"}}, "reader": "accepted", "writerSchema": True},
 ]
 

@@ -22,6 +22,24 @@ the next breaking line for both is 0.7. The protocol's 4.Y.0 is now written
 
 ## Unreleased
 
+### Your own LangChain tools on the agent's Settings page (off by default)
+
+- **`start(report_tools=True)` / `start({ reportTools: true })`, new in both SDKs.** The LangChain middleware notes the
+  tools of your own that the agent offers its model, and the check-in carries them as `catalog.tools` (protocol
+  [changelog](protocol/CHANGELOG.md)): each tool's name, description and input names. Never what a tool receives or
+  returns. Prompts offered as tools are left out: AirPrompter already has those. The tools you give a prompt tool are in.
+- **Off, which is the default, nothing is read or sent.**
+- **Kept current.** A new or renamed tool brings the next check-in forward to a few seconds after the model call that
+  offered it; an `on_invoke` host sends it as the invocation ends. At most once a minute, and never on the model call. A
+  changed description goes with the next regular check-in. One the agent no longer offers leaves after a day of calls without it, or after a restart once the old process
+  has missed three check-ins.
+- `ap.note_tools(slot=, step=, read=)` / `ap.noteTools({ slot, step, read })` is what an adapter calls. Only LangChain
+  calls it today. A tool that cannot be described never fails a call and is left out alone: `tool_not_described` is
+  logged once.
+- New public type `ExternalTool` (`@airprompter/agent-sdk/runtime`). Publish size budgets: `.` 395,000 bytes (was
+  389,000), `/runtime` 325,000 (was 315,000), `/frameworks/langchain` 88,000 (was 82,000).
+- AirPrompter shows the list once its own release reads it; until then the field is ignored.
+
 ### A/B tests split by run
 
 - **A third split kind, `subjectKey: "run"`, in both languages** (protocol [changelog](protocol/CHANGELOG.md),

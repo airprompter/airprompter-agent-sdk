@@ -11,6 +11,42 @@ language, can write to it and be picked up by the telemetry daemon
 (`airprompterd`, [`../protocol/daemon.md`](../protocol/daemon.md)) — or by
 the runtime itself, on a host that runs none.
 
+One list travels beside the rows, and only when you turn it on: the names,
+descriptions and input names of your own tools (next section).
+
+## Your own tools on the Settings page (off by default)
+
+```python
+ap = AirPrompterAgent.start(..., report_tools=True)
+```
+
+```ts
+const ap = await AirPrompterAgent.start({ ..., reportTools: true });
+```
+
+The agent's Settings in AirPrompter then lists the tools of your own that it
+offers its model. Nothing else changes, and AirPrompter never runs them.
+
+| | |
+|---|---|
+| Sent, per tool | its name, its description, the names of its inputs |
+| Never sent | what a tool receives, what it returns, its code, a hosted tool's address or keys |
+| Left out | prompts you offer as tools, because AirPrompter already has those; the tools of an agent that no prompt in AirPrompter is mapped to |
+| Frameworks | LangChain (`create_agent` / `createAgent` with the AirPrompter middleware) |
+| When | a new tool: with a check-in a few seconds after the model call that first offers it (on a serverless host, as that invocation ends), at most once a minute. A changed description: with the next regular check-in. A script that stops within seconds of its first call reports none. Telemetry rows only count tool calls |
+| Also written | with the check-in report in each spool segment's manifest, on your disk until the segment is uploaded (a quarantined one, up to 24 hours) |
+| Removed | from a running process, after a day of calls that do not offer it; after a restart without it, when the old process has missed three check-ins (about 15 minutes by default) |
+| Limits | 128 tools and 32 KiB in all; a description is cut at 300 characters, 32 inputs per tool; a name over 128 characters is left out |
+
+A tool the model's provider hosts, such as web search, has a name only. Several
+of one type, such as two MCP servers, show as one.
+
+A description is sent as you wrote it. **Do not put a customer's data, a key or
+an internal address in a tool's description or name**, and mind one that your
+code builds per request. To stop, remove the option and restart: the new
+process sends no list. The last one leaves Settings once the old process has
+missed three check-ins and its remaining spool is uploaded, and AirPrompter deletes its copy about a day later.
+
 ## Where the spool goes
 
 An SDK writes to one folder, chosen at start and re-checked once a minute:

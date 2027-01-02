@@ -326,6 +326,7 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "ApplyInferenceOptions",
       "Attribution",
       "Disabled",
+      "ExternalTool",
       "InferenceUnsupportedReason",
       "ModelCallRecord",
       "ModelResolver",

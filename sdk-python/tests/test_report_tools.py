@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -32,9 +33,10 @@ def test_the_list_keeps_to_the_wires_bounds():
 def test_the_list_follows_what_each_agent_offers():
     tools = ExternalTools()
     names = lambda: [tool["name"] for tool in tools.list()]  # noqa: E731
-    tools.note("one", [{"name": "a", "description": "old"}, {"name": "b"}], 0)
-    tools.note("two", [{"name": "c"}], 0)
-    tools.note("one", [{"name": "a", "description": "new"}], 1000)  # a middleware may offer fewer on one call
+    assert tools.note("one", [{"name": "a", "description": "old"}, {"name": "b"}], 0) is True
+    assert tools.note("two", [{"name": "c"}], 0) is True
+    assert tools.note("one", [{"name": "a", "description": "new"}], 1000) is True  # a middleware may offer fewer on one call
+    assert tools.note("one", [{"name": "a", "description": "new"}, {"name": "b"}], 0) is False, "nothing new to say"
     assert names() == ["a", "b", "c"] and tools.list()[0]["description"] == "new"
     tools.note("one", [{"name": "a"}], FORGET_MS + 1)
     assert names() == ["a", "c"], "gone after a day of calls without it; an agent nobody called keeps its own"
@@ -52,6 +54,7 @@ from langchain.tools import ToolRuntime  # noqa: E402
 from langchain_core.tools import StructuredTool, tool  # noqa: E402
 
 from airprompter_agent.frameworks.langchain import PromptTool, airprompter  # noqa: E402
+from airprompter_agent.frameworks.langchain._external import all_described  # noqa: E402
 
 from .test_langchain_prompt_tools import BILLING, CONTEXT, DESCRIPTION, ROUTER, Provider, agent_of, ask, slot, start  # noqa: E402
 from .test_run_session import Fixture  # noqa: E402
@@ -113,14 +116,14 @@ def test_off_by_default_nothing_is_read_or_sent(fx):
     agent = create_agent(Provider(lambda *_: "Done.").model(), tools=[refund_order], middleware=[airprompter(ap, slots=ROUTER)])
     ask(agent)
     assert "tools" not in ap.heartbeat_body()["catalog"]
-    ap.note_tools("x", lambda: pytest.fail("read while off"))
+    ap.note_tools(slot="x", read=lambda: pytest.fail("read while off"))
 
 
 def test_a_tool_that_cannot_be_described_never_fails_the_call(fx):
     events: list = []
     ap = start(fx, report_tools=True, logger=events.append)
-    ap.note_tools("x", lambda: 1 / 0)
-    ap.note_tools("x", lambda: 1 / 0)
+    ap.note_tools(slot="x", read=lambda: 1 / 0)
+    ap.note_tools(slot="x", read=lambda: 1 / 0)
     assert [e["error"] for e in events if e["event"] == "tools_not_reported"] == ["ZeroDivisionError"]
     remote = StructuredTool(name="crm", description="", args_schema={"type": "object", "properties": {"q": {"type": "string"}}}, func=lambda q: q)
     nested = {"type": "function", "function": {"name": "raw", "description": "Raw.", "parameters": {"type": "object", "properties": {"k": {}}}}}
@@ -131,13 +134,56 @@ def test_a_tool_that_cannot_be_described_never_fails_the_call(fx):
     except Exception as error:  # noqa: BLE001 — what the fake provider makes of a hosted tool is not the point
         print(error)
     assert reported(ap) == [{"name": "crm", "inputs": ["q"]}, {"name": "mcp"}, {"name": "raw", "description": "Raw.", "inputs": ["k"]}]
+    found = list(all_described([object(), track], events.append))
+    assert found == [TRACK] and len([e for e in events if e["event"] == "tool_not_described"]) == 1, "that tool alone is left out"
+
+
+def sent(fx):
+    return [body["catalog"].get("tools") for body in fx.plane.heartbeats]
+
+
+def test_an_on_invoke_host_sends_a_changed_list_when_the_invocation_ends_and_not_on_every_one(fx):
+    """A container may not live to its next check-in, and the first one leaves before the handler's first model call."""
+    fx.plane.grant_base_url = "https://bucket.test"  # with no grant each invocation's flush sends a check-in to ask for one
+    ap = start(fx, report_tools=True, sync={"mode": "on_invoke", "root_url": "https://edge.test/roots/prod/root.json"})
+    agent = create_agent(Provider(lambda *_: "Done.").model(), tools=[refund_order], middleware=[airprompter(ap, slots=ROUTER)])
+    during: list = []
+    ap.invoke(lambda: (ask(agent), during.extend(sent(fx))))
+    assert [REFUND] not in during, "never on the model call"
+    assert sent(fx)[-1] == [REFUND]
+    count = len(sent(fx))
+    ap.invoke(lambda: ask(agent))
+    assert len(sent(fx)) == count, "the same list waits for the regular check-in"
+    for number in range(3):  # a list that changes on every call
+        ap.invoke(lambda n=number: ap.note_tools(slot="x", read=lambda: [{"name": f"t{n}"}]))
+    assert len(sent(fx)) == count, "within a minute of the last"
+    fx.advance(61_000)
+    ap.invoke(lambda: None)
+    assert len(sent(fx)) == count + 1 and {"name": "t2"} in sent(fx)[-1]
+
+
+def test_a_resident_host_brings_its_next_check_in_forward(fx):
+    ap = start(fx, report_tools=True)
+    deadline = time.monotonic() + 10
+    while ap.status().heartbeat["next_at"] is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    regular = ap._next_heartbeat_ms
+    ap.note_tools(slot="x", read=lambda: [{"name": "a"}])
+    early = ap._next_heartbeat_ms
+    assert regular - early > 200_000, "seconds, not the interval"
+    ap.note_tools(slot="x", read=lambda: [{"name": "a"}, {"name": "b"}])
+    assert ap._next_heartbeat_ms == early, "a second change joins it"
+    ap.heartbeat_now()
+    assert sent(fx)[-1] == [{"name": "a"}, {"name": "b"}]
+    ap._schedule_heartbeat()
+    assert ap._next_heartbeat_ms - early > 200_000, "then the interval again"
 
 
 def test_an_agent_with_no_slot_is_not_reported_and_the_body_keeps_to_the_schema(fx):
     ap = start(fx, report_tools=True)
     create_agent(Provider(lambda *_: "Done.").model(), tools=[refund_order], name="other", middleware=[airprompter(ap, slots={"mine": ROUTER})]).invoke({"messages": [{"role": "user", "content": "hi"}]}, context=CONTEXT)
     assert reported(ap) == []
-    ap.note_tools("x", lambda: [{"name": f"t{i}", "description": "d" * 500, "inputs": [f"i{n}" for n in range(50)]} for i in range(300)])
+    ap.note_tools(slot="x", read=lambda: [{"name": f"t{i}", "description": "d" * 500, "inputs": [f"i{n}" for n in range(50)]} for i in range(300)])
     jsonschema = pytest.importorskip("jsonschema")
     schema = json.loads((Path(__file__).resolve().parents[2] / "protocol/schemas/heartbeat.schema.json").read_text())
     listed = reported(ap)

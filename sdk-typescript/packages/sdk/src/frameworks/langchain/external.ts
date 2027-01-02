@@ -27,6 +27,19 @@ export function described(tool: unknown): Described {
   const entry = tool as ToolLike;
   // A provider's format may nest it. A tool the provider hosts (web search) may have only a type; its other fields can
   // hold a server's address or a key, so nothing else of it is read.
-  const given = typeof entry.function === "object" ? entry.function : entry;
+  const given = typeof entry.function === "object" && entry.function !== null ? entry.function : entry;
   return { name: (given.name ?? entry.type) as string, description: given.description, inputs: inputsOf(given.schema ?? given.parameters ?? given.input_schema) };
+}
+
+/** Each tool that can be described; one that cannot is left out alone. */
+export function allDescribed(tools: readonly unknown[], log: (event: Record<string, unknown>) => void): Described[] {
+  return tools.flatMap((tool) => {
+    try {
+      return [described(tool)];
+    } catch (error) {
+      // Its text may quote the customer's code: the class alone is logged.
+      log({ event: "tool_not_described", error: (error as Error | null)?.name });
+      return [];
+    }
+  });
 }

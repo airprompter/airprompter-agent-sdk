@@ -24,7 +24,6 @@
  */
 
 export { AirPrompterAgent, AgentStartError, isAgentStartError, RenderRefusedError, SDK_NAME, SDK_VERSION, PROTOCOL_VERSION, VENDORED_BUNDLE_EXPIRY_WARNING_DAYS, healthzOf, healthzResponse } from "./agent.js";
-export type { ExternalTool } from "./runtime/index.js";
 export type { AgentRampStatus, AgentStatus, Healthz, Rendered, RunReport, StartOptions, SyncMode, ReleaseSource, ReleaseChange, SpoolReport, TelemetryPlacement, HeartbeatSdkName, BundleOutcome, HydrateOutcome, DatastoreStatus } from "./agent.js";
 export type { FlushOutcome, HeartbeatReporterName, SpoolDirSource } from "./agent.js";
 

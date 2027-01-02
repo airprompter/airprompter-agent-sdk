@@ -57,11 +57,13 @@ export class ExternalTools {
   /** The agent noted last is last. */
   private readonly agents = new Map<string, Map<string, Held>>();
 
-  /** What one agent offers now. */
-  note(agent: string, tools: readonly ExternalTool[], nowMs: number): void {
+  /** What one agent offers now. True when a tool is new to that agent or reads differently than it did. */
+  note(agent: string, tools: readonly ExternalTool[], nowMs: number): boolean {
     const held = new Map<string, Held>();
     for (const tool of tools.map(boundedTool)) if (tool) held.set(tool.name, { at: nowMs, tool });
-    for (const [name, earlier] of this.agents.get(agent) ?? []) if (!held.has(name) && earlier.at > nowMs - EXTERNAL_TOOL_BOUNDS.forgetMs) held.set(name, earlier);
+    const before = this.agents.get(agent) ?? new Map<string, Held>();
+    const changed = [...held].some(([name, { tool }]) => JSON.stringify(before.get(name)?.tool) !== JSON.stringify(tool));
+    for (const [name, earlier] of before) if (!held.has(name) && earlier.at > nowMs - EXTERNAL_TOOL_BOUNDS.forgetMs) held.set(name, earlier);
     this.agents.delete(agent);
     // The newest first, so an agent whose every call brings new tools is bounded too.
     this.agents.set(agent, new Map([...held].sort(([, a], [, b]) => b.at - a.at).slice(0, EXTERNAL_TOOL_BOUNDS.tools)));
@@ -69,6 +71,7 @@ export class ExternalTools {
       if (this.agents.size <= EXTERNAL_TOOL_BOUNDS.agents) break;
       this.agents.delete(oldest);
     }
+    return changed;
   }
 
   /** Every agent's tools by name, within the bounds. Two agents' tools of one name read as the one seen last. */

@@ -7,7 +7,7 @@ Example::
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 
 from langchain_core.tools import BaseTool
 from langchain_core.tools import tool as as_tool
@@ -34,3 +34,12 @@ def described(tool: Any) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 — a schema JSON cannot say: the tool is still listed
         inputs = None
     return {"name": tool.name, "description": tool.description, "inputs": inputs}
+
+
+def all_described(tools: Iterable[Any], log: Callable[[Mapping[str, Any]], None]) -> Iterator[dict[str, Any]]:
+    """Each tool that can be described; one that cannot is left out alone."""
+    for tool in tools:
+        try:
+            yield described(tool)
+        except Exception as error:  # noqa: BLE001 — its text may quote the customer's code: the class alone is logged
+            log({"event": "tool_not_described", "error": type(error).__name__})

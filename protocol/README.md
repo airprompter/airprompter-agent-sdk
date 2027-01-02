@@ -11,7 +11,7 @@ service, and by any self-hosted registry that implements it.
 | `schemas/manifest.schema.json` | The signed release manifest: slots, experiment arms, directives, lease, generation; `signatures[]` and `countersignatures[]` |
 | `schemas/key-set.schema.json` | Root metadata (TUF-shaped): offline root keys → online signing keys, threshold, expiry; the same shape for customer countersign keys |
 | `schemas/bundle.schema.json` | The `.apbundle` offline format: manifest + payloads + key-set, encrypted to the target's distribution key (plaintext is a `dev` opt-in) |
-| `schemas/heartbeat.schema.json` | Instance state in, presigned upload grant + intervals out — content-free by schema |
+| `schemas/heartbeat.schema.json` | Instance state in, presigned upload grant + intervals out — no prompt text, outputs or end-user identifiers |
 | `schemas/edge-pointer.schema.json` | `generation.json`, the few hundred bytes idle instances poll at the edge |
 | `schemas/telemetry-window.schema.json` | One minute of one dimension set — content-free by schema |
 | `schemas/latency-buckets.json` | The 23 fixed histogram edges every writer must use |

@@ -35,7 +35,7 @@ import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { z } from "zod";
 import { ADAPTER_EVENTS, classifyError, classifyResult, normalizeUsage, placeFilled, settingsFor, swapOwnPrompt } from "../contract.js";
 import type { AgentRuntime, ModelResolver, Placement, RunInput, RunSession, SlotInference } from "../contract.js";
-import { described } from "./external.js";
+import { allDescribed } from "./external.js";
 import { actedSchema, buildTool, callersOf, checkTools, isBubbleUp } from "./tools.js";
 import type { CallKey, CallModel, PromptTool, ToolCall } from "./tools.js";
 
@@ -246,8 +246,8 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
   const toolFor = (name: string, on?: CallModel) => buildTool(ap, name, specs.get(name)!, (slot, toolCall) => governed(ap, { slots: slot, ...(options.modelFor ? { modelFor: options.modelFor } : {}), now }, shared, toolCall), on);
   const tools = [...specs.keys()].map((name) => toolFor(name));
   /** The caller's own tools, for `start({ reportTools: true })`; a prompt offered as a tool is not one of them. */
-  const noteTools = (agent: string, own: readonly unknown[] = []) => ap.noteTools?.(agent, () => own.map(described).filter(({ name }) => !specs.has(name)));
-  for (const [name, spec] of specs) noteTools(name, spec.tools); // known now; the agent's own tools are known at its first model call
+  const noteTools = (slot: string, step: string | undefined, own: readonly unknown[] = []) => ap.noteTools?.({ slot, step, read: () => allDescribed(own, (event) => ap.log(event)).filter(({ name }) => !specs.has(name)) });
+  for (const [name, spec] of specs) noteTools(spec.slot, name, spec.tools); // known now; the agent's own tools are known at its first model call
   /** Each prompt tool call in a message, as its model is looked up. */
   const callsOf = (run: RunSession, message: MessageLike | undefined): CallKey[] => {
     const asked = (message?.tool_calls ?? []).filter(({ name }) => specs.has(name));
@@ -323,7 +323,7 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
           // The caller's function never fails the call.
         }
       }
-      noteTools(step ?? slot, (request as { tools?: readonly unknown[] }).tools);
+      noteTools(slot, step, (request as { tools?: readonly unknown[] }).tools);
       const placed = await placeFilled(run, slot, fill);
       if (placed.kind !== "approved") return ap.withRun(run, () => passThrough(placed.reason));
       const approvedModel = await modelFor(model, placed, run, slot);

@@ -1,6 +1,6 @@
 {
   "schema": "heartbeat-request",
-  "reason": "content-free by schema: no free-form members",
+  "reason": "no member holds prompt text",
   "document": {
     "protocol": "0.4.8",
     "capabilities": [],

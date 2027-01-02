@@ -53,7 +53,6 @@ const PROMISE: Record<string, { values: string[]; types: string[] }> = {
       "AgentStatus",
       "BundleOutcome",
       "DatastoreStatus",
-      "ExternalTool",
       "FlushOutcome",
       "Healthz",
       "HeartbeatReporterName",

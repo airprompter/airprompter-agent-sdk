@@ -464,6 +464,10 @@ def _host_os() -> str:
 # ----------------------------------------------------------------------------- the runtime
 
 
+#: A changed tool list goes out on a check-in of its own, soon and at most once in this long; the next regular one has it anyway.
+_TOOLS_GAP_MS = 60_000
+
+
 @dataclass
 class _Timer:
     thread: Optional[threading.Timer] = None
@@ -682,6 +686,7 @@ class AirPrompterAgent:
         self._timer = _Timer()
         self._window_timer = _Timer()
         self._heartbeat_timer = _Timer()
+        self._heartbeat_timer_lock = threading.Lock()
         self._last_refusal: Optional[str] = None
         #: D39: the release in hand that is past its grace and so no longer served (stopped on a tick, or refused at boot).
         self._grace_held: Optional[Mapping[str, Any]] = None
@@ -784,6 +789,8 @@ class AirPrompterAgent:
         self._passthrough_lock = threading.Lock()
         #: ``catalog.tools``: None unless ``start(report_tools=True)``.
         self._external_tools: Optional[ExternalTools] = ExternalTools() if options.get("report_tools") else None
+        self._tools_due = False
+        self._tools_sent_ms: Optional[float] = None
         self._tools_unread_said = False
         #: The open runs: one version per slot per request, one count per run.
         self._runs = RunRegistry(_RunHost(self, float(options.get("run_idle_timeout_ms") or DEFAULT_RUN_IDLE_TIMEOUT_MS)), _RunRecorder(self))
@@ -2363,7 +2370,8 @@ class AirPrompterAgent:
     # ------------------------------------------------------------------ heartbeat (T9)
 
     def heartbeat_body(self) -> dict[str, Any]:
-        """The protocol's heartbeat body, built from what this process knows about itself. Content-free by construction."""
+        """The protocol's heartbeat body, built from what this process knows about itself: no prompt text, output or end-user
+        identifier. The customer's own tool descriptions are in it only under ``report_tools``."""
         status = self.status()
         store_state = self._store.state if self._store else None
         models = self._declared_models() or []
@@ -2424,13 +2432,17 @@ class AirPrompterAgent:
             body["localRollback"] = {"active": store_state.get("heldBackBelow") is not None, "forced": store_state.get("forcedDowngrade") is True}
         return body
 
-    def note_tools(self, agent: str, read: Callable[[], Iterable[Mapping[str, Any]]]) -> None:
-        """For framework adapters: the customer's own tools one agent offers its model now, each ``{"name", "description",
-        "inputs"}``. ``read`` runs only under ``start(report_tools=True)``. Never raises: this never fails a model call."""
+    def note_tools(self, *, slot: str, step: Optional[str] = None, read: Callable[[], Iterable[Mapping[str, Any]]]) -> None:
+        """For framework adapters: the customer's own tools one agent (a prompt's slot, and its step when it has a name) offers
+        its model now, each ``{"name", "description", "inputs"}``. ``read`` runs only under ``start(report_tools=True)``.
+        Never raises and sends nothing itself: this never fails or holds up a model call."""
         if self._external_tools is None:
             return
         try:
-            self._external_tools.note(agent, read(), self._now_ms())
+            if self._external_tools.note(step or slot, read(), self._now_ms()) and not self._tools_due:
+                self._tools_due = True
+                if self._heartbeat_timer.armed:
+                    self._schedule_heartbeat()  # sooner; an on_invoke host sends it when the invocation ends
         except Exception as error:  # noqa: BLE001 — its text may quote the customer's code: the class alone is logged
             if not self._tools_unread_said:
                 self._tools_unread_said = True
@@ -2442,6 +2454,8 @@ class AirPrompterAgent:
             return
         with self._heartbeat_lock:
             try:
+                if self._tools_due:
+                    self._tools_due, self._tools_sent_ms = False, self._now_ms()
                 result = self._client.heartbeat(self.heartbeat_body())
                 if result.status == "ok":
                     response = result.response or {}
@@ -2590,20 +2604,27 @@ class AirPrompterAgent:
             self._log({"event": "telemetry_flush_failed", "reason": reason, "rows": len(rows)})
             return {"status": "held", "reason": reason, "rows": len(rows)}
 
-    def _schedule_heartbeat(self) -> None:
-        self._heartbeat_timer.cancel()
-        if self._stopped or self._client is None:
-            return
-        delay_ms = jittered_delay_ms(self._heartbeat_interval_seconds, self._rand)
-        self._next_heartbeat_ms = self._now_ms() + delay_ms
+    def _tools_wait_ms(self) -> float:
+        """How long a changed tool list still waits for its own check-in."""
+        return 0.0 if self._tools_sent_ms is None else max(0.0, self._tools_sent_ms + _TOOLS_GAP_MS - self._now_ms())
 
+    def _schedule_heartbeat(self) -> None:
         def tick() -> None:
             try:
                 self.heartbeat_now()
             finally:
                 self._schedule_heartbeat()
 
-        self._heartbeat_timer.thread = self._arm(delay_ms / 1000, tick)
+        with self._heartbeat_timer_lock:  # a model call's thread and the timer's own may both come here
+            self._heartbeat_timer.cancel()
+            if self._stopped or self._client is None:
+                return
+            delay_ms = jittered_delay_ms(self._heartbeat_interval_seconds, self._rand)
+            if self._tools_due:
+                # A few seconds, so the agents one request runs are in one list.
+                delay_ms = min(delay_ms, jittered_delay_ms(10, self._rand) + self._tools_wait_ms())
+            self._next_heartbeat_ms = self._now_ms() + delay_ms
+            self._heartbeat_timer.thread = self._arm(delay_ms / 1000, tick)
 
     # ------------------------------------------------------------------ serverless
 
@@ -2623,6 +2644,12 @@ class AirPrompterAgent:
             self._runs.sweep()
             self.spool.close_windows(self._now_ms())
             threading.Thread(target=self.sync_now, name="airprompter-sync", daemon=True).start()
+            # The check-in above left before the handler's first model call, and this host may not live to the next one.
+            if self._tools_due and self._client is not None and not self._heartbeat_timer.armed and self._tools_wait_ms() == 0:
+                if self._telemetry.flush == "background":
+                    threading.Thread(target=self.heartbeat_now, name="airprompter-heartbeat", daemon=True).start()
+                else:
+                    self.heartbeat_now()
             # D25 on serverless: the invocation's rows go out under the runtime's own grant; a failure keeps them for the next one.
             if self._client is not None and callable(getattr(self._sink, "drain", None)):
                 if self._telemetry.flush == "background":
@@ -3477,7 +3504,8 @@ class AirPrompterAgent:
         self._timer.cancel()
         self._window_timer.cancel()
         self._spool_timer.cancel()
-        self._heartbeat_timer.cancel()
+        with self._heartbeat_timer_lock:
+            self._heartbeat_timer.cancel()
         self._datastore_timer.cancel()
         self._datastore_retry_timer.cancel()
         # AIR-2261: the uploader's timer first. A pass in flight cannot see a segment closed after it listed the folder: the

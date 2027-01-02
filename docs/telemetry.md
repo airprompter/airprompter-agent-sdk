@@ -31,18 +31,21 @@ offers its model. Nothing else changes, and AirPrompter never runs them.
 |---|---|
 | Sent, per tool | its name, its description, the names of its inputs |
 | Never sent | what a tool receives, what it returns, its code, a hosted tool's address or keys |
-| Left out | prompts you offer as tools; AirPrompter already has those |
+| Left out | prompts you offer as tools, because AirPrompter already has those; the tools of an agent that no prompt in AirPrompter is mapped to |
 | Frameworks | LangChain (`create_agent` / `createAgent` with the AirPrompter middleware) |
-| When | with the check-in after the first model call that offers the tool; not in telemetry rows, which only count tool calls |
-| Removed | when the process restarts without it, or after a day of calls that do not offer it |
+| When | with a check-in a few seconds after the first model call that offers the tool (on a serverless host, as that invocation ends, at most once a minute), then with every check-in; not in telemetry rows, which only count tool calls |
+| Also written | with the check-in report in each spool segment's manifest, on your disk until the segment is uploaded |
+| Removed | from a running process, after a day of calls that do not offer it; after a restart without it, when the old process has missed three check-ins (about 15 minutes by default) |
 | Limits | 128 tools and 32 KiB in all; a description is cut at 300 characters, 32 inputs per tool; a name over 128 characters is left out |
 
-A tool the model's provider hosts, such as web search, has a name only.
+A tool the model's provider hosts, such as web search, has a name only. Several
+of one type, such as two MCP servers, show as one.
 
 A description is sent as you wrote it. **Do not put a customer's data, a key or
 an internal address in a tool's description or name**, and mind one that your
-code builds per request. To stop, remove the option and restart: the list goes
-with the next check-in.
+code builds per request. To stop, remove the option and restart: the new
+process sends no list. The last one leaves Settings once the old process has
+missed three check-ins, and AirPrompter deletes its copy about a day later.
 
 ## Where the spool goes
 

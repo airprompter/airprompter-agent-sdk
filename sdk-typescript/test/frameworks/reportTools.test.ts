@@ -40,9 +40,10 @@ test("the list follows what each agent offers", () => {
   const { forgetMs } = EXTERNAL_TOOL_BOUNDS;
   const tools = new ExternalTools();
   const names = () => tools.list().map(({ name }) => name);
-  tools.note("one", [{ name: "a", description: "old" }, { name: "b" }], 0);
-  tools.note("two", [{ name: "c" }], 0);
-  tools.note("one", [{ name: "a", description: "new" }], 1000); // a middleware may offer fewer on one call
+  assert.equal(tools.note("one", [{ name: "a", description: "old" }, { name: "b" }], 0), true);
+  assert.equal(tools.note("two", [{ name: "c" }], 0), true);
+  assert.equal(tools.note("one", [{ name: "a", description: "new" }], 1000), true); // a middleware may offer fewer on one call
+  assert.equal(tools.note("one", [{ name: "a", description: "new" }, { name: "b" }], 0), false, "nothing new to say");
   assert.deepEqual(names(), ["a", "b", "c"]);
   assert.equal(tools.list()[0]!.description, "new");
   tools.note("one", [{ name: "a" }], forgetMs + 1);
@@ -82,7 +83,8 @@ async function host(options: Record<string, unknown> = {}) {
     ...scope, apiKey: plane.apiKey, baseUrl: "https://api.test", stateDir: mkdtempSync(join(tmpdir(), "ap-tools-")), root: { pinned: publicJwkOf(plane.rootKey) },
     sync: { mode: "resident", pollSeconds: 3600, rootUrl: "https://edge.test/roots/prod/root.json" }, fetch: plane.fetch(), telemetry: { sink: "memory" }, logger: (event) => events.push(event), ...options,
   });
-  return { ap, events, reported: () => (ap.heartbeatBody().catalog as { tools?: unknown }).tools };
+  const sent = () => plane.heartbeats.map((body) => (body as { catalog: { tools?: unknown } }).catalog.tools);
+  return { ap, plane, events, sent, reported: () => (ap.heartbeatBody().catalog as { tools?: unknown }).tools };
 }
 const messages = { messages: [new HumanMessage("hi")] };
 const context = { context: { airprompter: { subject: "user-1" } } } as never;
@@ -106,7 +108,7 @@ test("off by default: nothing is read or sent", async () => {
   const { ap } = await host();
   await createAgent({ model: modelOf(() => "Done."), tools: [refund], middleware: [airprompter(ap, { slots: ROUTER })] }).invoke(messages, context);
   assert.ok(!("tools" in (ap.heartbeatBody().catalog as object)));
-  ap.noteTools("x", () => assert.fail("read while off"));
+  ap.noteTools({ slot: "x", read: () => assert.fail("read while off") });
   await ap.stop();
 });
 
@@ -115,17 +117,19 @@ test("a tool that cannot be described never fails the call; provider formats giv
   const broken = () => {
     throw new RangeError(SECRET);
   };
-  ap.noteTools("x", broken);
-  ap.noteTools("x", broken);
+  ap.noteTools({ slot: "x", read: broken });
+  ap.noteTools({ slot: "x", read: broken });
   assert.deepEqual(events.filter(({ event }) => event === "tools_not_reported").map(({ error }) => error), ["RangeError"]);
   const remote = tool(async () => "", { name: "crm", description: "", schema: { type: "object", properties: { q: { type: "string" } } } as never });
   const unsaid = tool(async () => "", { name: "dated", description: "Dated.", schema: z.object({ on: z.date() }) as never });
   const nested = { type: "function", function: { name: "raw", description: "Raw.", parameters: { type: "object", properties: { k: {} } } } };
   const server = { type: "mcp", server_label: "x", server_url: `https://${SECRET}`, headers: { Authorization: SECRET } };
+  const odd = Object.defineProperty(tool(async () => "", { name: "odd", description: "Odd.", schema: z.object({}) }), "description", { get: broken });
   // What the fake provider makes of these is not the point.
-  await createAgent({ model: modelOf(() => "Done."), tools: [remote, unsaid, nested, server] as never, middleware: [airprompter(ap, { slots: ROUTER })] }).invoke(messages, context).catch(() => {});
+  await createAgent({ model: modelOf(() => "Done."), tools: [remote, unsaid, nested, server, odd] as never, middleware: [airprompter(ap, { slots: ROUTER })] }).invoke(messages, context).catch(() => {});
   const list = reported() as Array<{ name: string }>;
   assert.deepEqual(list.filter(({ name }) => name !== "dated"), [{ name: "crm", inputs: ["q"] }, { name: "mcp" }, { name: "raw", description: "Raw.", inputs: ["k"] }]);
+  assert.deepEqual(new Set(events.filter(({ event }) => event === "tool_not_described").map(({ error }) => error)), new Set(["RangeError"]), "that tool alone is left out");
   assert.ok(list.some(({ name }) => name === "dated"), "still listed when its schema cannot be said as JSON");
   await ap.stop();
 });
@@ -134,5 +138,45 @@ test("an agent with no slot is not reported", async () => {
   const { ap, reported } = await host({ reportTools: true });
   await createAgent({ model: modelOf(() => "Done."), tools: [refund], name: "other", middleware: [airprompter(ap, { slots: { mine: ROUTER } })] }).invoke(messages, context);
   assert.deepEqual(reported(), []);
+  await ap.stop();
+});
+
+test("an on_invoke host sends a changed list when the invocation ends, and not on every one", async () => {
+  // A container may not live to its next check-in, and the first one leaves before the handler's first model call.
+  let now = Date.parse("2026-09-12T10:00:00.000Z");
+  const { ap, plane, sent } = await host({ reportTools: true, now: () => now, sync: { mode: "on_invoke", rootUrl: "https://edge.test/roots/prod/root.json" } });
+  const agent = createAgent({ model: modelOf(() => "Done."), tools: [refund], middleware: [airprompter(ap, { slots: ROUTER })] });
+  plane.grantBaseUrl = "https://bucket.test"; // with no grant each invocation's flush sends a check-in to ask for one
+  let during: unknown[] = [];
+  await ap.invoke(async () => {
+    await agent.invoke(messages, context);
+    during = sent();
+  });
+  assert.ok(during.every((tools) => Array.isArray(tools) && tools.length === 0), "never on the model call");
+  assert.deepEqual(sent().at(-1), [REFUND]);
+  const count = sent().length;
+  await ap.invoke(() => agent.invoke(messages, context));
+  assert.equal(sent().length, count, "the same list waits for the regular check-in");
+  for (const name of ["t0", "t1", "t2"]) await ap.invoke(async () => ap.noteTools({ slot: "x", read: () => [{ name }] })); // a list that changes on every call
+  assert.equal(sent().length, count, "within a minute of the last");
+  now += 61_000;
+  await ap.invoke(async () => {});
+  assert.equal(sent().length, count + 1);
+  assert.ok((sent().at(-1) as Array<{ name: string }>).some(({ name }) => name === "t2"));
+  await ap.stop();
+});
+
+test("a resident host brings its next check-in forward", async () => {
+  const { ap, sent } = await host({ reportTools: true });
+  const next = () => Date.parse(ap.status().heartbeat.nextAt!);
+  while (ap.status().heartbeat.nextAt === null) await new Promise((resolve) => setTimeout(resolve, 5));
+  const regular = next();
+  ap.noteTools({ slot: "x", read: () => [{ name: "a" }] });
+  const early = next();
+  assert.ok(regular - early > 200_000, "seconds, not the interval");
+  ap.noteTools({ slot: "x", read: () => [{ name: "a" }, { name: "b" }] });
+  assert.equal(next(), early, "a second change joins it");
+  await ap.heartbeatNow();
+  assert.deepEqual(sent().at(-1), [{ name: "a" }, { name: "b" }]);
   await ap.stop();
 });

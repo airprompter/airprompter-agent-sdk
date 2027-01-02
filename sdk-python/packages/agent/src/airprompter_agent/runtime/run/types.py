@@ -103,7 +103,8 @@ class RunSession(Protocol):
 
 class AgentRuntime(Protocol):
     """What an adapter needs of ``ap``. A runtime may also have ``note_tools(*, slot, step=None, read)``, which takes the
-    customer's own tools for ``start(report_tools=True)``; adapters call it only when it is there."""
+    customer's own tools for ``start(report_tools=True)``; adapters call it only when it is there. Take ``**_`` in
+    yours too: a later adapter may pass more."""
 
     def open_run(self, input: Optional[RunInput] = None, /, **fields: Any) -> RunSession: ...
 

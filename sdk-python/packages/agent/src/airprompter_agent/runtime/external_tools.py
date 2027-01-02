@@ -56,7 +56,8 @@ class ExternalTools:
         self._agents: dict[str, dict[str, tuple[float, dict[str, Any]]]] = {}  # the agent noted last is last
 
     def note(self, agent: str, tools: Iterable[Mapping[str, Any]], now_ms: float) -> bool:
-        """What one agent offers now. True when a tool is new to that agent or reads differently than it did."""
+        """What one agent offers now. True when a name is new to that agent; a description
+        that changes (some are built per request) waits for the regular check-in."""
         fresh = {tool["name"]: (now_ms, tool) for tool in map(bounded_tool, tools) if tool is not None}
         with self._lock:
             before = self._agents.pop(agent, {})
@@ -65,7 +66,7 @@ class ExternalTools:
             self._agents[agent] = dict(sorted({**fresh, **kept}.items(), key=lambda entry: -entry[1][0])[:MAX_TOOLS])
             while len(self._agents) > MAX_AGENTS:
                 del self._agents[next(iter(self._agents))]
-        return any(name not in before or before[name][1] != tool for name, (_, tool) in fresh.items())
+        return any(name not in before for name in fresh)
 
     def list(self) -> list[dict[str, Any]]:
         """Every agent's tools by name, within the bounds. Two agents' tools of one name read as the one seen last."""

@@ -188,7 +188,7 @@ class AirPrompterMiddleware(AgentMiddleware):
         """The caller's own tools, for ``start(report_tools=True)``; a prompt offered as a tool is not one of them."""
         note = getattr(self._ap, "note_tools", None)  # a runtime of the caller's own may have none
         if note is not None:
-            note(slot=slot, step=step, read=lambda: [found for found in all_described(tools, self._ap.log) if found["name"] not in self._specs])
+            note(slot=slot, step=step, read=lambda: [found for found in all_described(tools, self._ap) if found["name"] not in self._specs])
 
     def _before_tool(self) -> None:
         if self._call is not None:

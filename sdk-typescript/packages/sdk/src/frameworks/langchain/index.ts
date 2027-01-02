@@ -246,7 +246,7 @@ function governed(ap: AgentRuntime, options: AirPrompterMiddlewareOptions, share
   const toolFor = (name: string, on?: CallModel) => buildTool(ap, name, specs.get(name)!, (slot, toolCall) => governed(ap, { slots: slot, ...(options.modelFor ? { modelFor: options.modelFor } : {}), now }, shared, toolCall), on);
   const tools = [...specs.keys()].map((name) => toolFor(name));
   /** The caller's own tools, for `start({ reportTools: true })`; a prompt offered as a tool is not one of them. */
-  const noteTools = (slot: string, step: string | undefined, own: readonly unknown[] = []) => ap.noteTools?.({ slot, step, read: () => allDescribed(own, (event) => ap.log(event)).filter(({ name }) => !specs.has(name)) });
+  const noteTools = (slot: string, step: string | undefined, own: readonly unknown[] = []) => ap.noteTools?.({ slot, step, read: () => allDescribed(own, ap).filter(({ name }) => !specs.has(name)) });
   for (const [name, spec] of specs) noteTools(spec.slot, name, spec.tools); // known now; the agent's own tools are known at its first model call
   /** Each prompt tool call in a message, as its model is looked up. */
   const callsOf = (run: RunSession, message: MessageLike | undefined): CallKey[] => {

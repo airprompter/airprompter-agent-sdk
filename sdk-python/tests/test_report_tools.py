@@ -35,8 +35,8 @@ def test_the_list_follows_what_each_agent_offers():
     names = lambda: [tool["name"] for tool in tools.list()]  # noqa: E731
     assert tools.note("one", [{"name": "a", "description": "old"}, {"name": "b"}], 0) is True
     assert tools.note("two", [{"name": "c"}], 0) is True
-    assert tools.note("one", [{"name": "a", "description": "new"}], 1000) is True  # a middleware may offer fewer on one call
-    assert tools.note("one", [{"name": "a", "description": "new"}, {"name": "b"}], 0) is False, "nothing new to say"
+    assert tools.note("one", [{"name": "a", "description": "new"}], 1000) is False  # a description waits; a middleware may offer fewer on one call
+    assert tools.note("one", [{"name": "a", "description": "new"}, {"name": "b"}], 0) is False
     assert names() == ["a", "b", "c"] and tools.list()[0]["description"] == "new"
     tools.note("one", [{"name": "a"}], FORGET_MS + 1)
     assert names() == ["a", "c"], "gone after a day of calls without it; an agent nobody called keeps its own"
@@ -134,7 +134,7 @@ def test_a_tool_that_cannot_be_described_never_fails_the_call(fx):
     except Exception as error:  # noqa: BLE001 — what the fake provider makes of a hosted tool is not the point
         print(error)
     assert reported(ap) == [{"name": "crm", "inputs": ["q"]}, {"name": "mcp"}, {"name": "raw", "description": "Raw.", "inputs": ["k"]}]
-    found = list(all_described([object(), track], events.append))
+    found = [list(all_described([object(), track], ap)) for _ in range(2)][-1]
     assert found == [TRACK] and len([e for e in events if e["event"] == "tool_not_described"]) == 1, "that tool alone is left out"
 
 
@@ -160,6 +160,14 @@ def test_an_on_invoke_host_sends_a_changed_list_when_the_invocation_ends_and_not
     fx.advance(61_000)
     ap.invoke(lambda: None)
     assert len(sent(fx)) == count + 1 and {"name": "t2"} in sent(fx)[-1]
+    fx.advance(61_000)
+    fx.plane.heartbeat_refusal = {"status": 429, "code": "throttled"}
+    ap.invoke(lambda: ap.note_tools(slot="x", read=lambda: [{"name": "late"}]))
+    fx.plane.heartbeat_refusal = None
+    fx.advance(61_000)
+    count = len(sent(fx))
+    ap.invoke(lambda: None)
+    assert len(sent(fx)) == count + 1 and {"name": "late"} in sent(fx)[-1], "one that did not arrive goes again"
 
 
 def test_a_resident_host_brings_its_next_check_in_forward(fx):

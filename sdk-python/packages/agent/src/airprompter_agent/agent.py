@@ -2439,7 +2439,7 @@ class AirPrompterAgent:
         if self._external_tools is None:
             return
         try:
-            if self._external_tools.note(step or slot, read(), self._now_ms()) and not self._tools_due:
+            if self._external_tools.note(f"{slot}\0{step or ''}", read(), self._now_ms()) and not self._tools_due:
                 self._tools_due = True
                 if self._heartbeat_timer.armed:
                     self._schedule_heartbeat()  # sooner; an on_invoke host sends it when the invocation ends
@@ -2453,11 +2453,13 @@ class AirPrompterAgent:
         if self._client is None:
             return
         with self._heartbeat_lock:
+            carried, sent = self._tools_due, False
             try:
-                if self._tools_due:
+                if carried:
                     self._tools_due, self._tools_sent_ms = False, self._now_ms()
                 result = self._client.heartbeat(self.heartbeat_body())
                 if result.status == "ok":
+                    sent = True
                     response = result.response or {}
                     behind = False
                     with self._lock:
@@ -2495,6 +2497,8 @@ class AirPrompterAgent:
             except Exception as error:  # noqa: BLE001
                 self._heartbeat_unanswered()
                 self._log({"event": "heartbeat_failed", "reason": str(error)})
+            if carried and not sent and not self._heartbeat_timer.armed:
+                self._tools_due = True  # an on_invoke host tries again as a later invocation ends; a timer's next one carries it anyway
 
     def _heartbeat_refused(self, http_status: Optional[int]) -> None:
         """A 401 is the key's end. A 403 may be the heartbeat's alone (a key without its scope, one live copy over the cap), so the
@@ -2616,15 +2620,17 @@ class AirPrompterAgent:
                 self._schedule_heartbeat()
 
         with self._heartbeat_timer_lock:  # a model call's thread and the timer's own may both come here
-            self._heartbeat_timer.cancel()
             if self._stopped or self._client is None:
+                self._heartbeat_timer.cancel()
                 return
             delay_ms = jittered_delay_ms(self._heartbeat_interval_seconds, self._rand)
             if self._tools_due:
                 # A few seconds, so the agents one request runs are in one list.
                 delay_ms = min(delay_ms, jittered_delay_ms(10, self._rand) + self._tools_wait_ms())
             self._next_heartbeat_ms = self._now_ms() + delay_ms
-            self._heartbeat_timer.thread = self._arm(delay_ms / 1000, tick)
+            timer = self._arm(delay_ms / 1000, tick)  # first: when a thread cannot start, the timer already set still runs
+            self._heartbeat_timer.cancel()
+            self._heartbeat_timer.thread = timer
 
     # ------------------------------------------------------------------ serverless
 

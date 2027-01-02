@@ -31,14 +31,18 @@ export function described(tool: unknown): Described {
   return { name: (given.name ?? entry.type) as string, description: given.description, inputs: inputsOf(given.schema ?? given.parameters ?? given.input_schema) };
 }
 
+/** The runtimes that have said a tool of theirs could not be described: once each, not at every model call. */
+const said = new WeakSet<object>();
+
 /** Each tool that can be described; one that cannot is left out alone. */
-export function allDescribed(tools: readonly unknown[], log: (event: Record<string, unknown>) => void): Described[] {
+export function allDescribed(tools: readonly unknown[], ap: { log(event: Record<string, unknown>): void }): Described[] {
   return tools.flatMap((tool) => {
     try {
       return [described(tool)];
     } catch (error) {
       // Its text may quote the customer's code: the class alone is logged.
-      log({ event: "tool_not_described", error: (error as Error | null)?.name });
+      if (!said.has(ap)) ap.log({ event: "tool_not_described", error: (error as Error | null)?.name });
+      said.add(ap);
       return [];
     }
   });

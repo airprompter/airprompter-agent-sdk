@@ -7,7 +7,8 @@ Example::
 
 from __future__ import annotations
 
-from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
+import weakref
+from typing import Any, Iterable, Iterator, Mapping, Optional
 
 from langchain_core.tools import BaseTool
 from langchain_core.tools import tool as as_tool
@@ -36,10 +37,16 @@ def described(tool: Any) -> dict[str, Any]:
     return {"name": tool.name, "description": tool.description, "inputs": inputs}
 
 
-def all_described(tools: Iterable[Any], log: Callable[[Mapping[str, Any]], None]) -> Iterator[dict[str, Any]]:
+#: The runtimes that have said a tool of theirs could not be described: once each, not at every model call.
+_said: weakref.WeakSet[Any] = weakref.WeakSet()
+
+
+def all_described(tools: Iterable[Any], ap: Any) -> Iterator[dict[str, Any]]:
     """Each tool that can be described; one that cannot is left out alone."""
     for tool in tools:
         try:
             yield described(tool)
         except Exception as error:  # noqa: BLE001 — its text may quote the customer's code: the class alone is logged
-            log({"event": "tool_not_described", "error": type(error).__name__})
+            if ap not in _said:
+                _said.add(ap)
+                ap.log({"event": "tool_not_described", "error": type(error).__name__})

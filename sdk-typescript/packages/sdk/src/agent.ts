@@ -2296,7 +2296,7 @@ export class AirPrompterAgent implements AgentRuntime {
   noteTools({ slot, step, read }: { slot: string; step?: string | undefined; read: () => readonly ExternalTool[] }): void {
     if (!this.externalTools) return;
     try {
-      if (!this.externalTools.note(step ?? slot, read(), this.nowMs()) || this.toolsDue) return;
+      if (!this.externalTools.note(`${slot}\0${step ?? ""}`, read(), this.nowMs()) || this.toolsDue) return;
       this.toolsDue = true;
       if (this.heartbeatTimer) this.scheduleHeartbeat(); // sooner; an on_invoke host sends it when the invocation ends
     } catch (error) {
@@ -2311,11 +2311,14 @@ export class AirPrompterAgent implements AgentRuntime {
     if (!this.client) return;
     if (this.heartbeating) return this.heartbeating;
     this.heartbeating = (async () => {
+      const carried = this.toolsDue;
+      let sent = false;
       try {
-        if (this.toolsDue) this.toolsSentMs = this.nowMs();
+        if (carried) this.toolsSentMs = this.nowMs();
         this.toolsDue = false;
         const result = await this.client!.heartbeat(this.heartbeatBody());
         if (result.status === "ok") {
+          sent = true;
           this.lastHeartbeatMs = this.nowMs();
           this.lastHeartbeatRefusal = null;
           this.heartbeatFailures = 0;
@@ -2340,6 +2343,8 @@ export class AirPrompterAgent implements AgentRuntime {
         this.heartbeatUnanswered();
         this.log({ event: "heartbeat_failed", reason: (error as Error).message });
       }
+      // An on_invoke host tries again as a later invocation ends; a timer's next one carries it anyway.
+      if (carried && !sent && !this.heartbeatTimer) this.toolsDue = true;
     })().finally(() => {
       this.heartbeating = null;
     });

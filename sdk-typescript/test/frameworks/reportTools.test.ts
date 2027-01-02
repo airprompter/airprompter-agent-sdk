@@ -42,8 +42,8 @@ test("the list follows what each agent offers", () => {
   const names = () => tools.list().map(({ name }) => name);
   assert.equal(tools.note("one", [{ name: "a", description: "old" }, { name: "b" }], 0), true);
   assert.equal(tools.note("two", [{ name: "c" }], 0), true);
-  assert.equal(tools.note("one", [{ name: "a", description: "new" }], 1000), true); // a middleware may offer fewer on one call
-  assert.equal(tools.note("one", [{ name: "a", description: "new" }, { name: "b" }], 0), false, "nothing new to say");
+  assert.equal(tools.note("one", [{ name: "a", description: "new" }], 1000), false); // a description waits; a middleware may offer fewer on one call
+  assert.equal(tools.note("one", [{ name: "a", description: "new" }, { name: "b" }], 0), false);
   assert.deepEqual(names(), ["a", "b", "c"]);
   assert.equal(tools.list()[0]!.description, "new");
   tools.note("one", [{ name: "a" }], forgetMs + 1);
@@ -129,7 +129,7 @@ test("a tool that cannot be described never fails the call; provider formats giv
   await createAgent({ model: modelOf(() => "Done."), tools: [remote, unsaid, nested, server, odd] as never, middleware: [airprompter(ap, { slots: ROUTER })] }).invoke(messages, context).catch(() => {});
   const list = reported() as Array<{ name: string }>;
   assert.deepEqual(list.filter(({ name }) => name !== "dated"), [{ name: "crm", inputs: ["q"] }, { name: "mcp" }, { name: "raw", description: "Raw.", inputs: ["k"] }]);
-  assert.deepEqual(new Set(events.filter(({ event }) => event === "tool_not_described").map(({ error }) => error)), new Set(["RangeError"]), "that tool alone is left out");
+  assert.deepEqual(events.filter(({ event }) => event === "tool_not_described").map(({ error }) => error), ["RangeError"], "that tool alone is left out");
   assert.ok(list.some(({ name }) => name === "dated"), "still listed when its schema cannot be said as JSON");
   await ap.stop();
 });
@@ -163,6 +163,15 @@ test("an on_invoke host sends a changed list when the invocation ends, and not o
   await ap.invoke(async () => {});
   assert.equal(sent().length, count + 1);
   assert.ok((sent().at(-1) as Array<{ name: string }>).some(({ name }) => name === "t2"));
+  now += 61_000;
+  plane.heartbeatRefusal = { status: 429, code: "throttled" };
+  await ap.invoke(async () => ap.noteTools({ slot: "x", read: () => [{ name: "late" }] }));
+  plane.heartbeatRefusal = null;
+  now += 61_000;
+  const before = sent().length;
+  await ap.invoke(async () => {});
+  assert.equal(sent().length, before + 1);
+  assert.ok((sent().at(-1) as Array<{ name: string }>).some(({ name }) => name === "late"), "one that did not arrive goes again");
   await ap.stop();
 });
 
